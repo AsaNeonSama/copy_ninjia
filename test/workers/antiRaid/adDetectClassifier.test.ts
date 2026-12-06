@@ -249,48 +249,55 @@ describe("广告判定请求", () => {
     expect(errorLogs).toHaveLength(0);
   });
 
-  test("Google useDecision 为 true 时直接路由到 Decisions API，并透传多模态附件与候选包", async () => {
-    adoptAdDetectAgentConfig({
-      provider: "google",
-      apiKey: "google-key",
-      baseUrl: undefined,
-      model: "gemini-decision",
-      useDecision: true,
-    });
-    requestAdDetectDecision.mockResolvedValueOnce({
-      isAd: true,
-      reason: "decision(0.95): spam_media",
-      adStickerPacks: ["SpamPack"],
-    });
+  test("Google 与 OpenAI useDecision 为 true 时直接路由到 Decisions API，并透传多模态附件与候选包", async () => {
+    for (const [provider, model] of [
+      ["google", "gemini-decision"],
+      ["openai", "gpt-6-luna"],
+    ] as const) {
+      adoptAdDetectAgentConfig({
+        provider,
+        apiKey: `${provider}-key`,
+        baseUrl: undefined,
+        model,
+        useDecision: true,
+      });
+      requestAdDetectJson.mockClear();
+      requestAdDetectDecision.mockClear();
+      requestAdDetectDecision.mockResolvedValueOnce({
+        isAd: true,
+        reason: "decision(0.95): spam_media",
+        adStickerPacks: ["SpamPack"],
+      });
 
-    await expect(classifyAdText({
-      text: "",
-      justJoined: true,
-      attachments: [SAMPLE_ATTACHMENT],
-      stickerPackCandidates: ["SpamPack", "SpamPack"],
-      emojiPackCandidates: ["EmojiPack"],
-    })).resolves.toEqual({
-      isAd: true,
-      reason: "decision(0.95): spam_media",
-      adStickerPacks: ["SpamPack"],
-    });
+      await expect(classifyAdText({
+        text: "",
+        justJoined: true,
+        attachments: [SAMPLE_ATTACHMENT],
+        stickerPackCandidates: ["SpamPack", "SpamPack"],
+        emojiPackCandidates: ["EmojiPack"],
+      })).resolves.toEqual({
+        isAd: true,
+        reason: "decision(0.95): spam_media",
+        adStickerPacks: ["SpamPack"],
+      });
 
-    expect(requestAdDetectJson).not.toHaveBeenCalled();
-    expect(requestAdDetectDecision).toHaveBeenCalledWith({
-      model: "gemini-decision",
-      instructions: buildAdDetectDecisionInstructions(["加溦拉群"], true),
-      fact: adDetectFact(true),
-      userContent: "",
-      attachments: [SAMPLE_ATTACHMENT],
-      stickerPackCandidates: ["SpamPack"],
-      emojiPackCandidates: ["EmojiPack"],
-      errorLabel: "Ad detection decision request",
-    });
+      expect(requestAdDetectJson).not.toHaveBeenCalled();
+      expect(requestAdDetectDecision).toHaveBeenCalledWith({
+        model,
+        instructions: buildAdDetectDecisionInstructions(["加溦拉群"], true),
+        fact: adDetectFact(true),
+        userContent: "",
+        attachments: [SAMPLE_ATTACHMENT],
+        stickerPackCandidates: ["SpamPack"],
+        emojiPackCandidates: ["EmojiPack"],
+        errorLabel: "Ad detection decision request",
+      });
 
-    // 无文字且无附件直接返回非广告，不发起请求。
-    requestAdDetectDecision.mockClear();
-    await expect(classifyAdText({ text: "  ", justJoined: false })).resolves.toEqual({ isAd: false, reason: "" });
-    expect(requestAdDetectDecision).not.toHaveBeenCalled();
+      // 无文字且无附件直接返回非广告，不发起请求。
+      requestAdDetectDecision.mockClear();
+      await expect(classifyAdText({ text: "  ", justJoined: false })).resolves.toEqual({ isAd: false, reason: "" });
+      expect(requestAdDetectDecision).not.toHaveBeenCalled();
+    }
   });
 
   test("生成式多模态路径附带视觉与包归因提示，按候选集过滤模型输出并记忆支持状态", async () => {
@@ -377,6 +384,7 @@ describe("广告判定请求", () => {
       apiKey: "old-key",
       baseUrl: undefined,
       model: "text-only-model-a",
+      useDecision: false,
     };
     const multimodalConfig: AdDetectAgentConfig = {
       provider: "google",

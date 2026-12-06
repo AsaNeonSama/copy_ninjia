@@ -48,10 +48,6 @@ mock.module("../../../packages/infra/telegram", () => ({
     recordDelete(messageId) === "deleted",
   deleteMessageWithOutcome: async (_chatId: number, messageId: number): Promise<string> => recordDelete(messageId),
   deleteMessageAfter(): void { actions.push("schedule-notice-delete"); },
-  kickChatMember: async (): Promise<boolean> => {
-    actions.push("kick");
-    return kickSucceeds;
-  },
   kickChatMemberWithOutcome: async (): Promise<"kicked" | "failed"> => {
     actions.push("kick");
     return kickSucceeds ? "kicked" : "failed";
@@ -92,6 +88,7 @@ describe("Anti-Raid pending-member flood handling", () => {
       replyReminderMessageId: 900,
       trackedMessageTimes: [],
       replyReminderRequested: true,
+      welcomeAnchorMessageId: 899,
       reminderSuperseded: true,
       joinedAt: Date.now(),
       expiresAt: Date.now() + 60_000,

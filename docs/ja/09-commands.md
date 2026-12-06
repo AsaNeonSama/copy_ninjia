@@ -140,7 +140,7 @@
 | `/qa query`<br>`/qa query <質問テキスト>` | グループメンバー | 本グループの全カスタム Q&A または指定質問を照会（1 ページ `QA_QUERY_PAGE_MAX_ENTRIES` 件、回答は `QA_QUERY_ANSWER_PREVIEW_MAX_CHARS` で省略表示。ボードは長期保持、未一致通知は `COMMAND_MESSAGE_AUTO_DELETE_MS` 後に自動削除） |
 | `/qa remove <質問テキスト>` | `isCanControllQaPermission` | 本グループの指定カスタム Q&A を削除 |
 | `/permission query`<br>`/permission help` | ユーザー/チャンネル身分 | 自身・返信先・指定対象の権限一覧を照会、または JSON で権限説明を表示（成功ボードは長期保持） |
-| `/permission …` | `SUPER_ADMIN_USER_ID` | ホワイトリスト登録済みユーザー／チャンネルの個別権限を変更（`all` で全権限を一括付与） |
+| `/permission …` | `SUPER_ADMIN_USER_ID` | ユーザー／チャンネルの個別権限を変更（`all` で全権限を一括付与）。恒久ホワイトリスト未登録かつ非ブラックリストの対象に対し、個別権限を `true` にすると該当項目のみ `true`・他はすべて `false` の恒久ホワイトリスト行を自動作成、`all` では全項目 `true` で自動作成し、`false` 指定時は書き込まず冪等応答 |
 | `/white … enable\|disable` | 追加：`isCanWhiteOther`<br>削除：`SUPER_ADMIN_USER_ID` | ホワイトリストへの追加・削除（委任追加は基本の既定権限のみ付与。個別権限の編集はスーパー管理者限定） |
 | `/bot_status` | `isCanViewBotStatus` | プロセス指標、モデル準備状態、Telegram 429 送信キュー、AI コンテキスト飽和度、有効 gag 数、翻訳人数、Bot 管理者権限、グループ機能スイッチを表示 |
 | `/init enable\|disable` | `SUPER_ADMIN_USER_ID` | 本グループにおける Bot 管理機能のマスタースイッチを切り替え |
@@ -190,9 +190,9 @@
 - 成功したアクション応答は長期保持され、対象未指定・引数エラー・メニュー上の `/x` タップ時の案内は `COMMAND_MESSAGE_AUTO_DELETE_MS` 経過後に自動削除されます。
 
 > [!TIP]
-> **中国語アクションコマンドは事前登録不要**で、`CJK_ACTION_COMMAND_PATTERN` に一致するスラッシュ語（例：`/咬`、`/抱`、`/摸摸`）をそのまま実行できます：
+> **中国語アクションコマンドは事前登録不要**で、`CJK_ACTION_COMMAND_PATTERN` に一致するスラッシュ語（例：`/咬`、`/抱`、`/摸摸`、`/摸摸头`）をそのまま実行できます：
 > - Telegram 公式メニューは ASCII 文字のみ対応のため、メニューには説明用プレースホルダー `/x` のみを登録しており、タップすると使用例を返信します。
-> - `CJK_ACTION_COMMAND_PATTERN` の文字数上限を超える入力（例：`/咬咬咬`）はアクションコマンドとみなさず、通常のチャットメッセージとして扱います。
+> - `CJK_ACTION_COMMAND_PATTERN` の文字数上限（`CJK_ACTION_WORD_MAX_LENGTH` 文字）を超える入力（例：`/咬咬咬咬`）はアクションコマンドとみなさず、通常のチャットメッセージとして扱います。
 > - インスタンス全体のスライディングウィンドウ制限により、`CJK_ACTION_RATE_LIMIT_WINDOW_MS` あたり最大 `CJK_ACTION_RATE_LIMIT_MAX_CALLS_PER_WINDOW` 回まで処理し、超過分は静かに破棄します。
 
 #### 4. グループ Q&A：/qa ライフサイクル
@@ -250,7 +250,7 @@
   - **3 段階判定パイプライン**：同一送信者（`chatId:senderId`）の短時間の発言を束ね、`AD_DETECT_QUEUE_TICK_MS` ごとに以下の順で検査します：
     1. ステッカーパックブラックリストのファストパス（Worker 側件数ミラーが非ゼロ時に双方向ブリッジ経由でメインスレッドの 768 件共有 LRU キャッシュ／SQLite `ad_pack_blacklists` の `sticker` を照合）
     2. カスタム絵文字パックブラックリスト（Worker 側件数ミラーが非ゼロ時にメインスレッドの統一 Telegram 送信ゲート経由で所属パックを照会し、同一メインスレッド 768 件 LRU／SQLite `ad_pack_blacklists` の `emoji` を照合）
-    3. `agent.ad_detect` マルチモーダル・テキストモデル判定（`samples`）：送信者自身のテキスト・写真・画像ドキュメント・ステッカー・カスタム絵文字を検査します（1 バンドルあたり最大 `AD_DETECT_MAX_IMAGES_PER_BUNDLE` 枚の画像を添付可能、`provider: "google"` では `use_decision: true` により Google Decisions API を使用可能、画像入力非対応の生成モデルは自動でテキスト専用へフォールバック）
+    3. `agent.ad_detect` マルチモーダル・テキストモデル判定（`samples`）：送信者自身のテキスト・写真・画像ドキュメント・ステッカー・カスタム絵文字を検査します（1 バンドルあたり最大 `AD_DETECT_MAX_IMAGES_PER_BUNDLE` 枚の画像を添付可能、`provider: "google"`・`provider: "openai"` では `use_decision: true` により各 Google / OpenAI Decisions API を使用可能、画像入力非対応の生成モデルは自動でテキスト専用へフォールバック）
   - **処罰モード・自動ブラックリスト化・チャンネル特則**：いずれかで命中すると該当メッセージを削除し、保護対象外の送信者を `ad_detect.json` の `punishment` に従って処罰します。`mute` は本グループでのミュート（時限または永久）、`kick` は本グループからの追放（BAN なし／本グループのみ BAN／`/block` と同等の恒久ブラックリスト登録＋全管理グループ BAN）を実行します。チャンネル身分は全体 BAN 以外の設定ではメッセージ削除のみ行います。判定理由と処罰結果の通知は `COMMAND_MESSAGE_AUTO_DELETE_MS` 後に自動削除されます。直接広告の命中時に AI がステッカーパックまたはカスタム絵文字パックを原因として帰属させた場合（`stickers.json` の自用パックと `referencedOnly` 警告は除外）、件数上限なしでメインスレッドの 768 件共有 LRU キャッシュと件数へ反映し最新件数を Anti-Raid Worker へ即時同期したうえで、`"adPackBlacklist"` 永続化ドメイン経由で SQLite `ad_pack_blacklists` へ書き込みます（永続化確認に失敗した場合は警告ログを出してメモリ上に保持し、Disk I/O 再送に委ねます。稼働中に `config/dynamic/ad_detect.json` を書き換えることはありません）。
   - **グローバル広告パックブラックリスト管理サブコマンド**：`/ad_detect <sticker|emoji> <list [ページ]|add [パック名...]|remove [パック名...]>` はグループ単位の `/ad_detect enable|disable` と分離されており、`isCanControllAdDetectPermission`（スーパー管理者は恒常保持）を検証し、`ad_detect.json` や `agent.ad_detect` の準備状態に依存せず SQLite `ad_pack_blacklists` を直接読み書きします。すべての応答は `replyCommandNotice` 経由で送信され（グループ内では `COMMAND_MESSAGE_AUTO_DELETE_MS` 後に自動削除、発生元フォーラムトピックへルーティング）、追加・削除はいずれも `operation` 監査ログ（`[TelegramCommand] /ad_detect blacklist`）を記録します：
     - `list [ページ]`：SQLite カーソルのコールドリード（メインスレッドの 768 件 LRU キャッシュを汚染しない）により ASCII 昇順で 1 ページ 20 件ずつ表示し、現在総件数を併記します（ページ番号は先頭ゼロなしの安全な正の十進整数）。

@@ -150,7 +150,7 @@ test("所有群共用每秒五个 ID 的限速，只移除明确离群者并复�
   expect(errorLog).toHaveBeenCalledTimes(1);
   expect(flushWedMembers()).toBeTrue();
   expect(post).toHaveBeenCalledTimes(1);
-  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, revision: 3, entries: [1, 0] });
+  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, entries: [1, 0] });
 });
 
 test("慢查询后不补发积压，跨日整轮不重叠", async (): Promise<void> => {
@@ -218,7 +218,7 @@ test("Telegram 以 PARTICIPANT_ID_INVALID 拒绝的 ID 按离群移除且不记�
   expect([...wedMemberStates.get(-1001)!.members.keys()]).toEqual([1, 3]);
   expect(errorLog).toHaveBeenCalledTimes(1);
   expect(flushWedMembers()).toBeTrue();
-  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, revision: 1, entries: [1, 0, 3, 0] });
+  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, entries: [1, 0, 3, 0] });
 });
 
 test("查询超时后的 PARTICIPANT_ID_INVALID 回包同样无效", async (): Promise<void> => {
@@ -243,7 +243,7 @@ test("停机取消限速等待，最终滑窗由原排空入口投递，迟到�
   expect(wedMemberStates.get(-1001)!.members.has(1)).toBeFalse();
   expect(await drainWedRuntime(1_000)).toBe("flushed");
   expect(post).toHaveBeenCalledTimes(1);
-  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, revision: 1, entries: [2, 0] });
+  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, entries: [2, 0] });
   midnight("2026-09-08");
   enableWedMemberReview();
   await tick(1_000);

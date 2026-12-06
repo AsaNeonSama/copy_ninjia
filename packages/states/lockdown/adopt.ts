@@ -1,5 +1,5 @@
 import { NO_LOCKDOWN_EFFECTS } from "../../consts/antiRaid/lockdown";
-import { activeOf, preparedOf, reconcilingOf, restoringOf } from "./shared";
+import { activeOf, preparedOf, restoringOf } from "./shared";
 import type {
   LockdownAnnouncement,
   LockdownEffect,
@@ -62,23 +62,6 @@ export function handleAdopt(
           ...(!event.persisted
             ? NO_LOCKDOWN_EFFECTS
             : [{ kind: "beginRestore", originalPermissions: event.originalPermissions } as const]),
-        ],
-      };
-    case "reconciling":
-      return {
-        next: reconcilingOf({
-          originalPermissions: event.originalPermissions,
-          intentId: event.intentId,
-          reapplyAfterPersist: !event.persisted,
-          announcement,
-        }),
-        effects: [
-          { kind: "prefetchAdmins", onlyIfCold: false },
-          ...announceEffects,
-          { kind: "scheduleRestore", delayMs: event.remainingMs },
-          ...(!event.persisted
-            ? NO_LOCKDOWN_EFFECTS
-            : [{ kind: "beginReapply" } as const]),
         ],
       };
     case "active":

@@ -13,7 +13,6 @@ const loggerError = mock((..._args: unknown[]): void => {});
 const delegatedPermissions = new Set<number>();
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 100,
   getBotConfig: (): BotConfig => ({
     timeZone: getTimeZone(),

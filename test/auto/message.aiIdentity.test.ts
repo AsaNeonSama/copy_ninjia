@@ -6,21 +6,20 @@ import {
   generateAndSendReplyMock,
   isBotOwnMessageMock,
   needsBotOwnMessageWaitMock,
+  readAutoMessageChatState,
   recordChatMediaMock,
   recordChatMessageMock,
   resetAutoMessageMocks,
   waitForBotOwnMessageMock,
 } from "../helpers/autoMessageMocks";
+import { createIncomingMessageMiddleware } from "../helpers/incomingMessageMiddleware";
 
 const { handleIncomingMessageMiddleware: handleIncomingMessageWithState } = await import("../../packages/auto/message");
-const { getChatState } = await import("../../packages/infra/chatStateStorage");
-const { DEFAULT_CHAT_STATE } = await import("../../packages/libs/chatState");
 
-/** 与前置链一致：读一次本条消息所在群的状态快照，再交给自动流水线。 */
-function handleIncomingMessageMiddleware(ctx: any): Promise<void> | undefined {
-  const chatId: number | undefined = ctx.msg?.chat.id;
-  return handleIncomingMessageWithState(ctx, chatId === undefined ? DEFAULT_CHAT_STATE : getChatState(chatId));
-}
+const handleIncomingMessageMiddleware = createIncomingMessageMiddleware(
+  handleIncomingMessageWithState,
+  readAutoMessageChatState
+);
 
 const botInfo = { id: 999999, username: "test_bot", first_name: "TestBot" };
 

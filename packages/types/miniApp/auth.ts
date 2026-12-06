@@ -12,8 +12,9 @@ export interface MiniAppInitDataUser {
 
 /** `initData` 验签失败的原因分类。 */
 type MiniAppAuthFailureReason =
-  | "missing_init_data" | "malformed_init_data" | "invalid_signature"
-  | "expired_auth_date" | "missing_user" | "forbidden_user";
+  | "missing_init_data" | "malformed_init_data" | "missing_hash"
+  | "invalid_signature" | "expired_auth_date" | "missing_user"
+  | "forbidden_user";
 
 /** `initData` 验签与超级管理员身份核验结果。 */
 export type MiniAppAuthResult =

@@ -37,10 +37,9 @@ describe("handleAnnouncementResult：有在途公告", () => {
     expect(current).toEqual(active(PENDING));
   });
 
-  test("prepared、RECONCILING 与 RESTORING 都有 intent：记下 ID 并落盘，其余字段不动", () => {
+  test("prepared 与 RESTORING 都有 intent：记下 ID 并落盘，其余字段不动", () => {
     const states: readonly LockdownState[] = [
       { kind: "applying", stage: "prepared", originalPermissions: PERMS, intentId: INTENT_ID, commitStarted: true, ...PENDING },
-      { kind: "reconciling", originalPermissions: PERMS, intentId: INTENT_ID, reapplyAfterPersist: true, ...PENDING },
       {
         kind: "restoring",
         originalPermissions: PERMS,

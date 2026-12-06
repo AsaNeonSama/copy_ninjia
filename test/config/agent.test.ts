@@ -416,56 +416,58 @@ describe("agent capability provider fields", () => {
     }, "agent.json")).toThrow(/agent\.image must be exactly \{ provider, api_key, base_url\?, model, image_protocol, max_reference_images\? \} when provider is openai/);
   });
 
-  test("ad_detect 的 use_decision 仅在 google provider 下可选：缺省 false，非布尔拒绝，其余 provider 与普通能力拒绝", () => {
-    expect(parseAdDetectAgentConfig({
-      provider: "google",
-      api_key: "google-key",
-      model: "gemini-ad",
-    }, "agent.json")).toStrictEqual({
-      provider: "google",
-      apiKey: "google-key",
-      baseUrl: undefined,
-      model: "gemini-ad",
-      useDecision: false,
-    });
-    expect(parseAdDetectAgentConfig({
-      provider: "google",
-      api_key: "google-key",
-      model: "gemini-decision",
-      use_decision: true,
-    }, "agent.json")).toStrictEqual({
-      provider: "google",
-      apiKey: "google-key",
-      baseUrl: undefined,
-      model: "gemini-decision",
-      useDecision: true,
-    });
-    expect(parseAdDetectAgentConfig({
-      provider: "google",
-      api_key: "google-key",
-      model: "gemini-ad",
-      use_decision: false,
-    }, "agent.json")).toStrictEqual({
-      provider: "google",
-      apiKey: "google-key",
-      baseUrl: undefined,
-      model: "gemini-ad",
-      useDecision: false,
-    });
-    for (const invalid of ["true", 1, 0, null, {}, []]) {
-      expect(() => parseAdDetectAgentConfig({
-        provider: "google",
-        api_key: "google-key",
-        model: "gemini-ad",
-        use_decision: invalid,
-      }, "agent.json")).toThrow("agent.json: $.agent.ad_detect.use_decision must be a boolean");
+  test("ad_detect 的 use_decision 在 google 与 openai provider 下可选：缺省 false，非布尔拒绝，anthropic 与普通能力拒绝", () => {
+    for (const provider of ["google", "openai"] as const) {
+      expect(parseAdDetectAgentConfig({
+        provider,
+        api_key: `${provider}-key`,
+        model: `${provider}-ad`,
+      }, "agent.json")).toStrictEqual({
+        provider,
+        apiKey: `${provider}-key`,
+        baseUrl: undefined,
+        model: `${provider}-ad`,
+        useDecision: false,
+      });
+      expect(parseAdDetectAgentConfig({
+        provider,
+        api_key: `${provider}-key`,
+        model: `${provider}-decision`,
+        use_decision: true,
+      }, "agent.json")).toStrictEqual({
+        provider,
+        apiKey: `${provider}-key`,
+        baseUrl: undefined,
+        model: `${provider}-decision`,
+        useDecision: true,
+      });
+      expect(parseAdDetectAgentConfig({
+        provider,
+        api_key: `${provider}-key`,
+        model: `${provider}-ad`,
+        use_decision: false,
+      }, "agent.json")).toStrictEqual({
+        provider,
+        apiKey: `${provider}-key`,
+        baseUrl: undefined,
+        model: `${provider}-ad`,
+        useDecision: false,
+      });
+      for (const invalid of ["true", 1, 0, null, {}, []]) {
+        expect(() => parseAdDetectAgentConfig({
+          provider,
+          api_key: `${provider}-key`,
+          model: `${provider}-ad`,
+          use_decision: invalid,
+        }, "agent.json")).toThrow("agent.json: $.agent.ad_detect.use_decision must be a boolean");
+      }
     }
     expect(() => parseAdDetectAgentConfig({
       provider: "openai",
       api_key: "key",
       model: "m",
-      use_decision: true,
-    }, "agent.json")).toThrow(/agent\.ad_detect must be exactly \{ provider, api_key, base_url\?, model \} when provider is openai/);
+      headers: { "x-a": "b" },
+    }, "agent.json")).toThrow(/agent\.ad_detect must be exactly \{ provider, api_key, base_url\?, model, use_decision\? \} when provider is openai/);
     expect(() => parseAdDetectAgentConfig({
       provider: "anthropic",
       api_key: "key",
@@ -476,6 +478,10 @@ describe("agent capability provider fields", () => {
       ...AGENT,
       text: { provider: "google", api_key: "key", model: "m", use_decision: true },
     }, "agent.json")).toThrow(/agent\.text must be exactly \{ provider, api_key, base_url\?, model \} when provider is google/);
+    expect(() => parseAgentDeploymentConfig({
+      ...AGENT,
+      summary: { provider: "openai", api_key: "key", model: "m", use_decision: true },
+    }, "agent.json")).toThrow(/agent\.summary must be exactly \{ provider, api_key, base_url\?, model \} when provider is openai/);
   });
 
 });
@@ -651,7 +657,7 @@ describe("agent tts capability", () => {
 describe("unified agent.json loading", () => {
   test("广告端点缺省时跟随 provider SDK 的官方地址", () => {
     expect(parseAdDetectAgentConfig({ provider: "openai", api_key: "deepseek-key", model: "deepseek-test" }, "agent.json"))
-      .toEqual({ provider: "openai", apiKey: "deepseek-key", baseUrl: undefined, model: "deepseek-test" });
+      .toEqual({ provider: "openai", apiKey: "deepseek-key", baseUrl: undefined, model: "deepseek-test", useDecision: false });
     expect(parseAdDetectAgentConfig({
       provider: "google",
       api_key: "google-key",
@@ -709,6 +715,7 @@ describe("unified agent.json loading", () => {
       apiKey: "deepseek-key",
       baseUrl: "https://deepseek.example/v1",
       model: "deepseek-test",
+      useDecision: false,
     };
     adoptAdDetectAgentConfig(adValue);
     expect(getAdDetectAgentConfig()).toBe(adValue);
@@ -758,6 +765,10 @@ describe("unified agent.json loading", () => {
       adDetect.model = "replacement";
       if (adDetect.provider === "google") {
         // @ts-expect-error google ad_detect 的 useDecision 为只读。
+        adDetect.useDecision = true;
+      }
+      if (adDetect.provider === "openai") {
+        // @ts-expect-error openai ad_detect 的 useDecision 为只读。
         adDetect.useDecision = true;
       }
     };

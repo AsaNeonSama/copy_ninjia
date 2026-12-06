@@ -39,10 +39,6 @@ function active(announcement: LockdownAnnouncement = ANNOUNCED): LockdownState {
   return { kind: "active", originalPermissions: PERMS, intentId: INTENT_ID, ...announcement };
 }
 
-function reconciling(reapplyAfterPersist: boolean): LockdownState {
-  return { kind: "reconciling", originalPermissions: PERMS, intentId: INTENT_ID, reapplyAfterPersist, ...ANNOUNCED };
-}
-
 function restoring(restoreAfterPersist: boolean): LockdownState {
   return {
     kind: "restoring",
@@ -69,7 +65,7 @@ function expectUnchanged(transition: LockdownTransition, state: LockdownState | 
 }
 
 /*
- * 首次与重复回执、各阶段等回执后的推进，以及提交未派发、ACTIVE/RECONCILING、等回执 RESTORING 的落盘失败，
+ * 首次与重复回执、各阶段等回执后的推进，以及提交未派发、ACTIVE、等回执 RESTORING 的落盘失败，
  * 经 transitionLockdown 的场景由 test/states/lockdown.test.ts 覆盖；本文件只补那里没走到的分支。
  */
 describe("handleStatePersisted：落盘回执", () => {
@@ -82,9 +78,7 @@ describe("handleStatePersisted：落盘回执", () => {
     expectUnchanged(persisted(pending, "restoring", OTHER_INTENT_ID), pending);
   });
 
-  test("已在收紧的 RECONCILING 与 ACTIVE 的回执原样保持", () => {
-    const busy: LockdownState = reconciling(false);
-    expectUnchanged(persisted(busy, "reconciling"), busy);
+  test("ACTIVE 的回执原样保持", () => {
     const current: LockdownState = active();
     expectUnchanged(persisted(current, "active"), current);
   });
@@ -94,7 +88,7 @@ describe("handlePersistFailed：落盘失败 fail-safe 打开", () => {
   test("没有状态、阶段对不上或 intent 对不上的失败通知一律忽略", () => {
     expectUnchanged(failed(undefined, "applying"), undefined);
     const current: LockdownState = active();
-    expectUnchanged(failed(current, "reconciling"), current);
+    expectUnchanged(failed(current, "restoring"), current);
     expectUnchanged(failed(current, "active", OTHER_INTENT_ID), current);
     const committing: LockdownState = prepared(true);
     expectUnchanged(failed(committing, "applying", OTHER_INTENT_ID), committing);

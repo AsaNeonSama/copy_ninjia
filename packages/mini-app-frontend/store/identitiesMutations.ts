@@ -40,6 +40,20 @@ export type MiniAppIdentitiesMutationActions = Pick<
 >;
 
 /**
+ * 判断当前激活子页签是否已持有缓存分页，用于决定增删变更后是否静默原位刷新。
+ *
+ * @param state 黑白名单仓库最新状态快照
+ * @returns 当前子页签已有缓存分页时返回 `true`
+ */
+function hasLoadedCurrentTabPage(
+  state: Readonly<MiniAppIdentitiesStoreState>
+): boolean {
+  return state.subTab === "whitelist"
+    ? state.whitelistPage !== null
+    : state.blocklistPage !== null;
+}
+
+/**
  * 创建 `IdentitiesPage` 黑白名单仓库的按 ID 新增、移出白名单与移出黑名单子动作集合。
  *
  * @param options 仓库读写句柄与通知回调
@@ -89,10 +103,7 @@ export function createIdentitiesMutations({
         }
 
         const latestState: MiniAppIdentitiesStoreState = get();
-        const silentRefresh: boolean =
-          latestState.subTab === "whitelist"
-            ? latestState.whitelistPage !== null
-            : latestState.blocklistPage !== null;
+        const silentRefresh: boolean = hasLoadedCurrentTabPage(latestState);
         if (subTab === "whitelist" && latestState.subTab === "whitelist") {
           set({
             duplicateAlertText: null,
@@ -140,12 +151,15 @@ export function createIdentitiesMutations({
       try {
         const result: MiniAppIdentityMutationResult =
           await setMiniAppWhitelistMembership(entry.id, false);
-        const silentRefresh: boolean = get().whitelistPage !== null;
-        if (get().selectedEntryId === entry.id) {
-          set({ selectedEntryId: null });
-        }
-        if (!silentRefresh) {
-          set({ loadingList: true });
+        const latestState: MiniAppIdentitiesStoreState = get();
+        const silentRefresh: boolean = hasLoadedCurrentTabPage(latestState);
+        const closeSelectedDrawer: boolean =
+          latestState.selectedEntryId === entry.id;
+        if (closeSelectedDrawer || !silentRefresh) {
+          set({
+            ...(closeSelectedDrawer ? { selectedEntryId: null } : {}),
+            ...(silentRefresh ? {} : { loadingList: true }),
+          });
         }
         await get().loadCurrentList(silentRefresh);
         notify(result.message, result.changed ? undefined : "warning", result);
@@ -176,7 +190,7 @@ export function createIdentitiesMutations({
       try {
         const result: MiniAppIdentityMutationResult =
           await setMiniAppBlocklistMembership(entry.id, false);
-        const silentRefresh: boolean = get().blocklistPage !== null;
+        const silentRefresh: boolean = hasLoadedCurrentTabPage(get());
         if (!silentRefresh) {
           set({ loadingList: true });
         }

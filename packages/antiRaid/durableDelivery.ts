@@ -176,16 +176,16 @@ function flushAntiRaidMirrors(
 }
 
 /**
- * 向 Worker 投递消息并等待邮箱屏障与已变更镜像的领域落盘屏障。
+ * 向 Worker 投递消息并等待邮箱屏障与已变更镜像的领域落盘屏障，返回实际投出的消息列表。
  *
  * @param messages 待投递给 Anti-Raid Worker 的消息批次
  * @param replacedJoins 黑名单移除批次取消时需回退的 `removalId -> join` 消息映射
- * @returns 实际投递给 Worker 的消息条数（见 prepareDurableAntiRaidMessages 与 types/blocklist.ts 的 BlockedMemberRemover）。
+ * @returns 实际投递给 Worker 的消息列表（对账后全被扣留或过滤时为空数组）
  */
-export async function postAntiRaidDurably(
+async function postAntiRaidMessagesDurably(
   messages: readonly AntiRaidWorkerMessage[],
   replacedJoins?: ReadonlyMap<number, AntiRaidWorkerMessage>
-): Promise<number> {
+): Promise<readonly AntiRaidWorkerMessage[]> {
   let messagesToPost: readonly AntiRaidWorkerMessage[] = messages;
   if (containsBlockedRemoval(messages)) {
     messagesToPost = await prepareDurableAntiRaidMessages(
@@ -193,8 +193,7 @@ export async function postAntiRaidDurably(
       replacedJoins
     );
   }
-  if (messagesToPost.length === 0) return 0;
-  const postedCount: number = messagesToPost.length;
+  if (messagesToPost.length === 0) return [];
   const verificationVersionBefore: number = antiRaidRuntimeState.verificationVersion;
   const lockdownVersionBefore: number = antiRaidRuntimeState.lockdownVersion;
   for (const message of messagesToPost) {
@@ -212,7 +211,7 @@ export async function postAntiRaidDurably(
     verification: antiRaidRuntimeState.verificationVersion !== verificationVersionBefore,
     lockdown: antiRaidRuntimeState.lockdownVersion !== lockdownVersionBefore,
   };
-  if (!changed.verification && !changed.lockdown) return postedCount;
+  if (!changed.verification && !changed.lockdown) return messagesToPost;
   const persistenceResults: [
     PromiseSettledResult<FlushResult>,
     PromiseSettledResult<FlushResult>
@@ -242,8 +241,22 @@ export async function postAntiRaidDurably(
       `Anti-Raid persistence failed: verification=${verificationResult}, chatState=${chatStateResult}.`
     );
   }
-  return postedCount;
+  return messagesToPost;
+}
+
+/**
+ * 向 Worker 投递消息并等待邮箱屏障与已变更镜像的领域落盘屏障。
+ *
+ * @param messages 待投递给 Anti-Raid Worker 的消息批次
+ * @param replacedJoins 黑名单移除批次取消时需回退的 `removalId -> join` 消息映射
+ * @returns 实际投递给 Worker 的消息条数（见 prepareDurableAntiRaidMessages）。
+ */
+export async function postAntiRaidDurably(
+  messages: readonly AntiRaidWorkerMessage[],
+  replacedJoins?: ReadonlyMap<number, AntiRaidWorkerMessage>
+): Promise<number> {
+  return (await postAntiRaidMessagesDurably(messages, replacedJoins)).length;
 }
 
 // 黑名单清扫的执行 owner（判定在 infra/blocklist/，执行在 Worker）。
-registerBlocklistRemoval(postAntiRaidDurably);
+registerBlocklistRemoval(postAntiRaidMessagesDurably);

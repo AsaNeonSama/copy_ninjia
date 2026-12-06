@@ -185,7 +185,6 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/workers/antiRaid/lockdownJoinWindow.test.ts",
   "test/workers/antiRaid/lockdownOwnership.test.ts",
   "test/workers/antiRaid/lockdownPersistence.test.ts",
-  "test/workers/antiRaid/lockdownReapply.test.ts",
   "test/workers/antiRaid/lockdownTimers.test.ts",
   "test/workers/antiRaid/mainMirrorPersistence.test.ts",
   "test/workers/antiRaid/mainMirrorRecovery.test.ts",
@@ -286,7 +285,7 @@ export const FAULT_INJECTION_BOUNDARIES: readonly FaultInjectionBoundary[] = [
   { path: "packages/libs/acknowledgedBatchQueue.ts", purpose: "Disk I/O and log forwarding acknowledgement and redelivery" },
   { path: "packages/infra/logger/forwarding.ts", purpose: "Worker log forwarding acknowledgement and drop summary" },
   { path: "packages/libs/monotonicDeadline.ts", purpose: "shutdown and retry budget deadlines" },
-  { path: "packages/database/interact/connection.ts", purpose: "SQLite connection open, close and WAL enablement" },
+  { path: "packages/database/interact/connection.ts", purpose: "SQLite connection open and close" },
   {
     path: "packages/workers/diskIO/storageDatabase/identityPolicy.ts",
     purpose: "identity policy SQLite writes and paged startup reads",

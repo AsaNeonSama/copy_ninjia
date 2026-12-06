@@ -19,7 +19,7 @@ export const MINI_APP_GALLERY_DEFAULT_PAGE_SIZE: number = 10;
 
 /**
  * 图库分页接口单页允许的最大图片张数（20 张）。
- * 不变量：等于前端 `packages/mini-app-frontend/consts/miniApp.ts` 中 `MINI_APP_GALLERY_PAGE_SIZE_OPTIONS` 的最大档位，
+ * 不变量：等于前端 `packages/mini-app-frontend/consts/miniApp/gallery.ts` 中 `MINI_APP_GALLERY_PAGE_SIZE_OPTIONS` 的最大档位，
  * 由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-api-server/view/gallery.ts`。
  */
 export const MINI_APP_GALLERY_MAX_PAGE_SIZE: number = 20;
@@ -39,7 +39,7 @@ export const MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE: number = 10;
 
 /**
  * 群热发言记录接口单页允许的最大条数（20 条）。
- * 不变量：等于前端 `packages/mini-app-frontend/consts/miniApp.ts` 中 `MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS` 的最大档位，
+ * 不变量：等于前端 `packages/mini-app-frontend/consts/miniApp/chats.ts` 中 `MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS` 的最大档位，
  * 由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-api-server/view/messages.ts`。
  */
 export const MINI_APP_MESSAGES_MAX_PAGE_SIZE: number = 20;
@@ -52,7 +52,7 @@ export const MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE: number = 10;
 
 /**
  * 白名单与黑名单列表接口单页允许的最大条数（20 条）。
- * 不变量：不超过 `BLOCKLIST_SWEEP_PAGE_SIZE`，等于前端 `packages/mini-app-frontend/consts/miniApp.ts` 中
+ * 不变量：不超过 `BLOCKLIST_SWEEP_PAGE_SIZE`，等于前端 `packages/mini-app-frontend/consts/miniApp/ui.ts` 中
  * `MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS` 的最大档位，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。
  * 所属模块：`packages/mini-app-api-server/view/identities/page.ts`。
  */
@@ -186,7 +186,8 @@ export const MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE: number = 10;
 
 /**
  * 内容黑名单分页接口单页允许的最大条数（20 条）。
- * 不变量：等于前端 `packages/mini-app-frontend/consts/miniApp/ui.ts` 中 `MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS` 的最大档位，由 `test/mini-app-frontend/frontendParity.test.ts` 与前端副本核对一致。
+ * 不变量：等于前端 `packages/mini-app-frontend/consts/miniApp/ui.ts` 中 `MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS` 的最大档位，
+ * 由 `test/mini-app-frontend/frontendParity.test.ts` 核对。
  * 所属模块：`packages/mini-app-api-server/handlers/adBlacklists.ts` 与 `packages/mini-app-api-server/view/adBlacklists.ts`。
  */
 export const MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE: number = 20;

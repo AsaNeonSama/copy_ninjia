@@ -92,7 +92,7 @@
   - **Mini App 一覧・検索の例外**：
     - **直接コールドリードとプロフィール同期**：Mini App のホワイトリスト・ブラックリスト一覧および検索は、`readIdentityPolicyEntries` で同じチャンク上限のもと対象ページまたは全件をコールドリードします。カーソルページとエントリ内容の双方に未 ACK のローカル最終値を重ね合わせ、表示メタデータをメインスレッドの `senderIdentity` キャッシュと双方向同期（新しいキャッシュプロフィールを優先し、他身分へ移動していないユーザー名を補完）します。
     - **リクエスト局所隔離**：取得結果はその HTTP リクエスト内だけで保持し、`identityPolicyCache` への読み書きは一切行わないため、メッセージ処理のホットエントリを汚染・淘汰しません（コールドリード失敗時はリクエスト自体をエラーにします）。
-    - **変更経路と境界ガードの共有**：メンバーの追加・削除や権限変更は `/white`・`/block`・`/permission` と同一のプリフェッチ・書き込み経路を通り、スーパー管理者・Bot 自身・初期化済み管理対象グループ身分の拒否、ホワイトリスト／ブラックリストの相互排他、およびネイティブ `users_shared` / `chat_shared` ピッカーで追加が 0 件だった場合の最初の境界拒否コード透過を同じく適用します。
+    - **変更経路と境界ガードの共有**：メンバーの追加・削除や権限変更は `/white`・`/block`・`/permission` と同一のプリフェッチ・書き込み経路を通り、スーパー管理者・Bot 自身・初期化済み管理対象グループ身分の拒否、ホワイトリスト／ブラックリストの相互排他、およびネイティブ `users_shared` / `chat_shared` ピッカーで追加が 0 件だった場合の最初の境界拒否コード透過を同じく適用します。なお、Mini App の `POST /api/identities/permission` は既存の恒久ホワイトリストメンバーのみを対象とし、未登録時は自動作成せず `WHITELIST_NOT_FOUND` を返します。
     - **重複追加時の永続化確認とグループ横断 BAN**：ホワイトリストへの重複追加は `confirmIdentityPolicyPersisted(..., retryUnacknowledged=true)` で永続化を確認して `{ ok: true, changed: false, duplicate: true }` を返し、ブラックリストへの重複追加は `confirmBlocklistPersisted(..., retryUnacknowledged=true)` で永続化を確認したうえで管理対象全グループへの BAN を再送出して `{ ok: true, changed: false, duplicate: true, persisted, affectedChats, totalChats }`（`/block enable` と同基準）を返し、フロントエンドの重複通知 Toast には再 BAN したグループ数と永続化確認状態も表示します。
 
 - **一時広告免除（一時ホワイトリスト）のグループ横断集計**：
@@ -111,12 +111,12 @@
 
 - **スーパー管理者の権限はコード上の身分に由来する**：
   - `packages/infra/identityPolicy/whitelist.ts` の `getEffectiveWhitelistPermissions` は `SUPER_ADMIN_USER_ID` に対し全フラグ `true` の `SUPER_ADMIN_WHITELIST_PERMISSIONS` を DB 行なしで返します（それ以外は恒久ホワイトリスト → 有効期限内の一時免除の順に参照します）。
-  - `/white` と `/permission` は現在のグループ自身を対象に指定できません。`isCanWhiteOther` は `DEFAULT_WHITELIST_PERMISSIONS` での `/white enable` のみを委任し、削除や権限変更はスーパー管理者専用です。`/permission query` と `/permission help` は読み取り専用でボードを長期保持し、エラーや案内は `COMMAND_MESSAGE_AUTO_DELETE_MS` で自動削除されます。
+  - `/white` と `/permission` は現在のグループ自身を対象に指定できません。`isCanWhiteOther` は `DEFAULT_WHITELIST_PERMISSIONS` での `/white enable` のみを委任し、削除や権限変更はスーパー管理者専用です。恒久ホワイトリスト未登録かつ非ブラックリストの対象に対する `/permission` は、個別権限を `true` にすると該当項目のみ `true`・他はすべて `false` の恒久ホワイトリスト行を自動作成、`all` では全項目 `true` で自動作成し、`false` 指定時はエントリ作成も書き込みも行わず冪等応答します。`/permission query` と `/permission help` は読み取り専用でボードを長期保持し、エラーや案内は `COMMAND_MESSAGE_AUTO_DELETE_MS` で自動削除されます。
 
 - **Bot 資格情報と AI クライアント境界**：
   - **Telegram 資格情報とログレベル**：`bot_token`、`super_admin_user_id`、および任意の `log_level`（省略時は `DEFAULT_LOG_LEVEL` の `"operation"`）は `config/static/bot.json` のみから厳密検証して読み取り、Telegram 接続前に検証を完了してメインスレッドおよび各 Worker の `packages/cache/perThread/logger.ts` しきい値 holder へ反映します。
   - **能力別の明示的 AI クライアント構築**：
-    - `config/dynamic/agent.json` は能力ごとに `provider`（`AGENT_PROVIDERS`：`google`、`openai`、`anthropic`。`image` と `tts` は `google` / `openai` のみ許可）、`api_key`、任意の `base_url`（`https`、または `LOOPBACK_HOSTS` の平文 `http` のみ。userinfo と `#` フラグメントは禁止）、`model` を独立設定し、能力間のフォールバックや環境変数からの暗黙補完を一切行いません。`agent.ad_detect` は `provider: "google"` の場合のみ任意の真偽値 `use_decision`（既定 `false`、`openai` / `anthropic` および他能力では禁止）を受け付けます。
+    - `config/dynamic/agent.json` は能力ごとに `provider`（`AGENT_PROVIDERS`：`google`、`openai`、`anthropic`。`image` と `tts` は `google` / `openai` のみ許可）、`api_key`、任意の `base_url`（`https`、または `LOOPBACK_HOSTS` の平文 `http` のみ。userinfo と `#` フラグメントは禁止）、`model` を独立設定し、能力間のフォールバックや環境変数からの暗黙補完を一切行いません。`agent.ad_detect` は `provider: "google"` または `provider: "openai"` の場合のみ任意の真偽値 `use_decision`（既定 `false`、`anthropic` および他能力では禁止）を受け付けます。
     - SDK クライアントは資格情報・エンドポイント・暗黙環境変数無効化オプションを明示渡しして生成します（全 Gemini クライアントは `httpOptions.apiVersion: GEMINI_API_VERSION` と `enterprise: false` を明示指定し、`GOOGLE_GENAI_API_VERSION` や Vertex/Enterprise 環境変数を遮断します）。コンストラクタで無効化できない `SDK_REQUEST_HEADER_ENVS`（`ANTHROPIC_CUSTOM_HEADERS`、`OPENAI_CUSTOM_HEADERS`、`GOOGLE_GENAI_USER_PROJECT`、`GOOGLE_GENAI_DEBUG`：前 2 つは全リクエストヘッダーに併合され `Authorization` を上書きし得、後 2 つは `@google/genai` NextGen クライアントが直接参照して `x-goog-user-project` の注入や未マスクの `console` 出力を引き起こす）が環境変数に存在する場合、`packages/consts/paths.ts` のロード時に起動を拒否します。
     - OpenAI 互換画像生成の wire protocol は `agent.image.image_protocol`（`openai`、`openai-standard`、`xai`）で明示指定し、URL やモデル名からの推測や 400 後の別プロトコル再試行は行いません。
   - **メインスレッド専有のファイル読み取りと依存検証**：`agent.json` をディスクから読むのはメインスレッドのみであり、AI Worker（`init` / `configReload`）と Anti-Raid Worker（`agentConfig`、未設定時は明示的 `null`）へは読み取り専用スナップショットを配布します。`assertCronAgentSupported` は `cron.json` の `send_voice` に対して `agent.tts`（`/send` 音声中継も同様）、`send_web_digest` に対して対話中核能力を必須検証します。
@@ -299,7 +299,7 @@
     - **単一レコード reducer**（`mediaInputSupport` の `reduceMediaInputResult`、`temporaryAdBypass` の `advanceTemporaryAdBypassActivity`、`adReferenceWarning` の `commitReferencedAdWarning` / `cancelsReferencedAdWarning` / `referencedAdWarningWindow`）：単一レコードを結果や時刻で進め、無変化時は入力オブジェクト参照をそのまま返して `===` で書き戻しを省略します。
 
 - **ロックダウンの既定権限更新は常に `use_independent_chat_permissions: true` を指定する**：
-  - 封鎖開始、期限切れ復元、遅延応答後の補正、緊急復元はいずれも `packages/workers/antiRaid/lockdownApi.ts` と `packages/infra/telegram/lockdownPermissions.ts` を通り、最新の `getChat().permissions` を取得して `can_invite_users` のみを書き換え、他の全フィールドをそのまま Telegram へ返します。
+  - 封鎖開始、期限切れ復元、緊急復元はいずれも `packages/workers/antiRaid/lockdownApi.ts` と `packages/infra/telegram/lockdownPermissions.ts` を通り、最新の `getChat().permissions` を取得して `can_invite_users` のみを書き換え、他の全フィールドをそのまま Telegram へ返します。
 
 - **封鎖告知のラウンド帰属**（`LockdownState.announced` / `announcementMessageId`）：
   - 封鎖告知は権限クエリより先にグループ別の直列チェーンへ入り、`onSent` がキャンセル伝播前にメッセージ ID を記録します（旧ラウンドの未送信告知は破棄されます）。
@@ -307,11 +307,11 @@
 
 - **解除告知は封鎖を告知済みのラウンドでのみ送信する**：
   - `announced === true` のラウンドのみ解除案内を送信します：期限満了による復元は `lockdownEnded`（封鎖分数入り）、期限前の復元（手動解除、結果不明コミット、永続化失敗、および永続化 `RESTORING` の引き継ぎ）は `lockdownLifted` を使用します（期限満了の復元中に手動解除が重なっても `lockdownEnded` を維持します）。
-  - 告知状態は `APPLYING → ACTIVE → RESTORING → RECONCILING` を通じて引き継がれ、`RESTORING` 中の入室急増は新規ラウンドを開始しません。Worker 再構築時は有効かつ未告知のラウンドのみ再告知し（`RESTORING` は除外）、復元完了時に `reportUnlock` と `LOCKDOWN_RETRIGGER_COOLDOWN_MS` クールダウンを発行します。
+  - 告知状態は `APPLYING → ACTIVE → RESTORING` を通じて引き継がれ、`RESTORING` 中の入室急増は新規ラウンドを開始しません。Worker 再構築時は有効かつ未告知のラウンドのみ再告知し（`RESTORING` は除外）、復元完了時に `reportUnlock` と `LOCKDOWN_RETRIGGER_COOLDOWN_MS` クールダウンを発行します。
 
 - **ロックダウンの期限満了・再試行・壁時計ロールバック対策・消滅グループ放棄（`chatGone`）**：
   - `ACTIVE` 遷移時に `LOCKDOWN_MS` の期限が確定し、後続の入室で延長されません。メインスレッドの復元スナップショット生成（`packages/antiRaid/lockdownMirror.ts`）は `remainingMs` を `[0, LOCKDOWN_MS]` にクランプし、`packages/workers/antiRaid/lockdownRuntime.ts` の `adoptLockdowns` は `lastLockdownIntentId` を引き継ぎ対象の最大 `intentId` まで進めることで、壁時計の巻き戻りによる期限延長と意図番号衝突を防ぎます。
-  - 満了時は復元意図を永続化し（`packages/states/lockdown/restore.ts` は永続化 ACK 待機中の復元／補正リトライタイマーを抑止し、`packages/antiRaid/workerBridge/events.ts` は `getOrCreateChatState` を例外境界内に収めて失敗時に `lockdownPersistFailed` を返送）、durable ACK 後に復元 API を呼び出します。
+  - 満了時は復元意図を永続化し（`packages/states/lockdown/restore.ts` は永続化 ACK 待機中の復元リトライタイマーを抑止し、`packages/antiRaid/workerBridge/events.ts` は `getOrCreateChatState` を例外境界内に収めて失敗時に `lockdownPersistFailed` を返送）、durable ACK 後に復元 API を呼び出します。
   - 失敗時は `RESTORE_RETRY_MS` で再試行し、権限拒否が `RESTORE_PERMANENT_FAILURE_LOG_LIMIT` 回を超えると warn ログに切り替えつつ最大 `RESTORE_PERMANENT_RETRY_MAX_MS` まで指数バックオフします（権限復帰を確認した時点で即時再試行し、Worker 停止 drain によるキャンセルは失敗回数に加算しません）。
   - **消滅グループの例外（`gone`）**：teardown 理由が `gone` の場合のみ、メインスレッドが `deactivateChat`（`abandonLockdown: true`）を送り、Worker は `chatGone` イベントで権限復元・告知削除を行わず `reportUnlock` のみを返します。メインスレッドは `unlock` 受信後にのみ `lockdown`（および空になった `ChatState` 行と管理枠）を消去し、直接削除による競合を防ぎます。
 
@@ -319,7 +319,7 @@
   - `packages/libs/chatPermissions.ts` の `normalizeChatPermissions` で既知スキーマフィールドのみを保存し、復元時は保存済みの `can_invite_users` だけを再取得した最新権限へ上書きします。
 
 - **永続化失敗時のフェイルセーフ補償（`persistFailed`）**：
-  - コミット未発行の `APPLYING` はそのまま撤回し、発行済み `APPLYING`・`ACTIVE`・`RECONCILING` は制限が残存しないよう直ちに `RESTORING` へ遷移して復元意図を発行・補償復元します（`RESTORING` 自体の永続化失敗時も重複発行せず復元を継続します）。
+  - コミット未発行の `APPLYING` はそのまま撤回し、発行済み `APPLYING`・`ACTIVE` は制限が残存しないよう直ちに `RESTORING` へ遷移して復元意図を発行・補償復元します（`RESTORING` 自体の永続化失敗時も重複発行せず復元を継続します）。
 
 - **メモリ反映前の永続化自己検証と単一 `commitApply` 発行**：
   - Worker から届いた lockdown レコードは `ChatState` メモリを更新する前に `assertPersistableLockdown` を通過させます（`encodeChatStateData` まで検証を遅らせません）。
@@ -470,7 +470,7 @@
   - **プロバイダ別のトークン内訳**：
     - **Gemini**：入力は `promptTokenCount` と `toolUsePromptTokenCount` の和、出力は本文トークンと思考トークンの和です。Decisions API の利用量は `reportGeminiDecisionUsage` が集計し（`total_input_tokens` と `total_cached_tokens` を読み取り、`total_output_tokens` と `total_thought_tokens` の双方が省略された場合は出力トークンを `0`、省略された `total_cached_tokens` は不明のまま記録せず、`prompt_feedback.block_reason` 応答でも `usage` が返れば計上）、応答はキャッシュ読み取り量（`cachedContentTokenCount` / `total_cached_tokens`）のみを返し、書き込み量は返しません。
     - **Anthropic**：`input_tokens` はキャッシュ分を含まないため、入力総量を `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`、読み取りを `cache_read_input_tokens`、書き込みを `cache_creation_input_tokens` とします。
-    - **OpenAI**：出力に推論トークンを重複加算せず、書き込みは Responses の `input_tokens_details.cache_write_tokens` または Chat Completions の `prompt_tokens_details.cache_write_tokens` から取得します。再生時間のみの文字起こしや `usage` を返さない TTS（OpenAI audio/speech、xAI `/tts`）はトークン換算せず、費用のみを返すモデル（xAI 画像生成の `cost_in_usd_ticks` など）は費用メトリクスとして個別記録します。
+    - **OpenAI**：出力に推論トークンを重複加算せず、Decisions API の利用量は `reportOpenAiDecisionUsage` が集計します（`input_tokens`・`input_tokens_details.cached_tokens`・`input_tokens_details.cache_write_tokens` を読み取り、省略された `output_tokens` は `0`、`null` や不正値は破棄し、`ad` 拒否応答でも `usage` が返れば計上）。キャッシュ書き込みは Responses・Decisions API の `input_tokens_details.cache_write_tokens` または Chat Completions の `prompt_tokens_details.cache_write_tokens` から取得します。再生時間のみの文字起こしや `usage` を返さない TTS（OpenAI audio/speech、xAI `/tts`）はトークン換算せず、費用のみを返すモデル（xAI 画像生成の `cost_in_usd_ticks` など）は費用メトリクスとして個別記録します。
     - **整合性検証**：キャッシュ読み取りと書き込みの和が入力総量を超える場合はトークン記録を不正として破棄し（検索回数は保持）、書き込み未返却時は当該項目を記録しません。
   - **Web 検索回数の集計**：組み込み検索（Anthropic `server_tool_use.web_search_requests`、OpenAI の完了済み `action.type === "search"`）はモデルトークンと併せて 1 リクエストとして計上し、独立検索呼び出しは search usage として記録します。
 
@@ -533,7 +533,7 @@
 
 - **プロンプトキャッシュとブレークポイント（Prompt Caching）**：
   - **Gemini**：生成系の対話返信は毎回静的な `systemInstruction`・`tools`・`toolConfig` を送信して `stableBlocks` を先頭の `user Content` に配置し、生成系の広告検出はルールとサンプルを `systemInstruction` に固定して `contents` 内で `fact` を本文およびマルチモーダル画像より前に配置することで、サーバー側の暗黙的プレフィックスキャッシュを利用します。`use_decision: true` の広告検出は `client.decisions.create` を呼び出し、判定基準・参照サンプル・候補パック別の質問群を `questions` にまとめ、共有の事実・本文・画像を単一の `input` で渡します。
-  - **OpenAI**：安定ブロックを前方、動的ブロックを後方に配置し、グループ別の `prompt_cache_key` を付与します（system prompt とツール宣言 JSON が前ラウンドと同一なら `libs/prefixFingerprint.ts` の `stablePrefixFingerprintWithSlot` で SHA-256 中間状態を再利用）。公式エンドポイントかつ `OPENAI_PROMPT_CACHE_BREAKPOINT_MODEL_PREFIX` で始まるモデルでは、最後の安定ブロック直後に明示的な `prompt_cache_breakpoint` を置きます。
+  - **OpenAI**：安定ブロックを前方、動的ブロックを後方に配置し、グループ別の `prompt_cache_key` を付与します（system prompt とツール宣言 JSON が前ラウンドと同一なら `libs/prefixFingerprint.ts` の `stablePrefixFingerprintWithSlot` で SHA-256 中間状態を再利用）。公式エンドポイントかつ `OPENAI_PROMPT_CACHE_BREAKPOINT_MODEL_PREFIX` で始まるモデルでは、最後の安定ブロック直後に明示的な `prompt_cache_breakpoint` を置きます。`use_decision: true` の OpenAI 広告検出は `client.decisions.create` を呼び出し、静的ルールとデプロイサンプルを `input` 先頭の `developer` メッセージに配置して明示的な `prompt_cache_breakpoint: { mode: "explicit" }`、`prompt_cache_options: { mode: "explicit", ttl: AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_TTL }`、およびルールダイジェスト由来の `prompt_cache_key`（`openAiDecisionPromptCacheKey`）を付与することで、動的なユーザーメッセージと画像へのキャッシュ書き込み課金を回避します。
   - **Anthropic**：system prompt 末尾、最後の安定ブロック末尾、現在対話の最後の確定セグメント末尾、およびリクエスト最上位の自動ブレークポイントにキャッシュ境界を配置します。
 
 - **直接メンション時の読解順序と混同防止**：
@@ -606,6 +606,7 @@
 - **連携チャンネルディスカッショングループのコメント免除**：
   - 連携チャンネルのディスカッションスレッド（`is_topic_message !== true` に限定し、フォーラムの通常トピックを除外）における直接コメントとスレッド内返信は共通の免除規則に従います（キャッシュはメッセージ ID と観測時刻のみ保持）。
   - コールドキャッシュ上の `message_thread_id` は非同期で `linked_chat_id` を照会し、同一世代で一致が確認された時点で認証責任を取り消します（照会失敗時は fail-closed で後続の再試行を許容）。
+  - ロックダウン中に先に参加し後からコメント欄で発言した場合、コメント免除（コールドキャッシュ確認を含む）はキック要求未送信の `kickPending` にも適用されます。免除プレースホルダーへ切り替えて `countedJoinAt` の参加カウントを取り消し、そのコメントを起点に歓迎メッセージを送ります。キック要求送信済み（`executionStarted === true`）なら状態を保持し、`logUncancelableKickExemption` のみを記録します。
 
 - **Worker 側管理者キャッシュのインフライトスロット管理**：
   - 管理者一覧の非同期取得は `libs/keyedTask.ts` でチャット単位に重複排除され、`.finally()` はスロットが自身の Promise を保持している場合にのみクリアします。
@@ -630,7 +631,8 @@
 
 - **ロックダウン即時キックと不可逆トークン（`kickPending`）**：
   - 即時キックは先に `kickPending` スナップショットを write-ahead 永続化し、前段クリーンアップ完了後・`kickChatMember` 呼び出し直前にメモリ上の状態オブジェクト同一性を**間に `await` を挟まず**再確認します。トークン一致かつ成功時のみ `kicked` へ遷移します。
-  - **参加カウントの取り消し対象**：実際に `recordJoin` した物理参加（`joinCreatesNewRecord === true`、`countedJoinAt` 保持。`KICKED_REJOIN_GRACE_MS` 経過後の再参加やロックダウン中再構築の `kickPending` を含む）のみを取り消し、同一参加通知の重複配信は再カウントしません。管理者誤キック時の診断（`logUncancelableKickExemption`）は `logger.error` に記録します。
+  - **参加カウントの取り消し対象**：実際に `recordJoin` した物理参加（`joinCreatesNewRecord === true`、`countedJoinAt` 保持。`KICKED_REJOIN_GRACE_MS` 経過後の再参加やロックダウン中再構築の `kickPending` を含む）のみを取り消し、同一参加通知の重複配信は再カウントしません。
+  - **免除が成立した参加**：再参加でない参加（`isKickRejoin` が偽：`KICKED_REJOIN_GRACE_MS` 以内、`kickPending` では同一参加通知を持つ遅延配信も含む）がキック要求未送信の `kickPending` に当たると免除プレースホルダーへ切り替えて `countedJoinAt` を取り消し、`kicked` または送信済みの `kickPending` に当たると状態を保持して `logUncancelableKickExemption` を記録します。再参加が `kicked` またはキック要求未送信の `kickPending` に当たると前ラウンドの参加カウントは取り消さずに新しい免除プレースホルダーを作り、効果未着手の旧即時キックの参加通知を削除します。連携チャンネルのコメント由来の免除では、そのコメントを起点に歓迎メッセージも送ります。管理者誤キック時の診断（`logUncancelableKickExemption`）は `logger.error` に記録します。
 
 - **認証リマインダーの送信とメンバー発言の保護**：
   - 各メンバーに単一の配信 owner を割り当て、世代交代時（復旧引き継ぎ・管理解除・停止を含む）は同期キャンセルして遅延着弾メッセージを自己削除します。タイムアウトキックには `reminderMessageId` または `replyReminderMessageId` の送信成功が必須であり、未送信の間は参加から最長 `VERIFICATION_REMINDER_UNDELIVERED_MAX_MS` までウィンドウを延長して再送を試みます（上限超過後は通常のタイムアウトキック）。
@@ -740,7 +742,7 @@
 - **キャッシュと永続化アーキテクチャ**：
   - **メンバー権威キャッシュ（`packages/cache/main/wedMembers.ts`）**：グループごとに単一の `FifoMap<number, number>`（`packages/libs/fifoMap.ts`、メンバー ID → 参加時刻、上限 `WED_MEMBER_LIMIT`）を保持します。新規参加時刻は `max(現在時刻, 最大参加時刻)` とし、満杯時は最古エントリを押し出し、再発言で参加時刻は更新しません（チャンネル・返信 / 転送元・匿名発言は除外）。
   - **対話セッションキャッシュ（`packages/cache/main/wed.ts`）**：1 人 1 グループ 1 セッションを容量 `WED_SESSION_CAPACITY`（`WED_SESSION_LIMIT + WED_MAX_CONCURRENT`、グループ上限 `STATE_MANAGED_CHAT_LIMIT`、LRU 淘汰なし）の `FifoMap` で保持し、配信後（または引き直し失敗で `previous` 復元後）に `trimWedSessions` が処理中セッションをスキップして待機中の古い結果を `WED_SESSION_LIMIT` 件までスライドアウトします。
-  - **ディスクフラッシュと全削除保証**：実際の追加・削除・押し出し時のみリビジョンを進めてダーティ化し、`FLUSH_MAX_ENTRIES` / `FLUSH_INTERVAL_MS` 閾値でフラット配列 `[id, enteredAt, ...]` を Disk I/O Worker へ渡して `{ id, enteredAt }` 配列として `memory/wed/<chatId>.json` にアトミック書き込みします。`purgeWedMembers` は `pendingWedMemberDeletes` で永続化確認まで追跡し、停止・再構築時に再送します。
+  - **ディスクフラッシュと全削除保証**：実際の追加・削除・押し出し時のみダーティ化し、`FLUSH_MAX_ENTRIES` / `FLUSH_INTERVAL_MS` 閾値でフラット配列 `[id, enteredAt, ...]` を Disk I/O Worker へ渡して `{ id, enteredAt }` 配列として `memory/wed/<chatId>.json` にアトミック書き込みします。`purgeWedMembers` は `pendingWedMemberDeletes` で永続化確認まで追跡し、停止・再構築時に再送します。
 
 - **起動時読み取り専用ゲート**：
   - 起動時に `memory/wed/` 配下の全ファイル名（正規化された負の整数グループ ID）、`{ id, enteredAt }` 構造、重複のない正の安全整数ユーザー ID、非減少・非負の参加時刻、単一グループ上限・総グループ数を検証し、違反時は原本を保持したまま起動を拒否します。
@@ -891,7 +893,7 @@
   - テーブル内に存在する場合、ネガティブキャッシュと件数を公開し、`pendingBlockedRemovals` から該当 ID を除外した outbox 更新を**先に**投函してから削除 tombstone（`queueBlocklistDeletion`）を送ります（Disk I/O が outbox 更新を削除より先にコミット）。
   - 登録有無にかかわらず `managedAdminChatIds` 全グループ（発行元グループ先頭）で BAN 解除（ユーザーは `only_if_banned: true` の `unbanChatMemberIfBanned`、チャンネルは `unbanChatSenderChat`、`canRestrictMembers === false` 確証グループはスキップして失敗計上）を実行します。
 - **保護対象身分・排他直列化・永続化バリア**：
-  - `SUPER_ADMIN_USER_ID` と恒久ホワイトリスト（`isWhitelisted`、一時広告免除は対象外）は `/block`・`/mute`・`/batch_kick` から保護され、`/white enable` は既ブロック身分を拒否します。`runProtectedIdentityMutation` がメインスレッドで判定とキャッシュ更新を直列化し（一時免除の tombstone を先行投入）、ネットワーク呼び出しと永続化待機はクリティカルセクション外で行います。
+  - `SUPER_ADMIN_USER_ID` と恒久ホワイトリスト（`isWhitelisted`、一時広告免除は対象外）は `/block`・`/mute`・`/batch_kick` から保護され、`/white enable` と `/permission` の自動作成付き付与経路（個別 `true` および `all`）は既ブロック身分を拒否します。`runProtectedIdentityMutation` がメインスレッドで判定とキャッシュ更新を直列化し（一時免除の tombstone を先行投入）、ネットワーク呼び出しと永続化待機はクリティカルセクション外で行います。
   - `confirmBlocklistPersisted`（`confirmIdentityPolicyPersisted("blocklist", id, …)`）は共有 SQLite トランザクションのみをフラッシュして該当 ID の exact revision ACK を確認します（全体フラッシュ時は `failedDomains` を明示し、AI キャッシュ使用量や広告サンプルの失敗はログのみ）。未確認書き込みが残る同一対象への再実行は `retryUnacknowledged`（`requeueUnacknowledgedIdentityWrite`）で同一 revision を再送します。
 - **グループ補完スイープ（`sweepBlockedMembers`）と対象管理者 / 権限不足の細分化**：
   - 「Bot が管理者かつ `/init` 有効」で補完スイープを実行し、`complete: true` の `blockedMembersRemoved` 受信後にのみ `blocklistSweepState` の `sweptAt` を記録します（残存発覚時は `requestBlocklistResweep` で `null` リセット、バックオフは `BLOCKLIST_SWEEP_RETRY_INTERVAL_MS` から線形増加して上限 `BLOCKLIST_SWEEP_RETRY_MAX_INTERVAL_MS`、管理解除時は `forgetChatBlocklistWork` で破棄）。
@@ -905,7 +907,7 @@
 #### 広告検出の受付・判定・処置
 
 - **受付ゲート・再検証・特殊ソース**：
-  - 検査対象への投入には `ChatState.isAdDetectEnabled === true`・Bot 管理者権限・ホワイトリスト保護対象外（スーパー管理者、すべての恒久ホワイトリスト身分、および有効な一時広告免除身分は候補受付・引用警告・処置再検証のいずれでも一律免除）の 3 条件が必要です。`/white enable` や Mini App での恒久ホワイトリスト追加、または一時広告免除の初回付与時にはメインスレッドから `clearIdentityAdDetect` を送信し、Worker 側の未決済キュー・バンドル・引用警告・抑制記録を消去します。`adDetected` 受信後、メインスレッドは `blocklistIdentityMutationRunner` とクリティカルセクション内でスイッチ・ホワイトリスト保護・`ad_detect.json` を再確認し、拒否時はメッセージ削除も処罰も行わず即座に `releaseAdDetectDedup` で抑制記録を解放します。
+  - 検査対象への投入には `ChatState.isAdDetectEnabled === true`・Bot 管理者権限・ホワイトリスト保護対象外（スーパー管理者、すべての恒久ホワイトリスト身分、および有効な一時広告免除身分は候補受付・引用警告・処置再検証のいずれでも一律免除）の 3 条件が必要です。`/white enable`・`/permission` による自動新規追加・Mini App での恒久ホワイトリスト追加、または一時広告免除の初回付与時にはメインスレッドから `clearIdentityAdDetect` を送信し、Worker 側の未決済キュー・バンドル・引用警告・抑制記録を消去します。`adDetected` 受信後、メインスレッドは `blocklistIdentityMutationRunner` とクリティカルセクション内でスイッチ・ホワイトリスト保護・`ad_detect.json` を再確認し、拒否時はメッセージ削除も処罰も行わず即座に `releaseAdDetectDedup` で抑制記録を解放します。
   - 自動転送（`is_automatic_forward`）・Bot 自身の投稿（`isBotOwnMessage`）・ディスカッション引用内のチャンネル原文・グループオーナーと人間の管理者は除外します（管理者 Bot は検査対象）。自身の inline 結果（`via_bot` 一致）は `recordInlineResultSources`（上限 `INLINE_RESULT_SOURCE_MAX_AUTHORS`）の元クエリテキストを検査へ回します。
 - **Worker キュー管理と抑制ウィンドウ**：
   - `chatId:senderId` ごとに連続メッセージを `pendingAdMessages` の単一 bundle（送信者上限 `AD_DETECT_MAX_PENDING_SENDERS` で未判定者の追い出しなし、1 束あたり最大 `AD_DETECT_MAX_MESSAGES_PER_SENDER` 通・`AD_DETECT_BUNDLE_MAX_CHARS` 文字、溢れた ID は `pendingDeleteIds` へ移動）にまとめ、`AD_DETECT_QUEUE_TICK_MS` ごとに最大 `AD_DETECT_BATCH_SIZE` 件・同時実行上限 `AD_DETECT_MAX_IN_FLIGHT` で処理します。
@@ -918,8 +920,10 @@
      - 照会失敗は全バッチ共通で最大 `AD_DETECT_CUSTOM_EMOJI_QUERY_MAX_RETRIES` 回即時再試行し（4xx は再試行なし）、予算切れ・拒否・停止時はエラーログを記録して第 3 段階へ進みます。
   3. **AI マルチモーダル・テキスト判定**（`agent.ad_detect` および `ad_detect.json` の `samples`）：
      - **メディア選定と累積バイト予算**（`packages/workers/antiRaid/adDetect/media.ts`）：`kind + fileUniqueId` で重複排除し、1 バンドルあたり最大 `AD_DETECT_MAX_IMAGES_PER_BUNDLE` 枚を選定します（未判定エントリ `seq > checkedSeq` を優先し、残枠を文脈エントリ `seq <= checkedSeq` の新しい順に補完して時系列順で出力）。メインスレッドの `downloadFile`（`purpose: "vision"`）で並行ダウンロードして `prepareVisionImage` で変換し、バンドル全体の変換後合計バイト数を `MEDIA_MAX_DOWNLOAD_BYTES` 以内に制限します（未判定添付の予算を優先し、超過分は警告ログを出してスキップ）。再ダウンロードなしで `combined` と `direct`（非転送）の 2 スライスを生成し、未判定テキストがなく未判定添付も 0 件のラウンドは冗長な AI 呼び出しをスキップして `notAd` を返します。
-     - **Google Decisions API 経路**（`provider: "google"` かつ `use_decision: true`、`packages/workers/antiRaid/adDetect/ai/googleDecision.ts`）：`resolveGeminiDecisionEndpoint` で `base_url` を正規化し（ゲートウェイルート・`/<apiVersion>`・`/<apiVersion>/decisions` に対応、既定は `GEMINI_API_BASE_URL` + `GEMINI_API_VERSION`）、単一の `client.decisions.create` リクエストで `ad`（しきい値 `AD_DETECT_DECISION_AD_THRESHOLD`）、`category`（`AD_DETECT_DECISION_CATEGORIES`）、および候補パックごとの `sticker_pack_N` / `emoji_pack_N`（しきい値 `AD_DETECT_DECISION_PACK_THRESHOLD`）を評価します（非空の `prompt_feedback.block_reason`・不正応答・API エラー時はフェイルクローズで `null` を返却）。
-     - **生成系マルチモーダル経路**（`google` の `use_decision: false`、`openai`、`anthropic`）：表示名（`firstName`、`lastName`）、非転送本文、本文外の固定位置に添えた入室認証中事実、およびラベル付き画像を統合評価し、`"JSON"` 指定による裸の JSON 応答を要求します（候補パックがある場合は Google・Anthropic で構造化出力を `AD_DETECT_PACK_JSON_SCHEMA` へ切り替えパック帰属指示を付与し、返却パック名は現スライスの候補集合で厳密フィルタリング。**宣伝・勧誘・取引文言を一切含まないリンクのみの投稿は必ず `false` と判定**）。画像非対応エラー（`packages/aiProviders/mediaSupportError.ts` の `isExplicitUnsupportedMediaError`）検出時は設定スナップショット同一性でホットリロード競合を防いだうえで `adDetectVisionSupport.current = "unsupported"` を記録し（`agent.ad_detect` リロードまたは Worker 停止でリセット）、テキスト専用判定へフォールバックします（本文なし時は `{ isAd: false }`）。
+     - **Decisions API 経路**（`use_decision: true`、共通判定・しきい値ヘルパーは `packages/workers/antiRaid/adDetect/ai/decisionShared.ts`、広告しきい値 `AD_DETECT_DECISION_AD_THRESHOLD`・広告カテゴリ `AD_DETECT_DECISION_CATEGORIES`・パック帰属しきい値 `AD_DETECT_DECISION_PACK_THRESHOLD` を共用）：
+       - **Google Decisions API**（`provider: "google"`、`packages/workers/antiRaid/adDetect/ai/googleDecision.ts`）：`resolveGeminiDecisionEndpoint` で `base_url` を正規化し（ゲートウェイルート・`/<apiVersion>`・`/<apiVersion>/decisions` に対応、既定は `GEMINI_API_BASE_URL` + `GEMINI_API_VERSION`）、単一の `client.decisions.create` リクエストで `ad`、`category`、および候補パックごとの `sticker_pack_N` / `emoji_pack_N` を評価します（非空の `prompt_feedback.block_reason`・不正応答・API エラー時はフェイルクローズで `null` を返却）。
+       - **OpenAI Decisions API**（`provider: "openai"`、`packages/workers/antiRaid/adDetect/ai/openaiDecision.ts`）：`resolveOpenAiDecisionBaseUrl` で `base_url` を正規化し（ルート／バージョンプレフィックスまたは `/decisions` 終端 URL に対応、既定は `OPENAI_API_BASE_URL`）、`input` の先頭 `developer` メッセージに明示的キャッシュブレークポイント付きで静的ルールとサンプルを、`user` メッセージに `fact`・本文・ラベル付き画像を配置し、単一の `client.decisions.create` リクエストで `ad`（`predicate`）・`category`（`choice`）・候補パックごとの `sticker_pack_N` / `emoji_pack_N`（`predicate`）を評価します（`ad` 拒否 `type: "refusal"`・非オブジェクト応答・重複／不正回答・API エラー時はフェイルクローズで `null` を返却）。
+     - **生成系マルチモーダル経路**（`google`・`openai` の `use_decision: false`、および `anthropic`）：表示名（`firstName`、`lastName`）、非転送本文、本文外の固定位置に添えた入室認証中事実、およびラベル付き画像を統合評価し、`"JSON"` 指定による裸の JSON 応答を要求します（候補パックがある場合は Google・Anthropic で構造化出力を `AD_DETECT_PACK_JSON_SCHEMA` へ切り替えパック帰属指示を付与し、返却パック名は現スライスの候補集合で厳密フィルタリング。**宣伝・勧誘・取引文言を一切含まないリンクのみの投稿は必ず `false` と判定**）。画像非対応エラー（`packages/aiProviders/mediaSupportError.ts` の `isExplicitUnsupportedMediaError`）検出時は設定スナップショット同一性でホットリロード競合を防いだうえで `adDetectVisionSupport.current = "unsupported"` を記録し（`agent.ad_detect` リロードまたは Worker 停止でリセット）、テキスト専用判定へフォールバックします（本文なし時は `{ isAd: false }`）。
      - **引用型広告の境界**（`verdict.ts`・`referencedWarning.ts`）：`referencedOnly` 警告ではすべてのパック帰属を破棄し、自動ブラックリスト化を行いません。
 - **処罰の選択・広告パックブラックリスト永続化・通知**（`states/adPunishment.ts`、`packages/infra/adPackBlacklistStorage.ts`、`packages/antiRaid/adBlacklistPersistence.ts`）：
   - 命中時は Worker が削除対象 ID（`deleteMessageIds`）をまとめて `adDetected` に載せて返し（事前削除はしない）、メインスレッドが再検証を通過して `ad_detect.json` の `punishment` を読み取った後に `inFlightAdDisposals` 内で `TELEGRAM_DELETE_MESSAGES_BATCH_MAX` 件ずつ並行削除をスケジュールし、処罰を実行します：
@@ -966,7 +970,7 @@
 - **日跨ぎ起動の時間許容処理**：
   - 00:00 前後の起動でメインスレッドと Disk I/O Worker の当日判定に 1 日のずれが生じた場合はキャッシュを空にし、初回リクエスト時に `ensureLuckCacheFreshForToday` で当日の最新鍵を再取得します。
 - **AI メモリ復元ゲートと派生インデックス（`chatMessageIndexes`）**：
-  - 起動時は現行制約（`AI_MEMORY_HYDRATE_BUFFER_MAX`、`MAX_SUMMARY_ROUNDS`、単一行テキスト、引用上限 `REPLY_REFERENCE_MAX_CHARS`、`LOCAL_TIMESTAMP_PATTERN`、厳格な `pendingImage`、グループ総数上限 `AI_MEMORY_MAX_CHATS` = `2 × STATE_MANAGED_CHAT_LIMIT`）を満たす version=1 スナップショットのみを切り詰めなしで受け入れます（AI Worker が再起動予算を使い切った際は `lastInitState.current` をクリアして `flushAiMemory` が `flushed` を返すようにします）。
+  - 起動時は現行制約（`AI_MEMORY_HYDRATE_BUFFER_MAX`、`MAX_SUMMARY_ROUNDS`、単一行テキスト、引用上限 `REPLY_REFERENCE_MAX_CHARS`、`assertLocalTimestamp` で検証する `YYYY/MM/DD HH:mm:ss` のローカル時刻、厳格な `pendingImage`、グループ総数上限 `AI_MEMORY_MAX_CHATS` = `2 × STATE_MANAGED_CHAT_LIMIT`）を満たす version=1 スナップショットのみを切り詰めなしで受け入れます（AI Worker が再起動予算を使い切った際は `lastInitState.current` をクリアして `flushAiMemory` が `flushed` を返すようにします）。
   - `chatMessageIndexes` はホット領域から導出される非永続インデックスであり、自己返信チェーンは `reply_to_message`（ホット領域外流出時はラウンド開始時の trigger スナップショット）で関連付けます。
 
 ### 確認境界と停止

@@ -49,7 +49,7 @@ export interface LockdownEntry {
   state: LockdownState;
   restoreTimer: ReturnType<typeof setTimeout> | undefined;
   retryTimer: ReturnType<typeof setTimeout> | undefined;
-  /** ACTIVE/RECONCILING 共用的绝对恢复截止时间；与 restoreTimer 同步更新。 */
+  /** ACTIVE 的绝对恢复截止时间；与 restoreTimer 同步更新。 */
   restoreAt: number | undefined;
   /**
    * 解除权限连续因权限被拒失败的次数，条目构造时为 0；其它结局清零。只调节本地日志级别

@@ -87,7 +87,7 @@ describe("私密模式踢人结算", () => {
     expect(transitionVerification(state, { type: "kickRequestSent", attemptState: state }))
       .toEqual({ next: state, effects: [] });
     expect(state.executionStarted).toBeTrue();
-    expect(transitionVerification(state, joinEvent({ identityExempt: true }))).toEqual({
+    expect(transitionVerification(state, joinEvent({ identityExempt: true, now: 12_345 }))).toEqual({
       next: state,
       effects: [{ kind: "logUncancelableKickExemption", label: "杂鱼A" }],
     });
@@ -97,7 +97,7 @@ describe("私密模式踢人结算", () => {
     expect(state.executionStarted).toBeFalse();
     expect(state.effectStarted).toBeTrue();
     expect(transitionVerification(state, { type: "kickRetry" }).effects).toEqual([]);
-    expect(transitionVerification(state, joinEvent({ identityExempt: true }))).toEqual({
+    expect(transitionVerification(state, joinEvent({ identityExempt: true, now: 12_345 }))).toEqual({
       next: { kind: "exempt", label: "杂鱼A", isBot: false },
       effects: [{ kind: "retractJoinCount", joinedAt: 12_345 }],
     });
@@ -202,8 +202,6 @@ describe("callback", () => {
   test("本人在回复式提醒上答对同样通过", () => {
     const state = pendingState({
       replyReminderMessageId: REPLY_REMINDER_ID,
-      replyReminderRequested: true,
-      reminderSuperseded: true,
       welcomeAnchorMessageId: 40,
     });
     const { next, effects } = transitionVerification(state, selfAnswer({ messageId: REPLY_REMINDER_ID }));
@@ -263,8 +261,6 @@ describe("callback", () => {
   test("已是回复式提醒时没有缓存题目 → 补发回复式提醒到原锚点", () => {
     const state = pendingState({
       replyReminderMessageId: REPLY_REMINDER_ID,
-      replyReminderRequested: true,
-      reminderSuperseded: true,
       welcomeAnchorMessageId: 40,
     });
     const result = transitionVerification(state, selfAnswer({ messageId: REPLY_REMINDER_ID, answerVerdict: "missing" }));
@@ -275,7 +271,7 @@ describe("callback", () => {
       { kind: "sendReplyReminder", label: "杂鱼A", isBot: false, targetMessageId: 40 },
     ]);
     expect(state.replyReminderMessageId).toBeUndefined();
-    expect(state.replyReminderRequested).toBeTrue();
+    expect(state.welcomeAnchorMessageId).toBe(40);
   });
 
   test("收到未声明的 answerVerdict 时显式抛错拒绝", () => {
@@ -353,8 +349,6 @@ describe("超时与拉人者终核", () => {
 
   test("已请求回复式提醒但未落地时，续窗后仍只补发回复式提醒", () => {
     const state = pendingState({
-      replyReminderRequested: true,
-      reminderSuperseded: true,
       welcomeAnchorMessageId: 88,
     });
     const result = transitionVerification(state, { type: "verifyTimeout", now: 2_000 });
@@ -367,8 +361,6 @@ describe("超时与拉人者终核", () => {
   test("机器人成员已请求回复式提醒但未落地时，续窗后补发的回复式提醒携带 isBot: true", () => {
     const state = pendingState({
       isBot: true,
-      replyReminderRequested: true,
-      reminderSuperseded: true,
       welcomeAnchorMessageId: 89,
     });
     const result = transitionVerification(state, { type: "verifyTimeout", now: 2_000 });
@@ -402,12 +394,42 @@ describe("超时与拉人者终核", () => {
     expect(effects).toEqual([]);
     expect(effectKinds(transitionVerification(next, { type: "terminalPersisted" }).effects)).toEqual(["expel"]);
     expect(transitionVerification(next, { type: "terminalPersisted" }).effects).toEqual([]);
-    const noticeSent = transitionVerification(next, { type: "expelNoticeSent", notice: "success" }).next;
+    const firstNotice = transitionVerification(next, { type: "expelNoticeSent", notice: "success" });
+    expect(firstNotice.snapshotChanged).toBeTrue();
+    const noticeSent = firstNotice.next;
     expect(noticeSent).toMatchObject({ kind: "expelling", executionStarted: true, successNoticeSent: true });
+    expect(transitionVerification(noticeSent, { type: "expelNoticeSent", notice: "success" })).toEqual({
+      next: noticeSent,
+      effects: [],
+    });
     expect(transitionVerification(noticeSent, { type: "terminalPersisted" })).toEqual({
       next: undefined,
       effects: [],
     });
+  });
+
+  test("expelNoticeSent 对三类播报标志均保持幂等：重复投递不再置 snapshotChanged", () => {
+    const snapshot = {
+      label: "杂鱼A",
+      isBot: false,
+      announcementMessageId: undefined,
+      reminderMessageId: undefined,
+      replyReminderMessageId: undefined,
+      joinedAt: 0,
+      expiresAt: 120_000,
+    };
+    for (const notice of ["success", "failure", "unconfirmed"] as const) {
+      const state = expellingOf("timeout", snapshot);
+      const first = transitionVerification(state, { type: "expelNoticeSent", notice });
+      expect(first.next).toBe(state);
+      expect(first.effects).toEqual([]);
+      expect(first.snapshotChanged).toBeTrue();
+
+      const second = transitionVerification(state, { type: "expelNoticeSent", notice });
+      expect(second.next).toBe(state);
+      expect(second.effects).toEqual([]);
+      expect(second.snapshotChanged).toBeUndefined();
+    }
   });
 
   test("超时且被拉入群 → 先持久化 checkingInviter，再做终核", () => {
@@ -487,14 +509,14 @@ describe("异步核查通过 / 离群 / 提醒回填 / 去重到期", () => {
   });
 
   test("原始提醒落地时已被取代 → 落地即自删", () => {
-    const state = pendingState({ reminderSuperseded: true });
+    const state = pendingState({ welcomeAnchorMessageId: 40 });
     const { effects } = transitionVerification(state, { type: "reminderLanded", reminderKind: "original", messageId: 30, now: 1_000 });
     expect(effects).toEqual([{ kind: "deleteMessage", messageId: 30 }]);
     expect(state.reminderMessageId).toBeUndefined();
   });
 
   test("回复式提醒落地回填不受取代标记影响", () => {
-    const state = pendingState({ reminderSuperseded: true });
+    const state = pendingState({ welcomeAnchorMessageId: 40 });
     const result = transitionVerification(state, { type: "reminderLanded", reminderKind: "reply", messageId: 31, now: 1_000 });
     expect(state.replyReminderMessageId).toBe(31);
     expect(result.snapshotChanged).toBeTrue();

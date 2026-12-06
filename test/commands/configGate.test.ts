@@ -32,7 +32,6 @@ mock.module("../../packages/config/readiness", () => ({
   translateConfigReadiness: (): ConfigReadiness => jaTranslateVerdict,
 }));
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 100,
 }));
 mock.module("../../packages/infra/telegram", () => ({

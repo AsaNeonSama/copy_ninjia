@@ -13,6 +13,9 @@ import {
 } from "../../../../consts/audio";
 import type { WavPcmDecodeResult } from "../../../../types/aiChat/voiceMessage";
 
+/** 当前运行宿主是否为小端序；小端且样本起始字节按 2 字节对齐时可直接经 `Int16Array` 读取 PCM 样本。 */
+const IS_LITTLE_ENDIAN: boolean = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
 /**
  * 读取四字符 ASCII 块标识。
  * @param view 绑定到 WAV 字节缓冲的 DataView。
@@ -68,8 +71,17 @@ export function decodeWavPcm(bytes: Uint8Array): WavPcmDecodeResult {
       const count: number = size >> 1;
       if (count === 0) return { ok: false, reason: "empty audio" };
       const samples: Float32Array = new Float32Array(count);
-      for (let index: number = 0; index < count; index++) {
-        samples[index] = view.getInt16(bodyStart + index * 2, true) / WAV_PCM16_SCALE;
+      const invScale: number = 1 / WAV_PCM16_SCALE;
+      const pcmByteOffset: number = bytes.byteOffset + bodyStart;
+      if (IS_LITTLE_ENDIAN && pcmByteOffset % 2 === 0) {
+        const pcm: Int16Array = new Int16Array(bytes.buffer, pcmByteOffset, count);
+        for (let index: number = 0; index < count; index++) {
+          samples[index] = pcm[index]! * invScale;
+        }
+      } else {
+        for (let index: number = 0; index < count; index++) {
+          samples[index] = view.getInt16(bodyStart + index * 2, true) * invScale;
+        }
       }
       return { ok: true, samples, sampleRate };
     }

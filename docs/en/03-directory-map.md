@@ -47,7 +47,7 @@ This document answers the core organizational question: **"Where does existing c
   - **Key Modules**: `workerBridge.ts`, `hydration.ts`, `messageIngress.ts`, `abuseMark.ts`, `botImages.ts`, `voiceSynthesis.ts`, `webDigest.ts`, `memoryMirror.ts`, `stickerMirror.ts`, `workerJob.ts`, `availability.ts`, `selfRecord.ts`, `stickerDescribe.ts`; `index.ts` provides a thin stateless public facade.
 - **`packages/aiProviders/`**
   - **Responsibility**: Dual-worker AI provider SDK construction, refusal-fallback logging, unsupported-media error classification, and response-parsing helpers shared between the AI Chat Worker and Anti-Raid Worker (stateless, with zero dependency on worker-specific caches or main-thread proxies).
-  - **Key Modules**: `finishDetails.ts`, `mediaSupportError.ts`, `anthropic/` (`response.ts`, `sdkClient.ts`), `gemini/` (`response.ts`).
+  - **Key Modules**: `finishDetails.ts`, `mediaSupportError.ts`, `anthropic/` (`response.ts`, `sdkClient.ts`), `gemini/` (`response.ts`, `sdkClient.ts`), `openai/` (`sdkClient.ts`).
 - **`packages/antiRaid/`**
   - **Responsibility**: Main-thread Anti-Raid proxy, including Worker supervision, durable message delivery, join/message update ingress, ad candidate queuing and disposal, auto-blacklist pack persistence to SQLite `ad_pack_blacklists`, blocklist enforcement, and verification scheduling.
   - **Key Modules**: `workerBridge/` (`controller.ts`, `events.ts`, `observers.ts`, `replay.ts`), `durableDelivery.ts`, `updateIngress.ts`, `adCandidate.ts`, `adDetect.ts`, `adBlacklistPersistence.ts`, `adPunishment.ts`; `index.ts` provides a thin stateless public facade.
@@ -83,7 +83,7 @@ This document answers the core organizational question: **"Where does existing c
   - **Key Modules**: `rollingMemory.ts`, `replyPipeline.ts`, `replyRound.ts`, `replyModel.ts`, `provider.ts`, `providerFacades.ts`, `providerLanes.ts`, `capabilityClient.ts`, `gemini/`, `openai/`, `anthropic/`, `ai/` (`tools/replyToolset/`, `tools/webSearch.ts`, `webDigest.ts`, `mediaInputSupport.ts`, `utils/`, `stickers/`, `voiceSynthesis.ts`, `ttsUsage.ts`).
 - **`packages/workers/antiRaid/adDetect/`**
   - **Responsibility**: Ad detection pipeline, including batch queuing, message bundling, multimodal media preparation and budgeting, classifier invocation, referenced-ad warning escalation, and violation disposal.
-  - **Key Modules**: `queue.ts`, `queueState.ts`, `verdict.ts`, `blacklistFastPath.ts`, `blacklistLookup.ts`, `bundle.ts`, `media.ts`, `classifier.ts`, `disposal.ts`, `referencePolicy.ts`, `referencedWarning.ts`, `config.ts`, `ai/` (including `google.ts`, `googleDecision.ts`, `openai.ts`, `anthropic.ts`, `provider.ts`, `emptyBodyRetry.ts`).
+  - **Key Modules**: `queue.ts`, `queueState.ts`, `verdict.ts`, `blacklistFastPath.ts`, `blacklistLookup.ts`, `bundle.ts`, `media.ts`, `classifier.ts`, `disposal.ts`, `referencePolicy.ts`, `referencedWarning.ts`, `config.ts`, `ai/` (including `google.ts`, `googleDecision.ts`, `openai.ts`, `openaiDecision.ts`, `decisionShared.ts`, `anthropic.ts`, `provider.ts`, `emptyBodyRetry.ts`).
 - **`packages/infra/`**
   - **Responsibility**: Main-thread sole Telegram client and outbound gate, managed-chat admin authority and runtime teardown orchestration, per-chat `chat_states` hot cache and persistence facade, Worker duplex IPC hosts, structured logging, main-thread I/O proxies, and dedicated image library management.
   - **Key Modules & Directories**:
@@ -94,7 +94,7 @@ This document answers the core organizational question: **"Where does existing c
     - `botAdmin.ts`, `chatTeardown.ts`, `chatTeardownRegistry.ts`, `chatFeatureSwitch.ts`, `chatStateStorage.ts`
     - `logger.ts` and `logger/` (`forwarding.ts`, `redaction.ts`, `serialization.ts`)
     - `supervisedWorker.ts`, `workerSupervisor.ts`
-    - `aiCacheUsage.ts`
+    - `aiCacheUsage.ts` and `aiCacheUsage/` (`core.ts`, `openai.ts`, `xai.ts`, `anthropic.ts`, `gemini.ts`)
     - `imageGallery.ts` and `imageGallery/` (`cache.ts`, `inspection.ts`, `operations.ts`), `mediaGroups.ts`
     - `telegram/fileDownload.ts`, `telegram/commandPhotos.ts`, `commandExecutor.ts`
 - **`packages/infra/identityPolicy/`**

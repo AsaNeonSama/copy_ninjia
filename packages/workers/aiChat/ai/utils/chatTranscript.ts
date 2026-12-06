@@ -219,7 +219,7 @@ function buildRosterBlock(context: TranscriptContext): string {
  * 将指定区间渲染为紧凑转录行，跨日期时插入日期分隔行，并在分格边界记录稳定切点。
  *
  * `message.at` 的日期与时刻分隔快路径直接核对固定下标码元（索引 `4`、`7` 为 `/`、索引 `10` 为空格），
- * 依赖 `LOCAL_TIMESTAMP_PATTERN` 不变量（运行期由 `libs/time.ts` 的 `formatLocalTime` 生成，
+ * 依赖定长 `YYYY/MM/DD HH:mm:ss` 本地时间格式不变量（运行期由 `libs/time.ts` 的 `formatLocalTime` 生成，
  * 持久化恢复时经 `libs/persistedSnapshotCodec.ts` 调用 `assertLocalTimestamp` 严格校验）；
  * 非定宽或无空格输入退回 `indexOf(" ")`。
  *

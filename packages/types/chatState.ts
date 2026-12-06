@@ -4,7 +4,7 @@ import type { TranslateState } from "./translate";
 import type { TtsDailyUsage } from "./aiChat/voiceMessage";
 
 /** 反刷群锁定跨 Worker 与持久化共用的离散阶段。 */
-export type LockdownPhase = "applying" | "active" | "reconciling" | "restoring";
+export type LockdownPhase = "applying" | "active" | "restoring";
 
 /** 反刷群锁定的持久化恢复记录。 */
 export interface LockdownRecord {
@@ -21,7 +21,7 @@ export interface LockdownRecord {
    */
   announcementMessageId?: number;
   /**
-   * 应恢复原始权限的绝对时间戳（ms）。ACTIVE/RECONCILING 为激活时确定的恢复截止，后续入群
+   * 应恢复原始权限的绝对时间戳（ms）。ACTIVE 为激活时确定的恢复截止，后续入群
    * 不续期；APPLYING/RESTORING 记发布时刻，不参与恢复语义指纹。
    */
   expiresAt: number;

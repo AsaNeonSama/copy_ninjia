@@ -5,9 +5,10 @@
  * 保持前缀稳定以复用 Gemini 服务端隐式缓存。
  */
 
-import { ApiError, GoogleGenAI } from "@google/genai";
-import type { GenerateContentResponse, Part } from "@google/genai";
+import { ApiError } from "@google/genai";
+import type { GenerateContentResponse, GoogleGenAI, Part } from "@google/genai";
 import { abnormalFinishDiagnostic, geminiFinishDetails } from "../../../../aiProviders/gemini/response";
+import { createGeminiClient } from "../../../../aiProviders/gemini/sdkClient";
 import { isExplicitUnsupportedMediaError, numericErrorStatus } from "../../../../aiProviders/mediaSupportError";
 import { adDetectStopping } from "../../../../cache/workers/antiRaid/adDetect";
 import { adDetectGoogleClientHolder } from "../../../../cache/workers/antiRaid/google";
@@ -22,7 +23,7 @@ import {
   formatAdDetectAttachmentLabel,
 } from "../../../../consts/antiRaid/adDetect/prompts";
 import { requestAdDetectJsonWithRetry } from "./emptyBodyRetry";
-import { GEMINI_API_BASE_URL, GEMINI_API_VERSION, GEMINI_SAFETY_SETTINGS } from "../../../../consts/aiChat/gemini";
+import { GEMINI_SAFETY_SETTINGS } from "../../../../consts/aiChat/gemini";
 import { logger } from "../../../../infra/logger";
 import { reportGeminiUsage } from "../../../../infra/aiCacheUsage";
 import { errorMessage } from "../../../../libs/errorMessage";
@@ -35,7 +36,7 @@ import type {
 import type { GeminiAbnormalFinishReason } from "../../../../types/aiChat/gemini";
 
 /**
- * 取得 Anti-Raid Worker 内唯一的 Google 广告检测客户端。
+ * 取得 Anti-Raid Worker 内唯一的 Google 广告检测客户端（构造见 createGeminiClient）。
  * @returns Google GenAI 客户端实例。
  */
 function getAdDetectGoogleClient(): GoogleGenAI {
@@ -43,15 +44,11 @@ function getAdDetectGoogleClient(): GoogleGenAI {
   if (config.provider !== "google") {
     throw new Error('Agent capability "ad_detect" is not configured for the Google provider.');
   }
-  adDetectGoogleClientHolder.current ??= new GoogleGenAI({
+  adDetectGoogleClientHolder.current ??= createGeminiClient({
     apiKey: config.apiKey,
-    enterprise: false,
-    httpOptions: {
-      baseUrl: config.baseUrl ?? GEMINI_API_BASE_URL,
-      apiVersion: GEMINI_API_VERSION,
-      timeout: AD_DETECT_GOOGLE_REQUEST_TIMEOUT_MS,
-      retryOptions: { attempts: AD_DETECT_GOOGLE_REQUEST_ATTEMPTS },
-    },
+    baseUrl: config.baseUrl,
+    timeoutMs: AD_DETECT_GOOGLE_REQUEST_TIMEOUT_MS,
+    attempts: AD_DETECT_GOOGLE_REQUEST_ATTEMPTS,
   });
   return adDetectGoogleClientHolder.current;
 }

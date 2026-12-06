@@ -69,10 +69,10 @@ export const JOIN_LOG_COMPACT_CHECK_BYTES: number = 4 * 1_024 * 1_024;
 export const JOIN_LOG_COMPACT_MIN_RECLAIM_BYTES: number = 512 * 1_024;
 
 /**
- * 全量快照原子写的目标分块大小；单块可能因一条 JSON 记录略微超过该值，
+ * 全量快照原子写的目标分块大小（64 KiB）；单块可能因一条 JSON 记录略微超过该值，
  * 但不会随 JOIN_LOG_MAX_USERS_PER_CHAT_DAY 容量线性增长。
  */
-export const JOIN_LOG_SNAPSHOT_CHUNK_BYTES: number = 256 * 1_024;
+export const JOIN_LOG_SNAPSHOT_CHUNK_BYTES: number = 64 * 1_024;
 
 /**
  * 空快照文本 `{}` 的 UTF-8 字节数。

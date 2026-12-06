@@ -58,9 +58,7 @@ function pendingState(
     invitedBy: undefined,
     reminderMessageId: undefined,
     replyReminderMessageId: undefined,
-    replyReminderRequested: false,
     welcomeAnchorMessageId: undefined,
-    reminderSuperseded: false,
     joinedAt: Date.now(),
     expiresAt: Date.now() + 60_000,
     ...overrides,
@@ -268,7 +266,7 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
   });
   expect(sendMessage).not.toHaveBeenCalled();
 
-  const supersededState: PendingState = pendingState(false, { reminderSuperseded: true });
+  const supersededState: PendingState = pendingState(false, { welcomeAnchorMessageId: 801 });
   verificationEntries.set(KEY, { state: supersededState } as never);
   sendReplyReminder({
     chatId: CHAT_ID,

@@ -18,7 +18,9 @@ const {
   CJK_ACTION_COMMAND_PATTERN,
   CJK_ACTION_RATE_LIMIT_MAX_CALLS_PER_WINDOW,
   CJK_ACTION_RATE_LIMIT_WINDOW_MS,
+  CJK_ACTION_WORD_MAX_LENGTH,
 } = await import("../../packages/consts/commands");
+const { ATMOSPHERE_TEXTS } = await import("../../packages/consts/atmosphere");
 const { recentActionCallTimestamps } = await import("../../packages/cache/main/cjkAction");
 const { beginSelfSentSend, endSelfSentSend, markSelfSent } = await import("../../packages/infra/selfSentTracker");
 const {
@@ -70,7 +72,7 @@ afterEach(() => {
 });
 
 describe("parseCjkActionCommand 与 hears 匹配", () => {
-  test("1~2 个中文字才算动作命令，三字及以上、拼音、纯符号都不匹配", () => {
+  test("1~3 个中文字才算动作命令，四字及以上、拼音、纯符号都不匹配", () => {
     for (const [text, expectedActionWord] of [
       ["/咬", "咬"],
       ["/摸 @alice", "摸"],
@@ -80,12 +82,20 @@ describe("parseCjkActionCommand 与 hears 匹配", () => {
       ["/贴贴", "贴贴"],
       ["/摸摸 @alice", "摸摸"],
       ["/咬人", "咬人"],
+      ["/摸摸头", "摸摸头"],
+      ["/摸摸头 @alice", "摸摸头"],
+      ["/贴贴贴", "贴贴贴"],
     ] as const) {
       expect(hears(text)).toBe(true);
       expect(parseCjkActionCommand(text)?.actionWord).toBe(expectedActionWord);
     }
-    // 三字及以上会先按 2 个字试、再回溯到 1 个字，两次都接不上空白或结束而失配。
-    for (const text of ["/咬人人", "/copy", "/", "//咬", "咬", "/。", "/1", "/咬人人 @alice", "/贴贴贴"]) {
+    // 长度边界直接按 CJK_ACTION_WORD_MAX_LENGTH 校验。
+    const atLimitWord: string = "咬".repeat(CJK_ACTION_WORD_MAX_LENGTH);
+    expect(hears(`/${atLimitWord}`)).toBe(true);
+    expect(parseCjkActionCommand(`/${atLimitWord}`)?.actionWord).toBe(atLimitWord);
+    const overLimitText: string = `/${"咬".repeat(CJK_ACTION_WORD_MAX_LENGTH + 1)}`;
+    // 超出上限会逐字回溯至 1 字，但仍接不上空白或行尾而失配。
+    for (const text of [overLimitText, `${overLimitText} @alice`, "/咬人人人", "/copy", "/", "//咬", "咬", "/。", "/1", "/贴贴贴贴"]) {
       expect(hears(text)).toBe(false);
       expect(parseCjkActionCommand(text)).toBeUndefined();
     }
@@ -107,9 +117,14 @@ describe("parseCjkActionCommand 与 hears 匹配", () => {
       addressedBotUsername: "MyBot",
       rawArgument: "@alice",
     });
-    // 两字动作词同样吃得下 @BotUsername 后缀与参数，动作词不会把第二个字漏掉。
+    // 两字与三字动作词同样吃得下 @BotUsername 后缀与参数，动作词不会漏字。
     expect(parseCjkActionCommand("/贴贴@MyBot @alice")).toEqual({
       actionWord: "贴贴",
+      addressedBotUsername: "MyBot",
+      rawArgument: "@alice",
+    });
+    expect(parseCjkActionCommand("/摸摸头@MyBot @alice")).toEqual({
+      actionWord: "摸摸头",
       addressedBotUsername: "MyBot",
       rawArgument: "@alice",
     });
@@ -117,7 +132,7 @@ describe("parseCjkActionCommand 与 hears 匹配", () => {
   });
 });
 
-describe("/<1~2 个中文字> 动作命令", () => {
+describe("/<1~3 个中文字> 动作命令", () => {
   test("成功动作长期保留，并输出带双方 t.me 链接的「发起人 X了 目标!」", async () => {
     await handleCjkActionCommand(context("/咬"), next);
 
@@ -154,6 +169,24 @@ describe("/<1~2 个中文字> 动作命令", () => {
       entities: [
         { type: "text_link", offset: 0, length: 5, url: "https://t.me/alice" },
         { type: "text_link", offset: 10, length: 3, url: "https://t.me/bob" },
+      ],
+      disableLinkPreview: true,
+      preserveInGroup: true,
+    });
+  });
+
+  test("/摸摸头 这类三字动作词整体念进句子，目标名的实体偏移随之右移", async () => {
+    target = { id: 7, first_name: "Bob", username: "bob" };
+    await handleCjkActionCommand(context("/摸摸头", { id: 100, first_name: "Alice", username: "alice" }), next);
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      chatId: -1001,
+      text: "Alice 摸摸头了 Bob！",
+      replyToMessageId: 10,
+      // 动作词为三个字，目标名的 offset 为 11（"Alice 摸摸头了 ".length）。
+      entities: [
+        { type: "text_link", offset: 0, length: 5, url: "https://t.me/alice" },
+        { type: "text_link", offset: 11, length: 3, url: "https://t.me/bob" },
       ],
       disableLinkPreview: true,
       preserveInGroup: true,
@@ -453,13 +486,20 @@ describe("动作命令的认领边界", () => {
 });
 
 describe("/x 菜单占位项", () => {
-  test("回一句用法提示，而不是静默吞掉更新", async () => {
+  test("回一句用法提示，且两套风格的菜单描述与提示均标明长度上限", async () => {
     await handleCjkActionUsageCommand(context("/x"));
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
     const params = sendMessage.mock.calls[0]![0] as { chatId: number; text: string; replyToMessageId: number };
     expect(params.chatId).toBe(-1001);
     expect(params.replyToMessageId).toBe(10);
-    expect(params.text).toContain("/咬");
+    expect(params.text).toBe(ATMOSPHERE_TEXTS.teasing.NOTICE_TEXTS.actionUsage);
+
+    const expectedRange: string = `1~${CJK_ACTION_WORD_MAX_LENGTH}`;
+    for (const texts of [ATMOSPHERE_TEXTS.plain, ATMOSPHERE_TEXTS.teasing]) {
+      const xDescription: string | undefined = texts.BOT_COMMANDS.find(({ command }) => command === "x")?.description;
+      expect(xDescription).toContain(expectedRange);
+      expect(texts.NOTICE_TEXTS.actionUsage).toContain(expectedRange);
+    }
   });
 });

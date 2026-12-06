@@ -62,9 +62,7 @@ describe("adoptVerificationState：pending", () => {
       invitedBy: undefined,
       reminderMessageId: undefined,
       replyReminderMessageId: undefined,
-      replyReminderRequested: false,
       welcomeAnchorMessageId: undefined,
-      reminderSuperseded: false,
       joinedAt: NOW - 30_000,
       expiresAt: NOW + 90_000,
     });
@@ -77,9 +75,7 @@ describe("adoptVerificationState：pending", () => {
       invitedBy: 77,
       reminderMessageId: 602,
       replyReminderMessageId: 603,
-      replyReminderRequested: false,
       welcomeAnchorMessageId: 604,
-      reminderSuperseded: false,
       joinedAt: NOW - 30_000,
       expiresAt: NOW + 90_000,
     });

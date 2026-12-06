@@ -5,7 +5,8 @@
  * 2. 在 `wrapEncryptedTestFetch` 中自动通过 `setMiniAppServerSigningPublicKeyForTest` 注入测试公钥，为 `GET /api/auth/precheck` 按需签发已签名的临时 X25519 握手公钥，
  *    并对 `POST /api/auth/login` 自动执行服务端 X25519/HKDF 请求解密与响应 `s2cKey` 信封加密（保留下游明文路由测试回调写法）；
  * 3. 对已认证 JSON 路由自动断言并解密非空 URL 查询参数 `?e=`（校验唯一参数名与 `"${method} ${routePath}"` AEAD 附加认证数据）与绑定 `:req` AAD 的非空 `MiniAppEncryptedEnvelope` 请求体；
- * 4. 对模拟服务端返回的 JSON 响应自动封装为绑定 `:res` AAD 的 `MiniAppEncryptedEnvelope`，并在携带刷新 `X-Mini-App-Session` 时自动封装 `X-Mini-App-Session-Key`。
+ * 4. 对模拟服务端返回的 JSON 响应自动封装为绑定 `:res` AAD 的 `MiniAppEncryptedEnvelope`，并在携带刷新 `X-Mini-App-Session` 时自动封装 `X-Mini-App-Session-Key`；
+ * 5. `jsonRes` 构造模拟服务端返回的明文 JSON `Response`（交由第 4 条按路由自动封装）。
  */
 
 import { MINI_APP_SESSION_HEADER } from "../../../packages/mini-app-frontend/consts/miniApp";
@@ -684,4 +685,14 @@ export function wrapEncryptedTestFetch(
     }
     return rawResponse;
   }) as typeof fetch;
+}
+
+/**
+ * 构造测试用 JSON `Response`。
+ * @param payload 响应体载荷。
+ * @param status HTTP 状态码，默认为 `200`。
+ * @returns JSON `Response`。
+ */
+export function jsonRes(payload: unknown, status: number = 200): Response {
+  return Response.json(payload, { status });
 }

@@ -295,6 +295,37 @@ describe("Node 兼容约定", () => {
       source(scriptPath, "const executable = Bun.argv[0]; const args = Bun.argv;")
     )).toEqual([]);
   });
+
+  test("TEST_SHARED_NODE_IMPORTS 通配登记放行测试文件的副作用、默认、命名空间与具名导入", (): void => {
+    const mutableShared: Record<string, NodeImportAllowance> =
+      TEST_SHARED_NODE_IMPORTS as Record<string, NodeImportAllowance>;
+    const moduleName: string = "node:url";
+    expect(mutableShared[moduleName]).toBeUndefined();
+    mutableShared[moduleName] = { symbols: "*", purpose: "temporary wildcard test allowance" };
+    try {
+      const testPath: string = "/project/test/example.test.ts";
+      expect(collectNodeCompatibilityProblems(projectRoot, testPath, source(testPath,
+        'import "node:url";\n' +
+        'import url from "node:url";\n' +
+        'import * as urlNs from "node:url";\n' +
+        'import urlDefault, { fileURLToPath } from "node:url";\n' +
+        'import { pathToFileURL } from "url";'
+      ))).toEqual([]);
+      expect(collectNodeCompatibilityProblems(projectRoot, packagePath, source(packagePath,
+        'import * as urlNs from "node:url";'
+      ))).toEqual([
+        expect.stringContaining("unreviewed Node compatibility module node:url"),
+      ]);
+      const scriptPath: string = "/project/scripts/example.ts";
+      expect(collectNodeCompatibilityProblems(projectRoot, scriptPath, source(scriptPath,
+        'import url from "node:url";'
+      ))).toEqual([
+        expect.stringContaining("unreviewed Node compatibility module node:url"),
+      ]);
+    } finally {
+      delete mutableShared[moduleName];
+    }
+  });
 });
 
 test("getBuiltinModule 的直接调用与字面量下标都进入静态导入门禁", (): void => {
@@ -365,7 +396,7 @@ describe("运行时内建模块识别", () => {
 });
 
 describe("Node 兼容 import 使用记录", () => {
-  test("只记录运行期具名与命名空间 import，按原导出名归一并补齐 node: 前缀", (): void => {
+  test("记录运行期具名、命名空间、默认与仅副作用 import，按原导出名归一并补齐 node: 前缀", (): void => {
     const path: string = "/project/test/example.test.ts";
     expect(collectNodeImportUsage("/project", path, source(path,
       'import { mkdtempSync as makeTemp, rmSync } from "fs";\n' +
@@ -384,9 +415,27 @@ describe("Node 兼容 import 使用记录", () => {
       { relativePath: "test/example.test.ts", moduleName: "node:fs", imported: "mkdtempSync" },
       { relativePath: "test/example.test.ts", moduleName: "node:fs", imported: "rmSync" },
       { relativePath: "test/example.test.ts", moduleName: "node:fs", imported: "statSync" },
+      { relativePath: "test/example.test.ts", moduleName: "node:fs", imported: "*" },
       { relativePath: "test/example.test.ts", moduleName: "node:fs", imported: "existsSync" },
       { relativePath: "test/example.test.ts", moduleName: "node:os", imported: "*" },
       { relativePath: "test/example.test.ts", moduleName: "node:fs/promises", imported: "readdir" },
+      { relativePath: "test/example.test.ts", moduleName: "node:path", imported: "*" },
+      { relativePath: "test/example.test.ts", moduleName: "node:crypto", imported: "*" },
+    ]);
+  });
+
+  test("默认与命名空间同句导入只记一次通配名，默认加具名保留具名符号且跳过纯类型导入", (): void => {
+    const path: string = "/project/test/example.test.ts";
+    expect(collectNodeImportUsage("/project", path, source(path,
+      'import fs, * as fsNs from "node:fs";\n' +
+      'import pathDefault, { type ParsedPath, join as combine } from "path";\n' +
+      'import osDefault, { type CpuInfo } from "node:os";\n' +
+      'import type fsType from "node:fs";\n'
+    ))).toEqual([
+      { relativePath: "test/example.test.ts", moduleName: "node:fs", imported: "*" },
+      { relativePath: "test/example.test.ts", moduleName: "node:path", imported: "*" },
+      { relativePath: "test/example.test.ts", moduleName: "node:path", imported: "join" },
+      { relativePath: "test/example.test.ts", moduleName: "node:os", imported: "*" },
     ]);
   });
 
@@ -506,7 +555,13 @@ describe("Node 兼容登记的反向核对", () => {
     ]);
     // 使用记录直接取自 collectNodeImportUsage 的解析结果，与门禁里的串联方式一致。
     const absolutePath: string = `/project/${fileAccessPath}`;
-    for (const text of ['import * as fs from "node:fs";', 'import { statSync } from "fs";']) {
+    for (const text of [
+      'import * as fs from "node:fs";',
+      'import { statSync } from "fs";',
+      'import fs from "node:fs";',
+      'import "node:fs";',
+      'import fs, * as fsNs from "node:fs";',
+    ]) {
       expect(collectUnusedNodeAllowanceProblems([
         ...usage,
         ...collectNodeImportUsage("/project", absolutePath, source(absolutePath, text)),

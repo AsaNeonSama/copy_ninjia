@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { waitUntil } from "../helpers/waitUntil";
 import type { DiskIOMessage, LuckDrawDiskMessage } from "../../packages/types/diskIO/messages";
 import type { DiskIOReply, LuckAppendStalledReply, WedMembersDeletedPersistedReply } from "../../packages/types/diskIO/replies";
+import type { AdPackBlacklistPage } from "../../packages/types/adPackBlacklist";
 import type {
   IdentityIdPage,
   IdentityPolicyRawReadResult,
@@ -9,6 +10,8 @@ import type {
 import { onDiskIOReply } from "../../packages/infra/diskIO/observers";
 import { requestDiskIO } from "../../packages/infra/diskIO/requests";
 import {
+  adPackBlacklistPageReadRequests,
+  adPackBlacklistReadRequests,
   diskIORuntime,
   identityIdPageReadRequests,
   identityPolicyReadRequests,
@@ -269,6 +272,234 @@ describe("Disk I/O 请求通道、运行时恢复与诊断缓冲", () => {
         "identity ID page read request timed out"
       );
       expect(identityIdPageReadRequests.table.waiters.size).toBe(0);
+    } finally {
+      await diskIO.terminateDiskIO();
+      globalThis.Worker = originalWorker;
+    }
+  });
+
+  test("广告包黑名单查询与分页通道完整接线，报错、缺载荷与超时均清理等待表", async (): Promise<void> => {
+    FakeWorker.instances.length = 0;
+    const originalWorker: typeof Worker = globalThis.Worker;
+    globalThis.Worker = FakeWorker as unknown as typeof Worker;
+    try {
+      diskIO.initDiskIO();
+      const worker: FakeWorker = FakeWorker.instances[0]!;
+      const loadedPromise: Promise<unknown> = diskIO.loadPersistedData(1_000);
+      emitSuccessfulLoad(worker);
+      await loadedPromise;
+
+      const matchPromise: Promise<readonly string[]> =
+        diskIO.readAdPackBlacklists("sticker", ["clean_pack", "ad_pack"]);
+      const matchRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      expect(matchRequest).toMatchObject({
+        type: "readAdPackBlacklists",
+        kind: "sticker",
+        packs: ["clean_pack", "ad_pack"],
+      });
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(1);
+      if (matchRequest?.type !== "readAdPackBlacklists") {
+        throw new Error("missing ad pack blacklist read request");
+      }
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistsRead",
+        requestId: matchRequest.requestId,
+        matchedPacks: ["ad_pack"],
+      } } as unknown as MessageEvent<DiskIOReply>);
+      await expect(matchPromise).resolves.toEqual(["ad_pack"]);
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+
+      const pagePromise: Promise<AdPackBlacklistPage> =
+        diskIO.readAdPackBlacklistPage("emoji", null);
+      const pageRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      expect(pageRequest).toMatchObject({
+        type: "readAdPackBlacklistPage",
+        kind: "emoji",
+        afterPack: null,
+      });
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(1);
+      if (pageRequest?.type !== "readAdPackBlacklistPage") {
+        throw new Error("missing ad pack blacklist page request");
+      }
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistPageRead",
+        requestId: pageRequest.requestId,
+        page: { packs: ["emoji_a", "emoji_b"], nextCursor: "emoji_b", done: false },
+      } } as unknown as MessageEvent<DiskIOReply>);
+      await expect(pagePromise).resolves.toEqual({
+        packs: ["emoji_a", "emoji_b"],
+        nextCursor: "emoji_b",
+        done: false,
+      });
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+
+      const errorReadPromise: Promise<readonly string[]> =
+        diskIO.readAdPackBlacklists("emoji", ["emoji_c"], 1_000);
+      const errorReadRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      if (errorReadRequest?.type !== "readAdPackBlacklists") {
+        throw new Error("missing ad pack blacklist error read request");
+      }
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistsRead",
+        requestId: errorReadRequest.requestId,
+        error: "sqlite blacklist read failed",
+      } } as unknown as MessageEvent<DiskIOReply>);
+      await expect(errorReadPromise).rejects.toThrow("sqlite blacklist read failed");
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+
+      const errorPagePromise: Promise<AdPackBlacklistPage> =
+        diskIO.readAdPackBlacklistPage("emoji", "emoji_b", 1_000);
+      const errorPageRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      expect(errorPageRequest).toMatchObject({
+        type: "readAdPackBlacklistPage",
+        kind: "emoji",
+        afterPack: "emoji_b",
+      });
+      if (errorPageRequest?.type !== "readAdPackBlacklistPage") {
+        throw new Error("missing ad pack blacklist error page request");
+      }
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistPageRead",
+        requestId: errorPageRequest.requestId,
+        error: "sqlite blacklist page failed",
+      } } as unknown as MessageEvent<DiskIOReply>);
+      await expect(errorPagePromise).rejects.toThrow("sqlite blacklist page failed");
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+
+      const missingReadPromise: Promise<readonly string[]> =
+        diskIO.readAdPackBlacklists("sticker", ["missing_pack"], 1_000);
+      const missingReadRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      if (missingReadRequest?.type !== "readAdPackBlacklists") {
+        throw new Error("missing ad pack blacklist empty-reply request");
+      }
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistsRead",
+        requestId: missingReadRequest.requestId,
+      } } as unknown as MessageEvent<DiskIOReply>);
+      await expect(missingReadPromise).rejects.toThrow(adPackBlacklistReadRequests.missingPayload);
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+
+      const missingPagePromise: Promise<AdPackBlacklistPage> =
+        diskIO.readAdPackBlacklistPage("sticker", null, 1_000);
+      const missingPageRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      if (missingPageRequest?.type !== "readAdPackBlacklistPage") {
+        throw new Error("missing ad pack blacklist page empty-reply request");
+      }
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistPageRead",
+        requestId: missingPageRequest.requestId,
+      } } as unknown as MessageEvent<DiskIOReply>);
+      await expect(missingPagePromise).rejects.toThrow(adPackBlacklistPageReadRequests.missingPayload);
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+
+      await expect(diskIO.readAdPackBlacklists("sticker", ["slow_pack"], 1)).rejects.toThrow(
+        `${adPackBlacklistReadRequests.label} request timed out`
+      );
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+
+      await expect(diskIO.readAdPackBlacklistPage("emoji", null, 1)).rejects.toThrow(
+        `${adPackBlacklistPageReadRequests.label} request timed out`
+      );
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+    } finally {
+      await diskIO.terminateDiskIO();
+      globalThis.Worker = originalWorker;
+    }
+  });
+
+  test("Worker 未初始化或不可写时，广告包黑名单查询与分页受不可写守卫拒绝", async (): Promise<void> => {
+    FakeWorker.instances.length = 0;
+    const originalWorker: typeof Worker = globalThis.Worker;
+    globalThis.Worker = FakeWorker as unknown as typeof Worker;
+    try {
+      await diskIO.terminateDiskIO();
+      await expect(diskIO.readAdPackBlacklists("sticker", ["ad_pack"], 1_000)).rejects.toThrow(
+        "Persistence Worker is unavailable; cannot read sticker ad pack blacklists."
+      );
+      await expect(diskIO.readAdPackBlacklistPage("emoji", null, 1_000)).rejects.toThrow(
+        "Persistence Worker is unavailable; cannot read a emoji ad pack blacklist page."
+      );
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+
+      // 初始化后尚未完成恢复握手，Worker 存在但处于不可写状态。
+      diskIO.initDiskIO();
+      const worker: FakeWorker = FakeWorker.instances[0]!;
+      expect(diskIORuntime.writable).toBeFalse();
+
+      await expect(diskIO.readAdPackBlacklists("emoji", ["ad_emoji"], 1_000)).rejects.toThrow(
+        "Persistence Worker is unavailable; cannot read emoji ad pack blacklists."
+      );
+      await expect(diskIO.readAdPackBlacklistPage("sticker", "pack_a", 1_000)).rejects.toThrow(
+        "Persistence Worker is unavailable; cannot read a sticker ad pack blacklist page."
+      );
+      expect(worker.messages).toHaveLength(0);
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+
+      expect((): Promise<readonly string[]> => diskIO.readAdPackBlacklists("sticker", ["ad_pack"], 0))
+        .toThrow(RangeError);
+      expect((): Promise<AdPackBlacklistPage> => diskIO.readAdPackBlacklistPage("emoji", null, Number.NaN))
+        .toThrow(RangeError);
+    } finally {
+      await diskIO.terminateDiskIO();
+      globalThis.Worker = originalWorker;
+    }
+  });
+
+  test("终止 Worker 会立即拒绝在途广告包黑名单查询与分页请求并清理等待表", async (): Promise<void> => {
+    FakeWorker.instances.length = 0;
+    const originalWorker: typeof Worker = globalThis.Worker;
+    globalThis.Worker = FakeWorker as unknown as typeof Worker;
+    try {
+      diskIO.initDiskIO();
+      const worker: FakeWorker = FakeWorker.instances[0]!;
+      const loadedPromise: Promise<unknown> = diskIO.loadPersistedData(1_000);
+      emitSuccessfulLoad(worker);
+      await loadedPromise;
+
+      const pendingRead: Promise<unknown> = diskIO.readAdPackBlacklists("sticker", ["in_flight_pack"], 60_000)
+        .then((): null => null, (error: unknown): unknown => error);
+      const readRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      if (readRequest?.type !== "readAdPackBlacklists") {
+        throw new Error("missing in-flight ad pack blacklist read request");
+      }
+
+      const pendingPage: Promise<unknown> = diskIO.readAdPackBlacklistPage("emoji", "cursor_pack", 60_000)
+        .then((): null => null, (error: unknown): unknown => error);
+      const pageRequest: DiskIOMessage | undefined = worker.messages.at(-1);
+      if (pageRequest?.type !== "readAdPackBlacklistPage") {
+        throw new Error("missing in-flight ad pack blacklist page request");
+      }
+
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(1);
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(1);
+
+      await diskIO.terminateDiskIO();
+
+      const readError: unknown = await pendingRead;
+      const pageError: unknown = await pendingPage;
+      expect(readError).toBeInstanceOf(Error);
+      expect((readError as Error).message).toContain("Persistence Worker terminated before the request completed.");
+      expect(pageError).toBeInstanceOf(Error);
+      expect((pageError as Error).message).toContain("Persistence Worker terminated before the request completed.");
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
+      expect(worker.terminated).toBeTrue();
+
+      // 终止后的旧 Worker 迟到回执被宿主代际检查忽略。
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistsRead",
+        requestId: readRequest.requestId,
+        matchedPacks: ["in_flight_pack"],
+      } } as unknown as MessageEvent<DiskIOReply>);
+      worker.onmessage!({ data: {
+        type: "adPackBlacklistPageRead",
+        requestId: pageRequest.requestId,
+        page: { packs: ["next_pack"], nextCursor: "next_pack", done: true },
+      } } as unknown as MessageEvent<DiskIOReply>);
+      expect(adPackBlacklistReadRequests.table.waiters.size).toBe(0);
+      expect(adPackBlacklistPageReadRequests.table.waiters.size).toBe(0);
     } finally {
       await diskIO.terminateDiskIO();
       globalThis.Worker = originalWorker;

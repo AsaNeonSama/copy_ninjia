@@ -10,6 +10,7 @@ import type {
   ApproveCallbackEvent,
   ConfirmedThreadCommentEvent,
   ExpelSnapshot,
+  KickPendingState,
   PendingState,
   ReminderLandedEvent,
   SelfAnswerCallbackEvent,
@@ -32,15 +33,54 @@ import {
 } from "./shared";
 
 /**
- * 处理待验证成员发言、评论区豁免与刷屏终态切换。
+ * 处理私密模式待踢状态命中频道评论区豁免：踢人请求已发出时保持状态并记不可撤销诊断，
+ * 否则转为 exempt、按需撤回已计入的入群计数并以评论消息为锚发送欢迎语。
+ * @param state 当前私密模式待踢状态。
+ * @param messageId 触发评论区豁免的消息 ID（作为欢迎消息锚点）。
+ * @returns 状态转移结果及不可撤销诊断或撤回计数、发送欢迎副作用。
+ */
+function kickPendingCommentExemption(
+  state: KickPendingState,
+  messageId: number
+): VerificationTransition {
+  if (state.executionStarted === true) {
+    return {
+      next: state,
+      effects: [{ kind: "logUncancelableKickExemption", label: state.label }],
+    };
+  }
+  const effects: VerificationEffect[] = [];
+  if (state.countedJoinAt !== undefined) {
+    effects.push({ kind: "retractJoinCount", joinedAt: state.countedJoinAt });
+  }
+  effects.push({
+    kind: "sendWelcome",
+    variant: "channelComment",
+    targetLabel: state.label,
+    anchorMessageId: messageId,
+  });
+  return {
+    next: exemptOf(state.label, state.isBot),
+    effects,
+  };
+}
+
+/**
+ * 处理待验证成员发言、评论区豁免与刷屏终态切换；私密模式待踢状态收到评论区发言时，
+ * 按踢人请求是否已发出执行豁免或记录不可撤销诊断。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param event 待验证成员发言事件载荷。
- * @returns 状态转移结果及所需的提醒、豁免或驱逐副作用。
+ * @returns 状态转移结果及所需的提醒、豁免、诊断或驱逐副作用。
  */
 export function handleTrackedMessage(
   state: VerificationState | undefined,
   event: TrackedMessageEvent
 ): VerificationTransition {
+  if (state?.kind === "kickPending") {
+    return event.inCommentThread
+      ? kickPendingCommentExemption(state, event.messageId)
+      : { next: state, effects: NO_VERIFICATION_EFFECTS };
+  }
   if (state?.kind !== "pending") return { next: state, effects: NO_VERIFICATION_EFFECTS };
 
   if (event.inCommentThread) return channelCommentExemption(state, event.messageId);
@@ -53,10 +93,8 @@ export function handleTrackedMessage(
       effects: NO_VERIFICATION_EFFECTS,
     };
   }
-  if (state.replyReminderRequested) return pendingUpdated(state, NO_VERIFICATION_EFFECTS);
-  state.replyReminderRequested = true;
+  if (state.welcomeAnchorMessageId !== undefined) return pendingUpdated(state, NO_VERIFICATION_EFFECTS);
   state.welcomeAnchorMessageId = event.messageId;
-  state.reminderSuperseded = true;
 
   const effects: VerificationEffect[] = [{
     kind: "sendReplyReminder",
@@ -72,16 +110,18 @@ export function handleTrackedMessage(
 }
 
 /**
- * 处理冷缓存核查返回的权威评论区确认。
+ * 处理冷缓存核查返回的权威评论区确认；支持豁免 pending、尚未发出踢人请求的 kickPending
+ * 及满足条件的 flood 终态，对已发出踢人请求的 kickPending 记录不可撤销诊断。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param event 权威评论区确认事件载荷。
- * @returns 状态转移结果；命中豁免条件时转入 exempt 并清理提醒。
+ * @returns 状态转移结果；命中豁免条件时转入 exempt，已发出踢人请求时保持状态并记诊断。
  */
 export function handleConfirmedThreadComment(
   state: VerificationState | undefined,
   event: ConfirmedThreadCommentEvent
 ): VerificationTransition {
   if (state?.kind === "pending") return channelCommentExemption(state, event.messageId);
+  if (state?.kind === "kickPending") return kickPendingCommentExemption(state, event.messageId);
   if (
     state?.kind !== "expelling" ||
     state.reason !== "flood" ||
@@ -252,7 +292,7 @@ export function handleReminderLanded(
   if (state?.kind !== "pending") {
     return { next: state, effects: [{ kind: "deleteMessage", messageId: event.messageId }] };
   }
-  if (event.reminderKind === "original" && state.reminderSuperseded) {
+  if (event.reminderKind === "original" && state.welcomeAnchorMessageId !== undefined) {
     return { next: state, effects: [{ kind: "deleteMessage", messageId: event.messageId }] };
   }
   if (event.reminderKind === "original") state.reminderMessageId = event.messageId;

@@ -1,7 +1,7 @@
 import type { CommandTargetMessages } from "./commands";
 import type { WhitelistPermissionKey } from "./identityPolicy";
 
-/** /permission 单项授权回执的入参；changed 决定回执采用「已设为」还是「已处于该状态」措辞。 */
+/** /permission 单项授权回执的入参；created 与 changed 决定回执措辞。 */
 export interface PermissionSetReplyParams {
   /** 目标身份的展示名。 */
   readonly targetLabel: string;
@@ -11,6 +11,8 @@ export interface PermissionSetReplyParams {
   readonly value: boolean;
   /** 本次写入是否实际改变了权限配置。 */
   readonly changed: boolean;
+  /** 目标此前不在永久白名单中、本次自动新建了白名单条目时为 `true`。 */
+  readonly created: boolean;
 }
 
 /**
@@ -38,11 +40,13 @@ export interface PermissionCommandTexts {
   readonly superAdminTarget: string;
   /** 目标解析成了当前群自身的身份（匿名管理员身份或误填本群 ID）。 */
   readonly currentChatTarget: string;
-  /** 目标还不在白名单里，得先 /white。 */
-  readonly targetNotWhitelisted: (targetLabel: string) => string;
+  /** 目标还在黑名单里，得先 /block disable。 */
+  readonly blocked: (targetLabel: string) => string;
   /** 写盘失败：白名单记录没有被改动。 */
   readonly mutationFailed: string;
-  /** `all` 实际开启了至少一项权限时的回执。 */
+  /** 目标尚不在白名单中时，`all` 自动加入白名单并开启全部权限的回执。 */
+  readonly allCreated: (targetLabel: string) => string;
+  /** `all` 实际开启了已有白名单身份的至少一项权限时的回执。 */
   readonly allEnabled: (targetLabel: string) => string;
   /** `all` 调用前全部权限已开启时的幂等回执。 */
   readonly allAlreadyEnabled: (targetLabel: string) => string;

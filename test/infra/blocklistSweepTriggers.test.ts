@@ -212,7 +212,7 @@ describe("「是管理员 && 已初始化」成立的那一刻触发清扫", () 
     blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
     const frozen = trackBlockedRemoval({ chatId: -1001, userIds: [7], probeMembership: false });
 
-    remover.mockImplementationOnce(async (): Promise<number> => {
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => {
       settleBlockedRemoval({
         type: "blockedMembersRemoved",
         participantInvalidUserIds: [],
@@ -333,8 +333,7 @@ describe("「是管理员 && 已初始化」成立的那一刻触发清扫", () 
     expect(remover.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ removalId: second.removalId }),
     ]);
-    const sweepRemovalId: number =
-      (remover.mock.calls[1]?.[0] as { removalId: number }[])[0]!.removalId;
+    const sweepRemovalId: number = remover.mock.calls[1]![0][0]!.removalId;
     settleBlockedRemoval({
       type: "blockedMembersRemoved",
       participantInvalidUserIds: [],

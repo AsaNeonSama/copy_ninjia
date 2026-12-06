@@ -1,8 +1,51 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as realPath from "node:path";
+import * as realBoundedBatch from "../../packages/libs/boundedSettledBatch";
+import type {
+  BoundedBatchExecution,
+  BoundedBatchResult,
+  RunBoundedSettledBatchOptions,
+} from "../../packages/libs/boundedSettledBatch";
 import {
+  randomImageDirectoryCache,
+  randomImageGalleryCache,
+} from "../../packages/cache/main/hImage";
+import {
+  RANDOM_IMAGE_CONTENT_NAME_PATTERN,
+  RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY,
+  RANDOM_IMAGE_MAX_BYTES,
+} from "../../packages/consts/imageGallery";
+import { ASSETS_CONFIG_PATH } from "../../packages/consts/paths";
+import { RANDOM_H_IMAGE_DIR_FIELD } from "../../packages/consts/ui/assets";
+import type { RandomImageLibrary, RandomImagePick, StoreRandomImageResult } from "../../packages/types/imageGallery";
+
+// mock.module 会就地改写模块命名空间对象；真实实现在打桩前快照下来，默认完全透传。
+const realPathSnapshot = { ...realPath };
+const join: typeof realPath.join = realPathSnapshot.join;
+let joinOverride: ((...paths: string[]) => string) | null = null;
+mock.module("node:path", () => ({
+  ...realPathSnapshot,
+  join: (...paths: string[]): string =>
+    joinOverride !== null ? joinOverride(...paths) : join(...paths),
+}));
+
+const realBoundedBatchSnapshot = { ...realBoundedBatch };
+const realRunBoundedSettledBatch: typeof realBoundedBatch.runBoundedSettledBatch =
+  realBoundedBatchSnapshot.runBoundedSettledBatch;
+let batchHook: (<T, R>(
+  options: RunBoundedSettledBatchOptions<T, R>
+) => Promise<BoundedBatchResult<T, R>[]>) | null = null;
+mock.module("../../packages/libs/boundedSettledBatch", () => ({
+  ...realBoundedBatchSnapshot,
+  runBoundedSettledBatch: <T, R>(
+    options: RunBoundedSettledBatchOptions<T, R>
+  ): Promise<BoundedBatchResult<T, R>[]> =>
+    batchHook !== null ? batchHook(options) : realRunBoundedSettledBatch(options),
+}));
+
+const {
   adoptRandomImageDirectory,
   deleteRandomImageFile,
   inspectRandomImageDirectory,
@@ -12,15 +55,8 @@ import {
   readRandomImageLibrary,
   statRandomImageFile,
   storeRandomImage,
-} from "../../packages/infra/imageGallery";
-import {
-  randomImageDirectoryCache,
-  randomImageGalleryCache,
-} from "../../packages/cache/main/hImage";
-import { RANDOM_IMAGE_CONTENT_NAME_PATTERN, RANDOM_IMAGE_MAX_BYTES } from "../../packages/consts/imageGallery";
-import { ASSETS_CONFIG_PATH } from "../../packages/consts/paths";
-import { RANDOM_H_IMAGE_DIR_FIELD } from "../../packages/consts/ui/assets";
-import type { RandomImageLibrary, RandomImagePick, StoreRandomImageResult } from "../../packages/types/imageGallery";
+} = await import("../../packages/infra/imageGallery");
+const { readOrLoadRandomImageGalleryCache } = await import("../../packages/infra/imageGallery/cache");
 
 const roots: string[] = [];
 
@@ -31,6 +67,8 @@ function temporaryRoot(): string {
 }
 
 afterEach(() => {
+  joinOverride = null;
+  batchHook = null;
   randomImageDirectoryCache.current = null;
   randomImageGalleryCache.current = null;
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -204,20 +242,85 @@ describe("pickRandomImage", () => {
     const root: string = temporaryRoot();
     await Bun.write(join(root, "a.png"), "a");
     await Bun.write(join(root, "b.png"), "b");
+    await readRandomImageLibrary(root);
+    await Bun.file(join(root, "a.png")).delete();
     const random = spyOn(Math, "random").mockReturnValue(0);
     const realFile: typeof Bun.file = Bun.file;
     const gone: Error = Object.assign(new Error("gone"), { code: "ENOENT" });
-    const file = spyOn(Bun, "file").mockImplementation(((path: string) => path.endsWith("a.png")
-      ? { stat: async (): Promise<never> => { throw gone; } }
-      : realFile(path)) as unknown as typeof Bun.file);
+    const file = spyOn(Bun, "file");
     try {
       const pick: RandomImagePick = await pickRandomImage(root);
       expect(pick).toMatchObject({ status: "ok", fileName: "b.png" });
-      await Bun.write(join(root, "b.png"), "b");
-      file.mockImplementation((() => ({ stat: async (): Promise<never> => { throw gone; } })) as unknown as typeof Bun.file);
+      expect(randomImageDirectoryCache.current?.names).toEqual(["b.png"]);
+      // 模拟 lstat 通过后、bytes() 读取前消失的并发竞态：仍应驱逐并判 empty。
+      file.mockImplementation(((path: string) => path.endsWith("b.png")
+        ? { bytes: async (): Promise<never> => { throw gone; } }
+        : realFile(path)) as unknown as typeof Bun.file);
       expect(await pickRandomImage(root)).toEqual({ status: "empty" });
+      expect(randomImageDirectoryCache.current?.names).toEqual([]);
     } finally {
       file.mockRestore();
+      random.mockRestore();
+    }
+  });
+
+  test("缓存中的普通文件被替换为符号链接或子目录时，pickRandomImage 不跟随软链，驱逐两边缓存并重抽", async () => {
+    const root: string = temporaryRoot();
+    const externalFile: string = join(temporaryRoot(), "secret.png");
+    await Bun.write(externalFile, "external-secret");
+    await prepareRandomImageDir(root);
+    const first: string = await storeNew(root, PNG);
+    const second: string = await storeNew(root, JPEG);
+    const sorted: readonly string[] = [first, second].sort();
+    const replaced: string = sorted[0]!;
+    const remaining: string = sorted[1]!;
+
+    await Bun.file(join(root, replaced)).delete();
+    symlinkSync(externalFile, join(root, replaced));
+
+    const random = spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const pick: RandomImagePick = await pickRandomImage(root);
+      expect(pick.status).toBe("ok");
+      if (pick.status !== "ok") throw new Error(`unexpected ${pick.status}`);
+      expect(pick.fileName).toBe(remaining);
+      expect(randomImageDirectoryCache.current?.names).toEqual([remaining]);
+      expect(galleryCacheNames()).toEqual([remaining]);
+
+      // 最后一张也被换成目录：非普通文件应被驱逐并返回 empty。
+      await Bun.file(join(root, remaining)).delete();
+      mkdirSync(join(root, remaining));
+      expect(await pickRandomImage(root)).toEqual({ status: "empty" });
+      expect(randomImageDirectoryCache.current?.names).toEqual([]);
+      expect(galleryCacheNames()).toEqual([]);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  test("抽中超限文件建立剩余候选列表后，再抽中已变为符号链接的候选仍驱逐缓存并重抽", async () => {
+    const root: string = temporaryRoot();
+    const externalFile: string = join(temporaryRoot(), "ext.png");
+    await Bun.write(externalFile, "ext");
+    await Bun.write(join(root, "a-huge.jpg"), new Uint8Array(RANDOM_IMAGE_MAX_BYTES + 1));
+    await Bun.write(join(root, "b-link.png"), "orig");
+    await Bun.write(join(root, "c-ok.png"), "ok");
+    await readRandomImageLibrary(root);
+
+    await Bun.file(join(root, "b-link.png")).delete();
+    symlinkSync(externalFile, join(root, "b-link.png"));
+
+    const random = spyOn(Math, "random").mockReturnValue(0);
+    try {
+      // 字典序为 ["a-huge.jpg", "b-link.png", "c-ok.png"]：先抽中超限的 a-huge.jpg 建立 candidates，
+      // 再抽中已成软链的 b-link.png 并同步驱逐缓存与 candidates，最后命中 c-ok.png。
+      const pick: RandomImagePick = await pickRandomImage(root);
+      expect(pick.status).toBe("ok");
+      if (pick.status !== "ok") throw new Error(`unexpected ${pick.status}`);
+      expect(pick.fileName).toBe("c-ok.png");
+      expect(new TextDecoder().decode(pick.bytes)).toBe("ok");
+      expect(randomImageDirectoryCache.current?.names).toEqual(["a-huge.jpg", "c-ok.png"]);
+    } finally {
       random.mockRestore();
     }
   });
@@ -472,5 +575,177 @@ describe("双缓存（字典序升序 vs 修改时间降序）与同步维护", 
     await storeRandomImage(root, JPEG);
     expect(randomImageDirectoryCache.current?.names).toEqual([png]);
     expect(randomImageGalleryCache.current).toBeNull();
+  });
+});
+
+describe("readOrLoadRandomImageGalleryCache 有界并发 lstat、并发消失跳过与多错误保序", () => {
+  test("超过并发上限的目录冷加载受 RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY 约束且结果按 mtimeMs 降序与文件名升序确定排序", async () => {
+    const root: string = temporaryRoot();
+    const total: number = RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY + 8;
+    const expectedEntries: { fileName: string; mtimeSec: number }[] = [];
+    for (let index: number = 0; index < total; index++) {
+      const fileName: string = `${String(index).padStart(4, "0")}.png`;
+      const mtimeSec: number = 10_000 + (index % 5) * 100;
+      await Bun.write(join(root, fileName), "img");
+      setMtime(join(root, fileName), mtimeSec);
+      expectedEntries.push({ fileName, mtimeSec });
+    }
+    expectedEntries.sort((left, right): number =>
+      left.mtimeSec !== right.mtimeSec
+        ? right.mtimeSec - left.mtimeSec
+        : left.fileName.localeCompare(right.fileName)
+    );
+
+    let observedMaxConcurrent: number = 0;
+    let inFlight: number = 0;
+    let peakInFlight: number = 0;
+    batchHook = <T, R>(options: RunBoundedSettledBatchOptions<T, R>): Promise<BoundedBatchResult<T, R>[]> => {
+      observedMaxConcurrent = options.maxConcurrent;
+      return realRunBoundedSettledBatch({
+        ...options,
+        execute: async (execution: BoundedBatchExecution<T>): Promise<R> => {
+          inFlight += 1;
+          if (inFlight > peakInFlight) peakInFlight = inFlight;
+          try {
+            await Bun.sleep(1);
+            return await options.execute(execution);
+          } finally {
+            inFlight -= 1;
+          }
+        },
+      });
+    };
+
+    const cache = await readOrLoadRandomImageGalleryCache(root);
+    expect(observedMaxConcurrent).toBe(RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY);
+    expect(peakInFlight).toBeGreaterThan(1);
+    expect(peakInFlight).toBeLessThanOrEqual(RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY);
+    expect(cache.entries.map((entry): string => entry.fileName)).toEqual(
+      expectedEntries.map((entry): string => entry.fileName)
+    );
+  });
+
+  test("并发 lstat 期间遇到消失（ENOENT/ENOTDIR）及替换为符号链接或子目录的项自动跳过，其余项保持确定性排序", async () => {
+    const root: string = temporaryRoot();
+    const helperRoot: string = temporaryRoot();
+    const notDirFile: string = join(helperRoot, "regular-file");
+    const externalTarget: string = join(helperRoot, "external.png");
+    await Bun.write(notDirFile, "x");
+    await Bun.write(externalTarget, "x");
+
+    const keepOld: string = "01-old.png";
+    const keepNewA: string = "02-new-a.png";
+    const keepNewB: string = "03-new-b.png";
+    const vanishEnoent: string = "04-vanish-enoent.png";
+    const vanishEnotdir: string = "05-vanish-enotdir.png";
+    const replacedSymlink: string = "06-replaced-symlink.png";
+    const replacedDir: string = "07-replaced-dir.png";
+    for (const name of [keepOld, keepNewA, keepNewB, vanishEnoent, vanishEnotdir, replacedSymlink, replacedDir]) {
+      await Bun.write(join(root, name), "img");
+    }
+    setMtime(join(root, keepOld), 1_000);
+    setMtime(join(root, keepNewA), 2_000);
+    setMtime(join(root, keepNewB), 2_000);
+
+    joinOverride = (...paths: string[]): string => {
+      if (paths.length === 2 && paths[0] === root && paths[1] === vanishEnotdir) {
+        return join(notDirFile, "child");
+      }
+      return join(...paths);
+    };
+    batchHook = <T, R>(options: RunBoundedSettledBatchOptions<T, R>): Promise<BoundedBatchResult<T, R>[]> =>
+      realRunBoundedSettledBatch({
+        ...options,
+        execute: async (execution: BoundedBatchExecution<T>): Promise<R> => {
+          const itemName: string = String(execution.item);
+          if (itemName === vanishEnoent) {
+            await Bun.file(join(root, vanishEnoent)).delete();
+          } else if (itemName === replacedSymlink) {
+            await Bun.file(join(root, replacedSymlink)).delete();
+            symlinkSync(externalTarget, join(root, replacedSymlink));
+          } else if (itemName === replacedDir) {
+            await Bun.file(join(root, replacedDir)).delete();
+            mkdirSync(join(root, replacedDir));
+          }
+          return options.execute(execution);
+        },
+      });
+
+    const cache = await readOrLoadRandomImageGalleryCache(root);
+    expect(cache.entries.map((entry): string => entry.fileName)).toEqual([
+      keepNewA,
+      keepNewB,
+      keepOld,
+    ]);
+  });
+
+  test("并发 lstat 出现多个非消失类错误且靠后下标先失败时，严格按下标顺序抛出首个非消失类错误且不写缓存", async () => {
+    const root: string = temporaryRoot();
+    const faultRoot: string = temporaryRoot();
+    const loopA: string = join(faultRoot, "loop-a");
+    const loopB: string = join(faultRoot, "loop-b");
+    symlinkSync(loopB, loopA);
+    symlinkSync(loopA, loopB);
+    const eloopPath: string = join(loopA, "entry");
+    const nameTooLongPath: string = join(faultRoot, "a".repeat(5_000));
+
+    for (const name of ["a.png", "b.png", "c.png", "d.png", "e.png"]) {
+      await Bun.write(join(root, name), "img");
+    }
+
+    for (const [firstCode, firstFaultPath, secondFaultPath] of [
+      ["ELOOP", eloopPath, nameTooLongPath],
+      ["ENAMETOOLONG", nameTooLongPath, eloopPath],
+    ] as const) {
+      randomImageGalleryCache.current = null;
+      let earlierItem: string = "";
+      let vanishedItem: string = "";
+      let laterItem: string = "";
+      const laterFailed = Promise.withResolvers<void>();
+
+      joinOverride = (...paths: string[]): string => {
+        if (paths.length === 2 && paths[0] === root) {
+          if (paths[1] === earlierItem) return firstFaultPath;
+          if (paths[1] === laterItem) return secondFaultPath;
+        }
+        return join(...paths);
+      };
+      batchHook = <T, R>(options: RunBoundedSettledBatchOptions<T, R>): Promise<BoundedBatchResult<T, R>[]> => {
+        const names: readonly string[] = options.items as readonly string[];
+        expect(names.length).toBeGreaterThanOrEqual(4);
+        // 靠前的消失项（索引 0）跳过，索引 1 与索引 3 均抛非消失类错误，但强制索引 3 先失败。
+        vanishedItem = names[0]!;
+        earlierItem = names[1]!;
+        laterItem = names[3]!;
+        return realRunBoundedSettledBatch({
+          ...options,
+          execute: async (execution: BoundedBatchExecution<T>): Promise<R> => {
+            const itemName: string = String(execution.item);
+            if (itemName === vanishedItem) {
+              await Bun.file(join(root, vanishedItem)).delete();
+            }
+            if (itemName === earlierItem) {
+              await laterFailed.promise;
+            }
+            try {
+              return await options.execute(execution);
+            } finally {
+              if (itemName === laterItem) laterFailed.resolve();
+            }
+          },
+        });
+      };
+
+      try {
+        await expect(readOrLoadRandomImageGalleryCache(root)).rejects.toMatchObject({ code: firstCode });
+        expect(randomImageGalleryCache.current).toBeNull();
+      } finally {
+        laterFailed.resolve();
+        // 补回被删的 vanishedItem 以供第二轮双向验证复用目录。
+        if (vanishedItem.length > 0 && !existsSync(join(root, vanishedItem))) {
+          await Bun.write(join(root, vanishedItem), "img");
+        }
+      }
+    }
   });
 });

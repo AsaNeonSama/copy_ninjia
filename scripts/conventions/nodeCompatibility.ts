@@ -137,7 +137,7 @@ export function collectNodeCompatibilityProblems(
       problems.push(`${location} must use reviewed named imports from ${moduleName}`);
       continue;
     }
-    if (allowed?.symbols === "*") continue;
+    if (allowed?.symbols === "*" || extraAllowed?.symbols === "*") continue;
     if (clause.name !== undefined || clause.namedBindings === undefined) {
       problems.push(`${location} must use reviewed named imports from ${moduleName}`);
       continue;
@@ -237,18 +237,18 @@ export async function collectStaleNodeAllowanceProblems(
   return problems;
 }
 
-/** 一处真实存在的 Node 兼容具名 import；逐文件遍历时顺带记下，供反向核对。 */
+/** 一处真实存在的运行期 Node 兼容 import；逐文件遍历时顺带记下，供反向核对。 */
 export interface NodeImportUsage {
   /** 相对仓库根的文件路径。 */
   readonly relativePath: string;
   /** 规范化后的 `node:` 内建模块名。 */
   readonly moduleName: string;
-  /** 被导入的符号名（命名空间导入记为 `*`）。 */
+  /** 被导入的符号名（命名空间、默认与仅副作用导入记为 `*`）。 */
   readonly imported: string;
 }
 
 /**
- * 收集一个文件里全部运行期 Node 兼容具名 import。
+ * 收集一个文件里全部运行期 Node 兼容 import（具名、命名空间、默认与仅副作用导入）。
  *
  * 与 collectNodeCompatibilityProblems 共用同一份 AST：前者判「用到的是否登记过」，
  * 本函数供 collectUnusedNodeAllowanceProblems 判反方向的「登记的是否还在用」。
@@ -270,11 +270,24 @@ export function collectNodeImportUsage(
     const moduleName: string | undefined = nodeModuleName(statement.moduleSpecifier.text);
     if (moduleName === undefined) continue;
     const clause: ts.ImportClause | undefined = statement.importClause;
-    if (clause?.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
-    const bindings: ts.NamedImportBindings | undefined = clause?.namedBindings;
-    if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
-      // 命名空间 import 记成通配名。
+    if (clause === undefined) {
+      // 仅副作用 import 记成通配名。
       usage.push({ relativePath, moduleName, imported: "*" });
+      continue;
+    }
+    if (clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
+    let recordedWildcard: boolean = false;
+    if (clause.name !== undefined) {
+      // 默认 import 记成通配名，并继续处理具名绑定。
+      usage.push({ relativePath, moduleName, imported: "*" });
+      recordedWildcard = true;
+    }
+    const bindings: ts.NamedImportBindings | undefined = clause.namedBindings;
+    if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
+      // 命名空间 import 记成通配名；与默认导入同句出现时只记一次。
+      if (!recordedWildcard) {
+        usage.push({ relativePath, moduleName, imported: "*" });
+      }
       continue;
     }
     if (bindings === undefined || !ts.isNamedImports(bindings)) continue;

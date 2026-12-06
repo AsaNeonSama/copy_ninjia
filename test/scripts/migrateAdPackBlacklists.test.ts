@@ -15,7 +15,6 @@ import {
   STORAGE_MIGRATION_LINEAGE,
 } from "../../packages/consts/identityStorage";
 import { IDENTITY_DATABASE_MIGRATIONS_DIR } from "../../packages/consts/paths";
-import { readStoredAdPackBlacklists } from "../../packages/database/interact/adPackBlacklist";
 import { closeStorageDatabase, openStorageDatabase } from "../../packages/database/interact/connection";
 import { validateStorageDatabase } from "../../packages/database/interact/validation";
 import { InputValidationError } from "../../packages/libs/inputValidation";
@@ -29,6 +28,7 @@ import type { AdPackBlacklistsMigrationResult } from "../../scripts/migrateAdPac
 import { AD_PACK_BLACKLISTS_SOURCE_SCHEMA_VERSION } from "../../scripts/migrations/adPackBlacklists/database";
 import { runCapturedCommand } from "../../scripts/fixtures/subprocess";
 import type { CapturedCommandResult } from "../../scripts/fixtures/subprocess";
+import { readStoredAdPackBlacklists } from "../helpers/storageDatabase";
 import { TEST_DATA_ROOT } from "../preloadEnv";
 
 /** `createSchemaV13Source` 构造 v13 测试源库的参数。 */

@@ -296,8 +296,8 @@ describe("验证运行态容量与去重生命周期", () => {
           kind: "pending", label: record.label, isBot: false,
           announcementMessageId: undefined, trackedMessageTimes: [], invitedBy: undefined,
           reminderMessageId: record.reminderMessageId, replyReminderMessageId: undefined,
-          replyReminderRequested: false, welcomeAnchorMessageId: undefined,
-          reminderSuperseded: false, joinedAt: record.joinedAt, expiresAt: record.expiresAt,
+          welcomeAnchorMessageId: undefined,
+          joinedAt: record.joinedAt, expiresAt: record.expiresAt,
         },
         timer: undefined, terminalRetries: 0, cleanupSettled: false, challenge: undefined,
       });

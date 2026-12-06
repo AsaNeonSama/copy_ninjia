@@ -20,25 +20,6 @@ export interface StoredAdPackBlacklistPageCursor {
 }
 
 /**
- * 读取 `ad_pack_blacklists` 全表已提交行（按 `(kind, pack)` 升序；供测试与冷迁移核验使用）。
- *
- * @param database 共享存储数据库连接。
- * @returns `ad_pack_blacklists` 表中的全部原始行列表。
- */
-export function readStoredAdPackBlacklists(
-  database: StorageDatabase
-): readonly StoredAdPackBlacklistRow[] {
-  return database
-    .select({
-      kind: adPackBlacklists.kind,
-      pack: adPackBlacklists.pack,
-    })
-    .from(adPackBlacklists)
-    .orderBy(asc(adPackBlacklists.kind), asc(adPackBlacklists.pack))
-    .all();
-}
-
-/**
  * 统计 `ad_pack_blacklists` 中贴纸包与自定义表情包各自已提交的总条数（供启动恢复使用，不加载全表行）。
  *
  * @param database 共享存储数据库连接。

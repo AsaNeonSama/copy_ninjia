@@ -29,10 +29,9 @@ import { messageOriginIdentityId } from "../users/messageOrigin";
 import { visibleSenderId } from "../users/visibleSender";
 import { identityFirstName, identityLastName, identityUsername } from "../users/identityMetadata";
 import { hasActiveTemporaryAdBypassAt } from "../infra/identityPolicy/temporaryAdBypass";
-import { isWhitelisted } from "../infra/identityPolicy/whitelist";
+import { isWhitelisted, readEffectiveWhitelistOrBlocked } from "../infra/identityPolicy/whitelist";
 import type { WhitelistOrBlocklistStatus } from
   "../infra/identityPolicy/whitelist";
-import { readAdCandidateSenderStatus } from "./memberFacts";
 
 /**
  * 摘出正文不可见的 text_link URL；与正文分开限额（AD_DETECT_MAX_LINK_URLS、
@@ -201,7 +200,7 @@ export function buildAdCandidate(
 ): AdCandidateMessage | undefined {
   const chatId: number = message.chat.id;
   const senderStatus: WhitelistOrBlocklistStatus =
-    readAdCandidateSenderStatus(senderId, now);
+    readEffectiveWhitelistOrBlocked(senderId, now);
   if (senderStatus === "allowed") return undefined;
   const blocked: boolean = senderStatus === "blocked";
   if (blocked && senderChat === undefined) return undefined;

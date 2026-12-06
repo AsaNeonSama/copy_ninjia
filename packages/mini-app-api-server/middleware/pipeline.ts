@@ -2,7 +2,6 @@ import {
   MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_MAX_ENCRYPTED_JSON_BODY_BYTES,
 } from "../../consts/miniAppCrypto";
-import type { MiniAppEncryptedEnvelope } from "../../types/miniApp/configs";
 import type { MiniAppAuthSession } from "../../types/miniApp/auth";
 import type {
   MiniAppAuthPolicy,
@@ -20,12 +19,13 @@ import type {
   CommittedMiniAppSessionState,
   LookedUpMiniAppSessionState,
 } from "../auth/session";
-import {
-  buildMiniAppEnvelopeAad,
-  encryptMiniAppEnvelope,
-} from "../libs/crypto";
+import { buildMiniAppEnvelopeAad } from "../libs/crypto";
 import { extractSessionToken } from "../libs/request";
-import { accessErrorResponse, jsonResponse } from "../libs/response";
+import {
+  accessErrorResponse,
+  encryptJsonResponseEnvelope,
+  jsonResponse,
+} from "../libs/response";
 import { normalizeRoutePathname } from "../libs/routePath";
 import { unwrapEncryptedMiniAppRequest } from "./encryptedRequest";
 import type { UnwrapEncryptedMiniAppRequestResult } from "./encryptedRequest";
@@ -53,7 +53,7 @@ interface RotationResponseHeaders {
 }
 
 /** `finalizeAuthorizedResponse` 封装加密响应体与续期响应头的入参。 */
-export interface FinalizeAuthorizedResponseOptions {
+interface FinalizeAuthorizedResponseOptions {
   /** 路由处理器产出的原始业务响应。 */
   readonly rawResponse: Response;
   /** 大写 HTTP 请求方法。 */
@@ -135,20 +135,11 @@ async function finalizeAuthorizedResponse({
 }: Readonly<FinalizeAuthorizedResponseOptions>): Promise<Response> {
   let finalResponse: Response = rawResponse;
   if (policy.encryptResponse && cryptoKey !== null && method !== "HEAD") {
-    const plainBody: string = await rawResponse.text();
-    const envelope: Readonly<MiniAppEncryptedEnvelope> =
-      await encryptMiniAppEnvelope(
-        cryptoKey,
-        plainBody,
-        buildMiniAppEnvelopeAad(method, routePath, "res")
-      );
-    const headers: Headers = new Headers(rawResponse.headers);
-    headers.delete("content-length");
-    headers.set("content-type", "application/json; charset=utf-8");
-    finalResponse = Response.json(envelope, {
-      status: rawResponse.status,
-      headers,
-    });
+    finalResponse = await encryptJsonResponseEnvelope(
+      rawResponse,
+      cryptoKey,
+      buildMiniAppEnvelopeAad(method, routePath, "res")
+    );
   }
   if (rotationHeaders !== null) {
     return attachRefreshedSessionHeaders(

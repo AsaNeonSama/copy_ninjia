@@ -315,6 +315,30 @@ export function inputValues(node: MiniDomNode): string[] {
   ).map((element: MiniDomNode): string => element.value);
 }
 
+/**
+ * 从 React 挂载在最小 DOM 节点上的 `__reactProps$` 属性桶提取指定合成事件处理器。
+ * @param node 目标最小 DOM 节点。
+ * @param propName 合成事件属性名（如 `"onChange"`、`"onSubmit"`、`"onKeyDown"`）。
+ * @returns 命中的事件回调函数；未绑定或非函数时返回 `undefined`。
+ */
+export function getReactPropHandler(
+  node: MiniDomNode,
+  propName: string
+): ((event: Record<string, unknown>) => void) | undefined {
+  const record: Record<string, unknown> = node as unknown as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!key.startsWith("__reactProps$")) continue;
+    const propsObj: Record<string, unknown> | undefined = record[key] as
+      | Record<string, unknown>
+      | undefined;
+    const handler: unknown = propsObj?.[propName];
+    if (typeof handler === "function") {
+      return handler as (event: Record<string, unknown>) => void;
+    }
+  }
+  return undefined;
+}
+
 /** 已安装的最小 DOM 环境。 */
 export interface MiniDomEnvironment {
   /** 当前全局 `document`。 */

@@ -62,6 +62,11 @@ import {
   storageSource,
 } from "./context";
 import { flushIfStorageFull } from "./flush";
+import {
+  buildEffectiveCursorPage,
+  compareNumbersAscending,
+} from "../../../libs/pagination";
+import type { OverlaidCursorPage } from "../../../libs/pagination";
 import { errorMessage } from "../../../libs/errorMessage";
 
 /**
@@ -104,39 +109,25 @@ function pendingPolicyMap(
  */
 function effectiveIdentityIdPage(table: IdentityPolicyTable, afterId: number | null): IdentityIdPage {
   const pendingWrites: Map<number, PendingIdentityPolicyWrite> = pendingPolicyMap(table);
-  if (pendingWrites.size > BLOCKLIST_SWEEP_PENDING_DELTA_MAX_ENTRIES) {
-    throw new Error(
-      `Pending ${table} delta exceeds ${BLOCKLIST_SWEEP_PENDING_DELTA_MAX_ENTRIES} entries; ` +
-      "refusing to expand a sweep page."
-    );
-  }
-  const storedIds: readonly number[] = readStoredIdentityIdPage(
-    requireStorageDatabase(),
-    table,
-    { afterId, limit: BLOCKLIST_SWEEP_PAGE_SIZE + pendingWrites.size + 1 }
-  );
-  const candidates: Set<number> = new Set<number>();
-  for (const id of storedIds) {
-    if (pendingWrites.get(id)?.data !== null) candidates.add(id);
-  }
-  for (const [id, pending] of pendingWrites) {
-    if (
-      pending.data !== null &&
-      (afterId === null || id > afterId)
-    ) {
-      candidates.add(id);
-    }
-  }
-  const ordered: number[] = [...candidates];
-  ordered.sort((left: number, right: number): number => left - right);
-  const done: boolean = ordered.length <= BLOCKLIST_SWEEP_PAGE_SIZE;
-  const ids: number[] = done
-    ? ordered
-    : ordered.slice(0, BLOCKLIST_SWEEP_PAGE_SIZE);
+  const page: Readonly<OverlaidCursorPage<number>> = buildEffectiveCursorPage({
+    afterCursor: afterId,
+    pageSize: BLOCKLIST_SWEEP_PAGE_SIZE,
+    maxPendingDelta: BLOCKLIST_SWEEP_PENDING_DELTA_MAX_ENTRIES,
+    pendingDeltaLabel: table,
+    pageKindLabel: "sweep",
+    pendingWrites,
+    readStoredPage: (limit: number): readonly number[] => readStoredIdentityIdPage(
+      requireStorageDatabase(),
+      table,
+      { afterId, limit }
+    ),
+    isDeleted: (pending: PendingIdentityPolicyWrite): boolean => pending.data === null,
+    compare: compareNumbersAscending,
+  });
   return {
-    ids,
-    nextCursor: ids.length === 0 ? afterId : ids[ids.length - 1]!,
-    done,
+    ids: page.items,
+    nextCursor: page.nextCursor,
+    done: page.done,
   };
 }
 

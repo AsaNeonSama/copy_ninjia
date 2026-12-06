@@ -208,7 +208,9 @@ Accompanied while open by SQLite WAL (`-wal`) and shared-memory (`-shm`) sidecar
 - **Read-only startup preflight**: Startup scans and decodes every persisted file in read-only mode first (including all `joinlog/` files within the retention window), adopts state into memory only after every domain passes, then provisions missing directories, cleans orphan temp files, and schedules daily maintenance in `bot.json`'s `time_zone`.
 - **Midnight maintenance cron**: Runs daily at `00:00` (`DISK_IO_MAINTENANCE_CRON` in `packages/consts/diskIO/maintenance.ts`) in order: `/wed` member revalidation, fortune rollover, log rotation, AI token aggregation, join-log pruning, ad-sample cleanup, Challenge log compaction, and ad-bypass credit decay. An error in one task never aborts the rest.
 - **Temporary files vs. pure in-memory state**:
-  - Atomic-write temp files (`.<target>.<pid>.<uuid>.tmp`) left behind by hard crashes are logged without deletion during preflight and reclaimed by post-adoption maintenance.
+  - Atomic-write temp files (`.<target>.<pid>.<uuid>.tmp`) left behind by hard crashes are handled in two layers:
+    - **Main thread**: After acquiring the single-instance lock and before validating the config directory layout, it deletes leftover temp files of `state.json` and `totp.json`, `bot.lock` helper files whose owner is no longer running, and whitelisted `config/static/` and `config/dynamic/` temp files written by this process or by a process that no longer exists.
+    - **Disk I/O Worker**: The read-only preflight of each `memory/` domain silently skips `.tmp` files; startup maintenance deletes them after every domain has been adopted.
   - `storage.sqlite-wal` and `storage.sqlite-shm` are active SQLite WAL files—**never delete them as temp files**.
   - Join-challenge countdown timers, pending ad-detection queues, and short-lived Telegram caches live purely in memory.
 

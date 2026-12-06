@@ -1,6 +1,6 @@
 import { DEFAULT_BOT_TIME_ZONE } from "../../packages/consts/bot";
 import { adoptTimeZone, getTimeZone } from "../../packages/config/time";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   adoptCronConfig,
   loadCronConfig,
   parseCronConfig,
+  verifyCronConfigLocalSources,
 } from "../../packages/config/cron";
 import { adoptAgentDeploymentConfig } from "../../packages/config/agent";
 import { TTS_DEFAULT_BOT_LANGUAGE, TTS_DEFAULT_STYLE, VOICE_OPERATOR_TEXT_MAX_CHARS, VOICE_TONE_MAX_CHARS } from "../../packages/consts/aiChat/voiceMessage";
@@ -19,6 +20,7 @@ import { CRON_CONFIG_PATH, PROJECT_ROOT, RUNTIME_DATA_ROOT } from "../../package
 import {
   CRON_ALL_CHATS,
   CRON_EXCEPT_CHATS,
+  CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY,
   CRON_MAX_ACTIONS_PER_TASK,
   CRON_MAX_CHAT_IDS_PER_TASK,
   CRON_MAX_IMAGES,
@@ -483,4 +485,194 @@ test("图片来源数组在编译期只读", () => {
     }
   };
   expect(assertReadonly).toBeDefined();
+});
+
+describe("verifyCronConfigLocalSources", () => {
+  test("按 (kind, target) 去重避免重复 stat，且同一路径按 file 与 directory 分别核验", async () => {
+    const sharedFile: string = join(FILES_ROOT, "shared.png");
+    const sharedDir: string = join(FILES_ROOT, "gallery");
+    mkdirSync(sharedDir, { recursive: true });
+    await Bun.write(sharedFile, "img");
+
+    const config: CronConfig = parseCronConfig([
+      task({
+        name: "t1",
+        actions: [
+          { type: "send_file", payload: { path: sharedFile } },
+          { type: "send_image", payload: { path: [sharedFile, sharedFile] } },
+          { type: "send_image", payload: { rand_image: true, path: sharedDir } },
+          { type: "send_image", payload: { rand_image: true } },
+          { type: "send_message", payload: { content: "hi" } },
+        ],
+      }),
+      task({
+        name: "t2",
+        actions: [
+          { type: "send_file", payload: { path: sharedFile } },
+          { type: "send_image", payload: { rand_image: true, path: sharedDir } },
+          { type: "send_image", payload: { url: ["https://e.com/a.png"] } },
+        ],
+      }),
+    ], PATH);
+
+    const statCalls = new Map<string, number>();
+    const realBunFile: typeof Bun.file = Bun.file;
+    const fileSpy = spyOn(Bun, "file").mockImplementation(((targetPath: string, options?: BlobPropertyBag) => {
+      const bunFile: Bun.BunFile = realBunFile(targetPath, options);
+      if (typeof targetPath !== "string" || !targetPath.startsWith(FILES_ROOT)) return bunFile;
+      return {
+        stat: async (): Promise<Awaited<ReturnType<Bun.BunFile["stat"]>>> => {
+          statCalls.set(targetPath, (statCalls.get(targetPath) ?? 0) + 1);
+          return bunFile.stat();
+        },
+      } as unknown as Bun.BunFile;
+    }) as typeof Bun.file);
+
+    try {
+      await verifyCronConfigLocalSources(config, PATH);
+      expect(statCalls.get(sharedFile)).toBe(1);
+      expect(statCalls.get(sharedDir)).toBe(1);
+      expect(statCalls.size).toBe(2);
+
+      // 无本地路径时不触发 stat。
+      statCalls.clear();
+      const noLocalConfig: CronConfig = parseCronConfig([
+        task({
+          actions: [
+            { type: "send_message", payload: { content: "only text" } },
+            { type: "send_image", payload: { rand_image: true } },
+            { type: "send_file", payload: { url: "https://e.com/f.pdf" } },
+          ],
+        }),
+      ], PATH);
+      await verifyCronConfigLocalSources(noLocalConfig, PATH);
+      expect(statCalls.size).toBe(0);
+
+      // 同一路径先按 file 核验通过、再按 directory 核验时不得误去重，应报出后者精确 JSONPath。
+      statCalls.clear();
+      const crossKindConfig: CronConfig = parseCronConfig([
+        task({
+          actions: [
+            { type: "send_file", payload: { path: sharedFile } },
+            { type: "send_image", payload: { rand_image: true, path: sharedFile } },
+          ],
+        }),
+      ], PATH);
+      await expect(verifyCronConfigLocalSources(crossKindConfig, PATH)).rejects.toThrow(
+        `${PATH}: $[0].actions[1].payload.path must be an existing directory.`
+      );
+      expect(statCalls.get(sharedFile)).toBe(2);
+    } finally {
+      fileSpy.mockRestore();
+    }
+  });
+
+  test("多个失败并发乱序完成时严格保留首次出现顺序的第一个失败 JSONPath（含重复缺失目标）", async () => {
+    mkdirSync(FILES_ROOT, { recursive: true });
+    const okFile: string = join(FILES_ROOT, "ok.png");
+    const firstMissing: string = join(FILES_ROOT, "missing-first.png");
+    const secondMissing: string = join(FILES_ROOT, "missing-second.png");
+    await Bun.write(okFile, "ok");
+
+    const config: CronConfig = parseCronConfig([
+      task({
+        name: "first-task",
+        actions: [
+          { type: "send_file", payload: { path: okFile } },
+          { type: "send_image", payload: { path: [okFile, firstMissing, secondMissing] } },
+        ],
+      }),
+      task({
+        name: "second-task",
+        actions: [
+          { type: "send_file", payload: { path: firstMissing } },
+          { type: "send_file", payload: { path: secondMissing } },
+        ],
+      }),
+    ], PATH);
+
+    const secondSettled = Promise.withResolvers<void>();
+    const statCalls = new Map<string, number>();
+    const realBunFile: typeof Bun.file = Bun.file;
+    const fileSpy = spyOn(Bun, "file").mockImplementation(((targetPath: string, options?: BlobPropertyBag) => {
+      const bunFile: Bun.BunFile = realBunFile(targetPath, options);
+      if (typeof targetPath !== "string" || !targetPath.startsWith(FILES_ROOT)) return bunFile;
+      return {
+        stat: async (): Promise<Awaited<ReturnType<Bun.BunFile["stat"]>>> => {
+          statCalls.set(targetPath, (statCalls.get(targetPath) ?? 0) + 1);
+          if (targetPath === firstMissing) {
+            // 强制靠前的缺失路径晚于靠后的缺失路径完成，验证按首次出现顺序保序抛错。
+            await secondSettled.promise;
+          }
+          try {
+            return await bunFile.stat();
+          } finally {
+            if (targetPath === secondMissing) secondSettled.resolve();
+          }
+        },
+      } as unknown as Bun.BunFile;
+    }) as typeof Bun.file);
+
+    try {
+      await expect(verifyCronConfigLocalSources(config, PATH)).rejects.toThrow(
+        `${PATH}: $[0].actions[1].payload.path[1] must be an existing regular file.`
+      );
+      expect(statCalls.get(okFile)).toBe(1);
+      expect(statCalls.get(firstMissing)).toBe(1);
+      expect(statCalls.get(secondMissing)).toBe(1);
+    } finally {
+      secondSettled.resolve();
+      fileSpy.mockRestore();
+    }
+  });
+
+  test("超过批量并发上限的唯一本地来源受 CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY 约束", async () => {
+    mkdirSync(FILES_ROOT, { recursive: true });
+    const totalFiles: number = CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY + 6;
+    const actions: Record<string, unknown>[] = [];
+    for (let index: number = 0; index < totalFiles; index++) {
+      const filePath: string = join(FILES_ROOT, `asset-${index}.png`);
+      await Bun.write(filePath, "img");
+      actions.push({ type: "send_file", payload: { path: filePath } });
+    }
+    const tasks: Record<string, unknown>[] = [];
+    for (let start: number = 0; start < actions.length; start += CRON_MAX_ACTIONS_PER_TASK) {
+      tasks.push(task({
+        name: `batch-${start}`,
+        actions: actions.slice(start, start + CRON_MAX_ACTIONS_PER_TASK),
+      }));
+    }
+    const config: CronConfig = parseCronConfig(tasks, PATH);
+
+    let inFlight: number = 0;
+    let maxInFlight: number = 0;
+    let statCount: number = 0;
+    const realBunFile: typeof Bun.file = Bun.file;
+    const fileSpy = spyOn(Bun, "file").mockImplementation(((targetPath: string, options?: BlobPropertyBag) => {
+      const bunFile: Bun.BunFile = realBunFile(targetPath, options);
+      if (typeof targetPath !== "string" || !targetPath.startsWith(FILES_ROOT)) return bunFile;
+      return {
+        stat: async (): Promise<Awaited<ReturnType<Bun.BunFile["stat"]>>> => {
+          inFlight += 1;
+          statCount += 1;
+          if (inFlight > maxInFlight) maxInFlight = inFlight;
+          try {
+            await Bun.sleep(2);
+            return await bunFile.stat();
+          } finally {
+            inFlight -= 1;
+          }
+        },
+      } as unknown as Bun.BunFile;
+    }) as typeof Bun.file);
+
+    try {
+      await verifyCronConfigLocalSources(config, PATH);
+      expect(statCount).toBe(totalFiles);
+      expect(maxInFlight).toBeGreaterThan(1);
+      expect(maxInFlight).toBeLessThanOrEqual(CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY);
+    } finally {
+      fileSpy.mockRestore();
+    }
+  });
 });

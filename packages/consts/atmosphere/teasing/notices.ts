@@ -1,4 +1,5 @@
 import type { AtmosphereNotices } from "../../../types/atmosphereNotices";
+import { CJK_ACTION_WORD_MAX_LENGTH } from "../../commands";
 
 /** 雌小鬼风格通知表；显式 mesugaki 或风格缺省且使用内置人设时使用。 */
 export const NOTICE_TEXTS: Readonly<AtmosphereNotices> = {
@@ -76,7 +77,7 @@ export const NOTICE_TEXTS: Readonly<AtmosphereNotices> = {
   statusTelegram: "本天才往 Telegram 递的消息，忙着呢♡：",
   statusTelegramActive: (active: number): string => `• 正在递 ${active}`,
   statusTelegramPending: (pending: number, capacity: number): string => `• 被 429 拦下排队 ${pending}/${capacity}，哼♡`,
-  actionUsage: "笨蛋，/x 只是菜单里的用法说明啦——把 x 换成任意 1~2 个中文字直接发，比如 /咬、/贴贴，再回复 TA 的消息或者加 @username 指定对象♡",
+  actionUsage: `笨蛋，/x 只是菜单里的用法说明啦——把 x 换成任意 1~${CJK_ACTION_WORD_MAX_LENGTH} 个中文字直接发，比如 /咬、/贴贴，再回复 TA 的消息或者加 @username 指定对象♡`,
   actionMissingTarget: (actionWord: string, command: string): string => `笨蛋，要 ${actionWord} 谁呀？回复 TA 的一条消息，或者写成 /${command} @username 再来♡`,
   actionInvalidTarget: (rawArgument: string, actionWord: string): string => `笨蛋，${rawArgument} 才不是完整合法的 Telegram 用户名，本天才可不会对着空气 ${actionWord}♡`,
   actionUnknownTarget: (rawUsername: string, actionWord: string): string => `笨蛋，@${rawUsername} 都还没说过话呢，本天才不认识这号杂鱼，回复 TA 的消息再 ${actionWord} 吧♡`,

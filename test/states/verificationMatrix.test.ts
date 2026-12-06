@@ -60,9 +60,7 @@ const VERIFICATION_ROWS: Readonly<Record<VerificationRowLabel, () => Verificatio
     invitedBy: undefined,
     reminderMessageId: 11,
     replyReminderMessageId: undefined,
-    replyReminderRequested: false,
     welcomeAnchorMessageId: undefined,
-    reminderSuperseded: false,
     joinedAt: JOINED_AT,
     expiresAt: JOINED_AT + VERIFICATION_TIMEOUT_MS,
   }),
@@ -202,6 +200,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   kickPending: verificationRow({
     left: GONE,
     guardDisabled: GONE,
+    confirmedThreadComment: ["exempt", ["retractJoinCount", "sendWelcome"]],
     callback: ["same", ["answerCallback"]],
     terminalPersisted: ["same", ["deleteMessage", "kickMember"]],
     terminalAttemptBudgetExhausted: GONE,
@@ -403,5 +402,112 @@ describe("入群验证状态 × 事件矩阵", () => {
 
     const kicked: VerificationState = kickedOf(LABEL, false, 10_000);
     expect(joinCreatesNewRecord(kicked, { ...baseJoinEvent, announcementMessageId: 99 })).toBeTrue();
+  });
+
+  test("豁免入群在 kicked 与 kickPending 各子状态、宽限窗与公告组合下的矩阵转移", () => {
+    type KickRow = "kicked" | "kickPending:fresh" | "kickPending:effectStarted" | "kickPending:executionStarted";
+    type Timing = "withinGrace" | "afterGrace" | "rollback";
+    type ExemptionSource = "identity" | "actorSync" | "channelComment";
+
+    const makeKickState: Readonly<Record<KickRow, () => VerificationState>> = {
+      kicked: (): VerificationState => kickedOf(LABEL, false, JOINED_AT),
+      "kickPending:fresh": (): VerificationState => kickPendingOf({
+        label: LABEL,
+        isBot: false,
+        requestedAt: JOINED_AT,
+        countedJoinAt: JOINED_AT,
+        announcementMessageId: 10,
+      }),
+      "kickPending:effectStarted": (): VerificationState => {
+        const state: KickPendingState = kickPendingOf({
+          label: LABEL,
+          isBot: false,
+          requestedAt: JOINED_AT,
+          countedJoinAt: JOINED_AT,
+          announcementMessageId: 10,
+        });
+        state.effectStarted = true;
+        return state;
+      },
+      "kickPending:executionStarted": (): VerificationState => {
+        const state: KickPendingState = kickPendingOf({
+          label: LABEL,
+          isBot: false,
+          requestedAt: JOINED_AT,
+          countedJoinAt: JOINED_AT,
+          announcementMessageId: 10,
+        });
+        state.effectStarted = true;
+        state.executionStarted = true;
+        return state;
+      },
+    };
+
+    const timingNow: Readonly<Record<Timing, number>> = {
+      withinGrace: JOINED_AT + KICKED_REJOIN_GRACE_MS,
+      afterGrace: JOINED_AT + KICKED_REJOIN_GRACE_MS + 1,
+      rollback: JOINED_AT - 1,
+    };
+
+    const combinations = cartesianProduct({
+      row: [
+        "kicked",
+        "kickPending:fresh",
+        "kickPending:effectStarted",
+        "kickPending:executionStarted",
+      ] as readonly KickRow[],
+      timing: ["withinGrace", "afterGrace", "rollback"] as readonly Timing[],
+      announcementMessageId: [undefined, 10, 99] as readonly (number | undefined)[],
+      source: ["identity", "actorSync", "channelComment"] as readonly ExemptionSource[],
+    });
+    expect(combinations).toHaveLength(108);
+
+    for (const item of combinations) {
+      const before: VerificationState = makeKickState[item.row]();
+      const event: JoinEvent = {
+        type: "join",
+        memberId: 100,
+        label: LABEL,
+        isBot: false,
+        announcementMessageId: item.announcementMessageId,
+        actorId: item.source === "actorSync" ? 7 : undefined,
+        identityExempt: item.source === "identity",
+        actorSyncExempt: item.source === "actorSync",
+        adminCacheFresh: true,
+        lockdownActive: true,
+        recentComment: item.source === "channelComment" ? { messageId: 55 } : undefined,
+        now: timingNow[item.timing],
+      };
+
+      expect(joinCreatesNewRecord(before, event)).toBeFalse();
+      const transition: VerificationTransition = transitionVerification(before, event);
+      const actual: VerificationCell = [
+        verificationNextLabel(before, transition.next),
+        transition.effects.map((effect: VerificationEffect): VerificationEffect["kind"] => effect.kind),
+      ];
+
+      let expected: VerificationCell;
+      if (item.row === "kickPending:executionStarted") {
+        expected = ["same", ["logUncancelableKickExemption"]];
+      } else if (item.row === "kicked") {
+        if (item.timing === "withinGrace") {
+          expected = ["same", ["logUncancelableKickExemption"]];
+        } else {
+          expected = ["exempt", item.source === "channelComment" ? ["sendWelcome"] : []];
+        }
+      } else {
+        const isRejoin: boolean = item.timing !== "withinGrace" && item.announcementMessageId !== 10;
+        const effects: VerificationEffect["kind"][] = [];
+        if (isRejoin) {
+          if (item.row === "kickPending:fresh") effects.push("deleteMessage");
+        } else {
+          effects.push("retractJoinCount");
+        }
+        if (item.source === "channelComment") effects.push("sendWelcome");
+        expected = ["exempt", effects];
+      }
+
+      expect(actual).toEqual(expected);
+    }
   });
 });

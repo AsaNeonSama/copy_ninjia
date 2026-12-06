@@ -11,8 +11,6 @@ import { handlePersistFailed, handleStatePersisted } from "./lockdown/persistenc
 import {
   handleChatGone,
   handleDeactivate,
-  handleReapplyResult,
-  handleReapplyRetryFired,
   handleRestoreResult,
   handleRestoreRetryFired,
   handleRestoreTimerFired,
@@ -36,14 +34,12 @@ import type {
  *   APPLYING prepared ──加锁结果不确定──> RESTORING
  *   APPLYING ──提交未派发、准备或持久化失败──> INACTIVE
  *   APPLYING ──提交已派发、持久化失败──> RESTORING
- *   ACTIVE / RECONCILING ──到期或解除──> RESTORING
+ *   ACTIVE ──到期或解除──> RESTORING
  *   RESTORING ──恢复成功──> INACTIVE
  *   RESTORING ──再次超阈值──> RESTORING
- *   ACTIVE ──迟到恢复成功──> RECONCILING
- *   RECONCILING ──重新收紧成功──> ACTIVE
  *   任一阶段 ──群已不存在（chatGone）──> INACTIVE
  *
- * 恢复或重新收紧失败时保留对应阶段并重试；持久化失败按当前阶段发出补偿效果。
+ * 恢复失败时保留 RESTORING 阶段并重试；持久化失败按当前阶段发出补偿效果。
  * @param state 当前群聊的私密模式状态，未激活（INACTIVE）时为 undefined。
  * @param event 驱动私密模式状态转移的事件。
  * @returns 转移后的下一私密模式状态及待执行副作用。
@@ -71,16 +67,12 @@ export function transitionLockdown(
       return handleRestoreTimerFired(state, event);
     case "restoreRetryFired":
       return handleRestoreRetryFired(state);
-    case "reapplyRetryFired":
-      return handleReapplyRetryFired(state);
     case "deactivate":
       return handleDeactivate(state, event);
     case "chatGone":
       return handleChatGone(state);
     case "restoreResult":
       return handleRestoreResult(state, event);
-    case "reapplyResult":
-      return handleReapplyResult(state, event);
     case "announcementResult":
       return handleAnnouncementResult(state, event);
     case "adopt":

@@ -9,7 +9,7 @@ import type {
 } from "../../types/miniApp/chats";
 import { exhaustiveList } from "../exhaustiveList";
 
-/** 群热发言记录接口缺省每页返回的条数（10 条）。不变量：属于 `MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS` 档位；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/messages.ts` 与 `packages/mini-app-frontend/components/MessagesView.tsx`。 */
+/** 群热发言记录接口缺省每页返回的条数（10 条）。不变量：属于 `MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS` 档位；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/messages.ts` 与 `packages/mini-app-frontend/components/MessagesView.tsx`。 */
 export const MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE: number = 10;
 
 /** 群热发言记录页面可选的每页条数档位（默认 10 条，可切换 15、20 条）。不变量：升序正整数只读数组，仅包含 10、15、20 三档。所属模块：`packages/mini-app-frontend/components/MessagesView.tsx`。 */
@@ -23,7 +23,7 @@ export const MINI_APP_CHATS_PAGE_SIZE_OPTIONS: readonly number[] = [10, 15, 20];
 
 /**
  * Mini App 群详情页可操作的功能开关全集（含 `/init` 总开关）。
- * 不变量：与 `MiniAppFeatureKey` 联合类型一一对应；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/components/ChatFeatureListCard.tsx` 与 `packages/mini-app-frontend/components/skeletons/ChatDetailSkeleton.tsx`。
+ * 不变量：与 `MiniAppFeatureKey` 联合类型一一对应；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/components/ChatFeatureListCard.tsx` 与 `packages/mini-app-frontend/components/skeletons/ChatDetailSkeleton.tsx`。
  */
 export const MINI_APP_FEATURE_KEYS: readonly MiniAppFeatureKey[] =
   exhaustiveList<MiniAppFeatureKey>()([
@@ -38,13 +38,13 @@ export const MINI_APP_FEATURE_KEYS: readonly MiniAppFeatureKey[] =
 
 /**
  * Mini App 群详情页批量清理新进群成员（`/batch_kick`）允许的最短回溯小时数。
- * 不变量：正整数下界 1，与 `packages/consts/miniApp.ts` 同名常量一致。所属模块：`packages/mini-app-frontend/store/chatMutationActions.ts`、`packages/mini-app-frontend/components/ChatJoinCleanCard.tsx` 与 `packages/mini-app-frontend/components/animations/useAnimatedRangeProgress.ts`。
+ * 不变量：正整数下界 1，与 `packages/consts/miniApp/features.ts` 同名常量一致。所属模块：`packages/mini-app-frontend/store/chatMutationActions.ts`、`packages/mini-app-frontend/components/ChatJoinCleanCard.tsx` 与 `packages/mini-app-frontend/components/animations/useAnimatedRangeProgress.ts`。
  */
 export const MINI_APP_BATCH_KICK_MIN_HOURS: number = 1;
 
 /**
  * Mini App 群详情页批量清理新进群成员（`/batch_kick`）允许的最长回溯小时数。
- * 不变量：正整数上界 24，与 `packages/consts/miniApp.ts` 同名常量一致。所属模块：`packages/mini-app-frontend/store/chatMutationActions.ts`、`packages/mini-app-frontend/components/ChatJoinCleanCard.tsx` 与 `packages/mini-app-frontend/components/animations/useAnimatedRangeProgress.ts`。
+ * 不变量：正整数上界 24，与 `packages/consts/miniApp/features.ts` 同名常量一致。所属模块：`packages/mini-app-frontend/store/chatMutationActions.ts`、`packages/mini-app-frontend/components/ChatJoinCleanCard.tsx` 与 `packages/mini-app-frontend/components/animations/useAnimatedRangeProgress.ts`。
  */
 export const MINI_APP_BATCH_KICK_MAX_HOURS: number = 24;
 
@@ -85,7 +85,7 @@ export const MINI_APP_CHAT_TARGET_KINDS: readonly MiniAppChatTargetKind[] =
 
 /**
  * Mini App 群内追着翻目标支持的目标语言闭集。
- * 不变量：与 `MiniAppTranslateLanguage` 联合类型一一对应；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/components/ChatTargetsMemberPanels.tsx`。
+ * 不变量：与 `MiniAppTranslateLanguage` 联合类型一一对应；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/components/ChatTargetsMemberPanels.tsx`。
  */
 export const MINI_APP_TRANSLATE_LANGUAGES: readonly MiniAppTranslateLanguage[] =
   exhaustiveList<MiniAppTranslateLanguage>()([

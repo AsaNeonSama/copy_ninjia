@@ -56,39 +56,3 @@ describe("handleAdopt：接管 APPLYING", () => {
     ]);
   });
 });
-
-describe("handleAdopt：接管 RECONCILING", () => {
-  test("已确认落盘：排恢复后立刻重新收紧", () => {
-    const { next, effects }: LockdownTransition = handleAdopt(undefined, adoptEvent("reconciling"));
-
-    expect(next).toEqual({
-      kind: "reconciling",
-      originalPermissions: PERMS,
-      intentId: INTENT_ID,
-      reapplyAfterPersist: false,
-      announced: true,
-      announcementPending: false,
-      announcementMessageId: MESSAGE_ID,
-    });
-    expect(effects).toEqual([
-      { kind: "prefetchAdmins", onlyIfCold: false },
-      { kind: "scheduleRestore", delayMs: REMAINING_MS },
-      { kind: "beginReapply" },
-    ]);
-  });
-
-  test("未确认落盘且没公告过：补公告、排恢复，等回执再收紧", () => {
-    const { next, effects }: LockdownTransition = handleAdopt(
-      undefined,
-      adoptEvent("reconciling", { ...UNANNOUNCED, persisted: false })
-    );
-
-    expect(next?.kind === "reconciling" ? next.reapplyAfterPersist : undefined).toBeTrue();
-    expect(next?.announcementPending).toBeTrue();
-    expect(effects).toEqual([
-      { kind: "prefetchAdmins", onlyIfCold: false },
-      { kind: "beginLockdownAnnouncement" },
-      { kind: "scheduleRestore", delayMs: REMAINING_MS },
-    ]);
-  });
-});

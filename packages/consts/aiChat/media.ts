@@ -48,7 +48,7 @@ export const MEDIA_INLINE_PROMPT_RESERVE_BYTES: number = 1_000_000;
  * 单张视觉图片（下载与转码后）允许读入内存并内联进请求的最大字节数，也是下载
  * 与 photo 档位选择的上限，以及一次生图全部参考图与单次广告检测消息束全部视觉附件的合计上限。按 base64 编码后加
  * MEDIA_INLINE_PROMPT_RESERVE_BYTES 恰好不超过 MEDIA_INLINE_REQUEST_MAX_BYTES 推导。所属模块：
- * workers/aiChat/ai/telegramImage.ts、infra/telegram/workerRequests.ts、libs/telegramImage.ts、
+ * infra/telegram/visionImage.ts、infra/telegram/workerRequests.ts、libs/telegramImage.ts、
  * workers/aiChat/ai/tools/replyToolset/imageGeneration.ts 与 workers/antiRaid/adDetect/media.ts。
  */
 export const MEDIA_MAX_DOWNLOAD_BYTES: number =

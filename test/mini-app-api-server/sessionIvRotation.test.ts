@@ -14,7 +14,7 @@ import type {
 } from "../../packages/types/miniApp/auth";
 import type { MiniAppEncryptedEnvelope } from "../../packages/types/miniApp/configs";
 import {
-  buildSignedTestInitData,
+  createAdminInitData,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -55,6 +55,9 @@ const {
   issueMiniAppAuthSession,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppGalleryDownloadTicket } = await import(
+  "../../packages/mini-app-api-server/auth/downloadTicket"
+);
 const {
   clearPendingMiniAppSessionKey,
   commitMiniAppSessionAccess,
@@ -78,21 +81,10 @@ const {
   performMiniAppTestEcdhLogin,
 } = await import("../helpers/miniAppRequest");
 
-/**
- * 构造当前时刻签名的超级管理员 `initData`。
- * @returns 已签名的 `initData` 查询字符串。
- */
-function adminInitData(): string {
-  return buildSignedTestInitData({
-    botToken: BOT_TOKEN,
-    authDate: Math.floor(Date.now() / 1_000),
-    user: {
-      id: SUPER_ADMIN_USER_ID,
-      first_name: "SuperAdmin",
-      username: "super_admin",
-    },
-  });
-}
+const adminInitData: () => string = createAdminInitData({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+});
 
 /**
  * 为指定会话的 `seenRequestIvs` 补齐占位 IV 至目标条目数。
@@ -528,5 +520,253 @@ describe("Mini App AES-256-GCM IV 水位主动轮换与硬上限防护", () => {
     miniAppAuthSessions.clear();
     purgeExpiredAuthSessions(graceDeadline + 10);
     expect(miniAppAuthSessionWatermark.nextPurgeAt).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  test("提交期间并发请求跨过 4096 IV 硬上限时在 commit 阶段按谱系吊销会话及关联下载票据", async () => {
+    const baseMs: number = 1_786_900_000_000;
+    setSystemTime(new Date(baseMs));
+    const galleryDir: string = getAssetConfig().randomHImageDirectory;
+    mkdirSync(galleryDir, { recursive: true });
+    const fileName: string = "iv-concurrent-cap.png";
+    await Bun.write(
+      join(galleryDir, fileName),
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    );
+
+    const password: string = getBotMiniAppConfig()!.password;
+    const login: MiniAppLoginSuccessResponse = (
+      await performMiniAppTestEcdhLogin({
+        initData: adminInitData(),
+        credentialPayload: { password },
+      })
+    ).payload as unknown as MiniAppLoginSuccessResponse;
+    const cryptoKey: CryptoKey = await importMiniAppAesGcmKey(login.sessionKey);
+    const session: Readonly<MiniAppAuthSession> =
+      miniAppAuthSessions.get(login.sessionToken)!;
+    const ticket = issueMiniAppGalleryDownloadTicket({
+      sessionLineageId: session.lineageId,
+      fileName,
+      downloadFileName: fileName,
+      nowMs: baseMs,
+    });
+
+    // 预填充至 4095 条，使两个并发请求同时通过 unwrap 阶段 IV 预检，随后第二条在 commit 阶段撞上 4096 硬上限。
+    fillSeenRequestIvs(
+      session,
+      MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS - 1,
+      "race-cap"
+    );
+
+    const sealedQuery1: string = await sealMiniAppQuery(
+      cryptoKey,
+      `fileName=${fileName}`,
+      "GET /api/gallery/file"
+    );
+    const sealedQuery2: string = await sealMiniAppQuery(
+      cryptoKey,
+      `fileName=${fileName}`,
+      "GET /api/gallery/file"
+    );
+
+    const firstEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const releaseFirst: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const secondEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const releaseSecond: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    let decryptCalls: number = 0;
+    const realDecrypt: typeof crypto.subtle.decrypt = crypto.subtle.decrypt.bind(
+      crypto.subtle
+    );
+    const decryptSpy = spyOn(crypto.subtle, "decrypt").mockImplementation(
+      async (
+        ...args: Parameters<typeof crypto.subtle.decrypt>
+      ): Promise<ArrayBuffer> => {
+        decryptCalls += 1;
+        const callIndex: number = decryptCalls;
+        const plain: ArrayBuffer = await realDecrypt(...args);
+        if (callIndex === 1) {
+          firstEntered.resolve();
+          await releaseFirst.promise;
+        } else if (callIndex === 2) {
+          secondEntered.resolve();
+          await releaseSecond.promise;
+        }
+        return plain;
+      }
+    );
+
+    try {
+      const req1Promise: Promise<Response> = dispatchRawMiniAppTestRequest(
+        new Request(
+          `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=${encodeURIComponent(sealedQuery1)}`,
+          {
+            method: "GET",
+            headers: {
+              [MINI_APP_INIT_DATA_HEADER]: adminInitData(),
+              [MINI_APP_SESSION_HEADER]: login.sessionToken,
+            },
+          }
+        )
+      );
+      const req2Promise: Promise<Response> = dispatchRawMiniAppTestRequest(
+        new Request(
+          `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=${encodeURIComponent(sealedQuery2)}`,
+          {
+            method: "GET",
+            headers: {
+              [MINI_APP_INIT_DATA_HEADER]: adminInitData(),
+              [MINI_APP_SESSION_HEADER]: login.sessionToken,
+            },
+          }
+        )
+      );
+
+      await firstEntered.promise;
+      await secondEntered.promise;
+      releaseFirst.resolve();
+      const firstRes: Response = await req1Promise;
+      expect(firstRes.status).toBe(200);
+      expect(session.seenRequestIvs.size).toBe(MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS);
+
+      releaseSecond.resolve();
+      const secondRes: Response = await req2Promise;
+      expect(secondRes.status).toBe(401);
+      expect(
+        ((await secondRes.json()) as { readonly error: string }).error
+      ).toBe("SESSION_EXPIRED");
+      expect(miniAppAuthSessions.size).toBe(0);
+      expect(miniAppGalleryDownloadTickets.has(ticket.ticket)).toBeFalse();
+    } finally {
+      releaseFirst.resolve();
+      releaseSecond.resolve();
+      decryptSpy.mockRestore();
+    }
+  });
+
+  test("commitMiniAppSessionAccess 缺省 requestToken 推断及已轮换谱系回退的 IV 重放与超限吊销", () => {
+    const baseMs: number = 1_786_950_000_000;
+    const s1: Readonly<MiniAppAuthSession> = issueMiniAppAuthSession(baseMs);
+
+    // 1. 缺省 requestToken 时按 matchedViaPrevious 推断：无 previousToken 时安全回落到 session.token。
+    const directOmitted = commitMiniAppSessionAccess({
+      session: s1,
+      matchedViaPrevious: false,
+      allowRotation: false,
+      nowMs: baseMs + 100,
+    });
+    expect(directOmitted.ok).toBeTrue();
+
+    const prevFallbackOmitted = commitMiniAppSessionAccess({
+      session: s1,
+      matchedViaPrevious: true,
+      allowRotation: false,
+      nowMs: baseMs + 200,
+    });
+    expect(prevFallbackOmitted.ok).toBeTrue();
+
+    // 旋转 s1 -> s2，使 s2.previousToken = s1.token 且 s2.previousSeenRequestIvs 含有 "iv-old-1"。
+    s1.seenRequestIvs.add("iv-old-1");
+    const rotateMs: number = s1.nextRefreshAt + 1;
+    const rotatedResult = commitMiniAppSessionAccess({
+      session: s1,
+      requestToken: s1.token,
+      matchedViaPrevious: false,
+      allowRotation: true,
+      nowMs: rotateMs,
+    });
+    expect(rotatedResult.ok).toBeTrue();
+    if (!rotatedResult.ok || !rotatedResult.rotated) {
+      throw new Error("Expected rotation from s1 to s2.");
+    }
+    const s2: Readonly<MiniAppAuthSession> = rotatedResult.session;
+    expect(s2.previousToken).toBe(s1.token);
+
+    // 缺省 requestToken 且 matchedViaPrevious: true 时命中 s2.previousToken，不作废 previousToken。
+    const prevOmitted = commitMiniAppSessionAccess({
+      session: s2,
+      matchedViaPrevious: true,
+      allowRotation: false,
+      nowMs: rotateMs + 10,
+    });
+    expect(prevOmitted.ok).toBeTrue();
+    expect(miniAppAuthSessions.get(s2.token)?.previousToken).toBe(s1.token);
+
+    // 2. 用新令牌确认 s2 清除 previousToken，随后以过期旧令牌 s1.token 走谱系回退路径验证 IV 重放与超限。
+    const confirmResult = commitMiniAppSessionAccess({
+      session: s2,
+      requestToken: s2.token,
+      matchedViaPrevious: false,
+      allowRotation: false,
+      acceptedRequestIvs: ["iv-new-1"],
+      nowMs: rotateMs + 20,
+    });
+    expect(confirmResult.ok).toBeTrue();
+    expect(miniAppAuthSessions.get(s2.token)?.previousToken).toBeUndefined();
+
+    // 谱系回退（matchedViaPrevious: true，previousSeenRequestIvs 存在）拦截旧纪元 IV 重放，不吊销存活会话。
+    const replayPrev = commitMiniAppSessionAccess({
+      session: s2,
+      requestToken: s1.token,
+      matchedViaPrevious: true,
+      allowRotation: false,
+      acceptedRequestIvs: ["iv-old-1"],
+      nowMs: rotateMs + 30,
+    });
+    expect(replayPrev).toEqual({ ok: false, reason: "replay" });
+    expect(miniAppAuthSessions.has(s2.token)).toBeTrue();
+
+    // 谱系回退（matchedViaPrevious: true，previousSeenRequestIvs 缺失）回退检查 session.seenRequestIvs。
+    const s2WithoutPrevIvs: Readonly<MiniAppAuthSession> = {
+      ...s2,
+      previousSeenRequestIvs: undefined,
+    };
+    const replayPrevFallback = commitMiniAppSessionAccess({
+      session: s2WithoutPrevIvs,
+      requestToken: s1.token,
+      matchedViaPrevious: true,
+      allowRotation: false,
+      acceptedRequestIvs: ["iv-new-1"],
+      nowMs: rotateMs + 35,
+    });
+    expect(replayPrevFallback).toEqual({ ok: false, reason: "replay" });
+    expect(miniAppAuthSessions.has(s2.token)).toBeTrue();
+
+    // 谱系回退（matchedViaPrevious: false）拦截原快照 seenRequestIvs 重放。
+    const replayDirectSnapshot = commitMiniAppSessionAccess({
+      session: s1,
+      requestToken: s1.token,
+      matchedViaPrevious: false,
+      allowRotation: false,
+      acceptedRequestIvs: ["iv-old-1"],
+      nowMs: rotateMs + 40,
+    });
+    expect(replayDirectSnapshot).toEqual({ ok: false, reason: "replay" });
+    expect(miniAppAuthSessions.has(s2.token)).toBeTrue();
+
+    // 谱系回退触发 4096 IV 硬上限：按谱系立即吊销最新存活会话 s2 与关联下载票据。
+    const ticket = issueMiniAppGalleryDownloadTicket({
+      sessionLineageId: s2.lineageId,
+      fileName: "lineage-cap.png",
+      downloadFileName: "lineage-cap.png",
+      nowMs: rotateMs + 40,
+    });
+    const prevSeenIvs: Set<string> = s2.previousSeenRequestIvs!;
+    for (
+      let i: number = prevSeenIvs.size;
+      i < MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS;
+      i += 1
+    ) {
+      prevSeenIvs.add(`lineage-cap-${i}`);
+    }
+    const lineageCapExceeded = commitMiniAppSessionAccess({
+      session: s2,
+      requestToken: s1.token,
+      matchedViaPrevious: true,
+      allowRotation: false,
+      acceptedRequestIvs: ["iv-lineage-overflow"],
+      nowMs: rotateMs + 50,
+    });
+    expect(lineageCapExceeded).toEqual({ ok: false, reason: "cap_exceeded" });
+    expect(miniAppAuthSessions.has(s2.token)).toBeFalse();
+    expect(miniAppGalleryDownloadTickets.has(ticket.ticket)).toBeFalse();
   });
 });

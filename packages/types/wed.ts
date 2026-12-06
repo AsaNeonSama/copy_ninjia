@@ -41,7 +41,7 @@ export interface WedMemberEntry {
   readonly enteredAt: number;
 }
 
-/** 主线程拥有的成员滑窗；修订号只用于进程内恢复定序，不写入 JSON。 */
+/** 主线程拥有的成员滑窗；持久化快照只落盘成员列表，不携带进程内脏标记。 */
 export interface WedMemberState {
   /**
    * 成员 ID → 进入时间；插入顺序即进入顺序，进入时间随之不减，首项最早。容量 WED_MEMBER_LIMIT，
@@ -50,7 +50,6 @@ export interface WedMemberState {
   readonly members: FifoMap<number, number>;
   /** 本窗口已分配过的最大进入时间；新成员取它与当前时刻的较大值，墙钟回拨时也不破坏顺序。 */
   latestEnteredAt: number;
-  revision: number;
   dirty: boolean;
 }
 

@@ -39,9 +39,7 @@ export function adoptVerificationState(record: VerificationSnapshot, now: number
         invitedBy: record.invitedBy,
         reminderMessageId: record.reminderMessageId,
         replyReminderMessageId: record.replyReminderMessageId,
-        replyReminderRequested: record.replyReminderRequested,
         welcomeAnchorMessageId: record.welcomeAnchorMessageId,
-        reminderSuperseded: record.reminderSuperseded,
         joinedAt: record.joinedAt,
         expiresAt: record.expiresAt,
       };

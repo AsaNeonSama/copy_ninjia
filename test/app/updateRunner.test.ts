@@ -222,7 +222,9 @@ describe("acknowledgement-safe update runner", () => {
           return [{ update_id: 30 }] as Update[];
         },
       },
-      handleUpdate: async (): Promise<void> => { throw new Error("durability barrier failed"); },
+      handleUpdate: async (update: Update): Promise<void> => {
+        throw new BotError(new Error("durability barrier failed"), { update } as Context);
+      },
       errorHandler: (): void => { handledErrors++; },
     };
 
@@ -251,7 +253,7 @@ describe("acknowledgement-safe update runner", () => {
           sentCopies++;
           return;
         }
-        throw new Error("second update failed");
+        throw new BotError(new Error("second update failed"), { update } as Context);
       },
       errorHandler: (): void => { handledErrors++; },
     };
@@ -295,9 +297,9 @@ describe("acknowledgement-safe update runner", () => {
       api: {
         getUpdates: async (): Promise<Update[]> => [{ update_id: 60 }] as Update[],
       },
-      handleUpdate: async (): Promise<void> => {
+      handleUpdate: async (update: Update): Promise<void> => {
         await gate.promise;
-        throw new Error("durability barrier failed during shutdown");
+        throw new BotError(new Error("durability barrier failed during shutdown"), { update } as Context);
       },
       errorHandler: (): void => { handledErrors++; },
     };
@@ -387,6 +389,60 @@ describe("acknowledgement-safe update runner", () => {
     }
   });
 
+  test("error handler 原样重抛 BotError 时不误报 handler 自身失败", async () => {
+    const update = { update_id: 51 } as Update;
+    const botError = new BotError(new Error("middleware failed"), { update } as Context);
+    const errorLog = spyOn(logger, "error").mockImplementation(() => undefined);
+    const fakeBot = {
+      api: {
+        getUpdates: async (): Promise<Update[]> => [update],
+      },
+      handleUpdate: async (): Promise<never> => { throw botError; },
+      errorHandler: (error: BotError<Context>): never => { throw error; },
+    };
+
+    try {
+      const runner = runAcknowledgedUpdateBatches(fakeBot as unknown as Bot, ["message"]);
+      await expect(runner.task()).rejects.toBe(botError);
+      expect(errorLog).not.toHaveBeenCalled();
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
+
+  test("handleUpdate 抛出非 BotError 异常时不调用 bot.errorHandler，直接记录带 updateId 的错误日志并重抛", async () => {
+    const update = { update_id: 55 } as Update;
+    const preMiddlewareError = new Error("bot not initialized");
+    const fetchOffsets: number[] = [];
+    let handledErrors: number = 0;
+    const errorLog = spyOn(logger, "error").mockImplementation(() => undefined);
+    const fakeBot = {
+      api: {
+        getUpdates: async (args: { offset: number }): Promise<Update[]> => {
+          fetchOffsets.push(args.offset);
+          return [update];
+        },
+      },
+      handleUpdate: async (): Promise<never> => { throw preMiddlewareError; },
+      errorHandler: (): void => { handledErrors++; },
+    };
+
+    try {
+      const runner = runAcknowledgedUpdateBatches(fakeBot as unknown as Bot, ["message"]);
+      await expect(runner.task()).rejects.toBe(preMiddlewareError);
+      expect(handledErrors).toBe(0);
+      expect(runner.hasFailedUpdate()).toBeTrue();
+      expect(fetchOffsets).toEqual([0]);
+      expect(errorLog).toHaveBeenCalledWith(
+        "Unhandled error while handling update:",
+        { updateId: 55 },
+        preMiddlewareError
+      );
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
+
   test("activeTask 在空闲时返回 null，在途时返回结算句柄且结算后 size 归零、hasFailedUpdate 已生效", async () => {
     const gate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     const observedSyncTasks: (Promise<void> | null)[] = [];
@@ -394,10 +450,10 @@ describe("acknowledgement-safe update runner", () => {
       api: {
         getUpdates: async (): Promise<Update[]> => [{ update_id: 80 }] as Update[],
       },
-      handleUpdate: async (): Promise<void> => {
+      handleUpdate: async (update: Update): Promise<void> => {
         observedSyncTasks.push(runner.activeTask());
         await gate.promise;
-        throw new Error("boom during shutdown drain");
+        throw new BotError(new Error("boom during shutdown drain"), { update } as Context);
       },
       errorHandler: (): void => {},
     };

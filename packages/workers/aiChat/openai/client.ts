@@ -3,15 +3,14 @@
  */
 
 import OpenAI from "openai";
+import { createOpenAiClient } from "../../../aiProviders/openai/sdkClient";
 import { openAiClientCache } from "../../../cache/workers/aiChat/openai";
 import { capabilityClient } from "../capabilityClient";
 import { logger } from "../../../infra/logger";
 import { reportOpenAiResponsesUsage } from "../../../infra/aiCacheUsage";
 import {
-  OPENAI_API_BASE_URL,
   OPENAI_REQUEST_MAX_RETRIES,
   OPENAI_REQUEST_TIMEOUTS_MS,
-  OPENAI_SDK_LOG_LEVEL,
 } from "../../../consts/aiChat/openai";
 import { runWithTimeoutSignal } from "../../../libs/abortSignal";
 import { classifyAiTextFailure, finalizeAiTextResult } from "../ai/utils/textResult";
@@ -38,17 +37,10 @@ export function getOpenAiClient(capability: AgentCapability): OpenAI {
     provider: "openai",
     capability,
     holder: openAiClientCache,
-    // 显式给出官方默认 baseURL 与日志级别，并将 organization/project/webhookSecret 置 null，使 SDK 不回退读取
-    // OPENAI_BASE_URL / OPENAI_LOG / OPENAI_ORG_ID / OPENAI_PROJECT_ID / OPENAI_WEBHOOK_SECRET 环境变量；
-    // 构造参数关不掉的 OPENAI_CUSTOM_HEADERS 由 consts/paths.ts 在加载时拒绝。
-    create: (config: ProviderCapabilityConfig<"openai">): OpenAI => new OpenAI({
+    create: (config: ProviderCapabilityConfig<"openai">): OpenAI => createOpenAiClient({
       apiKey: config.apiKey,
-      baseURL: config.baseUrl ?? OPENAI_API_BASE_URL,
-      organization: null,
-      project: null,
-      webhookSecret: null,
-      logLevel: OPENAI_SDK_LOG_LEVEL,
-      timeout: OPENAI_REQUEST_TIMEOUTS_MS[capability],
+      baseUrl: config.baseUrl,
+      timeoutMs: OPENAI_REQUEST_TIMEOUTS_MS[capability],
       maxRetries: OPENAI_REQUEST_MAX_RETRIES,
     }),
   });

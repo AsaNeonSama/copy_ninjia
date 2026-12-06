@@ -14,7 +14,6 @@ const loggerError = mock((..._args: unknown[]): void => {});
 const states = new Map<number, Record<string, unknown>>();
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 100,
   getBotConfig: (): BotConfig => ({
     timeZone: getTimeZone(),

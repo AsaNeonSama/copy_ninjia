@@ -23,6 +23,49 @@ export interface CollectTelegramMessageParams {
 }
 
 /**
+ * 判断命名导入说明符是否为纯类型导入（单条 `import { type X }` 或整句 `import type { X }`）。
+ *
+ * @param node 命名导入说明符节点
+ * @returns 属于纯类型导入时返回 true
+ */
+function isTypeOnlyImportSpecifier(node: ts.ImportSpecifier): boolean {
+  if (node.isTypeOnly) return true;
+  const namedImports: ts.Node | undefined = node.parent;
+  const clause: ts.Node | undefined = namedImports?.parent;
+  return (
+    clause !== undefined &&
+    ts.isImportClause(clause) &&
+    clause.phaseModifier === ts.SyntaxKind.TypeKeyword
+  );
+}
+
+/**
+ * 按文件收集目标导出名的运行期本地调用名集合（包含原导出名与非类型 `import { orig as alias }` 别名）。
+ *
+ * @param source 已解析的源文件 AST
+ * @param exportedNames 需要追踪的原导出名集合
+ * @returns 该文件内应匹配的本地标识符集合
+ */
+function collectImportedLocalNames(
+  source: ts.SourceFile,
+  exportedNames: ReadonlySet<string>
+): ReadonlySet<string> {
+  const localNames: Set<string> = new Set(exportedNames);
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isImportSpecifier(node) &&
+      !isTypeOnlyImportSpecifier(node) &&
+      exportedNames.has(node.propertyName?.text ?? node.name.text)
+    ) {
+      localNames.add(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return localNames;
+}
+
+/**
  * 核对命令提示清理、状态消息豁免与长期留存话题归属。
  *
  * @param params 仓库路径边界与可选预加载文件缓存/源码清单
@@ -72,7 +115,7 @@ export async function collectTelegramMessageProblems({
   for (const directory of ["workers", "antiRaid", "auto", "mini-app-api-server"]) {
     for (const path of filesUnder(join(sourceRoot, directory))) {
       const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
-      const sendNames: Set<string> = new Set(directSendNames);
+      const sendNames: ReadonlySet<string> = collectImportedLocalNames(source, directSendNames);
       const relativeToSource: string = relative(sourceRoot, path);
       const expectedBoundary: string | undefined = directBoundaries[relativeToSource];
       if (expectedBoundary !== undefined && directBoundaryStatus.get(relativeToSource) === "missing-file") {
@@ -92,12 +135,12 @@ export async function collectTelegramMessageProblems({
             directBoundaryStatus.set(relativeToSource, "ok");
           }
         }
-        if (ts.isImportSpecifier(node) && directSendNames.has(node.propertyName?.text ?? node.name.text)) {
-          sendNames.add(node.name.text);
-        }
-        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && sendNames.has(node.expression.text)) {
-          if (enclosingFunctionName(node) !== expectedBoundary) {
-            problems.push(`${relative(projectRoot, path)}: ordinary Worker/group notices must use the main-thread temporary-message boundary`);
+        if (ts.isCallExpression(node)) {
+          const callee: ts.Expression = unwrapExpression(node.expression);
+          if (ts.isIdentifier(callee) && sendNames.has(callee.text)) {
+            if (enclosingFunctionName(node) !== expectedBoundary) {
+              problems.push(`${relative(projectRoot, path)}: ordinary Worker/group notices must use the main-thread temporary-message boundary`);
+            }
           }
         }
         ts.forEachChild(node, visit);
@@ -114,29 +157,31 @@ export async function collectTelegramMessageProblems({
     problems.push(`packages/${relativeToSource}: directBoundaries registers ${expectedBoundary}, which ${detail}`);
   }
 
+  const photoResultSendNames: ReadonlySet<string> = new Set(["sendPhotoWithResult"]);
+  const forbiddenCommandTextImports: ReadonlySet<string> = new Set([
+    "sendEphemeralMessage",
+    "sendMessage",
+    "sendMessageWithResult",
+  ]);
+  const gagAndQaExemptImports: ReadonlySet<string> = new Set(["sendEphemeralMessage", "sendMessage"]);
   for (const path of commandTextOutputFiles) {
     const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
+    const localPhotoSendNames: ReadonlySet<string> = collectImportedLocalNames(source, photoResultSendNames);
     function visit(node: ts.Node): void {
-      // /wed 图片由按钮状态机拥有，只有此函数可直接发送并认领返回的消息 ID。
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.name.text === "sendPhoto") {
-        if (path !== wedMessagesPath || enclosingFunctionName(node) !== "sendWedResult") {
-          problems.push(`${relative(projectRoot, path)}: state-owned command photos must use sendWedResult`);
-        }
-      }
-      // /h_image 结果图片是用户授权的长期保留例外，只有这一个边界函数可以发送。
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) &&
-        node.expression.text === "sendPhotoWithResult") {
-        if (path !== hImageDrawPath || enclosingFunctionName(node) !== "sendHImageResult") {
-          problems.push(`${relative(projectRoot, path)}: long-lived command photos must use sendHImageResult`);
-        }
-      }
-      if (path === wedMessagesPath && ts.isImportSpecifier(node) &&
-        (node.propertyName?.text ?? node.name.text) === "sendCommandMessage") {
-        problems.push(`${relative(projectRoot, path)}: /wed state-owned photos must not use fixed-delay command cleanup`);
-      }
       if (ts.isCallExpression(node)) {
         const callee: ts.Expression = unwrapExpression(node.expression);
+        // /wed 图片由按钮状态机拥有，只有此函数可直接发送并认领返回的消息 ID。
+        if (ts.isPropertyAccessExpression(callee) && callee.name.text === "sendPhoto") {
+          if (path !== wedMessagesPath || enclosingFunctionName(node) !== "sendWedResult") {
+            problems.push(`${relative(projectRoot, path)}: state-owned command photos must use sendWedResult`);
+          }
+        }
+        // /h_image 结果图片是用户授权的长期保留例外，只有这一个边界函数可以发送。
+        if (ts.isIdentifier(callee) && localPhotoSendNames.has(callee.text)) {
+          if (path !== hImageDrawPath || enclosingFunctionName(node) !== "sendHImageResult") {
+            problems.push(`${relative(projectRoot, path)}: long-lived command photos must use sendHImageResult`);
+          }
+        }
         if (ts.isPropertyAccessExpression(callee) && callee.name.text === "sendMessage") {
           problems.push(
             `${relative(projectRoot, path)}:${lineOfPosition(source, node.getStart())} ` +
@@ -144,23 +189,24 @@ export async function collectTelegramMessageProblems({
           );
         }
       }
-      if (
-        ts.isImportSpecifier(node) &&
-        ["sendEphemeralMessage", "sendMessage", "sendMessageWithResult"].includes(
-          node.propertyName?.text ?? node.name.text
-        )
-      ) {
-        if (
-          (path === gagCommandPath || path === gagNoticesPath || path === qaNoticesPath) &&
-          ["sendEphemeralMessage", "sendMessage"].includes(node.name.text)
-        ) {
-          ts.forEachChild(node, visit);
-          return;
+      if (ts.isImportSpecifier(node) && !isTypeOnlyImportSpecifier(node)) {
+        const importedName: string = node.propertyName?.text ?? node.name.text;
+        if (path === wedMessagesPath && importedName === "sendCommandMessage") {
+          problems.push(`${relative(projectRoot, path)}: /wed state-owned photos must not use fixed-delay command cleanup`);
         }
-        problems.push(
-          `${relative(projectRoot, path)}:${lineOfPosition(source, node.getStart())} ` +
-          "command text must use sendCommandMessage so group prompts are deleted"
-        );
+        if (forbiddenCommandTextImports.has(importedName)) {
+          if (
+            (path === gagCommandPath || path === gagNoticesPath || path === qaNoticesPath) &&
+            gagAndQaExemptImports.has(importedName)
+          ) {
+            ts.forEachChild(node, visit);
+            return;
+          }
+          problems.push(
+            `${relative(projectRoot, path)}:${lineOfPosition(source, node.getStart())} ` +
+            "command text must use sendCommandMessage so group prompts are deleted"
+          );
+        }
       }
       ts.forEachChild(node, visit);
     }
@@ -169,33 +215,33 @@ export async function collectTelegramMessageProblems({
 
   for (const path of [gagCommandPath, gagNoticesPath, qaNoticesPath]) {
     const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
+    const localSendNames: ReadonlySet<string> = collectImportedLocalNames(source, gagAndQaExemptImports);
     function visit(node: ts.Node): void {
-      if (
-        ts.isCallExpression(node) &&
-        ts.isIdentifier(node.expression) &&
-        ["sendEphemeralMessage", "sendMessage"].includes(node.expression.text)
-      ) {
-        let owner: ts.Node | undefined = node.parent;
-        while (
-          owner !== undefined &&
-          !ts.isVariableDeclaration(owner) &&
-          !ts.isFunctionLike(owner)
-        ) owner = owner.parent;
-        const isPublicNoticeAssignment: boolean = path === gagCommandPath &&
-          owner !== undefined && ts.isVariableDeclaration(owner) &&
-          ts.isIdentifier(owner.name) && owner.name.text === "publicNoticeMessageId";
-        const isSpeakNoticeBoundary: boolean = path === gagNoticesPath &&
-          owner !== undefined && ts.isFunctionDeclaration(owner) &&
-          owner.name?.text === "sendGagSpeakNotice";
-        const isQaFormBoundary: boolean = path === qaNoticesPath &&
-          owner !== undefined && ts.isFunctionDeclaration(owner) &&
-          owner.name?.text === "sendQaForm";
-        if (!isPublicNoticeAssignment && !isSpeakNoticeBoundary && !isQaFormBoundary) {
-          problems.push(
-            `${relative(projectRoot, path)}:${lineOfPosition(source, node.getStart())} ` +
-            "only the state-owned gag notices and the /qa set form boundary may " +
-            "bypass sendCommandMessage"
-          );
+      if (ts.isCallExpression(node)) {
+        const callee: ts.Expression = unwrapExpression(node.expression);
+        if (ts.isIdentifier(callee) && localSendNames.has(callee.text)) {
+          let owner: ts.Node | undefined = node.parent;
+          while (
+            owner !== undefined &&
+            !ts.isVariableDeclaration(owner) &&
+            !ts.isFunctionLike(owner)
+          ) owner = owner.parent;
+          const isPublicNoticeAssignment: boolean = path === gagCommandPath &&
+            owner !== undefined && ts.isVariableDeclaration(owner) &&
+            ts.isIdentifier(owner.name) && owner.name.text === "publicNoticeMessageId";
+          const isSpeakNoticeBoundary: boolean = path === gagNoticesPath &&
+            owner !== undefined && ts.isFunctionDeclaration(owner) &&
+            owner.name?.text === "sendGagSpeakNotice";
+          const isQaFormBoundary: boolean = path === qaNoticesPath &&
+            owner !== undefined && ts.isFunctionDeclaration(owner) &&
+            owner.name?.text === "sendQaForm";
+          if (!isPublicNoticeAssignment && !isSpeakNoticeBoundary && !isQaFormBoundary) {
+            problems.push(
+              `${relative(projectRoot, path)}:${lineOfPosition(source, node.getStart())} ` +
+              "only the state-owned gag notices and the /qa set form boundary may " +
+              "bypass sendCommandMessage"
+            );
+          }
         }
       }
       ts.forEachChild(node, visit);
@@ -247,13 +293,17 @@ export async function collectTelegramMessageProblems({
   for (const path of filesUnder(join(sourceRoot, "cron"))) {
     if (path === cronDeliveryPath) continue;
     const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
+    const localCronSendNames: ReadonlySet<string> = collectImportedLocalNames(source, telegramSendNames);
     function visit(node: ts.Node): void {
       if (ts.isCallExpression(node)) {
-        const callee: ts.Expression = node.expression;
+        const callee: ts.Expression = unwrapExpression(node.expression);
         const name: string | undefined = ts.isIdentifier(callee)
           ? callee.text
           : ts.isPropertyAccessExpression(callee) ? callee.name.text : undefined;
-        if (name !== undefined && telegramSendNames.has(name)) {
+        if (
+          name !== undefined &&
+          (ts.isIdentifier(callee) ? localCronSendNames.has(name) : telegramSendNames.has(name))
+        ) {
           problems.push(`${relative(projectRoot, path)}: cron messages must be sent through cron/delivery.ts`);
         }
       }
@@ -264,16 +314,21 @@ export async function collectTelegramMessageProblems({
 
   // 复读换图注复制媒体只经 copy/echo.ts 的 sendEchoPayload，一处决定哪些载荷可以复制。
   const echoPath: string = join(sourceRoot, "copy", "echo.ts");
+  const copyMessageNames: ReadonlySet<string> = new Set(["copyMessage"]);
   for (const path of allSourceFiles ?? sourceFilesUnder(sourceRoot)) {
     const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
+    const localCopyMessageNames: ReadonlySet<string> = collectImportedLocalNames(source, copyMessageNames);
     function visit(node: ts.Node): void {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "copyMessage") {
-        const options: ts.Expression | undefined = node.arguments[0];
-        const replacesCaption: boolean = options !== undefined && ts.isObjectLiteralExpression(options) &&
-          options.properties.some((property: ts.ObjectLiteralElementLike): boolean =>
-            property.name !== undefined && ts.isIdentifier(property.name) && property.name.text === "caption");
-        if (replacesCaption && (path !== echoPath || enclosingFunctionName(node) !== "sendEchoPayload")) {
-          problems.push(`${relative(projectRoot, path)}: copies with a replaced caption must go through sendEchoPayload`);
+      if (ts.isCallExpression(node)) {
+        const callee: ts.Expression = unwrapExpression(node.expression);
+        if (ts.isIdentifier(callee) && localCopyMessageNames.has(callee.text)) {
+          const options: ts.Expression | undefined = node.arguments[0];
+          const replacesCaption: boolean = options !== undefined && ts.isObjectLiteralExpression(options) &&
+            options.properties.some((property: ts.ObjectLiteralElementLike): boolean =>
+              property.name !== undefined && ts.isIdentifier(property.name) && property.name.text === "caption");
+          if (replacesCaption && (path !== echoPath || enclosingFunctionName(node) !== "sendEchoPayload")) {
+            problems.push(`${relative(projectRoot, path)}: copies with a replaced caption must go through sendEchoPayload`);
+          }
         }
       }
       ts.forEachChild(node, visit);
@@ -290,6 +345,7 @@ export async function collectTelegramMessageProblems({
     function visit(node: ts.Node): void {
       if (
         ts.isImportSpecifier(node) &&
+        !isTypeOnlyImportSpecifier(node) &&
         ["sendCommandMessage", "sendCommandPhoto"].includes(node.propertyName?.text ?? node.name.text)
       ) {
         problems.push(

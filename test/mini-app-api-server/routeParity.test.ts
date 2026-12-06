@@ -60,6 +60,7 @@ const { encryptMiniAppBinary, sealMiniAppQuery } = await import(
 const { jsonResponse } = await import(
   "../../packages/mini-app-api-server/libs/response"
 );
+const { createSuperAdminHeaders } = await import("../helpers/miniAppRequest");
 
 /** 自动展开的单条路由方法测试样例。 */
 interface ExpandedRouteCase {
@@ -93,13 +94,11 @@ function superAdminAuth(): {
   };
 }
 
-/**
- * 构造携带当前 `BOT_TOKEN`、`SUPER_ADMIN_USER_ID` 签名与有效会话令牌的测试请求头。
- * @returns 包含 `X-Telegram-Init-Data` 与 `X-Mini-App-Session` 的请求头。
- */
-function superAdminHeaders(): Record<string, string> {
-  return superAdminAuth().headers;
-}
+const superAdminHeaders: () => Record<string, string> = createSuperAdminHeaders({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+  issueSession: issueMiniAppAuthSession,
+});
 
 /**
  * 从根路径 `createMiniAppBunRoutes()` 的键集合自动展开全部路由与 HTTP 方法样例。

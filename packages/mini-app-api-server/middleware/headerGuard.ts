@@ -116,8 +116,8 @@ export function hasDisallowedSubresourceFetchMetadata(headers: Headers): boolean
 /**
  * 提取并做基础形态校验的请求头凭据（`X-Telegram-Init-Data` 与 `Authorization: tma <initData>`）：
  * - 两个请求头均缺省或全空白时返回 `null`；
- * - 形态合法且未超长、不含控制字符、具备 `hash=` 与 `auth_date=` 时返回去空白后的 `initData`；
- * - 认证方案非 `tma`、双头内容不一致或字符串畸形时返回对应的拒绝参数。
+ * - 形态合法且未超长、不含控制字符、具备 `auth_date=` 与 `hash=` 时返回去空白后的 `initData`；
+ * - 认证方案非 `tma`、双头内容不一致、字符串畸形（超长、含控制字符或缺 `auth_date=`）或缺 `hash=` 时返回对应的拒绝参数。
  * @param headers HTTP 请求头对象。
  * @returns 通过基础校验的 `initData`、双头均缺省时的 `null`，或拒绝参数。
  */
@@ -163,7 +163,6 @@ export function extractVerifiedMiniAppHeaderInitData(
   if (
     headerInitData.length > MINI_APP_MAX_INIT_DATA_LENGTH ||
     MINI_APP_CONTROL_CHARS_PATTERN.test(headerInitData) ||
-    !headerInitData.includes("hash=") ||
     !headerInitData.includes("auth_date=")
   ) {
     return {
@@ -171,6 +170,14 @@ export function extractVerifiedMiniAppHeaderInitData(
       code: "MALFORMED_INIT_DATA",
       reason: "malformed_init_data",
       error: "MALFORMED_INIT_DATA",
+    };
+  }
+  if (!headerInitData.includes("hash=")) {
+    return {
+      status: 401,
+      code: "MISSING_HASH",
+      reason: "missing_hash",
+      error: "MISSING_HASH",
     };
   }
   return headerInitData;
@@ -185,11 +192,11 @@ export type MiniAppHeaderGuardResult =
   | { readonly ok: false; readonly response: Response };
 
 /**
- * 校验跨站请求头与 `Origin`/`Referer` 同源边界（供 API 快路径与一次性下载票据路径复用）。
+ * 校验跨站请求头与 `Origin`/`Referer` 同源边界（供 API 快路径、一次性下载票据路径与前端打包静态资源门禁复用）。
  * @param ctx 路由请求上下文。
  * @returns 拦截命中时返回 `403 CROSS_SITE_FORBIDDEN` 响应，通过时返回 `null`。
  */
-function verifySameOriginRequestHeaders(
+export function verifySameOriginRequestHeaders(
   ctx: Readonly<MiniAppRouteContext>
 ): Response | null {
   const request: Request = ctx.request;

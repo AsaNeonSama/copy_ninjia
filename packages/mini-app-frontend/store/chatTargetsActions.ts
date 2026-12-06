@@ -39,6 +39,8 @@ export interface CreateChatTargetsActionsOptions {
   readonly currentTargetsReqSeq: () => number;
   /** 受管群页面共用的 Telegram 原生选择器轮询生命周期控制器。 */
   readonly pickerController: MiniAppNativePickerController;
+  /** 处于原生选择器预备期（`preparingPickerMode !== null`）时中止预备；已唤起后的结果轮询不受影响。 */
+  readonly cancelPreparingPickerIfActive: () => void;
 }
 
 /** 受管群「目标与问答」弹窗相关的动作集合。 */
@@ -84,6 +86,7 @@ export function createChatTargetsActions({
   nextTargetsReqSeq,
   currentTargetsReqSeq,
   pickerController,
+  cancelPreparingPickerIfActive,
 }: CreateChatTargetsActionsOptions): MiniAppChatTargetsActions {
   const handleTargetPickerResult = async (
     outcome: Readonly<MiniAppPickerResultEvent>,
@@ -166,6 +169,9 @@ export function createChatTargetsActions({
             : {}),
         }
       );
+      if (pickerController.captureEpoch() !== prepareEpoch) {
+        return;
+      }
       set({ targetAddMenuOpen: false, targetIdFormOpen: false });
       pickerController.launch({
         webApp,
@@ -177,6 +183,10 @@ export function createChatTargetsActions({
           handleTargetPickerResult(outcome, selectedChatId),
       });
     } catch (error: unknown) {
+      if (pickerController.captureEpoch() !== prepareEpoch) {
+        notifyMiniAppIfAuthError(error);
+        return;
+      }
       useMiniAppStore.getState().notify(
         errorMessage(error),
         "warning",
@@ -199,6 +209,7 @@ export function createChatTargetsActions({
     },
 
     openTargetsModal: (kind: MiniAppChatTargetKind): void => {
+      cancelPreparingPickerIfActive();
       const { selectedChatId, chatTargets }: MiniAppChatsStoreState = get();
       const hasCurrentChatTargets: boolean =
         selectedChatId !== null &&
@@ -217,6 +228,7 @@ export function createChatTargetsActions({
     },
 
     switchTargetsModalTab: (kind: MiniAppChatTargetKind): void => {
+      cancelPreparingPickerIfActive();
       set({
         activeTargetsModal: kind,
         preparingPickerMode: null,
@@ -228,6 +240,7 @@ export function createChatTargetsActions({
     },
 
     closeTargetsModal: (): void => {
+      cancelPreparingPickerIfActive();
       set({
         activeTargetsModal: null,
         preparingPickerMode: null,
@@ -295,6 +308,7 @@ export function createChatTargetsActions({
     },
 
     closeTargetAddMenu: (): void => {
+      cancelPreparingPickerIfActive();
       set({
         preparingPickerMode: null,
         targetAddMenuOpen: false,

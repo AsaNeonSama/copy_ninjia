@@ -7,6 +7,7 @@
 
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
+  AD_PACK_BLACKLIST_PAGE_PENDING_DELTA_MAX_ENTRIES,
   AD_PACK_BLACKLIST_PAGE_SIZE,
   AD_PACK_BLACKLIST_READ_CACHE_MAX_ENTRIES,
   AD_PACK_BLACKLIST_READ_CHUNK_MAX_ENTRIES,
@@ -319,5 +320,129 @@ describe("Disk I/O Worker 的广告包黑名单读写闸", () => {
     expect(pendingAdPackBlacklistEntryCount.current).toBe(0);
     expect(pendingAdPackBlacklistWrites.sticker.size).toBe(0);
     expect(pendingAdPackBlacklistWrites.emoji.size).toBe(0);
+  });
+
+  test("readAdPackBlacklists 单包快路径覆盖未提交增删与 SQLite 回落，含重复单包去重", () => {
+    handleAdPackBlacklistWrite(stickerWrite("CommittedSingle", true, 1), noReply);
+    handleAdPackBlacklistWrite(stickerWrite("CommittedToDelete", true, 2), noReply);
+    expect(flushStorageDatabase(noReply)).toBeTrue();
+
+    handleAdPackBlacklistWrite(stickerWrite("PendingOnlyAdd", true, 3), noReply);
+    handleAdPackBlacklistWrite(stickerWrite("CommittedToDelete", false, 4), noReply);
+
+    // 单包命中未提交新增与未提交删除（覆盖已提交行）。
+    expect(readAdPackBlacklists({
+      type: "readAdPackBlacklists",
+      requestId: 21,
+      kind: "sticker",
+      packs: ["PendingOnlyAdd"],
+    })).toEqual({
+      type: "adPackBlacklistsRead",
+      requestId: 21,
+      matchedPacks: ["PendingOnlyAdd"],
+    });
+    expect(readAdPackBlacklists({
+      type: "readAdPackBlacklists",
+      requestId: 22,
+      kind: "sticker",
+      packs: ["CommittedToDelete"],
+    })).toEqual({
+      type: "adPackBlacklistsRead",
+      requestId: 22,
+      matchedPacks: [],
+    });
+
+    // 单包不在未提交缓冲中时直接回落 SQLite（命中、未命中及重复单包去重）。
+    expect(readAdPackBlacklists({
+      type: "readAdPackBlacklists",
+      requestId: 23,
+      kind: "sticker",
+      packs: ["CommittedSingle"],
+    })).toEqual({
+      type: "adPackBlacklistsRead",
+      requestId: 23,
+      matchedPacks: ["CommittedSingle"],
+    });
+    expect(readAdPackBlacklists({
+      type: "readAdPackBlacklists",
+      requestId: 24,
+      kind: "sticker",
+      packs: ["CommittedSingle", "CommittedSingle"],
+    })).toEqual({
+      type: "adPackBlacklistsRead",
+      requestId: 24,
+      matchedPacks: ["CommittedSingle"],
+    });
+    expect(readAdPackBlacklists({
+      type: "readAdPackBlacklists",
+      requestId: 25,
+      kind: "sticker",
+      packs: ["AbsentSingle"],
+    })).toEqual({
+      type: "adPackBlacklistsRead",
+      requestId: 25,
+      matchedPacks: [],
+    });
+  });
+
+  test("readAdPackBlacklistPage 拒绝超过未提交 delta 上限的展开并捕获非法入参错误", () => {
+    setStorageFlushHold(true, noReply);
+    try {
+      for (let index: number = 0; index <= AD_PACK_BLACKLIST_PAGE_PENDING_DELTA_MAX_ENTRIES; index++) {
+        handleAdPackBlacklistWrite(
+          stickerWrite(`DeltaPack_${String(index).padStart(4, "0")}`, true, index + 1),
+          noReply
+        );
+      }
+
+      expect(readAdPackBlacklistPage({
+        type: "readAdPackBlacklistPage",
+        requestId: 31,
+        kind: "sticker",
+        afterPack: null,
+      })).toEqual({
+        type: "adPackBlacklistPageRead",
+        requestId: 31,
+        error: expect.stringContaining(
+          `Pending ad pack blacklist sticker delta exceeds ${AD_PACK_BLACKLIST_PAGE_PENDING_DELTA_MAX_ENTRIES} entries`
+        ),
+      });
+
+      // 另一类（emoji）未超限，分页不受影响。
+      expect(readAdPackBlacklistPage({
+        type: "readAdPackBlacklistPage",
+        requestId: 32,
+        kind: "emoji",
+        afterPack: null,
+      })).toEqual({
+        type: "adPackBlacklistPageRead",
+        requestId: 32,
+        page: { packs: [], nextCursor: null, done: true },
+      });
+    } finally {
+      setStorageFlushHold(false, noReply);
+    }
+
+    expect(readAdPackBlacklistPage({
+      type: "readAdPackBlacklistPage",
+      requestId: 33,
+      kind: "invalid" as AdPackBlacklistKind,
+      afterPack: null,
+    })).toEqual({
+      type: "adPackBlacklistPageRead",
+      requestId: 33,
+      error: expect.stringContaining('"sticker" or "emoji"'),
+    });
+
+    expect(readAdPackBlacklistPage({
+      type: "readAdPackBlacklistPage",
+      requestId: 34,
+      kind: "sticker",
+      afterPack: "bad-cursor",
+    })).toEqual({
+      type: "adPackBlacklistPageRead",
+      requestId: 34,
+      error: expect.stringContaining("valid Telegram sticker pack short name"),
+    });
   });
 });

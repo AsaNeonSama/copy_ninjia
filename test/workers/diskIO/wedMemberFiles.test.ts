@@ -21,7 +21,7 @@ test("旧删除失败后新快照取消删除，后续 flush 不擦除新文件"
   const diagnostic = spyOn(console, "error").mockImplementation(() => {});
   try {
     handleWedMembersDeleteMessage({ type: "deleteWedMembers", chatId: -1001, revision: 1 }, remove);
-    handleWedMembersMessage({ type: "wedMembers", chatId: -1001, revision: 2, entries: [2, 20] });
+    handleWedMembersMessage({ type: "wedMembers", chatId: -1001, entries: [2, 20] });
     const write = (_chatId: number, entries: readonly number[]): void => { diskMembers = entries; };
     expect(flushWedMemberFiles(write, remove)).toBe(true);
     expect(flushWedMemberFiles(write, (): void => { diskMembers = undefined; })).toBe(true);
@@ -78,7 +78,7 @@ test("成员目录被普通文件占用时拒绝加载", async () => {
 
 test("文件缺省恢复为空；首次写自动建目录和文件，重启按文件顺序加载 ID 与进入时间", async () => {
   expect((await inspectWedMemberFiles()).snapshots.size).toBe(0);
-  await handleDiskIOWorkerMessage({ type: "wedMembers", chatId: -1001, revision: 1, entries: [5974478892, 1000, 2, 1000, 7, 1001] });
+  await handleDiskIOWorkerMessage({ type: "wedMembers", chatId: -1001, entries: [5974478892, 1000, 2, 1000, 7, 1001] });
   expect(await Bun.file(path).json()).toEqual([
     { id: 5974478892, enteredAt: 1000 }, { id: 2, enteredAt: 1000 }, { id: 7, enteredAt: 1001 },
   ]);
@@ -86,7 +86,7 @@ test("文件缺省恢复为空；首次写自动建目录和文件，重启按�
   resetWedFileWrites();
   const members: Map<number, number> = (await inspectWedMemberFiles()).snapshots.get(-1001)!;
   expect([...members]).toEqual([[5974478892, 1000], [2, 1000], [7, 1001]]);
-  handleWedMembersMessage({ type: "wedMembers", chatId: -1001, revision: 2, entries: [] });
+  handleWedMembersMessage({ type: "wedMembers", chatId: -1001, entries: [] });
   expect(await Bun.file(path).json()).toEqual([]);
   expect(await Bun.file(`${path}.tmp`).exists()).toBeFalse();
 });
@@ -171,7 +171,7 @@ test("原子替换失败保留旧文件和最新待写快照，重试成功后�
     expect(flushWedMemberFiles((): never => { throw new Error("disk full"); })).toBeFalse();
     expect(await Bun.file(path).json()).toEqual([{ id: 1, enteredAt: 0 }]);
     expect(dirtyWedChats.has(-1001)).toBeTrue();
-    handleWedMembersMessage({ type: "wedMembers", chatId: -1001, revision: 2, entries: [3, 0] });
+    handleWedMembersMessage({ type: "wedMembers", chatId: -1001, entries: [3, 0] });
     expect(pendingWedMembers.get(-1001)).toEqual([3, 0]);
     jest.advanceTimersByTime(FLUSH_INTERVAL_MS);
     await diskIOOperationTail.current;

@@ -42,6 +42,7 @@ import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types
 import {
   collectNodeText,
   findElements,
+  getReactPropHandler,
   hasClass,
   installMiniDom,
 } from "../helpers/miniAppDom";
@@ -50,26 +51,6 @@ import { seedTestMiniAppSession, wrapEncryptedTestFetch } from "./helpers/encryp
 
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 const originalFetch: typeof fetch = globalThis.fetch;
-
-/** 从 React 纤维属性桶提取挂在 DOM 节点上的合成事件回调。 */
-function getReactPropHandler(
-  node: MiniDomNode,
-  propName: string
-): ((event: Record<string, unknown>) => void) | undefined {
-  const record: Record<string, unknown> = node as unknown as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (key.startsWith("__reactProps$")) {
-      const propsObj: Record<string, unknown> | undefined = record[key] as
-        | Record<string, unknown>
-        | undefined;
-      const handler: unknown = propsObj?.[propName];
-      if (typeof handler === "function") {
-        return handler as (event: Record<string, unknown>) => void;
-      }
-    }
-  }
-  return undefined;
-}
 
 /** 构造群详情夹具。 */
 function sampleChatDetail(overrides: Partial<MiniAppChatDetail> = {}): Readonly<MiniAppChatDetail> {

@@ -69,6 +69,7 @@ import {
   collectExportedStringConstants,
   collectStringConstantAssertionProblems,
 } from "./conventions/testAssertions";
+import { collectMockModuleExportProblems } from "./conventions/mockModuleExports";
 import { collectMockResetProblems } from "./conventions/testMockReset";
 import {
   collectConstantTextFragmentAssertionProblems,
@@ -461,6 +462,11 @@ async function runProjectConventionCheck(): Promise<number> {
   }));
   failures.push(...collectUnusedNodeAllowanceProblems(nodeImportUsage));
   failures.push(...collectMockResetProblems({
+    projectRoot: PROJECT_ROOT,
+    program: typeCheckProgram,
+    testFiles,
+  }));
+  failures.push(...collectMockModuleExportProblems({
     projectRoot: PROJECT_ROOT,
     program: typeCheckProgram,
     testFiles,

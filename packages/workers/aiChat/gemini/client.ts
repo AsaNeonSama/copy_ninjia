@@ -2,15 +2,13 @@
  * Gemini `generateContent` 的请求收发、用量上报与响应分类。
  */
 
-import { ApiError, FinishReason, GoogleGenAI } from "@google/genai";
-import type { Candidate, GenerateContentParameters, GenerateContentResponse } from "@google/genai";
+import { ApiError, FinishReason } from "@google/genai";
+import type { Candidate, GenerateContentParameters, GenerateContentResponse, GoogleGenAI } from "@google/genai";
 import { geminiClientCache } from "../../../cache/workers/aiChat/gemini";
 import { logger } from "../../../infra/logger";
 import { reportGeminiUsage } from "../../../infra/aiCacheUsage";
 import { capabilityClient } from "../capabilityClient";
 import {
-  GEMINI_API_BASE_URL,
-  GEMINI_API_VERSION,
   GEMINI_REQUEST_RETRY_ATTEMPTS,
   GEMINI_REQUEST_TIMEOUTS_MS,
   GEMINI_SAFETY_SETTINGS,
@@ -19,6 +17,7 @@ import { runWithTimeoutSignal } from "../../../libs/abortSignal";
 import { classifyAiTextFailure, finalizeAiTextResult } from "../ai/utils/textResult";
 import { handleProviderRequestError } from "../ai/utils/mediaSupportError";
 import { abnormalFinishDiagnostic, countGoogleSearchCalls, geminiFinishDetails, responseText } from "../../../aiProviders/gemini/response";
+import { createGeminiClient } from "../../../aiProviders/gemini/sdkClient";
 import type { GeminiAbnormalFinishReason, GeminiRequestResult } from "../../../types/aiChat/gemini";
 import type { AiTextResult } from "../../../types/aiChat/provider";
 import type { AgentCapability, ProviderCapabilityConfig } from "../../../types/config";
@@ -33,17 +32,11 @@ export function getGeminiClient(capability: AgentCapability): GoogleGenAI {
     provider: "google",
     capability,
     holder: geminiClientCache,
-    // 显式置 enterprise: false 并给出默认 baseUrl 与固定 apiVersion，使 SDK 不回退读取
-    // GOOGLE_GENAI_USE_ENTERPRISE / GOOGLE_GENAI_USE_VERTEXAI、GOOGLE_GEMINI_BASE_URL 与 GOOGLE_GENAI_API_VERSION 环境变量。
-    create: (config: ProviderCapabilityConfig<"google">): GoogleGenAI => new GoogleGenAI({
+    create: (config: ProviderCapabilityConfig<"google">): GoogleGenAI => createGeminiClient({
       apiKey: config.apiKey,
-      enterprise: false,
-      httpOptions: {
-        baseUrl: config.baseUrl ?? GEMINI_API_BASE_URL,
-        apiVersion: GEMINI_API_VERSION,
-        timeout: GEMINI_REQUEST_TIMEOUTS_MS[capability],
-        retryOptions: { attempts: GEMINI_REQUEST_RETRY_ATTEMPTS },
-      },
+      baseUrl: config.baseUrl,
+      timeoutMs: GEMINI_REQUEST_TIMEOUTS_MS[capability],
+      attempts: GEMINI_REQUEST_RETRY_ATTEMPTS,
     }),
   });
 }

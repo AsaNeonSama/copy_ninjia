@@ -49,15 +49,6 @@ export interface LockdownActiveState extends LockdownAnnouncement {
   intentId: number;
 }
 
-/** 迟到恢复已打开邀请权限，当前正在把 ACTIVE 意图重新对账到 Telegram。 */
-export interface LockdownReconcilingState extends LockdownAnnouncement {
-  kind: "reconciling";
-  originalPermissions: ChatPermissions;
-  intentId: number;
-  /** true 时只等本阶段落盘回执，回执到达后恰好启动一次纠偏。 */
-  reapplyAfterPersist: boolean;
-}
-
 /** 正在把群权限恢复为进入私密模式前的原权限。 */
 export interface LockdownRestoringState extends LockdownAnnouncement {
   kind: "restoring";
@@ -74,7 +65,6 @@ export type LockdownState =
   | LockdownPreparingState
   | LockdownPreparedState
   | LockdownActiveState
-  | LockdownReconcilingState
   | LockdownRestoringState;
 
 /**
@@ -99,12 +89,10 @@ export type LockdownMachineEvent =
   | { type: "applyResult"; ok: false; restoreIntentId: number }
   | { type: "restoreTimerFired"; intentId: number }
   | { type: "restoreRetryFired" }
-  | { type: "reapplyRetryFired" }
   | { type: "deactivate"; intentId: number }
   /** 群已不存在：放弃本轮，不恢复权限、不删公告（见 states/lockdown/restore.ts 的 handleChatGone）。 */
   | { type: "chatGone" }
   | { type: "restoreResult"; ok: boolean }
-  | { type: "reapplyResult"; ok: boolean }
   /** 公告发送结果：发送成功时为消息 ID，供解除时定向删除；发送失败为 undefined。 */
   | { type: "announcementResult"; messageId: number | undefined }
   | {
@@ -143,10 +131,6 @@ export type LockdownEffect =
   | { kind: "scheduleRestoreRetry"; delayMs: number }
   /** 异步恢复原始权限，结果以 restoreResult 回投。 */
   | { kind: "beginRestore"; originalPermissions: ChatPermissions }
-  /** 持久化 RECONCILING 后重新收紧 invite 权限，结果必须回投状态机。 */
-  | { kind: "beginReapply" }
-  /** 纠偏失败后的有界退避重试。 */
-  | { kind: "scheduleReapplyRetry"; delayMs: number }
   | { kind: "reportUnlock" }
   /** 占位落地后发封锁公告；结果回投状态机。 */
   | { kind: "beginLockdownAnnouncement"; joinCount?: number }

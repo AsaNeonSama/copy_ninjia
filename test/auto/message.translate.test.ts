@@ -8,19 +8,18 @@ import {
   resetAutoMessageMocks,
   autoMessageTranslateSessions,
   sendMessageMock,
+  readAutoMessageChatState,
 } from "../helpers/autoMessageMocks";
+import { createIncomingMessageMiddleware } from "../helpers/incomingMessageMiddleware";
 
 const translateText = mock(async (..._args: unknown[]): Promise<string> => "こんにちは");
 mock.module("../../packages/translate/client", () => ({ translateText }));
 const { handleIncomingMessageMiddleware: handleIncomingMessageWithState } = await import("../../packages/auto/message");
-const { getChatState } = await import("../../packages/infra/chatStateStorage");
-const { DEFAULT_CHAT_STATE } = await import("../../packages/libs/chatState");
 
-/** 与前置链一致：读一次本条消息所在群的状态快照，再交给自动流水线。 */
-function handleIncomingMessageMiddleware(ctx: any): Promise<void> | undefined {
-  const chatId: number | undefined = ctx.msg?.chat.id;
-  return handleIncomingMessageWithState(ctx, chatId === undefined ? DEFAULT_CHAT_STATE : getChatState(chatId));
-}
+const handleIncomingMessageMiddleware = createIncomingMessageMiddleware(
+  handleIncomingMessageWithState,
+  readAutoMessageChatState
+);
 const { translateMessageBacklogs, translateMessageChains, translateRuntime } = await import("../../packages/cache/main/translate");
 const { TRANSLATE_CHAT_BACKLOG_MAX } = await import("../../packages/consts/translate");
 const { logger } = await import("../../packages/infra/logger");
@@ -45,6 +44,7 @@ function context(senderId: number, chatId: number = -1001): never {
 
 beforeEach(() => {
   resetAutoMessageMocks();
+  translateRuntime.accepting = true;
   autoMessageChatState.isTranslationEnabled = true;
   autoMessageTranslateSessions.clear();
   autoMessageTranslateSessions.set(-1001, [{ translatedUser: { id: 7 }, language: "ja" }]);

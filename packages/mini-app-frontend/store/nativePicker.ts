@@ -44,7 +44,10 @@ export interface MiniAppNativePickerController {
    * - 轮询超时按 `timeoutTone` 提示，异常按 `"warning"` 提示，收到回执时调用 `onResult`。
    */
   readonly launch: (options: Readonly<LaunchMiniAppNativePickerOptions>) => void;
-  /** 中止当前在途的轮询并作废尚未触发的原生选择器回调（供页面卸载清理使用）。 */
+  /**
+   * 推进代次并中止在途轮询，作废尚未触发的原生选择器回调与预备请求返回后的唤起；
+   * 页面卸载清理时无条件调用，切换或关闭动作只在原生选择器预备期调用。
+   */
   readonly cancel: () => void;
 }
 

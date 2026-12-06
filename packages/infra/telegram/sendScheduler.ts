@@ -145,6 +145,16 @@ function joinGlobalRing(lane: TelegramSendLane, now: number): void {
 }
 
 /**
+ * 清理并按当前全局轮转队首任务的额度缺口重挂全局唤醒定时器；全局取消进行中仅清理不重挂。
+ */
+function rearmGlobalTimer(): void {
+  if (sendSchedulerState.globalTimer === null) return;
+  clearTimeout(sendSchedulerState.globalTimer);
+  sendSchedulerState.globalTimer = null;
+  if (!telegramOutboundGateState.aborting) armGlobalTimer(performance.now());
+}
+
+/**
  * 车道因排队任务全部取消而腾空时退出全局轮转环，并同步清理或重挂全局定时器。
  * @param lane 待移出全局轮转队列的发送车道。
  */
@@ -160,11 +170,7 @@ function leaveGlobalRing(lane: TelegramSendLane): void {
     }
     return;
   }
-  if (wasHead && sendSchedulerState.globalTimer !== null) {
-    clearTimeout(sendSchedulerState.globalTimer);
-    sendSchedulerState.globalTimer = null;
-    armGlobalTimer(performance.now());
-  }
+  if (wasHead) rearmGlobalTimer();
 }
 
 /** 全局额度腾出后按轮转顺序放行：每条车道一次只放一条，额度不够时续挂定时器。 */
@@ -331,16 +337,22 @@ export function admitSendJob(job: TelegramOutboundJob, method: keyof RawApi, pay
 }
 
 /**
- * 取消一条已接纳的发送任务（sendQueued 或 active）：排队中按双向指针直接出队、不扣额度；在途的立即
- * 结算给调用方，车道在途位保留到网络结算。全局取消进行中不推进车道。
+ * 取消一条已接纳的发送任务（sendQueued 或 active）：排队中按双向指针直接出队、不扣额度；车道腾空时
+ * 退出全局轮转环，全局轮转队首车道的队首任务变更时同步重挂全局定时器；在途的立即结算给调用方，
+ * 车道在途位保留到网络结算。全局取消进行中不推进车道。
  * @param job 待取消的发送任务。
  */
 export function abortSendJob(job: TelegramOutboundJob): void {
   const lane: TelegramSendLane | null = job.sendLane;
   if (job.state === "settled" || lane === null) return;
   if (job.state === "sendQueued") {
+    const wasHead: boolean = lane.head === job;
     removeQueued(lane, job);
-    if (lane.head === null) leaveGlobalRing(lane);
+    if (lane.head === null) {
+      leaveGlobalRing(lane);
+    } else if (wasHead && lane.inGlobalRing && sendGlobalRing.peek() === lane) {
+      rearmGlobalTimer();
+    }
   }
   settleSendJob(job);
   job.reject(jobAbortReason(job.signal));

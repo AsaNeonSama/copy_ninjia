@@ -32,7 +32,7 @@ describe("chat_states codec", () => {
       isFloodControlEnabled: true,
       botPermissions: permissions,
       lockdown: {
-        phase: "reconciling",
+        phase: "restoring",
         intentId: 2,
         announced: false,
         originalPermissions: { can_invite_users: true },
@@ -42,7 +42,7 @@ describe("chat_states codec", () => {
     expect(decodeChatStateData(text, "chat_states[-1001].status")).toEqual({
       quietUntil: undefined,
       lockdown: {
-        phase: "reconciling",
+        phase: "restoring",
         intentId: 2,
         announced: false,
         originalPermissions: { can_invite_users: true },
@@ -264,6 +264,15 @@ describe("chat_states codec 的拒绝分支", () => {
       }),
       "$.lockdown.phase"
     );
+    expect(() => decodeChatStateData(
+      chatStateJson({
+        lockdown: {
+          phase: "reconciling", intentId: 5, announced: false,
+          originalPermissions: {}, expiresAt: 9_000,
+        },
+      }),
+      SOURCE
+    )).toThrow("$.lockdown.phase must be applying, active, or restoring.");
     expectRejected(
       chatStateJson({
         lockdown: {

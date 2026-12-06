@@ -10,7 +10,6 @@ import {
   prepareApplyLockdown,
   commitApplyLockdown,
   beginRestoreLockdown,
-  reapplyLockdownRestriction,
 } from "./lockdownApi";
 import { sendTemporaryMessageFromMain } from "../../infra/telegram/workerClient";
 import { logger } from "../../infra/logger";
@@ -62,7 +61,6 @@ declare const self: Worker;
  */
 function dispatchLockdown(chatId: number, event: LockdownMachineEvent): void {
   const entry: LockdownEntry | undefined = lockdownEntries.get(chatId);
-  const previousState: LockdownState | undefined = entry?.state;
   const { next, effects }: LockdownTransition = transitionLockdown(entry?.state, event);
   if (next !== entry?.state) {
     if (next === undefined) {
@@ -72,7 +70,7 @@ function dispatchLockdown(chatId: number, event: LockdownMachineEvent): void {
       }
     } else if (entry) {
       entry.state = next;
-      reconcileLockdownEntryTimers(entry, previousState, next);
+      reconcileLockdownEntryTimers(entry, next);
     } else {
       lockdownEntries.set(chatId, {
         state: next,
@@ -164,25 +162,16 @@ function clearLockdownEntryTimers(entry: LockdownEntry): void {
 }
 
 /**
- * 状态换代时只保留新阶段仍然拥有的 timer，纠偏与到期 timer 彼此独立。
+ * 状态切换至 `applying` 或 `restoring` 时清除不再属于新阶段的计时器。
  * @param entry 私密模式运行态条目。
- * @param previous 转移前的私密模式状态；新建条目时为 undefined。
  * @param next 转移后的私密模式状态。
  */
 function reconcileLockdownEntryTimers(
   entry: LockdownEntry,
-  previous: LockdownState | undefined,
   next: LockdownState
 ): void {
   if (next.kind === "restoring" || next.kind === "applying") {
     clearLockdownEntryTimers(entry);
-    return;
-  }
-  if (
-    next.kind === "active" &&
-    (previous?.kind === "restoring" || previous?.kind === "reconciling")
-  ) {
-    clearRetryTimer(entry);
   }
 }
 
@@ -219,9 +208,6 @@ function runLockdownEffects(chatId: number, effects: readonly LockdownEffect[]):
       case "scheduleRestoreRetry":
         scheduleLockdownRetry(chatId, restoreRetryDelayMs(chatId, effect.delayMs), { type: "restoreRetryFired" });
         break;
-      case "scheduleReapplyRetry":
-        scheduleLockdownRetry(chatId, effect.delayMs, { type: "reapplyRetryFired" });
-        break;
       case "prepareApply":
         prepareApplyLockdown(chatId, dispatchLockdown);
         break;
@@ -233,9 +219,6 @@ function runLockdownEffects(chatId: number, effects: readonly LockdownEffect[]):
         break;
       case "beginRestore":
         beginRestoreLockdown(chatId, effect.originalPermissions, dispatchLockdown);
-        break;
-      case "beginReapply":
-        reapplyLockdownRestriction(chatId, dispatchLockdown);
         break;
       case "reportUnlock":
         // 清空入群窗口：本轮已处理过的入群不再为下一轮计数，解除后需重新在

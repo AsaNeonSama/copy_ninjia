@@ -11,6 +11,7 @@ import {
   matchStickerBlacklistFastPath,
 } from "./blacklistFastPath";
 import type { CustomEmojiBlacklistMatchResult } from "./blacklistFastPath";
+import { isAdDetectDecisionEnabled } from "./ai/decisionShared";
 import { classifyAdText } from "./classifier";
 import { disposeAdSender } from "./disposal";
 import { resolveAdBundleMedia } from "./media";
@@ -222,10 +223,8 @@ async function classifyAdBundle(
     if (!summary.hasUncheckedText && !summary.hasUncheckedMedia) return { kind: "notAd" };
 
     const agentConfig: AdDetectAgentConfig | null = adDetectAgentConfigSnapshot();
-    const isGoogleDecision: boolean =
-      agentConfig?.provider === "google" && agentConfig.useDecision;
     const skipMediaDownloads: boolean =
-      adDetectVisionSupport.current === "unsupported" && !isGoogleDecision;
+      adDetectVisionSupport.current === "unsupported" && !isAdDetectDecisionEnabled(agentConfig);
     if (skipMediaDownloads && !summary.hasUncheckedText) return { kind: "notAd" };
 
     media = !skipMediaDownloads && summary.hasAnyMedia

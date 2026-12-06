@@ -6,7 +6,12 @@ import { lstat, readdir } from "node:fs/promises";
 import type { Dirent, Stats } from "node:fs";
 import { extname, join } from "node:path";
 import { randomImageDirectoryCache, randomImageGalleryCache } from "../../cache/main/hImage";
-import { RANDOM_IMAGE_EXTENSIONS } from "../../consts/imageGallery";
+import {
+  RANDOM_IMAGE_EXTENSIONS,
+  RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY,
+} from "../../consts/imageGallery";
+import { runBoundedSettledBatch } from "../../libs/boundedSettledBatch";
+import type { BoundedBatchExecution, BoundedBatchResult } from "../../libs/boundedSettledBatch";
 import { isErrno } from "../../libs/errno";
 import type {
   RandomImageDirectoryCache,
@@ -212,7 +217,7 @@ export async function readOrLoadRandomImageCache(directory: string): Promise<Ran
 }
 
 /**
- * 读取指定图库目录的 Mini App 图库缓存（按修改时间从新到老降序）；若当前目录尚未缓存则执行 `readdir` + `lstat` 填充缓存（扫描期间消失或非普通文件的项自动跳过）。
+ * 读取指定图库目录的 Mini App 图库缓存（按修改时间从新到老降序）；若当前目录尚未缓存则执行 `readdir` 并以有界并发批量 `lstat` 填充缓存（扫描期间消失或非普通文件的项自动跳过，非消失类错误按扫描下标顺序抛出首项）。
  * @param directory 专用图库目录的绝对路径。
  * @returns 当前目录按修改时间降序排列的图库缓存对象。
  */
@@ -220,14 +225,27 @@ export async function readOrLoadRandomImageGalleryCache(directory: string): Prom
   const existing: RandomImageGalleryCache | null = randomImageGalleryCache.current;
   if (existing?.directory === directory) return existing;
   const entries: Dirent[] = await readdir(directory, { withFileTypes: true });
+  const fileNames: string[] = randomImageNames(entries);
+  const settled: readonly BoundedBatchResult<string, Readonly<RandomImageGalleryCacheEntry> | null>[] =
+    await runBoundedSettledBatch<string, Readonly<RandomImageGalleryCacheEntry> | null>({
+      items: fileNames,
+      maxConcurrent: RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY,
+      execute: async ({
+        item,
+      }: BoundedBatchExecution<string>): Promise<Readonly<RandomImageGalleryCacheEntry> | null> => {
+        try {
+          const stat: Stats = await lstat(join(directory, item));
+          return stat.isFile() ? { fileName: item, mtimeMs: stat.mtimeMs } : null;
+        } catch (error: unknown) {
+          if (isVanishedImageError(error)) return null;
+          throw error;
+        }
+      },
+    });
   const galleryEntries: Readonly<RandomImageGalleryCacheEntry>[] = [];
-  for (const fileName of randomImageNames(entries)) {
-    try {
-      const stat: Stats = await lstat(join(directory, fileName));
-      if (stat.isFile()) galleryEntries.push({ fileName, mtimeMs: stat.mtimeMs });
-    } catch (error: unknown) {
-      if (!isVanishedImageError(error)) throw error;
-    }
+  for (const result of settled) {
+    if (result.status === "rejected") throw result.reason;
+    if (result.value !== null) galleryEntries.push(result.value);
   }
   return setRandomImageGalleryCache(directory, galleryEntries);
 }

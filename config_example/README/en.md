@@ -168,7 +168,7 @@ Dynamic configuration file located at `config/dynamic/agent.json`. The root cont
 | `text` | **Core Essential** | Group chat replies generation, tool call dispatch | Must coexist with `summary` and `media` |
 | `summary` | **Core Essential** | Compressing long-term memory, generating sticker pack summaries | Must exist |
 | `media` | **Core Essential** | Image understanding, sticker description, speech-to-text | Must exist (multimodal model) |
-| `ad_detect` | Optional | Multimodal and text advertisement classification (inspects text, photos, stickers, and custom emojis; `provider: "google"` supports optional `use_decision` for the Google Decisions API); flood-control muting uses separate message-count rules | Halts ad detection when missing; flood control is unaffected |
+| `ad_detect` | Optional | Multimodal and text advertisement classification (inspects text, photos, stickers, and custom emojis; `provider: "google"` and `provider: "openai"` support optional `use_decision` for their Decisions APIs); flood-control muting uses separate message-count rules | Halts ad detection when missing; flood control is unaffected |
 | `image` | Optional | AI image generation tool registration (e.g., Grok Imagine, Imagen) | Omits image tool when missing |
 | `tts` | Optional | AI voice replies, `/send` voice forwarding, cron voice messages | Omits voice tool when missing; required if `cron` uses `send_voice` |
 | `web_search` | Optional | Dedicated web search tool (executed by specialized model) | Falls back to `text` model's built-in search when missing |
@@ -271,7 +271,7 @@ Applies to all capabilities (`text`, `summary`, `media`, `ad_detect`, `image`, `
 
 | Key | Type | Required | Constraints & Values | Description |
 | --- | --- | --- | --- | --- |
-| `use_decision` | `boolean` | Optional | `true` or `false`, default `false` (**only allowed when `provider` is `"google"`**; forbidden on `"openai"`, `"anthropic"`, and all other capabilities) | When `true`, calls the Google GenAI Decisions API (`client.decisions.create`, e.g., `gemini-decision-1`) in a single multi-question request (using `AD_DETECT_DECISION_AD_THRESHOLD` for the ad verdict and `AD_DETECT_DECISION_PACK_THRESHOLD` for pack attribution). `base_url` accepts the gateway root, a `/<apiVersion>` prefix, or the full `/<apiVersion>/decisions` URL, defaulting to `GEMINI_API_BASE_URL` and `GEMINI_API_VERSION` |
+| `use_decision` | `boolean` | Optional | `true` or `false`, default `false` (**only allowed when `provider` is `"google"` or `"openai"`**; forbidden on `"anthropic"` and all other capabilities) | When `true`, calls the provider's Decisions API in a single multi-question request (using `AD_DETECT_DECISION_AD_THRESHOLD` for the ad verdict and `AD_DETECT_DECISION_PACK_THRESHOLD` for pack attribution): `google` calls `@google/genai` `client.decisions.create` (e.g., `gemini-decision-1`) where `base_url` accepts the gateway root, a `/<apiVersion>` prefix, or the full `/<apiVersion>/decisions` URL (defaulting to `GEMINI_API_BASE_URL` and `GEMINI_API_VERSION`); `openai` calls `openai` SDK `client.decisions.create` (e.g., `gpt-6-luna`) where `base_url` accepts a base/version prefix (e.g., `https://api.openai.com/v1`) or a full `/decisions` URL (defaulting to `OPENAI_API_BASE_URL`) and places static rules/samples in the leading `developer` message with explicit prompt caching |
 
 ---
 

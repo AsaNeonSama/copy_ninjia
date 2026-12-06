@@ -148,10 +148,12 @@ export interface BlocklistSweepSchedulerState {
  * Worker 未收到、屏障失败或落盘失败都会向调用方抛错，抛错时 durable outbox 条目保留；
  * 它与 Telegram update 重投共同提供恢复，不能互相替代。
  *
- * @returns 真正投给 Worker 的处置条数。durable 对账（antiRaid/blocklistDelivery.ts）
- *   在 BLOCKLIST_REMOVAL_RECONCILE_MAX_ROUNDS 轮内未收敛时扣下整批 removeBlockedMembers，
- *   此时正常 resolve 且返回 0。调用方（infra/blocklist/sweep.ts）把 0 判成失败并推进退避。
+ * @returns 实际投给 Worker 的 `removeBlockedMembers` 批次 `removalId` 集合。
+ *   durable 对账（antiRaid/blocklistDelivery.ts）在 BLOCKLIST_REMOVAL_RECONCILE_MAX_ROUNDS 轮内
+ *   未收敛时扣下整批 `removeBlockedMembers`，或在单条补扫页被当前权威黑名单过滤为空后仅投出同批其余任务，
+ *   此时正常 resolve 且返回的集合不包含未投出的 `removalId`。调用方（infra/blocklist/sweep.ts、
+ *   infra/blocklist/sweepReplay.ts）按缺失的 `removalId` 逐个释放补扫占位并推进退避。
  */
 export type BlockedMemberRemover = (
   removals: readonly RemoveBlockedMembersParams[]
-) => Promise<number>;
+) => Promise<ReadonlySet<number>>;

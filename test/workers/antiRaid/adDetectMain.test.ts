@@ -62,7 +62,6 @@ mock.module("../../../packages/infra/logger", () => ({
   logger: loggerStub({ error(...args: unknown[]): void { errorLogs.push(args); } }),
 }));
 mock.module("../../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 1,
   getBotConfig: (): BotConfig => ({
     timeZone: getTimeZone(),

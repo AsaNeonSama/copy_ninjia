@@ -14,10 +14,10 @@ import type {
 } from "../../types/miniApp/ui";
 import { exhaustiveList } from "../exhaustiveList";
 
-/** 名单搜索输入框触发按名称过滤请求的防抖等待毫秒数（0.5 秒）。不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/components/IdentitySearchAndAddCard.tsx`。 */
+/** 搜索输入框触发按关键词过滤请求的防抖等待毫秒数（0.5 秒）。不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/components/DebouncedSearchInput.tsx`。 */
 export const MINI_APP_SEARCH_DEBOUNCE_MS: number = 500;
 
-/** 白名单与黑名单列表接口缺省每页返回的条数（10 条）。不变量：属于 `MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS` 档位；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/identities.ts` 与 `packages/mini-app-frontend/pages/IdentitiesPage.tsx`。 */
+/** 白名单与黑名单列表接口缺省每页返回的条数（10 条）。不变量：属于 `MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS` 档位；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/identities.ts` 与 `packages/mini-app-frontend/pages/IdentitiesPage.tsx`。 */
 export const MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE: number = 10;
 
 /** 白名单与黑名单列表可选的每页条数档位（默认 10 条，可切换 15、20 条）。不变量：升序正整数只读数组，仅包含 10、15、20 三档。所属模块：`packages/mini-app-frontend/pages/IdentitiesPage.tsx`。 */
@@ -169,19 +169,13 @@ export const MINI_APP_AD_BLACKLIST_KINDS: readonly MiniAppAdBlacklistKind[] =
 
 /**
  * 内容黑名单分页接口缺省每页返回的条数（10 条）。
- * 不变量：属于 `MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS` 档位且不超过 `MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE`；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/adBlacklists.ts` 与 `packages/mini-app-frontend/pages/AdBlacklistsPage.tsx`。
+ * 不变量：属于 `MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS` 档位；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/adBlacklists.ts` 与 `packages/mini-app-frontend/pages/AdBlacklistsPage.tsx`。
  */
 export const MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE: number = 10;
 
 /**
- * 内容黑名单分页接口单页允许的最大条数（20 条）。
- * 不变量：等于 `MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS` 的最大档位；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/pages/AdBlacklistsPage.tsx`。
- */
-export const MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE: number = 20;
-
-/**
  * 内容黑名单列表可选的每页条数档位（默认 10 条，可切换 15、20 条）。
- * 不变量：升序正整数只读数组，仅包含 10、15、20 三档，最大档等于 `MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE` 且包含 `MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE`。所属模块：`packages/mini-app-frontend/pages/AdBlacklistsPage.tsx`。
+ * 不变量：升序正整数只读数组，仅包含 10、15、20 三档，最大档等于服务端 `packages/consts/miniApp/features.ts` 中 `MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE`（由 `test/mini-app-frontend/frontendParity.test.ts` 核对）且包含 `MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE`。所属模块：`packages/mini-app-frontend/pages/AdBlacklistsPage.tsx`。
  */
 export const MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS: readonly number[] = [10, 15, 20];
 

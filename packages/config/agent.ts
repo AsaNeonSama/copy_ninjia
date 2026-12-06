@@ -14,15 +14,16 @@ import {
   agentDeploymentConfigCache,
 } from "../cache/perThread/config";
 import { AGENT_CONFIG_PATH } from "../consts/paths";
-import { invalidInput, readJsonInput } from "../libs/inputValidation";
+import { invalidInput } from "../libs/inputValidation";
 import { hasExactKeys, hasOnlyKeys, isPlainRecord } from "../libs/record";
 import {
-  parseAdDetectCapability,
+  parseAdDetectAgentConfig,
   parseCapability,
   parseImageCapability,
   parseWebSearchCapability,
 } from "./agentCapability";
 import { parseTtsCapability } from "./agentTts";
+import { loadJsonConfig } from "./snapshotHolder";
 import type {
   AdDetectAgentConfig,
   AgentCapability,
@@ -36,18 +37,7 @@ import type {
   AgentWebSearchCapabilityConfig,
 } from "../types/config";
 
-/**
- * 解码广告检测能力；base_url 缺省时在客户端构造处使用所选供应商的官方端点常量（OPENAI_API_BASE_URL / GEMINI_API_BASE_URL / ANTHROPIC_API_BASE_URL）。
- * @param value 待校验的 `$.agent.ad_detect` 字段值。
- * @param sourcePath 配置文件路径，用于构造致命错误诊断。
- * @returns 已通过校验的广告检测能力配置。
- */
-export function parseAdDetectAgentConfig(
-  value: unknown,
-  sourcePath: string = AGENT_CONFIG_PATH
-): AdDetectAgentConfig {
-  return parseAdDetectCapability(value, sourcePath);
-}
+export { parseAdDetectAgentConfig } from "./agentCapability";
 
 /**
  * 严格解码 agent 段；对话必备能力不能缺，其余能力可显式缺省。
@@ -163,7 +153,7 @@ export function parseAgentConfigSnapshots(
 export async function loadAgentConfigSnapshots(
   path: string = AGENT_CONFIG_PATH
 ): Promise<AgentConfigSnapshots> {
-  return parseAgentConfigSnapshots(await readJsonInput(path), path);
+  return loadJsonConfig(path, parseAgentConfigSnapshots);
 }
 
 /**

@@ -1,6 +1,7 @@
 /** 黑名单补扫的退避、claim、回执结算与 outbox 交互。 */
 
 import { describe, expect, test } from "bun:test";
+import type { RemoveBlockedMembersParams } from "../../packages/types/blocklist";
 import { waitUntil } from "../helpers/waitUntil";
 import { botPermissions } from "../helpers/botPermissions";
 import { settleBackgroundWork } from "../helpers/common";
@@ -22,9 +23,14 @@ const {
 
 const {
   forgetChatBlocklistWork,
+  hydrateBlocklist,
   registerBlockedMemberRemover,
   trackBlockedRemoval,
 } = await import("../../packages/infra/blocklist/outbox");
+
+const {
+  sweepRetryDelayMs,
+} = await import("../../packages/infra/blocklist/sweepRetryState");
 
 const {
   initBlocklistSweepScheduler,
@@ -160,12 +166,7 @@ describe("黑名单清扫", () => {
     expect(readIdentityIdPage).toHaveBeenCalledTimes(1);
     expect(readIdentityIdPage).toHaveBeenLastCalledWith("blocklist", null);
     expect(remover).toHaveBeenCalledTimes(1);
-    const firstPage = remover.mock.calls[0]![0] as {
-      chatId: number;
-      probeMembership: boolean;
-      removalId: number;
-      userIds: number[];
-    }[];
+    const firstPage: readonly RemoveBlockedMembersParams[] = remover.mock.calls[0]![0];
     expect(firstPage[0]!.userIds).toHaveLength(BLOCKLIST_SWEEP_PAGE_SIZE);
     const removalId: number = firstPage[0]!.removalId;
     expect(blocklistSweepPages.size).toBe(1);
@@ -202,12 +203,7 @@ describe("黑名单清扫", () => {
       BLOCKLIST_SWEEP_PAGE_SIZE
     );
     expect(remover).toHaveBeenCalledTimes(2);
-    const finalPage = remover.mock.calls[1]![0] as {
-      chatId: number;
-      probeMembership: boolean;
-      removalId: number;
-      userIds: number[];
-    }[];
+    const finalPage: readonly RemoveBlockedMembersParams[] = remover.mock.calls[1]![0];
     expect(finalPage).toEqual([{
       chatId: -1001,
       probeMembership: true,
@@ -340,7 +336,7 @@ describe("黑名单清扫", () => {
       expect("userIds" in pending.params).toBeFalse();
     }
     // 投出去的那一份只带当前有界页。
-    const dispatched = remover.mock.calls.at(-1)![0] as { userIds: number[] }[];
+    const dispatched: readonly RemoveBlockedMembersParams[] = remover.mock.calls.at(-1)![0];
     expect(dispatched[0]!.userIds).toHaveLength(50);
   });
 
@@ -460,9 +456,9 @@ describe("黑名单清扫", () => {
   test("投递抛错时不踩掉抢先到达的回执", async () => {
     // Worker 收下后同步派发完、主线程还卡在落盘屏障上时，complete 回执会先到。
     blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
-    remover.mockImplementationOnce(async (...args: unknown[]): Promise<number> => {
-      const removals: readonly { removalId: number }[] =
-        args[0] as readonly { removalId: number }[];
+    remover.mockImplementationOnce(async (
+      removals: readonly RemoveBlockedMembersParams[]
+    ): Promise<ReadonlySet<number>> => {
       settleBlockedRemoval({
         type: "blockedMembersRemoved",
         participantInvalidUserIds: [],
@@ -599,7 +595,8 @@ describe("黑名单清扫", () => {
   });
 
   test("没有注册 owner 时是显式 no-op，不抛错", async () => {
-    blockedMemberRemoverHolder.current = (): Promise<number> => Promise.resolve(0);
+    blockedMemberRemoverHolder.current = (): Promise<ReadonlySet<number>> =>
+      Promise.resolve(new Set<number>());
     blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
 
     await sweepBlockedMembers(-1001);
@@ -613,7 +610,7 @@ describe("黑名单清扫", () => {
     // durable 对账在并发 /block disable 反复裁剪同一批时会扣下整批 removeBlockedMembers，
     // 投递路径拿着空数组早退并正常 resolve：没抛错，也没有消息在途。
     blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
-    remover.mockImplementationOnce(async (): Promise<number> => 0);
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => new Set<number>());
 
     await sweepBlockedMembers(-1001, 1_000);
 
@@ -622,13 +619,196 @@ describe("黑名单清扫", () => {
     expect(blocklistSweepState.get(-1001)?.removalId).toBeNull();
     expect(blocklistSweepState.get(-1001)?.sweptAt).toBeNull();
     expect(blocklistSweepState.get(-1001)?.failedSweeps).toBe(1);
+    expect(blocklistSweepPages.size).toBe(0);
     // durable 任务留在 outbox 里，等下一轮补扫或 Worker 重建重放。
     expect(pendingBlockedRemovals.size).toBe(1);
     expect(pendingBlockedRemovals.values().next().value?.lastFailure).toBe("delivery-boundary");
 
     // 退避到点后可以重新认领。
     remover.mockClear();
-    await sweepBlockedMembers(-1001, 1_000 + 300_000);
+    await sweepBlockedMembers(-1001, 1_000 + sweepRetryDelayMs(0));
+    expect(remover).toHaveBeenCalledTimes(1);
+  });
+
+  test("多群补扫混合批次仅部分投出时：已投出群保持在途，未投出群释放页槽与 claim 并推进退避", async () => {
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+    states.set(-1001, { isInitEnabled: true, botPermissions: botPermissions() });
+    states.set(-1004, { isInitEnabled: true, botPermissions: botPermissions() });
+    let deliveredRemovalId: number = -1;
+    let withheldRemovalId: number = -1;
+    remover.mockImplementationOnce(async (
+      removals: readonly RemoveBlockedMembersParams[]
+    ): Promise<ReadonlySet<number>> => {
+      deliveredRemovalId = removals.find((item: RemoveBlockedMembersParams): boolean => item.chatId === -1001)!.removalId;
+      withheldRemovalId = removals.find((item: RemoveBlockedMembersParams): boolean => item.chatId === -1004)!.removalId;
+      return new Set<number>([deliveredRemovalId]);
+    });
+
+    await sweepManagedBlocklistChats(1_000);
+
+    expect(blocklistSweepState.get(-1001)?.removalId).toBe(deliveredRemovalId);
+    expect(blocklistSweepState.get(-1001)?.failedSweeps).toBe(0);
+    expect(blocklistSweepPages.has(deliveredRemovalId)).toBeTrue();
+
+    expect(blocklistSweepState.get(-1004)?.removalId).toBeNull();
+    expect(blocklistSweepState.get(-1004)?.failedSweeps).toBe(1);
+    expect(blocklistSweepState.get(-1004)?.nextRetryAt).toBe(1_000 + sweepRetryDelayMs(0));
+    expect(blocklistSweepPages.has(withheldRemovalId)).toBeFalse();
+    expect(pendingBlockedRemovals.get(withheldRemovalId)?.lastFailure).toBe("delivery-boundary");
+    expect(loggerError).toHaveBeenCalledWith(
+      "Blocklist sweep delivery withheld batches; undelivered batches stay in durable outbox and sweeps were rescheduled.",
+      { chatCount: 2, undeliveredChatCount: 1 }
+    );
+  });
+
+  test("补扫投递期间群停管导致未投出时，不复活停管群也不误记扣留日志", async () => {
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => {
+      forgetChatBlocklistWork(-1001);
+      return new Set<number>();
+    });
+
+    await sweepBlockedMembers(-1001, 1_000);
+
+    expect(blocklistSweepState.has(-1001)).toBeFalse();
+    expect(blocklistSweepPages.size).toBe(0);
+    expect(pendingBlockedRemovals.size).toBe(0);
+    expect(loggerError).not.toHaveBeenCalled();
+  });
+
+  test("Worker 重建重放整批被扣留（正常 resolve 返回空集合）：释放补扫页槽与 claim 并推进退避", async () => {
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+    await sweepBlockedMembers(-1001, 1_000);
+    const sweepRemovalId: number = lastRemovalId();
+    remover.mockClear();
+    loggerError.mockClear();
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => new Set<number>());
+
+    const before: number = Date.now();
+    replayPendingBlockedRemovals(false);
+    await settleBackgroundWork();
+    const after: number = Date.now();
+
+    expect(remover).toHaveBeenCalledTimes(1);
+    expect(blocklistSweepPages.has(sweepRemovalId)).toBeFalse();
+    expect(blocklistSweepState.get(-1001)?.removalId).toBeNull();
+    expect(blocklistSweepState.get(-1001)?.sweptAt).toBeNull();
+    expect(blocklistSweepState.get(-1001)?.failedSweeps).toBe(1);
+    const retryAt: number = blocklistSweepState.get(-1001)!.nextRetryAt;
+    expect(retryAt).toBeGreaterThanOrEqual(before + sweepRetryDelayMs(0));
+    expect(retryAt).toBeLessThanOrEqual(after + sweepRetryDelayMs(0));
+    expect(pendingBlockedRemovals.get(sweepRemovalId)?.lastFailure).toBe("delivery-boundary");
+    expect(loggerError).toHaveBeenCalledWith(
+      "Blocklist replay withheld sweep batches; undelivered sweeps stay in durable outbox and were rescheduled.",
+      { batchCount: 1, undeliveredSweepCount: 1 }
+    );
+
+    // 退避到点后可以重新认领，不再被旧补扫槽位卡死。
+    remover.mockClear();
+    await sweepBlockedMembers(-1001, retryAt);
+    expect(remover).toHaveBeenCalledTimes(1);
+  });
+
+  test("Worker 重建重放混合批次：指名批次投出但同批补扫未投出时，仍释放补扫占位并推进退避", async () => {
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+    await sweepBlockedMembers(-1001, 1_000);
+    const sweepRemovalId: number = lastRemovalId();
+    const frozen = trackBlockedRemoval({ chatId: -1002, userIds: [7], probeMembership: false });
+    remover.mockClear();
+    loggerError.mockClear();
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> =>
+      new Set<number>([frozen.removalId]));
+
+    const before: number = Date.now();
+    replayPendingBlockedRemovals(false);
+    await settleBackgroundWork();
+    const after: number = Date.now();
+
+    expect(remover).toHaveBeenCalledTimes(1);
+    expect(blocklistSweepPages.has(sweepRemovalId)).toBeFalse();
+    expect(blocklistSweepState.get(-1001)?.removalId).toBeNull();
+    expect(blocklistSweepState.get(-1001)?.failedSweeps).toBe(1);
+    const retryAt: number = blocklistSweepState.get(-1001)!.nextRetryAt;
+    expect(retryAt).toBeGreaterThanOrEqual(before + sweepRetryDelayMs(0));
+    expect(retryAt).toBeLessThanOrEqual(after + sweepRetryDelayMs(0));
+    expect(pendingBlockedRemovals.get(sweepRemovalId)?.lastFailure).toBe("delivery-boundary");
+    expect(blocklistSweepState.has(-1002)).toBeFalse();
+    expect(loggerError).toHaveBeenCalledWith(
+      "Blocklist replay withheld sweep batches; undelivered sweeps stay in durable outbox and were rescheduled.",
+      { batchCount: 2, undeliveredSweepCount: 1 }
+    );
+  });
+
+  test("Worker 重建重放期间群停管导致补扫未投出时，不复活已停管群也不误记失败日志", async () => {
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+    await sweepBlockedMembers(-1001, 1_000);
+    remover.mockClear();
+    loggerError.mockClear();
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => {
+      forgetChatBlocklistWork(-1001);
+      return new Set<number>();
+    });
+
+    replayPendingBlockedRemovals(false);
+    await settleBackgroundWork();
+
+    expect(blocklistSweepState.has(-1001)).toBeFalse();
+    expect(blocklistSweepPages.size).toBe(0);
+    expect(pendingBlockedRemovals.size).toBe(0);
+    expect(loggerError).not.toHaveBeenCalled();
+  });
+
+  test("水合恢复的过去 nextRetryAt 在重放时按 failedSweeps 推进退避，首次重投失败不触发 0ms 紧重试", async () => {
+    states.set(-1001, { isInitEnabled: true, botPermissions: botPermissions() });
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+    hydrateBlocklist(new Map([[21, {
+      params: { chatId: -1001, probeMembership: true, removalId: 21 },
+      createdAt: 1_000,
+      attempts: 2,
+      lastFailure: null,
+    }]]));
+    expect(blocklistSweepState.get(-1001)).toEqual({
+      removalId: 21,
+      sweptAt: null,
+      nextRetryAt: 1_000,
+      resweepRequested: false,
+      failedSweeps: 2,
+      permissionBlocked: false,
+    });
+
+    const before: number = Date.now();
+    replayPendingBlockedRemovals(false);
+    await settleBackgroundWork();
+    const after: number = Date.now();
+
+    const expectedDelay: number = sweepRetryDelayMs(2);
+    const replayedRetryAt: number = blocklistSweepState.get(-1001)!.nextRetryAt;
+    expect(replayedRetryAt).toBeGreaterThanOrEqual(before + expectedDelay);
+    expect(replayedRetryAt).toBeLessThanOrEqual(after + expectedDelay);
+    expect(remover).toHaveBeenCalledTimes(1);
+
+    settleBlockedRemoval({
+      type: "blockedMembersRemoved",
+      chatId: -1001,
+      removalId: 21,
+      complete: false,
+      permissionDenied: false,
+      targetIsAdmin: false,
+      participantInvalidUserIds: [],
+      settledUserIds: [],
+    });
+
+    expect(blocklistSweepState.get(-1001)?.removalId).toBeNull();
+    expect(blocklistSweepState.get(-1001)?.failedSweeps).toBe(3);
+    expect(blocklistSweepState.get(-1001)?.nextRetryAt).toBe(replayedRetryAt);
+
+    // 退避截止前立即再次尝试补扫不会触发 0ms 紧重试。
+    remover.mockClear();
+    await sweepBlockedMembers(-1001, after);
+    expect(remover).not.toHaveBeenCalled();
+
+    // 到达退避截止后才重新发起补扫。
+    await sweepBlockedMembers(-1001, replayedRetryAt);
     expect(remover).toHaveBeenCalledTimes(1);
   });
 });

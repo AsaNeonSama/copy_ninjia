@@ -1,5 +1,6 @@
 /**
- * Mini App `/api/gallery/file` 与 `/api/gallery/download` 加密查询串、`?ticket=` 一次性票据及 `HEAD` 严格 AAD 校验测试。
+ * Mini App `/api/gallery/file` 与 `/api/gallery/download` 加密查询串、`?ticket=` 一次性票据及 `HEAD` 严格 AAD 校验测试；
+ * 并覆盖请求头缺省凭据判定，以及加密请求管道对超长/畸形 `?e=`、非 JSON 密文体与读取流异常的拒绝。
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -23,7 +24,11 @@ const {
 } = await import("../../packages/cache/main/miniApp");
 const { getAssetConfig } = await import("../../packages/config/assets");
 const { BOT_TOKEN, SUPER_ADMIN_USER_ID } = await import("../../packages/config/bot");
-const { MINI_APP_MAX_INIT_DATA_LENGTH } = await import("../../packages/consts/miniApp");
+const {
+  MINI_APP_INIT_DATA_HEADER,
+  MINI_APP_MAX_INIT_DATA_LENGTH,
+  MINI_APP_NO_STORE_CACHE_CONTROL,
+} = await import("../../packages/consts/miniApp");
 const {
   MINI_APP_ENCRYPTED_QUERY_PARAM,
   MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
@@ -42,8 +47,13 @@ const {
   encodeUtf8Bytes,
   sealMiniAppQuery,
 } = await import("../../packages/mini-app-frontend/libs/crypto");
-const { buildMiniAppEnvelopeAad } = await import(
-  "../../packages/mini-app-api-server/libs/crypto"
+const {
+  buildMiniAppEnvelopeAad,
+  decryptMiniAppText,
+  parseMiniAppEncryptedEnvelope,
+} = await import("../../packages/mini-app-api-server/libs/crypto");
+const { verifyMiniAppHeaderInitDataError } = await import(
+  "../../packages/mini-app-api-server/middleware/initData"
 );
 
 afterEach(async (): Promise<void> => {
@@ -271,5 +281,91 @@ describe("Mini App 图库媒体路由查询加密、ticket 票据与 HEAD AAD �
       )
     );
     expect(deadAfterDeleteRes.status).toBe(401);
+  });
+
+  test("verifyMiniAppHeaderInitDataError 缺省凭据返回 401，加密请求管道拒绝超长/畸形 ?e=、非 JSON 密文体及读取流异常", async () => {
+    for (const missingReq of [
+      new Request("http://127.0.0.1:3000/"),
+      new Request("http://127.0.0.1:3000/", {
+        headers: { [MINI_APP_INIT_DATA_HEADER]: "   ", authorization: "   " },
+      }),
+    ]) {
+      expect(verifyMiniAppHeaderInitDataError(missingReq)).toEqual({
+        status: 401,
+        code: "MISSING_INIT_DATA",
+        reason: "missing_init_data",
+        error: "MISSING_INIT_DATA",
+      });
+    }
+
+    const activeSession: Readonly<MiniAppAuthSession> = issueMiniAppAuthSession();
+    const sessionCryptoKey: CryptoKey = await activeSession.cryptoKey;
+    const authHeaders: Readonly<Record<string, string>> = buildSuperAdminHeaders({
+      botToken: BOT_TOKEN,
+      superAdminUserId: SUPER_ADMIN_USER_ID,
+      sessionToken: activeSession.token,
+    });
+    const badEncryptedQueryUrls: readonly string[] = [
+      `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=${"a".repeat(MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH * 3 + 20)}`,
+      `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=${"a".repeat(MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH + 1)}`,
+      "http://127.0.0.1:3000/api/gallery/file?",
+      `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=nodot`,
+      `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=.leadingdot`,
+      `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=trailingdot.`,
+      `http://127.0.0.1:3000/api/gallery/file?${MINI_APP_ENCRYPTED_QUERY_PARAM}=a.b.c`,
+    ];
+    for (const badUrl of badEncryptedQueryUrls) {
+      const badQueryRes: Response = await dispatchRawMiniAppTestRequest(
+        new Request(badUrl, { method: "GET", headers: authHeaders })
+      );
+      expect(badQueryRes.status).toBe(400);
+      expect(badQueryRes.headers.get("cache-control")).toBe(MINI_APP_NO_STORE_CACHE_CONTROL);
+      expect(await badQueryRes.json()).toEqual({ error: MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE });
+    }
+
+    const assertEncryptedInvalidPayload = async (res: Response, routePath: string): Promise<void> => {
+      expect(res.status).toBe(400);
+      expect(res.headers.get("cache-control")).toBe(MINI_APP_NO_STORE_CACHE_CONTROL);
+      const envelope = parseMiniAppEncryptedEnvelope(await res.json());
+      expect(envelope).not.toBeNull();
+      const plain: string | null = await decryptMiniAppText({
+        cryptoKey: sessionCryptoKey,
+        encrypted: envelope!,
+        additionalData: buildMiniAppEnvelopeAad("POST", routePath, "res"),
+      });
+      expect(plain).not.toBeNull();
+      expect(JSON.parse(plain!)).toEqual({ error: MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE });
+    };
+    const makeBrokenStream = (msg: string): ReadableStream<Uint8Array> =>
+      new ReadableStream<Uint8Array>({
+        start(controller: ReadableStreamDefaultController<Uint8Array>): void {
+          controller.error(new Error(msg));
+        },
+      });
+
+    await assertEncryptedInvalidPayload(
+      await dispatchRawMiniAppTestRequest(new Request("http://127.0.0.1:3000/api/gallery/upload", {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/octet-stream" },
+        body: makeBrokenStream("binary-body-stream-aborted"),
+      })),
+      "/api/gallery/upload"
+    );
+    await assertEncryptedInvalidPayload(
+      await dispatchRawMiniAppTestRequest(new Request("http://127.0.0.1:3000/api/totp/setup", {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: makeBrokenStream("json-body-stream-aborted"),
+      })),
+      "/api/totp/setup"
+    );
+    await assertEncryptedInvalidPayload(
+      await dispatchRawMiniAppTestRequest(new Request("http://127.0.0.1:3000/api/totp/setup", {
+        method: "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: "{not-valid-json",
+      })),
+      "/api/totp/setup"
+    );
   });
 });

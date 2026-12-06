@@ -33,7 +33,6 @@ import {
 import { createStorageDatabase } from "../../packages/database/interact/migration";
 import { readStorageDatabasePendingRemovalPage } from
   "../../packages/database/interact/inspection";
-import { readStoredAdPackBlacklists } from "../../packages/database/interact/adPackBlacklist";
 import {
   deleteStaleTemporaryAdBypassActivities,
   readStoredTemporaryAdBypassActivities,
@@ -49,6 +48,7 @@ import type { StorageDatabase, StorageDatabaseChange } from
 import type { StoredTemporaryAdBypassActivity } from
   "../../packages/types/temporaryAdBypass";
 import { chatStateOf } from "../helpers/chatState";
+import { readStoredAdPackBlacklists } from "../helpers/storageDatabase";
 
 const CHAT_ID: number = -1_001;
 const OTHER_CHAT_ID: number = -1_002;

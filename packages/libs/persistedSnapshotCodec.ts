@@ -21,93 +21,137 @@ import type {
   StickerCatalogSnapshot,
 } from "../types/stickers/catalog";
 
-/**
- * 断言字段值为仅包含普通空格作为空白符的单行字符串。
- * @param value 待校验的未知字段值。
- * @param source 输入来源标识。
- * @param field 字段路径。
- * @returns 类型收窄为 `string`；校验失败时直接抛出致命格式错误。
- */
-function validateInline(value: unknown, source: string, field: string): asserts value is string {
-  if (typeof value !== "string" || AI_MEMORY_NON_SPACE_WHITESPACE_PATTERN.test(value)) {
-    invalidInput(source, field, "a single-line string containing only ordinary spaces as whitespace");
-  }
+/** 字段校验失败时相对于所属对象的字段名与期望形态描述。 */
+interface FieldValidationFailure {
+  /** 相对于所属对象的字段名。 */
+  readonly field: string;
+  /** 字段期望形态的英文描述。 */
+  readonly expected: string;
 }
 
 /**
- * 校验缓冲消息或回复引用中的发言者与单行正文公共字段。
- * @param value 已确认为普通对象的记录。
- * @param source 输入来源标识。
- * @param field 对象所在的字段路径前缀。
+ * 判断字段值是否为仅包含普通空格作为空白符的单行字符串。
+ * @param value 待校验的未知字段值。
+ * @returns 为合法单行字符串时返回 `true`。
  */
-function validateSpeaker(value: Record<string, unknown>, source: string, field: string): void {
+function isValidInline(value: unknown): value is string {
+  return typeof value === "string" && !AI_MEMORY_NON_SPACE_WHITESPACE_PATTERN.test(value);
+}
+
+/**
+ * 构造单行字符串字段的校验失败描述。
+ * @param field 相对于所属对象的字段名。
+ * @returns 该字段的单行字符串期望形态失败描述。
+ */
+function inlineFailure(field: string): FieldValidationFailure {
+  return { field, expected: "a single-line string containing only ordinary spaces as whitespace" };
+}
+
+/**
+ * 以所属对象路径与相对字段名拼出完整字段路径并抛出致命格式错误；只在校验失败分支调用。
+ * @param source 输入来源标识。
+ * @param objectPath 所属对象的字段路径。
+ * @param failure 相对字段名与期望形态描述。
+ * @returns 不返回；总是抛出致命格式错误。
+ */
+function failField(source: string, objectPath: string, failure: FieldValidationFailure): never {
+  return invalidInput(source, `${objectPath}.${failure.field}`, failure.expected);
+}
+
+/**
+ * 校验缓冲消息或回复引用中的发言者与单行正文公共字段；仅在校验失败时返回相对字段名与期望形态。
+ * @param value 已确认为普通对象的记录。
+ * @returns 校验通过时返回 `null`，否则返回首个失败字段及期望形态。
+ */
+function checkSpeaker(value: Record<string, unknown>): FieldValidationFailure | null {
   if (typeof value.id !== "number" || !Number.isSafeInteger(value.id) || value.id === 0) {
-    invalidInput(source, `${field}.id`, "a nonzero safe integer");
+    return { field: "id", expected: "a nonzero safe integer" };
   }
   if (typeof value.messageId !== "number" || !Number.isSafeInteger(value.messageId) || value.messageId <= 0) {
-    invalidInput(source, `${field}.messageId`, "a positive safe integer");
+    return { field: "messageId", expected: "a positive safe integer" };
   }
-  validateInline(value.firstName, source, `${field}.firstName`);
-  validateInline(value.lastName, source, `${field}.lastName`);
-  if (value.username !== undefined) validateInline(value.username, source, `${field}.username`);
-  if (value.forwardedFrom !== undefined) validateInline(value.forwardedFrom, source, `${field}.forwardedFrom`);
-  validateInline(value.text, source, `${field}.text`);
-  if (value.text.length === 0) invalidInput(source, `${field}.text`, "a non-empty single-line string");
+  if (!isValidInline(value.firstName)) return inlineFailure("firstName");
+  if (!isValidInline(value.lastName)) return inlineFailure("lastName");
+  if (value.username !== undefined && !isValidInline(value.username)) return inlineFailure("username");
+  if (value.forwardedFrom !== undefined && !isValidInline(value.forwardedFrom)) return inlineFailure("forwardedFrom");
+  if (!isValidInline(value.text)) return inlineFailure("text");
+  if (value.text.length === 0) return { field: "text", expected: "a non-empty single-line string" };
+  return null;
 }
 
 /**
- * 校验缓冲消息中的回复引用对象。
+ * 校验缓冲消息中的回复引用对象；仅在失败分支拼接 `$.buffer[index].replyTo...` 字段路径。
  * @param value 待校验的未知值。
  * @param source 输入来源标识。
- * @param field 字段路径。
+ * @param index 所属缓冲消息在 `buffer` 数组中的下标。
  */
-function validateReplyReference(value: unknown, source: string, field: string): void {
+function validateReplyReference(value: unknown, source: string, index: number): void {
   if (!isPlainRecord(value) || !hasOnlyKeys(value, BUFFERED_REPLY_REFERENCE_KEYS)) {
-    invalidInput(source, field, "the current buffered reply reference object");
+    invalidInput(source, `$.buffer[${index}].replyTo`, "the current buffered reply reference object");
   }
-  validateSpeaker(value, source, field);
+  const speakerError: FieldValidationFailure | null = checkSpeaker(value);
+  if (speakerError !== null) failField(source, `$.buffer[${index}].replyTo`, speakerError);
   if ((value.text as string).length > REPLY_REFERENCE_MAX_CHARS) {
-    invalidInput(source, `${field}.text`, `at most ${REPLY_REFERENCE_MAX_CHARS} UTF-16 code units`);
+    invalidInput(
+      source,
+      `$.buffer[${index}].replyTo.text`,
+      `at most ${REPLY_REFERENCE_MAX_CHARS} UTF-16 code units`
+    );
   }
   if (value.quote !== undefined) {
-    validateInline(value.quote, source, `${field}.quote`);
+    if (!isValidInline(value.quote)) failField(source, `$.buffer[${index}].replyTo`, inlineFailure("quote"));
     if (value.quote.length > REPLY_REFERENCE_MAX_CHARS) {
-      invalidInput(source, `${field}.quote`, `at most ${REPLY_REFERENCE_MAX_CHARS} UTF-16 code units`);
+      invalidInput(
+        source,
+        `$.buffer[${index}].replyTo.quote`,
+        `at most ${REPLY_REFERENCE_MAX_CHARS} UTF-16 code units`
+      );
     }
   }
 }
 
 /**
- * 校验缓冲消息中的待回填机器人图片元数据对象。
+ * 校验缓冲消息中的待回填机器人图片元数据对象；仅在失败分支拼接字段路径。
  * @param value 待校验的未知值。
  * @param source 输入来源标识。
- * @param field 字段路径。
+ * @param index 所属缓冲消息在 `buffer` 数组中的下标。
  */
-function validatePendingBotImage(value: unknown, source: string, field: string): void {
+function validatePendingBotImage(value: unknown, source: string, index: number): void {
   if (
     !isPlainRecord(value) ||
     !hasExactKeys(value, PENDING_BOT_IMAGE_KEYS) ||
     !BOT_IMAGE_ORIGINS.includes(value.origin as BotImageOrigin)
   ) {
-    invalidInput(source, field, `an object with origin (${BOT_IMAGE_ORIGINS.join(" | ")}) and caption`);
+    invalidInput(
+      source,
+      `$.buffer[${index}].pendingImage`,
+      `an object with origin (${BOT_IMAGE_ORIGINS.join(" | ")}) and caption`
+    );
   }
-  validateInline(value.caption, source, `${field}.caption`);
+  if (!isValidInline(value.caption)) {
+    failField(source, `$.buffer[${index}].pendingImage`, inlineFailure("caption"));
+  }
 }
 
 /**
- * 校验单条 AI 记忆缓冲消息对象及本地日历时间格式。
+ * 校验单条 AI 记忆缓冲消息对象及本地日历时间格式；仅在失败分支构造字段路径字符串。
  * @param value 待校验的未知数组元素。
  * @param source 输入来源标识。
- * @param field 数组元素的字段路径。
+ * @param index 数组元素下标。
  */
-function validateBufferedMessage(value: unknown, source: string, field: string): void {
+function validateBufferedMessage(value: unknown, source: string, index: number): void {
   if (!isPlainRecord(value) || !hasOnlyKeys(value, BUFFERED_MESSAGE_KEYS)) {
-    invalidInput(source, field, "the current buffered message object");
+    invalidInput(source, `$.buffer[${index}]`, "the current buffered message object");
   }
-  validateSpeaker(value, source, field);
-  if (value.replyTo !== undefined) validateReplyReference(value.replyTo, source, `${field}.replyTo`);
-  if (value.pendingImage !== undefined) validatePendingBotImage(value.pendingImage, source, `${field}.pendingImage`);
-  assertLocalTimestamp(value.at, source, `${field}.at`);
+  const speakerError: FieldValidationFailure | null = checkSpeaker(value);
+  if (speakerError !== null) failField(source, `$.buffer[${index}]`, speakerError);
+  if (value.replyTo !== undefined) validateReplyReference(value.replyTo, source, index);
+  if (value.pendingImage !== undefined) validatePendingBotImage(value.pendingImage, source, index);
+  try {
+    assertLocalTimestamp(value.at, source, "");
+  } catch {
+    assertLocalTimestamp(value.at, source, `$.buffer[${index}].at`);
+  }
 }
 
 /**
@@ -148,7 +192,7 @@ function decodeAiMemorySnapshot(
     );
   }
   for (let index: number = 0; index < raw.buffer.length; index++) {
-    validateBufferedMessage(raw.buffer[index], source, `$.buffer[${index}]`);
+    validateBufferedMessage(raw.buffer[index], source, index);
   }
   const buffer: BufferedMessage[] = raw.buffer as BufferedMessage[];
   const summaries: string[] = raw.summaries;

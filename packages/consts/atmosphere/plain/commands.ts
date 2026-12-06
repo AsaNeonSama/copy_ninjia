@@ -6,6 +6,7 @@ import type {
 } from "../../../types/atmosphere";
 import type { CommandTargetMessages, ToggleCommandTexts } from "../../../types/commands";
 
+import { CJK_ACTION_WORD_MAX_LENGTH } from "../../commands";
 import { STATE_MANAGED_CHAT_LIMIT } from "../../storage";
 
 /** Telegram 聊天框展示的命令菜单。 */
@@ -16,7 +17,7 @@ export const BOT_COMMANDS: readonly Readonly<BotCommand>[] = [
   { command: "wed", description: "随机抽取群友老婆；可确认、更换和移除，再发 /wed 可重新抽取" },
   { command: "h_image", description: "从随机图片目录抽一张图发到本群；回复带图片的消息发送 add 可把图片收进图库，需要 isCanAddHImage" },
   { command: "info", description: "查询目标的名称、用户名、id 和头像；支持回复、@username 或 id，频道和 bot 同样可查" },
-  { command: "x", description: "将 x 换成任意 1~2 个中文字，如 /咬、/贴贴；回复目标或加 @username" },
+  { command: "x", description: `将 x 换成任意 1~${CJK_ACTION_WORD_MAX_LENGTH} 个中文字，如 /咬、/贴贴；回复目标或加 @username` },
   { command: "block", description: "末尾 enable 加入永久黑名单并在所有受管群封禁（需要 isCanBlock），disable 移出并解除封禁（需要 isCanUnBlock）；回复目标、@username 或用户 id，disable 另认频道 id" },
   { command: "ai_chat", description: "enable/disable 开关本群 AI 闲聊；需要 AI 管理权限" },
   { command: "clear_context", description: "清空本群内存和数据库中的 AI 上下文；不带参数，需要 isCanClearContext" },

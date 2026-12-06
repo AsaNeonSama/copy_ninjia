@@ -109,6 +109,14 @@ export interface MiniAppIdbFactoryLike {
   readonly open: (name: string, version?: number) => MiniAppIdbRequestLike<MiniAppIdbDatabaseLike>;
 }
 
+/** 单页生命周期内 `CacheStorage` 图库条数上限单飞清扫任务状态。 */
+export interface MiniAppGalleryCacheTrimState {
+  /** 当前正在执行的单飞清扫承诺（不会 reject；写入路径不等待，供需要观测清扫落定的调用方等待）。 */
+  promise: Promise<void>;
+  /** 本轮 `bucket.keys()` 扫描启动后是否收到新的并发写入，需在当前轮次结束后追加一次单飞复查（每轮扫描前清零）。 */
+  rerunRequested: boolean;
+}
+
 /** 带有可选 `Telegram.WebApp` 与标准浏览器宿主能力的全局窗口视图。 */
 export interface TelegramWindow {
   readonly Telegram?: Readonly<{ readonly WebApp?: Readonly<TelegramWebApp> }>;
@@ -116,8 +124,16 @@ export interface TelegramWindow {
   readonly caches?: Readonly<MiniAppGalleryCacheStorage>;
   /** 单页生命周期内的图库二进制与 `ETag` 内存协商缓存表（作为 `CacheStorage` 热层与无 `caches` 环境的回退层）。 */
   __copyNinjaGalleryBinaryCache?: Map<string, Readonly<CachedGalleryBinaryEntry>>;
+  /** 单页生命周期内的图库内存缓存累计字节数（与 `__copyNinjaGalleryBinaryCache` 同步维护）。 */
+  __copyNinjaGalleryBinaryCacheBytes?: number;
+  /** 当前可见图库页面缩略图与预览大图钉住的文件名集合（内存与持久化缓存淘汰时优先跳过，防止当前页大图互挤丢失 `ETag`）。 */
+  __copyNinjaGalleryPinnedFileNames?: Set<string>;
   /** 当前页面生命周期内单飞共享的过期持久化缓存清扫承诺（确保并发首读等待首轮清扫完成后再写入）。 */
   __copyNinjaGalleryCachePrunePromise?: Promise<void>;
+  /** 当前在途的 `CacheStorage` 条数上限单飞清扫状态（合并并发写入，避免重复全桶扫描）。 */
+  __copyNinjaGalleryCacheTrimState?: MiniAppGalleryCacheTrimState;
+  /** 当前页面生命周期内已知的 `CacheStorage` 图库受管条目数保守上界（写入时递增，清扫与删除时回校）。 */
+  __copyNinjaGalleryCacheStorageEntryCount?: number;
   readonly indexedDB?: Readonly<MiniAppIdbFactoryLike>;
   readonly localStorage?: Readonly<MiniAppWebStorage>;
   readonly sessionStorage?: Readonly<MiniAppWebStorage>;

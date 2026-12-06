@@ -1,9 +1,17 @@
-import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, mock, spyOn, test } from "bun:test";
 import type { Mock } from "bun:test";
 import type { ChatPermissions } from "grammy/types";
 import type { LockdownEntry } from "../../../packages/types/antiRaid/internal";
+import type { LockdownMachineEvent, LockdownState } from "../../../packages/types/states/lockdown";
 import { ANTI_RAID_PER_MINUTE_LIMIT, RESTORE_RETRY_MS } from "../../../packages/consts/antiRaid/lockdown";
+import { loggerStub } from "../../helpers/loggerMock";
 import { waitUntil } from "../../helpers/waitUntil";
+
+interface SendMessageMockParams {
+  readonly chatId: number;
+  readonly text: string;
+  readonly onSent?: (messageId: number) => void;
+}
 
 const CHAT_ID: number = -1005;
 let hold: "announcement" | "prepare" | "commitRead" | "write" | undefined;
@@ -15,10 +23,37 @@ let queries: number = 0;
 let notices: number = 0;
 let restoreAttempts: number = 0;
 let failedRestores: number = 0;
+let onRestore: (() => Promise<void>) | undefined;
 const writes: boolean[] = [];
 const sent: number[] = [];
 const deleted: number[] = [];
+const loggedErrors: unknown[][] = [];
+const loggedWarns: unknown[][] = [];
+const loggedInfos: unknown[][] = [];
 
+const deleteMessage = mock(async (_chatId: number, messageId: number): Promise<boolean> => {
+  deleted.push(messageId);
+  return true;
+});
+const sendMessage = mock(async (_params: SendMessageMockParams): Promise<number | undefined> => {
+  const id: number = 100 + ++notices;
+  if (hold === "announcement" && notices === 1) { entered = true; await gate.promise; }
+  sent.push(id);
+  return id;
+});
+const setChatPermissions = mock(async (): Promise<void> => {
+  if (hold === "write") { entered = true; await gate.promise; }
+  inviteAllowed = false;
+  writes.push(false);
+});
+
+mock.module("../../../packages/infra/logger", () => ({
+  logger: loggerStub({
+    error(...args: unknown[]): void { loggedErrors.push(args); },
+    warn(...args: unknown[]): void { loggedWarns.push(args); },
+    info(...args: unknown[]): void { loggedInfos.push(args); },
+  }),
+}));
 mock.module("../../../packages/workers/antiRaid/adminCache", () => ({
   fetchAdminIds: async (): Promise<ReadonlySet<number>> => new Set(),
   freshAdminIds: (): ReadonlySet<number> => new Set(),
@@ -34,19 +69,18 @@ mock.module("../../../packages/workers/antiRaid/lockdownPersistence", () => ({
 mock.module("../../../packages/infra/telegram/lockdownPermissions", () => ({
   restoreLockdownInvitePermission: async (): Promise<void> => {
     restoreAttempts++;
+    if (onRestore !== undefined) {
+      await onRestore();
+      return;
+    }
     if (failedRestores-- > 0) throw new Error("mock restore failure");
     inviteAllowed = true;
     writes.push(true);
   },
 }));
 mock.module("../../../packages/infra/telegram", () => ({
-  deleteMessage: async (_chatId: number, messageId: number): Promise<boolean> => { deleted.push(messageId); return true; },
-  sendMessage: async (): Promise<number> => {
-    const id: number = 100 + ++notices;
-    if (hold === "announcement" && notices === 1) { entered = true; await gate.promise; }
-    sent.push(id);
-    return id;
-  },
+  deleteMessage,
+  sendMessage,
   telegramApi: {
     getChat: async (): Promise<{ permissions: ChatPermissions }> => {
       queries++;
@@ -56,11 +90,7 @@ mock.module("../../../packages/infra/telegram", () => ({
       }
       return { permissions: { can_invite_users: inviteAllowed } };
     },
-    setChatPermissions: async (): Promise<void> => {
-      if (hold === "write") { entered = true; await gate.promise; }
-      inviteAllowed = false;
-      writes.push(false);
-    },
+    setChatPermissions,
   },
 }));
 mock.module("../../../packages/infra/telegram/workerClient", () => ({ sendTemporaryMessageFromMain: async (): Promise<undefined> => undefined }));
@@ -68,6 +98,12 @@ mock.module("../../../packages/workers/antiRaid/taskTracker", () => ({
   trackAntiRaidTask: ({ task }: { task: Promise<void> }): Promise<void> => task,
 }));
 const { lockdownEntries, lockdownApiChains } = await import("../../../packages/cache/workers/antiRaid/lockdown");
+const {
+  beginLockdownAnnouncement,
+  beginRestoreLockdown,
+  commitApplyLockdown,
+  deleteLockdownAnnouncement,
+} = await import("../../../packages/workers/antiRaid/lockdownApi");
 const { recordJoin, adoptLockdowns, abandonLockdownChat, deactivateLockdownChat, handleLockdownPersisted, handleLockdownPersistFailed, stopLockdownRuntime } = await import("../../../packages/workers/antiRaid/lockdownRuntime");
 
 function trigger(): void {
@@ -91,7 +127,27 @@ beforeEach((): void => {
   acknowledge = true;
   inviteAllowed = true;
   queries = notices = restoreAttempts = failedRestores = 0;
+  onRestore = undefined;
   writes.length = sent.length = deleted.length = 0;
+  loggedErrors.length = loggedWarns.length = loggedInfos.length = 0;
+  deleteMessage.mockReset();
+  deleteMessage.mockImplementation(async (_chatId: number, messageId: number): Promise<boolean> => {
+    deleted.push(messageId);
+    return true;
+  });
+  sendMessage.mockReset();
+  sendMessage.mockImplementation(async (): Promise<number | undefined> => {
+    const id: number = 100 + ++notices;
+    if (hold === "announcement" && notices === 1) { entered = true; await gate.promise; }
+    sent.push(id);
+    return id;
+  });
+  setChatPermissions.mockReset();
+  setChatPermissions.mockImplementation(async (): Promise<void> => {
+    if (hold === "write") { entered = true; await gate.promise; }
+    inviteAllowed = false;
+    writes.push(false);
+  });
   spyOn(globalThis, "postMessage").mockImplementation((): void => {});
 });
 afterEach((): void => { stopLockdownRuntime(); jest.useRealTimers(); jest.restoreAllMocks(); });
@@ -223,4 +279,199 @@ test("提交在途时落盘失败排队恢复，但开跑前群已不存在（ch
   expect(writes).toEqual([false]);
   expect(restoreAttempts).toBe(0);
   expect(posted.mock.calls).toEqual([[{ type: "unlock", chatId: CHAT_ID }]]);
+});
+
+describe("lockdownApi 公告、提交与恢复换代边界", () => {
+  function preparedApplyingState(intentId: number = 11): LockdownState {
+    return {
+      kind: "applying",
+      stage: "prepared",
+      originalPermissions: { can_invite_users: true },
+      intentId,
+      commitStarted: false,
+      announced: false,
+      announcementPending: false,
+      announcementMessageId: undefined,
+    };
+  }
+
+  function restoringState(intentId: number = 31): LockdownState {
+    return {
+      kind: "restoring",
+      originalPermissions: { can_invite_users: true },
+      intentId,
+      restoreAfterPersist: false,
+      restoreReason: "expired",
+      announced: false,
+      announcementPending: false,
+      announcementMessageId: undefined,
+    };
+  }
+
+  function entryOf(state: LockdownState, restorePermanentFailures: number = 0): LockdownEntry {
+    return {
+      state,
+      restoreTimer: undefined,
+      retryTimer: undefined,
+      restoreAt: undefined,
+      restorePermanentFailures,
+    };
+  }
+
+  test("beginLockdownAnnouncement 在 onSent 已登记但返回 undefined 时仍回投该 messageId", async () => {
+    const dispatched: LockdownMachineEvent[] = [];
+    lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState()));
+    sendMessage.mockImplementationOnce(async (params: SendMessageMockParams): Promise<number | undefined> => {
+      params.onSent?.(404);
+      return undefined;
+    });
+
+    beginLockdownAnnouncement(CHAT_ID, 6, (_chatId: number, event: LockdownMachineEvent): void => {
+      dispatched.push(event);
+    });
+    await drain();
+
+    expect(dispatched).toEqual([{ type: "announcementResult", messageId: 404 }]);
+    expect(deleted).toEqual([]);
+  });
+
+  test("beginLockdownAnnouncement 在 onSent 登记后条目换代且抛 AbortError 时清理孤儿公告且不记错误", async () => {
+    const dispatched: LockdownMachineEvent[] = [];
+    lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState(11)));
+    sendMessage.mockImplementationOnce(async (params: SendMessageMockParams): Promise<number | undefined> => {
+      params.onSent?.(405);
+      lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState(12)));
+      throw new DOMException("aborted", "AbortError");
+    });
+
+    beginLockdownAnnouncement(CHAT_ID, 6, (_chatId: number, event: LockdownMachineEvent): void => {
+      dispatched.push(event);
+    });
+    await drain();
+
+    expect(dispatched).toEqual([]);
+    expect(deleted).toEqual([405]);
+    expect(loggedErrors).toEqual([]);
+  });
+
+  test("deleteLockdownAnnouncement 删除失败记录错误并放行后续链任务，AbortError 不记错误日志", async () => {
+    const deleteError: Error = new Error("deleteMessage failed");
+    deleteMessage.mockRejectedValueOnce(deleteError);
+
+    deleteLockdownAnnouncement(CHAT_ID, 501);
+    deleteLockdownAnnouncement(CHAT_ID, 502);
+    await drain();
+
+    expect(loggedErrors).toEqual([[
+      "Error deleting the anti-raid lockdown announcement:",
+      { chatId: CHAT_ID },
+      deleteError,
+    ]]);
+    expect(deleted).toEqual([502]);
+
+    loggedErrors.length = 0;
+    deleteMessage.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+    deleteLockdownAnnouncement(CHAT_ID, 503);
+    await drain();
+    expect(loggedErrors).toEqual([]);
+  });
+
+  test("commitApplyLockdown 写权限失败时记录错误并回投 applyResult(ok:false) 触发恢复对账", async () => {
+    const dispatched: LockdownMachineEvent[] = [];
+    lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState(21)));
+    const writeError: Error = new Error("setChatPermissions timed out");
+    setChatPermissions.mockRejectedValueOnce(writeError);
+
+    commitApplyLockdown(CHAT_ID, (_chatId: number, event: LockdownMachineEvent): void => {
+      dispatched.push(event);
+    });
+    await drain();
+
+    expect(loggedErrors).toEqual([[
+      "Error applying anti-raid lockdown; scheduling a restorative reconciliation:",
+      { chatId: CHAT_ID },
+      writeError,
+    ]]);
+    expect(dispatched).toEqual([{
+      type: "applyResult",
+      ok: false,
+      restoreIntentId: expect.any(Number),
+    }]);
+  });
+
+  test("commitApplyLockdown 写权限因 AbortError 失败时不记错误，但在条目仍匹配时仍回投恢复对账", async () => {
+    const dispatched: LockdownMachineEvent[] = [];
+    lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState(22)));
+    setChatPermissions.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+
+    commitApplyLockdown(CHAT_ID, (_chatId: number, event: LockdownMachineEvent): void => {
+      dispatched.push(event);
+    });
+    await drain();
+
+    expect(loggedErrors).toEqual([]);
+    expect(dispatched).toEqual([{
+      type: "applyResult",
+      ok: false,
+      restoreIntentId: expect.any(Number),
+    }]);
+  });
+
+  test("commitApplyLockdown 写权限抛错期间条目已换代时记录错误但不回投 applyResult", async () => {
+    const dispatched: LockdownMachineEvent[] = [];
+    lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState(23)));
+    const writeError: Error = new Error("setChatPermissions failed after replace");
+    setChatPermissions.mockImplementationOnce(async (): Promise<never> => {
+      lockdownEntries.set(CHAT_ID, entryOf(preparedApplyingState(24)));
+      throw writeError;
+    });
+
+    commitApplyLockdown(CHAT_ID, (_chatId: number, event: LockdownMachineEvent): void => {
+      dispatched.push(event);
+    });
+    await drain();
+
+    expect(loggedErrors).toEqual([[
+      "Error applying anti-raid lockdown; scheduling a restorative reconciliation:",
+      { chatId: CHAT_ID },
+      writeError,
+    ]]);
+    expect(dispatched).toEqual([]);
+  });
+
+  test("beginRestoreLockdown 在 await 期间条目被新一轮替换后，成功、普通/权限失败与 AbortError 均不改新条目计数也不回投", async () => {
+    const scenarios: readonly ("ok" | "denied" | "error" | "abort")[] = ["ok", "denied", "error", "abort"];
+    for (const outcome of scenarios) {
+      const dispatched: LockdownMachineEvent[] = [];
+      loggedErrors.length = loggedWarns.length = loggedInfos.length = 0;
+      const oldEntry: LockdownEntry = entryOf(restoringState(31), 2);
+      const nextEntry: LockdownEntry = entryOf(preparedApplyingState(32), 5);
+      lockdownEntries.set(CHAT_ID, oldEntry);
+      onRestore = async (): Promise<void> => {
+        lockdownEntries.set(CHAT_ID, nextEntry);
+        if (outcome === "denied") {
+          throw Object.assign(new Error("Forbidden: not enough rights"), {
+            telegramErrorCode: 403,
+            telegramDescription: "Forbidden: not enough rights",
+          });
+        }
+        if (outcome === "error") throw new Error("network timeout");
+        if (outcome === "abort") throw new DOMException("aborted", "AbortError");
+      };
+
+      beginRestoreLockdown(
+        CHAT_ID,
+        { can_invite_users: true },
+        (_chatId: number, event: LockdownMachineEvent): void => { dispatched.push(event); }
+      );
+      await drain();
+
+      expect(dispatched).toEqual([]);
+      expect(nextEntry.restorePermanentFailures).toBe(5);
+      expect(oldEntry.restorePermanentFailures).toBe(2);
+      expect(loggedInfos).toEqual([]);
+      expect(loggedErrors).toEqual([]);
+      expect(loggedWarns).toEqual([]);
+    }
+  });
 });

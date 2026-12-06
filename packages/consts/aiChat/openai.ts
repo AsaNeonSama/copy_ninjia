@@ -1,7 +1,7 @@
 /**
- * OpenAI 实现包（packages/workers/aiChat/openai/）独占的常量：token 上限、请求超时、
- * SDK 重试次数、画幅表、语音合成两种线协议的参数与请求参数档位。
- * 所属模块：packages/workers/aiChat/openai/。
+ * OpenAI 实现包（packages/workers/aiChat/openai/）与 OpenAI SDK 客户端构造的常量：token 上限、请求超时、
+ * SDK 端点、日志级别与重试次数、画幅表、语音合成两种线协议的参数与请求参数档位。
+ * 所属模块：packages/workers/aiChat/openai/；跨模块使用的常量在各自 JSDoc 中列出使用方。
  */
 
 import type OpenAI from "openai";
@@ -157,10 +157,10 @@ export const OPENAI_SPEECH_REQUEST_ATTEMPTS: number = 3;
 /** openai 语音协议请求的音频响应格式（见 workers/aiChat/ai/voiceEncoding.ts）。 */
 export const OPENAI_SPEECH_RESPONSE_FORMAT: NonNullable<OpenAI.Audio.SpeechCreateParams["response_format"]> = "opus";
 
-/** `base_url` 缺省时传给 OpenAI SDK 的官方默认端点地址（与 SDK 内置缺省逐字相同）。所属模块：workers/aiChat/openai/client.ts、workers/antiRaid/adDetect/ai/openai.ts。 */
+/** `base_url` 缺省时传给 OpenAI SDK 的官方默认端点地址（与 SDK 内置缺省逐字相同）。所属模块：aiProviders/openai/sdkClient.ts、workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
 export const OPENAI_API_BASE_URL: string = "https://api.openai.com/v1";
 
-/** 传给 OpenAI SDK 的日志级别（与 SDK 缺省相同），显式给出后 SDK 不读取 OPENAI_LOG。所属模块：workers/aiChat/openai/client.ts、workers/antiRaid/adDetect/ai/openai.ts。 */
+/** 传给 OpenAI SDK 的日志级别（与 SDK 缺省相同），显式给出后 SDK 不读取 OPENAI_LOG。所属模块：aiProviders/openai/sdkClient.ts。 */
 export const OPENAI_SDK_LOG_LEVEL: NonNullable<OpenAiClientOptions["logLevel"]> = "warn";
 
 /** xai 语音协议未配置 base_url 时使用的 xAI 官方 API 根地址。 */

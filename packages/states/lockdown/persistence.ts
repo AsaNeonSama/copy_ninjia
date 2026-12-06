@@ -14,7 +14,7 @@ import type {
 /**
  * 本轮意图落盘成功：
  * - `applying`（`prepared`）阶段派发 `commitApply` 收紧群权限；
- * - `restoring` / `reconciling` 阶段释放等待落盘回执的恢复或重新收紧动作。
+ * - `restoring` 阶段释放等待落盘回执的恢复动作。
  * @param state 当前群聊的私密模式状态，未激活时为 undefined。
  * @param event 状态落盘成功回执事件。
  * @returns 释放等待动作后的状态转移结果。
@@ -40,12 +40,6 @@ export function handleStatePersisted(
     return {
       next: { ...state, restoreAfterPersist: false },
       effects: [{ kind: "beginRestore", originalPermissions: state.originalPermissions }],
-    };
-  }
-  if (state.kind === "reconciling" && state.reapplyAfterPersist) {
-    return {
-      next: { ...state, reapplyAfterPersist: false },
-      effects: [{ kind: "beginReapply" }],
     };
   }
   return { next: state, effects: NO_LOCKDOWN_EFFECTS };

@@ -4,8 +4,8 @@
  * 并通过规范化 `base_url` 支持自定义代理前缀、版本前缀或完整 `/decisions` 端点。
  */
 
-import { GoogleGenAI } from "@google/genai";
-import type { Decisions } from "@google/genai";
+import type { Decisions, GoogleGenAI } from "@google/genai";
+import { createGeminiClient } from "../../../../aiProviders/gemini/sdkClient";
 import { numericErrorStatus } from "../../../../aiProviders/mediaSupportError";
 import { adDetectGoogleDecisionClientHolder } from "../../../../cache/workers/antiRaid/google";
 import { getAdDetectAgentConfig } from "../../../../config/agent";
@@ -17,7 +17,6 @@ import {
   AD_DETECT_DECISIONS_VERSION_PATH_PATTERN,
   AD_DETECT_GOOGLE_REQUEST_ATTEMPTS,
   AD_DETECT_GOOGLE_REQUEST_TIMEOUT_MS,
-  AD_DETECT_REASON_MAX_CHARS,
 } from "../../../../consts/antiRaid/adDetect/limits";
 import {
   AD_DETECT_DECISION_AD_CRITERIA,
@@ -33,9 +32,17 @@ import {
 import { reportGeminiDecisionUsage } from "../../../../infra/aiCacheUsage";
 import { logger } from "../../../../infra/logger";
 import { errorMessage } from "../../../../libs/errorMessage";
-import { sanitizeInline, truncateInline } from "../../../../libs/text";
-import type { AdDetectMediaAttachment, AdVerdict } from "../../../../types/antiRaid/adDetect";
+import type {
+  AdDetectDecisionParams,
+  AdDetectMediaAttachment,
+  AdVerdict,
+} from "../../../../types/antiRaid/adDetect";
 import type { AdDetectAgentConfig } from "../../../../types/config";
+import {
+  formatDecisionReason,
+  parseAdDetectPackNameList,
+  validDecisionProbability,
+} from "./decisionShared";
 
 /** 规范化后的 Google Decisions API 客户端连接端点。 */
 export interface GeminiDecisionEndpoint {
@@ -43,26 +50,6 @@ export interface GeminiDecisionEndpoint {
   readonly baseUrl: string;
   /** 传给 `GoogleGenAI` 的 `httpOptions.apiVersion`。 */
   readonly apiVersion: string;
-}
-
-/** 发起一次 Google Decisions API 广告判定的请求参数。 */
-export interface GoogleAdDetectDecisionParams {
-  /** 模型名来自 `config/dynamic/agent.json` 的 `agent.ad_detect.model`。 */
-  readonly model: string;
-  /** 判定规则与部署示例段（不含生成式 JSON 格式要求）。 */
-  readonly instructions: string;
-  /** 本次的系统事实一行（入群验证状态）。 */
-  readonly fact: string;
-  /** 待判定的群聊消息串正文（可为空串，表示纯视觉消息）。 */
-  readonly userContent: string;
-  /** 可选的多模态视觉附件列表。 */
-  readonly attachments?: readonly AdDetectMediaAttachment[];
-  /** 本轮消息束中出现、需独立归因的贴纸包 short name 候选列表。 */
-  readonly stickerPackCandidates?: readonly string[];
-  /** 本轮消息束中出现、需独立归因的自定义表情包 short name 候选列表。 */
-  readonly emojiPackCandidates?: readonly string[];
-  /** 出现在错误日志里的调用名（英文）。 */
-  readonly errorLabel: string;
 }
 
 /**
@@ -90,7 +77,7 @@ export function resolveGeminiDecisionEndpoint(
 }
 
 /**
- * 按当前 `(apiKey, baseUrl, apiVersion)` 获取或重建 Google Decisions 客户端实例。
+ * 按当前 `(apiKey, baseUrl, apiVersion)` 获取或重建 Google Decisions 客户端实例（构造见 createGeminiClient）。
  * @returns 配置完成的 `GoogleGenAI` 客户端。
  */
 function getAdDetectGoogleDecisionClient(): GoogleGenAI {
@@ -103,37 +90,14 @@ function getAdDetectGoogleDecisionClient(): GoogleGenAI {
   if (adDetectGoogleDecisionClientHolder.current?.key === key) {
     return adDetectGoogleDecisionClientHolder.current.client;
   }
-  const client: GoogleGenAI = new GoogleGenAI({
+  const client: GoogleGenAI = createGeminiClient({
     apiKey: config.apiKey,
-    enterprise: false,
-    httpOptions: {
-      baseUrl: endpoint.baseUrl,
-      apiVersion: endpoint.apiVersion,
-      timeout: AD_DETECT_GOOGLE_REQUEST_TIMEOUT_MS,
-    },
+    baseUrl: endpoint.baseUrl,
+    apiVersion: endpoint.apiVersion,
+    timeoutMs: AD_DETECT_GOOGLE_REQUEST_TIMEOUT_MS,
   });
   adDetectGoogleDecisionClientHolder.current = { key, client };
   return client;
-}
-
-/**
- * 过滤并按首次出现顺序去重字符串列表（仅保留去空白后非空的字符串）。
- * 供 Google Decisions 候选包规范化与 `workers/antiRaid/adDetect/classifier.ts` 判定响应解析共用。
- * @param value 待解析的原始字段值或候选列表。
- * @returns 非空且去重后的字符串数组；不存在有效条目时返回 undefined。
- */
-export function parseAdDetectPackNameList(value: unknown): readonly string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const seen: Set<string> = new Set<string>();
-  const packs: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") continue;
-    const trimmed: string = item.trim();
-    if (trimmed.length === 0 || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    packs.push(trimmed);
-  }
-  return packs.length > 0 ? packs : undefined;
 }
 
 /**
@@ -215,11 +179,7 @@ function buildDecisionQuestions(
  */
 function validNoulProbability(answer: Decisions.Answer | undefined): number | null {
   if (answer?.type !== "noul") return null;
-  const score: unknown = answer.noul;
-  if (typeof score !== "number" || !Number.isFinite(score) || score < 0 || score > 1) {
-    return null;
-  }
-  return score;
+  return validDecisionProbability(answer.noul);
 }
 
 /**
@@ -260,7 +220,7 @@ export async function classifyWithGoogleDecision({
   stickerPackCandidates,
   emojiPackCandidates,
   errorLabel,
-}: GoogleAdDetectDecisionParams): Promise<AdVerdict | null> {
+}: AdDetectDecisionParams): Promise<AdVerdict | null> {
   const stickerPacks: readonly string[] = parseAdDetectPackNameList(stickerPackCandidates) ?? [];
   const emojiPacks: readonly string[] = parseAdDetectPackNameList(emojiPackCandidates) ?? [];
   const input: Decisions.DecisionInputContent[] = buildDecisionInput(fact, userContent, attachments);
@@ -318,15 +278,11 @@ export async function classifyWithGoogleDecision({
 
   const isAd: boolean = adProbability >= AD_DETECT_DECISION_AD_THRESHOLD;
   const categoryAnswer: Decisions.Answer | undefined = response.answers?.category;
-  const rawCategory: string =
+  const rawCategory: string | undefined =
     categoryAnswer?.type === "choice" && typeof categoryAnswer.choice === "string"
-      ? sanitizeInline(categoryAnswer.choice)
-      : "";
-  const category: string = rawCategory.length > 0 ? rawCategory : (isAd ? "ad" : "not_ad");
-  const reason: string = truncateInline(
-    `decision(${adProbability.toFixed(2)}): ${category}`,
-    AD_DETECT_REASON_MAX_CHARS
-  );
+      ? categoryAnswer.choice
+      : undefined;
+  const reason: string = formatDecisionReason(adProbability, rawCategory, isAd);
 
   if (!isAd) {
     return { isAd: false, reason };

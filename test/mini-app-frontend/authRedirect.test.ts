@@ -58,6 +58,7 @@ import { createTotpStore } from "../../packages/mini-app-frontend/store/totp";
 import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types/miniAppI18n";
 import {
   createInMemoryIdbFactory,
+  jsonRes,
   seedTestMiniAppSession,
   TEST_ROTATED_SESSION_KEY,
   TEST_RUNTIME_SIGNING_KEY_PAIR,
@@ -78,10 +79,6 @@ const originalIndexedDb: unknown = (globalThis as { indexedDB?: unknown }).index
 
 function registerRoute(key: string, handler: MockRouteHandler): void {
   mockRoutes.set(key, handler);
-}
-
-function jsonRes(payload: unknown, status: number = 200): Response {
-  return Response.json(payload, { status });
 }
 
 function seedActiveSession(tokenHex: string): void {

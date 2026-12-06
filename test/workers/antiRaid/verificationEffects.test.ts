@@ -349,10 +349,8 @@ describe("同步副作用的逐条执行", () => {
       { kind: "deleteReminders", reminderMessageId: 10 },
       { kind: "sendReminder", label: "待验证成员", isBot: false },
     ]);
-    // 模拟前置 await 期间成员在群内发言，原地置位 reminderSuperseded 并挂上回复式提醒 owner。
+    // 模拟前置 await 期间成员在群内发言，原地登记回复锚点并挂上回复式提醒 owner。
     if (state.kind === "pending") {
-      state.reminderSuperseded = true;
-      state.replyReminderRequested = true;
       state.welcomeAnchorMessageId = 77;
     }
     const existingReplyDelivery = {

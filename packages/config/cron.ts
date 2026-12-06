@@ -11,6 +11,7 @@ import { cronConfigCache } from "../cache/main/cron";
 import {
   CRON_ALL_CHATS,
   CRON_EXCEPT_CHATS,
+  CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY,
   CRON_MAX_ACTIONS_PER_TASK,
   CRON_MAX_CHAT_IDS_PER_TASK,
   CRON_MAX_TASKS,
@@ -28,7 +29,10 @@ import {
 } from "./cronAction";
 import { getTimeZone } from "./time";
 import { parseTimeZone } from "./timeZoneInput";
-import { optionalBooleanField, readJsonInput } from "../libs/inputValidation";
+import { loadJsonConfig } from "./snapshotHolder";
+import { runBoundedSettledBatch } from "../libs/boundedSettledBatch";
+import type { BoundedBatchExecution, BoundedBatchResult } from "../libs/boundedSettledBatch";
+import { optionalBooleanField } from "../libs/inputValidation";
 import type { InputFieldContext } from "../libs/inputValidation";
 import { hasOnlyKeys, isPlainRecord } from "../libs/record";
 import type { AgentDeploymentConfig } from "../types/config";
@@ -187,28 +191,77 @@ async function verifyLocalSource(
   if (!valid) fail(context, kind === "file" ? "an existing regular file" : "an existing directory");
 }
 
+/** 去重后的单条本机文件或目录存在性核验任务。 */
+interface LocalSourceCheck {
+  /** 待核验的绝对路径。 */
+  readonly path: string;
+  /** 期望的本机条目类型（普通文件或目录）。 */
+  readonly kind: "file" | "directory";
+  /** 首次引用该目标时的来源文件与 JSONPath 上下文。 */
+  readonly context: InputFieldContext;
+}
+
+/** `collectActionLocalSources` 收集去重本机来源校验项的入参。 */
+interface CollectActionLocalSourcesOptions {
+  /** 动作解析出的图片或文件来源。 */
+  readonly source: CronImageSource | CronFileSource;
+  /** `payload.path` 字段的来源与 JSONPath 上下文。 */
+  readonly context: InputFieldContext;
+  /** 已登记的 `<kind>\0<path>` 去重集合。 */
+  readonly seen: Set<string>;
+  /** 保序待核验队列。 */
+  readonly checks: LocalSourceCheck[];
+}
+
 /**
- * 核对一个动作来源引用的全部本机文件或目录；url/urls 来源与未指定目录的 random 不访问文件系统。
- * @param source 动作解析出的图片或文件来源。
- * @param context `payload.path` 字段的来源与 JSONPath 上下文。
+ * 按 `(kind, path)` 登记一项本机来源；首次出现时返回 `true`，重复出现时返回 `false`。
+ * @param seen 已登记的 `<kind>\0<path>` 去重集合。
+ * @param kind 期望的本机条目类型。
+ * @param path 待核验的绝对路径。
+ * @returns 本次为首次登记时返回 `true`。
  */
-async function verifyActionLocalSources(
-  source: CronImageSource | CronFileSource,
-  context: InputFieldContext
-): Promise<void> {
+function claimLocalSource(seen: Set<string>, kind: LocalSourceCheck["kind"], path: string): boolean {
+  const key: string = `${kind}\0${path}`;
+  if (seen.has(key)) return false;
+  seen.add(key);
+  return true;
+}
+
+/**
+ * 将单个动作来源引用的本机文件或目录按首次出现顺序收集到去重队列中；url/urls 与未指定目录的 random 不入队。
+ * @param options 动作来源、字段上下文、去重集合与待核验队列。
+ */
+function collectActionLocalSources({
+  source,
+  context,
+  seen,
+  checks,
+}: CollectActionLocalSourcesOptions): void {
   if (source.kind === "path") {
-    await verifyLocalSource(source.path, "file", context);
+    if (claimLocalSource(seen, "file", source.path)) {
+      checks.push({ path: source.path, kind: "file", context });
+    }
   } else if (source.kind === "paths") {
     for (let index: number = 0; index < source.paths.length; index++) {
-      await verifyLocalSource(source.paths[index]!, "file", { source: context.source, path: `${context.path}[${index}]` });
+      const targetPath: string = source.paths[index]!;
+      if (claimLocalSource(seen, "file", targetPath)) {
+        checks.push({
+          path: targetPath,
+          kind: "file",
+          context: { source: context.source, path: `${context.path}[${index}]` },
+        });
+      }
     }
   } else if (source.kind === "random" && source.directory !== null) {
-    await verifyLocalSource(source.directory, "directory", context);
+    if (claimLocalSource(seen, "directory", source.directory)) {
+      checks.push({ path: source.directory, kind: "directory", context });
+    }
   }
 }
 
 /**
  * 核对已解析的定时任务配置中引用的全部本机文件或目录来源是否存在且类型匹配。
+ * 按 `(kind, target)` 首次出现顺序去重后通过有界并发批处理校验，并严格抛出首次出现的失败路径。
  * @param config 已通过词法解析的定时任务配置列表。
  * @param sourcePath 配置文件路径，用于构造致命错误诊断。
  */
@@ -216,14 +269,26 @@ export async function verifyCronConfigLocalSources(
   config: CronConfig,
   sourcePath: string = CRON_CONFIG_PATH
 ): Promise<void> {
+  const seen: Set<string> = new Set();
+  const checks: LocalSourceCheck[] = [];
   for (let taskIndex: number = 0; taskIndex < config.length; taskIndex++) {
     const actions: readonly Readonly<CronAction>[] = config[taskIndex]!.actions;
     for (let actionIndex: number = 0; actionIndex < actions.length; actionIndex++) {
       const action: Readonly<CronAction> = actions[actionIndex]!;
       if (action.type === "send_message" || action.type === "send_voice" || action.type === "send_web_digest") continue;
       const context: InputFieldContext = { source: sourcePath, path: `$[${taskIndex}].actions[${actionIndex}].payload.path` };
-      await verifyActionLocalSources(action.source, context);
+      collectActionLocalSources({ source: action.source, context, seen, checks });
     }
+  }
+  const results: readonly BoundedBatchResult<LocalSourceCheck, void>[] =
+    await runBoundedSettledBatch<LocalSourceCheck, void>({
+      items: checks,
+      maxConcurrent: CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY,
+      execute: ({ item }: BoundedBatchExecution<LocalSourceCheck>): Promise<void> =>
+        verifyLocalSource(item.path, item.kind, item.context),
+    });
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
   }
 }
 
@@ -232,7 +297,7 @@ export async function verifyCronConfigLocalSources(
  * @returns 已通过形态与本机路径存在性校验的定时任务配置。
  */
 export async function loadCronConfig(): Promise<CronConfig> {
-  const config: CronConfig = parseCronConfig(await readJsonInput(CRON_CONFIG_PATH), CRON_CONFIG_PATH);
+  const config: CronConfig = await loadJsonConfig(CRON_CONFIG_PATH, parseCronConfig);
   await verifyCronConfigLocalSources(config, CRON_CONFIG_PATH);
   return config;
 }

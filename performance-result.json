@@ -1217,7 +1217,7 @@
       ]
     },
     "lastRun": {
-      "recordedAt": "2026-11-27T15:02:13.338Z",
+      "recordedAt": "2026-12-06T08:51:13.475Z",
       "bunVersion": "1.4.5",
       "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
       "availableCpuCount": 4,
@@ -1260,22 +1260,22 @@
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 5.461960646924682,
-          "maxSampledRssBytes": 126033920,
-          "maxProcessPeakRssBytes": 126033920,
-          "maxSampledHeapUsedGrowthBytes": 70572,
-          "maxRetainedHeapGrowthBytes": 28517,
-          "maxRetainedExtraMemoryGrowthBytes": 21829,
-          "maxRetainedObjectGrowth": 108,
-          "minProfileSamples": 66,
-          "minFtlPercentDiagnostic": 81.081081,
+          "maxGcPercent": 6.704707909287774,
+          "maxSampledRssBytes": 126803968,
+          "maxProcessPeakRssBytes": 126803968,
+          "maxSampledHeapUsedGrowthBytes": 78016,
+          "maxRetainedHeapGrowthBytes": 26308,
+          "maxRetainedExtraMemoryGrowthBytes": 22500,
+          "maxRetainedObjectGrowth": 89,
+          "minProfileSamples": 65,
+          "minFtlPercentDiagnostic": 90.140845,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 50000,
           "maxRetainedWarmupIterations": 10000,
-          "minMedianOpsPerSecondDiagnostic": 1572676.3215887176,
-          "minMedianNsPerOpDiagnostic": 609.76665,
-          "maxMedianNsPerOpDiagnostic": 635.85875
+          "minMedianOpsPerSecondDiagnostic": 1611957.8905016347,
+          "minMedianNsPerOpDiagnostic": 607.18505,
+          "maxMedianNsPerOpDiagnostic": 620.3636
         },
         {
           "scenario": "incoming-message-spine",
@@ -1283,43 +1283,43 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 106405888,
-          "maxProcessPeakRssBytes": 110321664,
+          "maxSampledRssBytes": 105013248,
+          "maxProcessPeakRssBytes": 109809664,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 16866,
-          "maxRetainedExtraMemoryGrowthBytes": 7570,
-          "maxRetainedObjectGrowth": 109,
-          "minProfileSamples": 98,
-          "minFtlPercentDiagnostic": 96.938776,
+          "maxRetainedHeapGrowthBytes": 16738,
+          "maxRetainedExtraMemoryGrowthBytes": 7666,
+          "maxRetainedObjectGrowth": 108,
+          "minProfileSamples": 101,
+          "minFtlPercentDiagnostic": 98.039216,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 440000,
           "maxRetainedWarmupIterations": 40000,
-          "minMedianOpsPerSecondDiagnostic": 9756087.566934686,
-          "minMedianNsPerOpDiagnostic": 98.187675,
-          "maxMedianNsPerOpDiagnostic": 102.500105
+          "minMedianOpsPerSecondDiagnostic": 9403888.009285776,
+          "minMedianNsPerOpDiagnostic": 95.96294,
+          "maxMedianNsPerOpDiagnostic": 106.338995
         },
         {
           "scenario": "ai-media-direct-trigger",
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 24.250215976178577,
-          "maxSampledRssBytes": 109789184,
-          "maxProcessPeakRssBytes": 114880512,
-          "maxSampledHeapUsedGrowthBytes": 37634,
-          "maxRetainedHeapGrowthBytes": 22968,
-          "maxRetainedExtraMemoryGrowthBytes": 13000,
+          "maxGcPercent": 24.379660857812134,
+          "maxSampledRssBytes": 109277184,
+          "maxProcessPeakRssBytes": 114102272,
+          "maxSampledHeapUsedGrowthBytes": 31425,
+          "maxRetainedHeapGrowthBytes": 23022,
+          "maxRetainedExtraMemoryGrowthBytes": 13054,
           "maxRetainedObjectGrowth": 112,
-          "minProfileSamples": 157,
-          "minFtlPercentDiagnostic": 97.883598,
+          "minProfileSamples": 160,
+          "minFtlPercentDiagnostic": 98.314607,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 1,
           "maxProfileWarmupIterations": 660000,
           "maxRetainedWarmupIterations": 60000,
-          "minMedianOpsPerSecondDiagnostic": 13890874.769504085,
-          "minMedianNsPerOpDiagnostic": 70.09966,
-          "maxMedianNsPerOpDiagnostic": 71.98970666666666
+          "minMedianOpsPerSecondDiagnostic": 13811968.374459773,
+          "minMedianNsPerOpDiagnostic": 70.87672666666667,
+          "maxMedianNsPerOpDiagnostic": 72.40097666666666
         },
         {
           "scenario": "sender-stable-username",
@@ -1327,21 +1327,21 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 96395264,
-          "maxProcessPeakRssBytes": 97492992,
+          "maxSampledRssBytes": 96202752,
+          "maxProcessPeakRssBytes": 97071104,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29678,
-          "maxRetainedExtraMemoryGrowthBytes": 20415,
-          "maxRetainedObjectGrowth": 99,
-          "minProfileSamples": 82,
-          "minFtlPercentDiagnostic": 97.560976,
+          "maxRetainedHeapGrowthBytes": 29458,
+          "maxRetainedExtraMemoryGrowthBytes": 20498,
+          "maxRetainedObjectGrowth": 96,
+          "minProfileSamples": 83,
+          "minFtlPercentDiagnostic": 96.428571,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 77603835.67822376,
-          "minMedianNsPerOpDiagnostic": 12.674167,
-          "maxMedianNsPerOpDiagnostic": 12.885961
+          "minMedianOpsPerSecondDiagnostic": 76099805.80851555,
+          "minMedianNsPerOpDiagnostic": 12.492535,
+          "maxMedianNsPerOpDiagnostic": 13.140638
         },
         {
           "scenario": "luck-receipt-fast-path",
@@ -1349,21 +1349,21 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 97574912,
-          "maxProcessPeakRssBytes": 98754560,
+          "maxSampledRssBytes": 95961088,
+          "maxProcessPeakRssBytes": 97038336,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29288,
-          "maxRetainedExtraMemoryGrowthBytes": 19768,
-          "maxRetainedObjectGrowth": 100,
-          "minProfileSamples": 203,
+          "maxRetainedHeapGrowthBytes": 29029,
+          "maxRetainedExtraMemoryGrowthBytes": 19848,
+          "maxRetainedObjectGrowth": 97,
+          "minProfileSamples": 207,
           "minFtlPercentDiagnostic": 98.591549,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 4400000,
           "maxRetainedWarmupIterations": 400000,
-          "minMedianOpsPerSecondDiagnostic": 61952325.95051595,
-          "minMedianNsPerOpDiagnostic": 15.854315,
-          "maxMedianNsPerOpDiagnostic": 16.141444
+          "minMedianOpsPerSecondDiagnostic": 61821680.9253222,
+          "minMedianNsPerOpDiagnostic": 15.6501605,
+          "maxMedianNsPerOpDiagnostic": 16.175555
         },
         {
           "scenario": "ai-activity-window",
@@ -1371,43 +1371,43 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 100335616,
-          "maxProcessPeakRssBytes": 101974016,
+          "maxSampledRssBytes": 100671488,
+          "maxProcessPeakRssBytes": 101998592,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29726,
-          "maxRetainedExtraMemoryGrowthBytes": 20660,
-          "maxRetainedObjectGrowth": 97,
-          "minProfileSamples": 102,
-          "minFtlPercentDiagnostic": 97.169811,
+          "maxRetainedHeapGrowthBytes": 29734,
+          "maxRetainedExtraMemoryGrowthBytes": 20699,
+          "maxRetainedObjectGrowth": 98,
+          "minProfileSamples": 103,
+          "minFtlPercentDiagnostic": 98.214286,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 1100000,
           "maxRetainedWarmupIterations": 100000,
-          "minMedianOpsPerSecondDiagnostic": 27173059.454980165,
-          "minMedianNsPerOpDiagnostic": 31.16309,
-          "maxMedianNsPerOpDiagnostic": 36.801156
+          "minMedianOpsPerSecondDiagnostic": 26741151.112426538,
+          "minMedianNsPerOpDiagnostic": 32.849928,
+          "maxMedianNsPerOpDiagnostic": 37.395548
         },
         {
           "scenario": "flood-window-steady",
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 13.27944118090983,
-          "maxSampledRssBytes": 148922368,
-          "maxProcessPeakRssBytes": 149053440,
-          "maxSampledHeapUsedGrowthBytes": 22903403,
-          "maxRetainedHeapGrowthBytes": 24021,
-          "maxRetainedExtraMemoryGrowthBytes": 14725,
+          "maxGcPercent": 12.90969904580679,
+          "maxSampledRssBytes": 148312064,
+          "maxProcessPeakRssBytes": 149549056,
+          "maxSampledHeapUsedGrowthBytes": 18302957,
+          "maxRetainedHeapGrowthBytes": 24014,
+          "maxRetainedExtraMemoryGrowthBytes": 14719,
           "maxRetainedObjectGrowth": 99,
-          "minProfileSamples": 274,
-          "minFtlPercentDiagnostic": 99.298246,
+          "minProfileSamples": 279,
+          "minFtlPercentDiagnostic": 99.285714,
           "minProductionProbeDfgCompiles": 2,
           "maxProductionProbeReoptRetriesDiagnostic": 1,
           "maxProfileWarmupIterations": 440000,
           "maxRetainedWarmupIterations": 40000,
-          "minMedianOpsPerSecondDiagnostic": 4672205.971770719,
-          "minMedianNsPerOpDiagnostic": 212.05829,
-          "maxMedianNsPerOpDiagnostic": 214.03166
+          "minMedianOpsPerSecondDiagnostic": 4555839.789337968,
+          "minMedianNsPerOpDiagnostic": 206.934285,
+          "maxMedianNsPerOpDiagnostic": 219.4985
         },
         {
           "scenario": "join-timestamp-window",
@@ -1415,21 +1415,21 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 99979264,
-          "maxProcessPeakRssBytes": 101122048,
+          "maxSampledRssBytes": 98697216,
+          "maxProcessPeakRssBytes": 99844096,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29579,
-          "maxRetainedExtraMemoryGrowthBytes": 19598,
+          "maxRetainedHeapGrowthBytes": 29641,
+          "maxRetainedExtraMemoryGrowthBytes": 19659,
           "maxRetainedObjectGrowth": 109,
-          "minProfileSamples": 168,
-          "minFtlPercentDiagnostic": 98.809524,
+          "minProfileSamples": 175,
+          "minFtlPercentDiagnostic": 98.342541,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 22807649.995992698,
-          "minMedianNsPerOpDiagnostic": 27.794974,
-          "maxMedianNsPerOpDiagnostic": 43.844938
+          "minMedianOpsPerSecondDiagnostic": 34209804.48891476,
+          "minMedianNsPerOpDiagnostic": 27.95346,
+          "maxMedianNsPerOpDiagnostic": 29.231386
         },
         {
           "scenario": "mention-facts-plain",
@@ -1437,21 +1437,21 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 97300480,
-          "maxProcessPeakRssBytes": 98029568,
+          "maxSampledRssBytes": 96120832,
+          "maxProcessPeakRssBytes": 96886784,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 27922,
-          "maxRetainedExtraMemoryGrowthBytes": 18962,
-          "maxRetainedObjectGrowth": 96,
-          "minProfileSamples": 109,
-          "minFtlPercentDiagnostic": 97.321429,
+          "maxRetainedHeapGrowthBytes": 28317,
+          "maxRetainedExtraMemoryGrowthBytes": 19057,
+          "maxRetainedObjectGrowth": 99,
+          "minProfileSamples": 111,
+          "minFtlPercentDiagnostic": 98.198198,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 236228749.74753055,
-          "minMedianNsPerOpDiagnostic": 3.878617,
-          "maxMedianNsPerOpDiagnostic": 4.233185
+          "minMedianOpsPerSecondDiagnostic": 234339501.22711882,
+          "minMedianNsPerOpDiagnostic": 3.903615,
+          "maxMedianNsPerOpDiagnostic": 4.267313
         },
         {
           "scenario": "ad-capacity-reject",
@@ -1459,21 +1459,21 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 108158976,
-          "maxProcessPeakRssBytes": 108158976,
+          "maxSampledRssBytes": 107098112,
+          "maxProcessPeakRssBytes": 107098112,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 27090,
-          "maxRetainedExtraMemoryGrowthBytes": 17570,
+          "maxRetainedHeapGrowthBytes": 27156,
+          "maxRetainedExtraMemoryGrowthBytes": 17636,
           "maxRetainedObjectGrowth": 100,
-          "minProfileSamples": 64,
-          "minFtlPercentDiagnostic": 96.969697,
+          "minProfileSamples": 66,
+          "minFtlPercentDiagnostic": 95.714286,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 1100000,
           "maxRetainedWarmupIterations": 100000,
-          "minMedianOpsPerSecondDiagnostic": 47404724.08933628,
-          "minMedianNsPerOpDiagnostic": 20.064024,
-          "maxMedianNsPerOpDiagnostic": 21.094944
+          "minMedianOpsPerSecondDiagnostic": 47888403.92834324,
+          "minMedianNsPerOpDiagnostic": 19.31852,
+          "maxMedianNsPerOpDiagnostic": 20.881882
         },
         {
           "scenario": "identity-permission-read",
@@ -1481,65 +1481,65 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 102928384,
-          "maxProcessPeakRssBytes": 104189952,
+          "maxSampledRssBytes": 102137856,
+          "maxProcessPeakRssBytes": 103415808,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29409,
-          "maxRetainedExtraMemoryGrowthBytes": 19425,
+          "maxRetainedHeapGrowthBytes": 29472,
+          "maxRetainedExtraMemoryGrowthBytes": 19488,
           "maxRetainedObjectGrowth": 109,
-          "minProfileSamples": 780,
-          "minFtlPercentDiagnostic": 99.501247,
+          "minProfileSamples": 749,
+          "minFtlPercentDiagnostic": 99.475066,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 6600000,
           "maxRetainedWarmupIterations": 600000,
-          "minMedianOpsPerSecondDiagnostic": 23953192.587301303,
-          "minMedianNsPerOpDiagnostic": 38.14624933333333,
-          "maxMedianNsPerOpDiagnostic": 41.748088333333335
+          "minMedianOpsPerSecondDiagnostic": 25916380.315140765,
+          "minMedianNsPerOpDiagnostic": 36.994702,
+          "maxMedianNsPerOpDiagnostic": 38.585635333333336
         },
         {
           "scenario": "buffered-message-build",
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 7.779227174821955,
-          "maxSampledRssBytes": 106549248,
-          "maxProcessPeakRssBytes": 111996928,
-          "maxSampledHeapUsedGrowthBytes": 37654,
-          "maxRetainedHeapGrowthBytes": 23997,
-          "maxRetainedExtraMemoryGrowthBytes": 14477,
+          "maxGcPercent": 8.044004891617998,
+          "maxSampledRssBytes": 106545152,
+          "maxProcessPeakRssBytes": 111472640,
+          "maxSampledHeapUsedGrowthBytes": 37445,
+          "maxRetainedHeapGrowthBytes": 24072,
+          "maxRetainedExtraMemoryGrowthBytes": 14553,
           "maxRetainedObjectGrowth": 100,
-          "minProfileSamples": 753,
-          "minFtlPercentDiagnostic": 79.92074,
+          "minProfileSamples": 750,
+          "minFtlPercentDiagnostic": 78.116711,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 1100000,
           "maxRetainedWarmupIterations": 100000,
-          "minMedianOpsPerSecondDiagnostic": 4464444.720267761,
-          "minMedianNsPerOpDiagnostic": 219.325382,
-          "maxMedianNsPerOpDiagnostic": 223.992022
+          "minMedianOpsPerSecondDiagnostic": 4558474.83424223,
+          "minMedianNsPerOpDiagnostic": 213.30825,
+          "maxMedianNsPerOpDiagnostic": 219.371618
         },
         {
           "scenario": "temporary-whitelist-activity",
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 3.0404059781945905,
-          "maxSampledRssBytes": 106565632,
-          "maxProcessPeakRssBytes": 106565632,
-          "maxSampledHeapUsedGrowthBytes": 15470,
-          "maxRetainedHeapGrowthBytes": 29616,
-          "maxRetainedExtraMemoryGrowthBytes": 20326,
-          "maxRetainedObjectGrowth": 98,
-          "minProfileSamples": 257,
-          "minFtlPercentDiagnostic": 99.242424,
+          "maxGcPercent": 3.0108386879170332,
+          "maxSampledRssBytes": 106229760,
+          "maxProcessPeakRssBytes": 106229760,
+          "maxSampledHeapUsedGrowthBytes": 15469,
+          "maxRetainedHeapGrowthBytes": 29924,
+          "maxRetainedExtraMemoryGrowthBytes": 20409,
+          "maxRetainedObjectGrowth": 100,
+          "minProfileSamples": 265,
+          "minFtlPercentDiagnostic": 99.285714,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 24479075.482110497,
-          "minMedianNsPerOpDiagnostic": 39.374939,
-          "maxMedianNsPerOpDiagnostic": 40.851216
+          "minMedianOpsPerSecondDiagnostic": 24352565.7315322,
+          "minMedianNsPerOpDiagnostic": 38.735011,
+          "maxMedianNsPerOpDiagnostic": 41.063435
         },
         {
           "scenario": "pending-verification-lookup",
@@ -1547,74 +1547,74 @@
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 97243136,
-          "maxProcessPeakRssBytes": 98603008,
+          "maxSampledRssBytes": 95535104,
+          "maxProcessPeakRssBytes": 97239040,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29140,
-          "maxRetainedExtraMemoryGrowthBytes": 19721,
+          "maxRetainedHeapGrowthBytes": 29220,
+          "maxRetainedExtraMemoryGrowthBytes": 19803,
           "maxRetainedObjectGrowth": 94,
-          "minProfileSamples": 1661,
-          "minFtlPercentDiagnostic": 99.761194,
+          "minProfileSamples": 1638,
+          "minFtlPercentDiagnostic": 99.816962,
           "minProductionProbeDfgCompiles": 1,
-          "maxProductionProbeReoptRetriesDiagnostic": 1,
+          "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 44000000,
           "maxRetainedWarmupIterations": 4000000,
-          "minMedianOpsPerSecondDiagnostic": 73199372.747255,
-          "minMedianNsPerOpDiagnostic": 13.04874475,
-          "maxMedianNsPerOpDiagnostic": 13.66131925
+          "minMedianOpsPerSecondDiagnostic": 72965424.17725164,
+          "minMedianNsPerOpDiagnostic": 12.5736883,
+          "maxMedianNsPerOpDiagnostic": 13.70512145
         },
         {
           "scenario": "mini-app-status-route",
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 7.685502439766011,
-          "maxSampledRssBytes": 110313472,
-          "maxProcessPeakRssBytes": 116015104,
-          "maxSampledHeapUsedGrowthBytes": 229822,
-          "maxRetainedHeapGrowthBytes": 26660,
-          "maxRetainedExtraMemoryGrowthBytes": 16392,
+          "maxGcPercent": 7.364489980097387,
+          "maxSampledRssBytes": 108859392,
+          "maxProcessPeakRssBytes": 115761152,
+          "maxSampledHeapUsedGrowthBytes": 574893,
+          "maxRetainedHeapGrowthBytes": 26741,
+          "maxRetainedExtraMemoryGrowthBytes": 16453,
           "maxRetainedObjectGrowth": 114,
-          "minProfileSamples": 1438,
-          "minFtlPercentDiagnostic": 44.892286,
+          "minProfileSamples": 1365,
+          "minFtlPercentDiagnostic": 40.409956,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 1,
           "maxProfileWarmupIterations": 120000,
           "maxRetainedWarmupIterations": 60000,
-          "minMedianOpsPerSecondDiagnostic": 137817.63686385844,
-          "minMedianNsPerOpDiagnostic": 7024.390966666667,
-          "maxMedianNsPerOpDiagnostic": 7255.965366666666
+          "minMedianOpsPerSecondDiagnostic": 139002.0178691264,
+          "minMedianNsPerOpDiagnostic": 7089.1295,
+          "maxMedianNsPerOpDiagnostic": 7194.140166666667
         },
         {
           "scenario": "mini-app-frontend-render",
           "repeats": 3,
           "bunVersion": "1.4.5",
           "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 4.575050520810475,
-          "maxSampledRssBytes": 116977664,
-          "maxProcessPeakRssBytes": 117977088,
-          "maxSampledHeapUsedGrowthBytes": 25760,
-          "maxRetainedHeapGrowthBytes": 36149,
-          "maxRetainedExtraMemoryGrowthBytes": 25445,
+          "maxGcPercent": 5.134267118404754,
+          "maxSampledRssBytes": 115429376,
+          "maxProcessPeakRssBytes": 116367360,
+          "maxSampledHeapUsedGrowthBytes": 26215,
+          "maxRetainedHeapGrowthBytes": 36230,
+          "maxRetainedExtraMemoryGrowthBytes": 25526,
           "maxRetainedObjectGrowth": 123,
-          "minProfileSamples": 723,
-          "minFtlPercentDiagnostic": 70.163488,
+          "minProfileSamples": 719,
+          "minFtlPercentDiagnostic": 66.024759,
           "minProductionProbeDfgCompiles": 1,
-          "maxProductionProbeReoptRetriesDiagnostic": 1,
+          "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 440000,
           "maxRetainedWarmupIterations": 40000,
-          "minMedianOpsPerSecondDiagnostic": 1846644.7411458807,
-          "minMedianNsPerOpDiagnostic": 534.49047,
-          "maxMedianNsPerOpDiagnostic": 541.522675
+          "minMedianOpsPerSecondDiagnostic": 1855716.846113094,
+          "minMedianNsPerOpDiagnostic": 531.455565,
+          "maxMedianNsPerOpDiagnostic": 538.875315
         }
       ]
     }
   },
   "fullSuite": {
     "lastRun": {
-      "generatedAt": "2026-11-27T15:00:34Z",
+      "generatedAt": "2026-12-06T08:54:43Z",
       "rounds": 3,
-      "wallClockMs": 185817.710752,
+      "wallClockMs": 175053.616855,
       "mockDataRoot": "performance",
       "environment": {
         "bunVersion": "1.4.5",
@@ -1636,10 +1636,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 126.43967400000001,
-                  "min": 114.043197,
-                  "max": 147.340068,
-                  "coefficientOfVariationPercent": 11.755805818715235
+                  "mean": 120.22674433333333,
+                  "min": 116.266137,
+                  "max": 123.351374,
+                  "coefficientOfVariationPercent": 2.4556266486051097
                 }
               ]
             },
@@ -1650,10 +1650,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 12.544857666666667,
-                  "min": 10.841007,
-                  "max": 14.072676,
-                  "coefficientOfVariationPercent": 10.563548852939489
+                  "mean": 12.460901666666667,
+                  "min": 11.554948,
+                  "max": 14.213232,
+                  "coefficientOfVariationPercent": 9.94569561795412
                 }
               ]
             },
@@ -1664,10 +1664,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.4725773333333334,
-                  "min": 1.393629,
-                  "max": 1.59366,
-                  "coefficientOfVariationPercent": 5.903083323104361
+                  "mean": 1.501324,
+                  "min": 1.459334,
+                  "max": 1.567382,
+                  "coefficientOfVariationPercent": 3.149195138299269
                 }
               ]
             },
@@ -1678,10 +1678,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.3770436666666666,
-                  "min": 1.336199,
-                  "max": 1.408602,
-                  "coefficientOfVariationPercent": 2.1988400122598786
+                  "mean": 1.3193789999999999,
+                  "min": 1.285066,
+                  "max": 1.38108,
+                  "coefficientOfVariationPercent": 3.3137329399214535
                 }
               ]
             },
@@ -1692,10 +1692,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 5.744503999999999,
-                  "min": 5.285996,
-                  "max": 6.526932,
-                  "coefficientOfVariationPercent": 9.678499876519503
+                  "mean": 5.568431666666666,
+                  "min": 5.39239,
+                  "max": 5.911813,
+                  "coefficientOfVariationPercent": 4.360891393070917
                 }
               ]
             },
@@ -1706,10 +1706,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.6509043333333334,
-                  "min": 0.615851,
-                  "max": 0.7109,
-                  "coefficientOfVariationPercent": 6.548379729626026
+                  "mean": 0.651477,
+                  "min": 0.602024,
+                  "max": 0.682157,
+                  "coefficientOfVariationPercent": 5.419193927744773
                 }
               ]
             },
@@ -1720,10 +1720,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 215.06466899999998,
-                  "min": 214.301927,
-                  "max": 216.367042,
-                  "coefficientOfVariationPercent": 0.43029394680366234
+                  "mean": 195.21904133333337,
+                  "min": 192.335798,
+                  "max": 200.27191,
+                  "coefficientOfVariationPercent": 1.8362837763113897
                 }
               ]
             },
@@ -1734,10 +1734,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 4.741930333333333,
-                  "min": 4.676725,
-                  "max": 4.785371,
-                  "coefficientOfVariationPercent": 0.9900746857597291
+                  "mean": 4.812504000000001,
+                  "min": 4.676192,
+                  "max": 4.986009,
+                  "coefficientOfVariationPercent": 2.6844142954800447
                 }
               ]
             },
@@ -1748,10 +1748,10 @@
                   "metric": "duration",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 381.28194633333334,
-                  "min": 369.396196,
-                  "max": 404.64775,
-                  "coefficientOfVariationPercent": 4.333524969830989
+                  "mean": 354.87239,
+                  "min": 346.691937,
+                  "max": 360.238974,
+                  "coefficientOfVariationPercent": 1.6562521328421425
                 }
               ]
             }
@@ -1767,37 +1767,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 105.98275000000001,
-                  "min": 97.23736,
-                  "max": 117.79156,
-                  "coefficientOfVariationPercent": 8.177087506792137
+                  "mean": 108.25566833333335,
+                  "min": 99.49913,
+                  "max": 113.44161,
+                  "coefficientOfVariationPercent": 5.751963728318726
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 9496677.78762015,
-                  "min": 8489572.597561318,
-                  "max": 10284113.019933902,
-                  "coefficientOfVariationPercent": 7.88595401147087
+                  "mean": 9269296.58039326,
+                  "min": 8815107.61351148,
+                  "max": 10050339.133618556,
+                  "coefficientOfVariationPercent": 5.984506520725394
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 108692821.33333333,
-                  "min": 105369600,
-                  "max": 112275456,
-                  "coefficientOfVariationPercent": 2.5993114687450003
+                  "mean": 104307370.66666667,
+                  "min": 104075264,
+                  "max": 104763392,
+                  "coefficientOfVariationPercent": 0.30915659920121513
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 15729,
-                  "min": 14956,
-                  "max": 16816,
-                  "coefficientOfVariationPercent": 5.029799454831324
+                  "mean": 13418.333333333334,
+                  "min": 11576,
+                  "max": 15318,
+                  "coefficientOfVariationPercent": 11.388917690880788
                 }
               ]
             },
@@ -1808,37 +1808,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 69.46770555555555,
-                  "min": 68.83748666666666,
-                  "max": 70.28203666666667,
-                  "coefficientOfVariationPercent": 0.8693735510658159
+                  "mean": 81.51961999999999,
+                  "min": 71.38360333333334,
+                  "max": 87.36874,
+                  "coefficientOfVariationPercent": 8.826790735970325
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 14396262.258850148,
-                  "min": 14228386.760372292,
-                  "max": 14526968.493813885,
-                  "coefficientOfVariationPercent": 0.8661746545020138
+                  "mean": 12369562.383462913,
+                  "min": 11445741.348679172,
+                  "max": 14008819.298885677,
+                  "coefficientOfVariationPercent": 9.396026806625528
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 109782357.33333333,
-                  "min": 109481984,
-                  "max": 110313472,
-                  "coefficientOfVariationPercent": 0.34306889857450984
+                  "mean": 107661994.66666667,
+                  "min": 106954752,
+                  "max": 108544000,
+                  "coefficientOfVariationPercent": 0.6134675904957834
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 23486.666666666668,
-                  "min": 22625,
-                  "max": 24904,
-                  "coefficientOfVariationPercent": 4.300149696825936
+                  "mean": 23018.333333333332,
+                  "min": 22977,
+                  "max": 23088,
+                  "coefficientOfVariationPercent": 0.21524944742521684
                 }
               ]
             },
@@ -1849,37 +1849,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 1.105082,
-                  "min": 1.101392,
-                  "max": 1.106942,
-                  "coefficientOfVariationPercent": 0.23611395051210352
+                  "mean": 1.1499110000000001,
+                  "min": 1.134006,
+                  "max": 1.162169,
+                  "coefficientOfVariationPercent": 1.0247014433631771
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 904915277.177126,
-                  "min": 903389698.8279421,
-                  "max": 907941949.8234961,
-                  "coefficientOfVariationPercent": 0.236508781358883
+                  "mean": 869724253.0872921,
+                  "min": 860460053.572243,
+                  "max": 881829549.4027368,
+                  "coefficientOfVariationPercent": 1.0293356569071435
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 97249962.66666667,
-                  "min": 96759808,
-                  "max": 97599488,
-                  "coefficientOfVariationPercent": 0.36702284049100026
+                  "mean": 96333824,
+                  "min": 96120832,
+                  "max": 96485376,
+                  "coefficientOfVariationPercent": 0.16093619388120367
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 28374.333333333332,
-                  "min": 27853,
-                  "max": 28748,
-                  "coefficientOfVariationPercent": 1.3392704588162305
+                  "mean": 28268.333333333332,
+                  "min": 27373,
+                  "max": 28829,
+                  "coefficientOfVariationPercent": 2.2632533152226277
                 }
               ]
             },
@@ -1890,37 +1890,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 13.275715666666665,
-                  "min": 12.565344,
-                  "max": 13.833639,
-                  "coefficientOfVariationPercent": 3.983826474327677
+                  "mean": 13.063784333333333,
+                  "min": 12.414144,
+                  "max": 13.454539,
+                  "coefficientOfVariationPercent": 3.540390202995446
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 75447292.36317652,
-                  "min": 72287559.33272511,
-                  "max": 79583973.18847777,
-                  "coefficientOfVariationPercent": 4.052898900457198
+                  "mean": 76645889.2737366,
+                  "min": 74324359.97992945,
+                  "max": 80553278.58288094,
+                  "coefficientOfVariationPercent": 3.6260483506481322
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 96681984,
-                  "min": 96190464,
-                  "max": 97304576,
-                  "coefficientOfVariationPercent": 0.4801113791080784
+                  "mean": 96059392,
+                  "min": 95858688,
+                  "max": 96436224,
+                  "coefficientOfVariationPercent": 0.27758793789458974
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29210,
-                  "min": 28555,
-                  "max": 29706,
-                  "coefficientOfVariationPercent": 1.6540807234545567
+                  "mean": 29566.333333333332,
+                  "min": 29340,
+                  "max": 29791,
+                  "coefficientOfVariationPercent": 0.6227480038865942
                 }
               ]
             },
@@ -1931,37 +1931,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 31.369155666666668,
-                  "min": 31.215593,
-                  "max": 31.481594,
-                  "coefficientOfVariationPercent": 0.3583789924425169
+                  "mean": 30.988378666666666,
+                  "min": 30.061214,
+                  "max": 31.872435,
+                  "coefficientOfVariationPercent": 2.3881724099403785
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 31878858.24623406,
-                  "min": 31764592.351962864,
-                  "max": 32035271.602881294,
-                  "coefficientOfVariationPercent": 0.3590237440782318
+                  "mean": 32288621.000835758,
+                  "min": 31375073.790251672,
+                  "max": 33265456.2786453,
+                  "coefficientOfVariationPercent": 2.3941618225478543
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 98362709.33333333,
-                  "min": 98320384,
-                  "max": 98430976,
-                  "coefficientOfVariationPercent": 0.04954421192225406
+                  "mean": 96837632,
+                  "min": 95997952,
+                  "max": 97976320,
+                  "coefficientOfVariationPercent": 0.8621451618528658
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29840.666666666668,
-                  "min": 29692,
-                  "max": 29915,
-                  "coefficientOfVariationPercent": 0.3522817010446596
+                  "mean": 29921.666666666668,
+                  "min": 29769,
+                  "max": 29999,
+                  "coefficientOfVariationPercent": 0.360791142492701
                 }
               ]
             },
@@ -1972,37 +1972,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 0.8316321666666666,
-                  "min": 0.8219865,
-                  "max": 0.8466025,
-                  "coefficientOfVariationPercent": 1.2904265096087246
+                  "mean": 0.9392926666666667,
+                  "min": 0.823558,
+                  "max": 1.1516655,
+                  "coefficientOfVariationPercent": 16.0091213303634
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 1202653365.763974,
-                  "min": 1181191881.6681972,
-                  "max": 1216564992.2474396,
-                  "coefficientOfVariationPercent": 1.2801860684810344
+                  "mean": 1089759079.698774,
+                  "min": 868307681.3536569,
+                  "max": 1214243562.6877525,
+                  "coefficientOfVariationPercent": 14.406142028796413
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 95305728,
-                  "min": 94527488,
-                  "max": 95830016,
-                  "coefficientOfVariationPercent": 0.5889012595138607
+                  "mean": 93713749.33333333,
+                  "min": 93224960,
+                  "max": 94068736,
+                  "coefficientOfVariationPercent": 0.38118968411697385
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29225.666666666668,
-                  "min": 29074,
-                  "max": 29305,
-                  "coefficientOfVariationPercent": 0.36708348838581856
+                  "mean": 29141,
+                  "min": 29027,
+                  "max": 29254,
+                  "coefficientOfVariationPercent": 0.3180229215605565
                 }
               ]
             },
@@ -2013,37 +2013,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 45.101760000000006,
-                  "min": 41.75584,
-                  "max": 47.735345,
-                  "coefficientOfVariationPercent": 5.52649609971608
+                  "mean": 43.9855375,
+                  "min": 38.492915,
+                  "max": 46.764035,
+                  "coefficientOfVariationPercent": 8.830083129205951
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 22241642.468064953,
-                  "min": 20948837.80561343,
-                  "max": 23948745.85207722,
-                  "coefficientOfVariationPercent": 5.661711475017819
+                  "mean": 22925397.43534334,
+                  "min": 21383954.57107155,
+                  "max": 25978806.749242034,
+                  "coefficientOfVariationPercent": 9.418026328241343
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 97249962.66666667,
-                  "min": 97107968,
-                  "max": 97419264,
-                  "coefficientOfVariationPercent": 0.13217950576671894
+                  "mean": 95674368,
+                  "min": 95444992,
+                  "max": 95793152,
+                  "coefficientOfVariationPercent": 0.1695624487958913
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29448,
-                  "min": 29373,
-                  "max": 29486,
-                  "coefficientOfVariationPercent": 0.18009569381321366
+                  "mean": 29179,
+                  "min": 28768,
+                  "max": 29554,
+                  "coefficientOfVariationPercent": 1.1031607868527145
                 }
               ]
             },
@@ -2054,37 +2054,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 3.9986723666666664,
-                  "min": 3.9506662,
-                  "max": 4.0860856,
-                  "coefficientOfVariationPercent": 1.5482664402152533
+                  "mean": 4.04652635,
+                  "min": 3.9553283,
+                  "max": 4.20048255,
+                  "coefficientOfVariationPercent": 2.7055518317880325
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 250142327.10952473,
-                  "min": 244733003.14609173,
-                  "max": 253121865.87669694,
-                  "coefficientOfVariationPercent": 1.5317473873483636
+                  "mean": 247303340.2839516,
+                  "min": 238067885.79564506,
+                  "max": 252823514.04306945,
+                  "coefficientOfVariationPercent": 2.6574209886316362
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 95256576,
-                  "min": 94515200,
-                  "max": 95686656,
-                  "coefficientOfVariationPercent": 0.5526863841739627
+                  "mean": 95087274.66666667,
+                  "min": 94617600,
+                  "max": 95522816,
+                  "coefficientOfVariationPercent": 0.3894740055949802
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29071.666666666668,
-                  "min": 29070,
-                  "max": 29075,
-                  "coefficientOfVariationPercent": 0.008107628059239206
+                  "mean": 28539.666666666668,
+                  "min": 28241,
+                  "max": 29027,
+                  "coefficientOfVariationPercent": 1.217640400256072
                 }
               ]
             },
@@ -2095,37 +2095,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 9.356692866666668,
-                  "min": 9.2361594,
-                  "max": 9.4760395,
-                  "coefficientOfVariationPercent": 1.0466757637040651
+                  "mean": 9.450823833333333,
+                  "min": 9.3095057,
+                  "max": 9.6993682,
+                  "coefficientOfVariationPercent": 1.8654209533525674
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 106887081.3780635,
-                  "min": 105529319.50104259,
-                  "max": 108270110.62628478,
-                  "coefficientOfVariationPercent": 1.0469608805394564
+                  "mean": 105847248.17714548,
+                  "min": 103099498.79003459,
+                  "max": 107417088.75048006,
+                  "coefficientOfVariationPercent": 1.8418329140128409
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 96478549.33333333,
-                  "min": 96190464,
-                  "max": 96948224,
-                  "coefficientOfVariationPercent": 0.34716923839035124
+                  "mean": 95197866.66666667,
+                  "min": 94748672,
+                  "max": 95903744,
+                  "coefficientOfVariationPercent": 0.5307685479792831
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 28571.666666666668,
-                  "min": 27863,
-                  "max": 29319,
-                  "coefficientOfVariationPercent": 2.0826156471583497
+                  "mean": 29270,
+                  "min": 29048,
+                  "max": 29381,
+                  "coefficientOfVariationPercent": 0.5363092088261481
                 }
               ]
             },
@@ -2136,37 +2136,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 32.613648,
-                  "min": 30.805418,
-                  "max": 36.045696,
-                  "coefficientOfVariationPercent": 7.4447112055752775
+                  "mean": 33.738877333333335,
+                  "min": 32.37474,
+                  "max": 36.090946,
+                  "coefficientOfVariationPercent": 4.950491048141467
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 30824345.35695224,
-                  "min": 27742563.217533655,
-                  "max": 32461822.137910936,
-                  "coefficientOfVariationPercent": 7.074199097283048
+                  "mean": 29709842.782429,
+                  "min": 27707780.22831543,
+                  "max": 30888278.948340587,
+                  "coefficientOfVariationPercent": 4.789871222016341
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 100230485.33333333,
-                  "min": 98938880,
-                  "max": 101498880,
-                  "coefficientOfVariationPercent": 1.0428408900654431
+                  "mean": 99128661.33333333,
+                  "min": 97869824,
+                  "max": 99966976,
+                  "coefficientOfVariationPercent": 0.9142929132606857
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29421.333333333332,
-                  "min": 28966,
-                  "max": 29664,
-                  "coefficientOfVariationPercent": 1.0951310102704694
+                  "mean": 29241,
+                  "min": 28355,
+                  "max": 30006,
+                  "coefficientOfVariationPercent": 2.3235413259779025
                 }
               ]
             },
@@ -2177,37 +2177,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 1076.10245,
-                  "min": 1045.8993,
-                  "max": 1123.5399,
-                  "coefficientOfVariationPercent": 3.155704841499383
+                  "mean": 1093.8788333333334,
+                  "min": 1063.5542,
+                  "max": 1133.05685,
+                  "coefficientOfVariationPercent": 2.656303527432028
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 930187.8947445425,
-                  "min": 890044.0473898613,
-                  "max": 956114.9911850978,
-                  "coefficientOfVariationPercent": 3.0946170855174024
+                  "mean": 914816.3963051065,
+                  "min": 882568.2488923658,
+                  "max": 940243.5719778079,
+                  "coefficientOfVariationPercent": 2.627277571213613
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 121987072,
-                  "min": 121294848,
-                  "max": 122810368,
-                  "coefficientOfVariationPercent": 0.5128508735109769
+                  "mean": 122380288,
+                  "min": 122068992,
+                  "max": 122601472,
+                  "coefficientOfVariationPercent": 0.18510346655917298
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 24714.666666666668,
-                  "min": 23453,
-                  "max": 25392,
-                  "coefficientOfVariationPercent": 3.6129986997219032
+                  "mean": 24807.666666666668,
+                  "min": 24240,
+                  "max": 25513,
+                  "coefficientOfVariationPercent": 2.1313505122522147
                 }
               ]
             },
@@ -2218,37 +2218,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 39.65594655555555,
-                  "min": 38.569129333333336,
-                  "max": 40.41298166666667,
-                  "coefficientOfVariationPercent": 1.9871972839483096
+                  "mean": 38.31265088888889,
+                  "min": 38.087452,
+                  "max": 38.741553,
+                  "coefficientOfVariationPercent": 0.7919225652503444
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 25226972.785242867,
-                  "min": 24744524.129602086,
-                  "max": 25927471.45929869,
-                  "coefficientOfVariationPercent": 2.009563244578809
+                  "mean": 26102667.054271262,
+                  "min": 25812078.312916365,
+                  "max": 26255366.203021403,
+                  "coefficientOfVariationPercent": 0.7875294829603916
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 102273024,
-                  "min": 101732352,
-                  "max": 102998016,
-                  "coefficientOfVariationPercent": 0.5210459432416954
+                  "mean": 101418325.33333333,
+                  "min": 100671488,
+                  "max": 102883328,
+                  "coefficientOfVariationPercent": 1.0214913788885458
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29406.666666666668,
-                  "min": 29405,
-                  "max": 29408,
-                  "coefficientOfVariationPercent": 0.004241280193577353
+                  "mean": 28575,
+                  "min": 28130,
+                  "max": 29357,
+                  "coefficientOfVariationPercent": 1.9412512271821263
                 }
               ]
             },
@@ -2259,37 +2259,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 39.311992000000004,
-                  "min": 38.642448,
-                  "max": 39.703814,
-                  "coefficientOfVariationPercent": 1.2101272192545147
+                  "mean": 39.815303666666665,
+                  "min": 37.135093,
+                  "max": 41.176263,
+                  "coefficientOfVariationPercent": 4.760158660440224
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 25441287.04125039,
-                  "min": 25186497.19646581,
-                  "max": 25878277.690895773,
-                  "coefficientOfVariationPercent": 1.220130216309524
+                  "mean": 25175001.265135128,
+                  "min": 24285836.72102541,
+                  "max": 26928705.954768986,
+                  "coefficientOfVariationPercent": 4.925907302727008
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 105753258.66666667,
-                  "min": 104939520,
-                  "max": 106180608,
-                  "coefficientOfVariationPercent": 0.5443265429974856
+                  "mean": 105511594.66666667,
+                  "min": 105222144,
+                  "max": 105762816,
+                  "coefficientOfVariationPercent": 0.21076124765074428
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 28682.333333333332,
-                  "min": 27825,
-                  "max": 29615,
-                  "coefficientOfVariationPercent": 2.5545458846137765
+                  "mean": 29661,
+                  "min": 29363,
+                  "max": 29921,
+                  "coefficientOfVariationPercent": 0.7733447214490944
                 }
               ]
             },
@@ -2300,37 +2300,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 43.755933,
-                  "min": 40.440979,
-                  "max": 46.358069,
-                  "coefficientOfVariationPercent": 5.639616920413613
+                  "mean": 45.92885866666666,
+                  "min": 44.842307,
+                  "max": 46.474989,
+                  "coefficientOfVariationPercent": 1.6728296957949094
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 22928770.91080107,
-                  "min": 21571217.731264863,
-                  "max": 24727393.46888709,
-                  "coefficientOfVariationPercent": 5.78187065346754
+                  "mean": 21778970.667965803,
+                  "min": 21516949.686636828,
+                  "max": 22300369.158081006,
+                  "coefficientOfVariationPercent": 1.6928531341374626
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 99325269.33333333,
-                  "min": 99180544,
-                  "max": 99475456,
-                  "coefficientOfVariationPercent": 0.12127753340360029
+                  "mean": 97700522.66666667,
+                  "min": 97218560,
+                  "max": 98205696,
+                  "coefficientOfVariationPercent": 0.41282343297473023
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29193.333333333332,
-                  "min": 29081,
-                  "max": 29418,
-                  "coefficientOfVariationPercent": 0.544176719022303
+                  "mean": 28886.666666666668,
+                  "min": 28028,
+                  "max": 29483,
+                  "coefficientOfVariationPercent": 2.1542521680802964
                 }
               ]
             },
@@ -2341,37 +2341,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 183.86686666666665,
-                  "min": 178.0646,
-                  "max": 192.68132,
-                  "coefficientOfVariationPercent": 3.4459639643829933
+                  "mean": 185.40710666666666,
+                  "min": 178.76136,
+                  "max": 192.31876,
+                  "coefficientOfVariationPercent": 2.98692875260132
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 5445052.428727922,
-                  "min": 5189916.6976850685,
-                  "max": 5615939.383796667,
-                  "coefficientOfVariationPercent": 3.376326181074332
+                  "mean": 5398344.579457134,
+                  "min": 5199700.746822619,
+                  "max": 5594050.078831354,
+                  "coefficientOfVariationPercent": 2.9825040781482417
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 108025173.33333333,
-                  "min": 107782144,
-                  "max": 108281856,
-                  "coefficientOfVariationPercent": 0.18906230486668507
+                  "mean": 107661994.66666667,
+                  "min": 107044864,
+                  "max": 108081152,
+                  "coefficientOfVariationPercent": 0.41390824860183817
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 21142,
-                  "min": 20005,
-                  "max": 22132,
-                  "coefficientOfVariationPercent": 4.136521187166203
+                  "mean": 22597,
+                  "min": 22228,
+                  "max": 22839,
+                  "coefficientOfVariationPercent": 1.1732201385732715
                 }
               ]
             },
@@ -2382,37 +2382,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 201.79519833333333,
-                  "min": 198.71351,
-                  "max": 207.20725,
-                  "coefficientOfVariationPercent": 1.902508546828295
+                  "mean": 208.66019333333335,
+                  "min": 205.07809,
+                  "max": 211.791635,
+                  "coefficientOfVariationPercent": 1.3223683566866593
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 4957290.484172772,
-                  "min": 4826085.959830074,
-                  "max": 5032370.471439008,
-                  "coefficientOfVariationPercent": 1.8779974671127961
+                  "mean": 4793321.871253167,
+                  "min": 4721621.795874988,
+                  "max": 4876191.308393793,
+                  "coefficientOfVariationPercent": 1.326743173899755
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 151475541.33333334,
-                  "min": 148496384,
-                  "max": 155111424,
-                  "coefficientOfVariationPercent": 1.8090138060783227
+                  "mean": 148045824,
+                  "min": 146305024,
+                  "max": 151273472,
+                  "coefficientOfVariationPercent": 1.543201486980831
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 23559.333333333332,
-                  "min": 23201,
-                  "max": 23925,
-                  "coefficientOfVariationPercent": 1.2547776324625455
+                  "mean": 23086,
+                  "min": 22524,
+                  "max": 23728,
+                  "coefficientOfVariationPercent": 2.1431836173744196
                 }
               ]
             },
@@ -2423,37 +2423,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 4.793761333333333,
-                  "min": 4.417773,
-                  "max": 4.99596,
-                  "coefficientOfVariationPercent": 5.55131415017882
+                  "mean": 4.338739333333334,
+                  "min": 4.210931,
+                  "max": 4.421837,
+                  "coefficientOfVariationPercent": 2.1140434826062076
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 209275520.96686128,
-                  "min": 200161730.67838812,
-                  "max": 226358393.69745794,
-                  "coefficientOfVariationPercent": 5.776333315835561
+                  "mean": 230586113.0100547,
+                  "min": 226150353.34861958,
+                  "max": 237477175.47497213,
+                  "coefficientOfVariationPercent": 2.1420801166570205
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 97245866.66666667,
-                  "min": 96514048,
-                  "max": 97648640,
-                  "coefficientOfVariationPercent": 0.5330289065175979
+                  "mean": 95566506.66666667,
+                  "min": 95342592,
+                  "max": 95805440,
+                  "coefficientOfVariationPercent": 0.19803496470945453
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 27720.666666666668,
-                  "min": 26788,
-                  "max": 28246,
-                  "coefficientOfVariationPercent": 2.3854116464096227
+                  "mean": 27630.666666666668,
+                  "min": 27183,
+                  "max": 28301,
+                  "coefficientOfVariationPercent": 1.7473902840870423
                 }
               ]
             },
@@ -2464,37 +2464,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 2846.990851666667,
-                  "min": 2802.89565,
-                  "max": 2914.061185,
-                  "coefficientOfVariationPercent": 1.6931313810624407
+                  "mean": 2819.556103333334,
+                  "min": 2799.58162,
+                  "max": 2838.66445,
+                  "coefficientOfVariationPercent": 0.5663036335052672
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 351347.75563219626,
-                  "min": 343163.69373006147,
-                  "max": 356773.89559614897,
-                  "coefficientOfVariationPercent": 1.6760127122521673
+                  "mean": 354677.13697577716,
+                  "min": 352278.3399073462,
+                  "max": 357196.2299138112,
+                  "coefficientOfVariationPercent": 0.566577628452819
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 106064554.66666667,
-                  "min": 105897984,
-                  "max": 106209280,
-                  "coefficientOfVariationPercent": 0.12070138684651709
+                  "mean": 105392810.66666667,
+                  "min": 104988672,
+                  "max": 106012672,
+                  "coefficientOfVariationPercent": 0.42223612336905225
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 24386,
-                  "min": 24086,
-                  "max": 24537,
-                  "coefficientOfVariationPercent": 0.869899145815415
+                  "mean": 24426,
+                  "min": 24389,
+                  "max": 24500,
+                  "coefficientOfVariationPercent": 0.2142221477434067
                 }
               ]
             },
@@ -2505,37 +2505,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 20.222100666666666,
-                  "min": 20.150494,
-                  "max": 20.353856,
-                  "coefficientOfVariationPercent": 0.4612895979217931
+                  "mean": 20.123452,
+                  "min": 19.783456,
+                  "max": 20.492236,
+                  "coefficientOfVariationPercent": 1.4414692017730857
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 49451895.594130896,
-                  "min": 49130739.64952882,
-                  "max": 49626574.91176147,
-                  "coefficientOfVariationPercent": 0.4598069144006443
+                  "mean": 49703569.99146641,
+                  "min": 48798969.521920405,
+                  "max": 50547285.57032704,
+                  "coefficientOfVariationPercent": 1.4386175437150608
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 107317930.66666667,
-                  "min": 107077632,
-                  "max": 107466752,
-                  "coefficientOfVariationPercent": 0.15982599722668117
+                  "mean": 107227818.66666667,
+                  "min": 106700800,
+                  "max": 107532288,
+                  "coefficientOfVariationPercent": 0.3489357021554111
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 26900.333333333332,
-                  "min": 26731,
-                  "max": 27084,
-                  "coefficientOfVariationPercent": 0.5370476387435154
+                  "mean": 25364,
+                  "min": 21779,
+                  "max": 27157,
+                  "coefficientOfVariationPercent": 9.994393011461797
                 }
               ]
             },
@@ -2546,37 +2546,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 222.6605946666667,
-                  "min": 219.906116,
-                  "max": 228.037284,
-                  "coefficientOfVariationPercent": 1.7076559692250457
+                  "mean": 221.79239266666664,
+                  "min": 218.855298,
+                  "max": 224.817354,
+                  "coefficientOfVariationPercent": 1.0977797757441645
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 4492434.853487756,
-                  "min": 4385247.808862695,
-                  "max": 4547395.12565444,
-                  "coefficientOfVariationPercent": 1.687301063941081
+                  "mean": 4509264.047490426,
+                  "min": 4448055.197731756,
+                  "max": 4569229.116856929,
+                  "coefficientOfVariationPercent": 1.0972270011461787
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 105992192,
-                  "min": 105267200,
-                  "max": 106913792,
-                  "coefficientOfVariationPercent": 0.6476360568877012
+                  "mean": 105458346.66666667,
+                  "min": 104079360,
+                  "max": 106283008,
+                  "coefficientOfVariationPercent": 0.9305253528027675
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 23174.666666666668,
-                  "min": 22316,
-                  "max": 23658,
-                  "coefficientOfVariationPercent": 2.626867513662819
+                  "mean": 23810,
+                  "min": 23288,
+                  "max": 24072,
+                  "coefficientOfVariationPercent": 1.5502336953047782
                 }
               ]
             },
@@ -2587,37 +2587,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 33435.29553333333,
-                  "min": 33070.04445,
-                  "max": 33979.5574,
-                  "coefficientOfVariationPercent": 1.1732809145443297
+                  "mean": 33686.19455,
+                  "min": 33296.2114,
+                  "max": 34013.1364,
+                  "coefficientOfVariationPercent": 0.8788721226261167
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 29912.60340019893,
-                  "min": 29429.459254816546,
-                  "max": 30238.84656435652,
-                  "coefficientOfVariationPercent": 1.1652590345744398
+                  "mean": 29688.05097297429,
+                  "min": 29400.40542688677,
+                  "max": 30033.446988506326,
+                  "coefficientOfVariationPercent": 0.8813123812763124
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 118439936,
-                  "min": 117829632,
-                  "max": 119099392,
-                  "coefficientOfVariationPercent": 0.4386537140430654
+                  "mean": 118082218.66666667,
+                  "min": 117174272,
+                  "max": 118689792,
+                  "coefficientOfVariationPercent": 0.5539784071360678
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 24553.333333333332,
-                  "min": 24328,
-                  "max": 24669,
-                  "coefficientOfVariationPercent": 0.6490098637067122
+                  "mean": 24427.666666666668,
+                  "min": 24280,
+                  "max": 24614,
+                  "coefficientOfVariationPercent": 0.5693099115552283
                 }
               ]
             },
@@ -2628,37 +2628,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 27.223713333333336,
-                  "min": 23.791234,
-                  "max": 33.223218,
-                  "coefficientOfVariationPercent": 15.637022503563372
+                  "mean": 24.41424333333333,
+                  "min": 23.612798,
+                  "max": 25.868438,
+                  "coefficientOfVariationPercent": 4.219099567640394
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 37562889.25575974,
-                  "min": 30099432.2705284,
-                  "max": 42032288.02675809,
-                  "coefficientOfVariationPercent": 14.140871099362657
+                  "mean": 41030652.64548764,
+                  "min": 38657146.596945666,
+                  "max": 42349915.4992136,
+                  "coefficientOfVariationPercent": 4.098901383535946
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 107449002.66666667,
-                  "min": 106356736,
-                  "max": 108318720,
-                  "coefficientOfVariationPercent": 0.7596989483610368
+                  "mean": 107028480,
+                  "min": 106754048,
+                  "max": 107565056,
+                  "coefficientOfVariationPercent": 0.35453151406103217
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 24152.666666666668,
-                  "min": 22371,
-                  "max": 25057,
-                  "coefficientOfVariationPercent": 5.216305177084103
+                  "mean": 24950.333333333332,
+                  "min": 24721,
+                  "max": 25106,
+                  "coefficientOfVariationPercent": 0.6636483423442303
                 }
               ]
             },
@@ -2669,37 +2669,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 39.83335066666667,
-                  "min": 39.449333,
-                  "max": 40.063189,
-                  "coefficientOfVariationPercent": 0.6860898478300737
+                  "mean": 38.553176666666666,
+                  "min": 37.935048,
+                  "max": 39.028765,
+                  "coefficientOfVariationPercent": 1.1873020860180437
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 25105778.7971032,
-                  "min": 24960569.164876014,
-                  "max": 25348971.045974337,
-                  "coefficientOfVariationPercent": 0.6892451460371355
+                  "mean": 25941876.037789475,
+                  "min": 25622127.67941799,
+                  "max": 26360847.09844047,
+                  "coefficientOfVariationPercent": 1.193570891042551
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 118669312,
-                  "min": 117313536,
-                  "max": 120131584,
-                  "coefficientOfVariationPercent": 0.9715444990466634
+                  "mean": 118091776,
+                  "min": 117481472,
+                  "max": 119009280,
+                  "coefficientOfVariationPercent": 0.5592841809104647
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 30508.666666666668,
-                  "min": 29957,
-                  "max": 30967,
-                  "coefficientOfVariationPercent": 1.3687225526349698
+                  "mean": 30304.666666666668,
+                  "min": 29994,
+                  "max": 30590,
+                  "coefficientOfVariationPercent": 0.8050723686886702
                 }
               ]
             },
@@ -2710,37 +2710,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 4.045286666666667,
-                  "min": 3.917047,
-                  "max": 4.120154,
-                  "coefficientOfVariationPercent": 2.2520716596982533
+                  "mean": 3.9512816666666666,
+                  "min": 3.832114,
+                  "max": 4.133478,
+                  "coefficientOfVariationPercent": 3.311708845737421
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 247328657.2495979,
-                  "min": 242709374.45542082,
-                  "max": 255294358.22444814,
-                  "coefficientOfVariationPercent": 2.287046228107362
+                  "mean": 253354832.60054567,
+                  "min": 241927016.42539284,
+                  "max": 260952570.82644203,
+                  "coefficientOfVariationPercent": 3.246740772854747
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 96363861.33333333,
-                  "min": 96260096,
-                  "max": 96481280,
-                  "coefficientOfVariationPercent": 0.09423930148240066
+                  "mean": 95352149.33333333,
+                  "min": 94666752,
+                  "max": 96428032,
+                  "coefficientOfVariationPercent": 0.8077761901534137
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 27890.666666666668,
-                  "min": 27356,
-                  "max": 28288,
-                  "coefficientOfVariationPercent": 1.4079412831093352
+                  "mean": 27582.666666666668,
+                  "min": 27311,
+                  "max": 27982,
+                  "coefficientOfVariationPercent": 1.0456784333306646
                 }
               ]
             },
@@ -2751,37 +2751,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 35.60460866666667,
-                  "min": 34.583993,
-                  "max": 36.900835,
-                  "coefficientOfVariationPercent": 2.712333345643908
+                  "mean": 35.79346233333333,
+                  "min": 34.783245,
+                  "max": 37.430323,
+                  "coefficientOfVariationPercent": 3.2631106327065784
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 28106709.56074469,
-                  "min": 27099657.771971826,
-                  "max": 28915111.10356748,
-                  "coefficientOfVariationPercent": 2.6838759899012232
+                  "mean": 27967225.611428615,
+                  "min": 26716306.98992365,
+                  "max": 28749474.064308837,
+                  "coefficientOfVariationPercent": 3.1957012881088733
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 103862272,
-                  "min": 103247872,
-                  "max": 104574976,
-                  "coefficientOfVariationPercent": 0.5259165698834926
+                  "mean": 103634261.33333333,
+                  "min": 103116800,
+                  "max": 104226816,
+                  "coefficientOfVariationPercent": 0.44026217329602246
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 25968,
-                  "min": 24088,
-                  "max": 29503,
-                  "coefficientOfVariationPercent": 9.632276867528226
+                  "mean": 24228.333333333332,
+                  "min": 23929,
+                  "max": 24383,
+                  "coefficientOfVariationPercent": 0.8737703682014503
                 }
               ]
             },
@@ -2792,37 +2792,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 15.526158833333334,
-                  "min": 15.364841,
-                  "max": 15.795812,
-                  "coefficientOfVariationPercent": 1.2359561540977404
+                  "mean": 15.970181166666668,
+                  "min": 15.7793365,
+                  "max": 16.1380545,
+                  "coefficientOfVariationPercent": 0.9226199037936439
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 64417190.68525118,
-                  "min": 63307919.84609591,
-                  "max": 65083654.298798144,
-                  "coefficientOfVariationPercent": 1.2258676553497698
+                  "mean": 62622039.406056225,
+                  "min": 61965337.89125573,
+                  "max": 63374020.827808574,
+                  "coefficientOfVariationPercent": 0.9246351495594578
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 96326997.33333333,
-                  "min": 96067584,
-                  "max": 96501760,
-                  "coefficientOfVariationPercent": 0.19421922137385916
+                  "mean": 95541930.66666667,
+                  "min": 94711808,
+                  "max": 96391168,
+                  "coefficientOfVariationPercent": 0.7177257800272415
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 28620.333333333332,
-                  "min": 27762,
-                  "max": 29106,
-                  "coefficientOfVariationPercent": 2.1267537363247833
+                  "mean": 29196,
+                  "min": 28694,
+                  "max": 29532,
+                  "coefficientOfVariationPercent": 1.2388294019916224
                 }
               ]
             },
@@ -2833,37 +2833,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 14.642551333333335,
-                  "min": 14.477893,
-                  "max": 14.733916,
-                  "coefficientOfVariationPercent": 0.7967499465387979
+                  "mean": 14.486942999999998,
+                  "min": 14.285808,
+                  "max": 14.822702,
+                  "coefficientOfVariationPercent": 1.6495208194730009
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 68298469.00324427,
-                  "min": 67870619.05334604,
-                  "max": 69070824.04877561,
-                  "coefficientOfVariationPercent": 0.8011839719120271
+                  "mean": 69046258.46274929,
+                  "min": 67464083.13410066,
+                  "max": 69999540.80301234,
+                  "coefficientOfVariationPercent": 1.6316275350296563
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 95973376,
-                  "min": 95617024,
-                  "max": 96387072,
-                  "coefficientOfVariationPercent": 0.3302738935313591
+                  "mean": 95003989.33333333,
+                  "min": 94515200,
+                  "max": 95731712,
+                  "coefficientOfVariationPercent": 0.5521769547222325
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 27351.333333333332,
-                  "min": 26307,
-                  "max": 28771,
-                  "coefficientOfVariationPercent": 3.803639809370957
+                  "mean": 28086.333333333332,
+                  "min": 27039,
+                  "max": 28833,
+                  "coefficientOfVariationPercent": 2.7153103575379784
                 }
               ]
             },
@@ -2874,37 +2874,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 75.70737966666667,
-                  "min": 72.915048,
-                  "max": 81.041333,
-                  "coefficientOfVariationPercent": 4.983745436251624
+                  "mean": 75.91989500000001,
+                  "min": 73.086661,
+                  "max": 77.574195,
+                  "coefficientOfVariationPercent": 2.6511846292728647
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 13240522.764621748,
-                  "min": 12339382.423534421,
-                  "max": 13714590.162513506,
-                  "coefficientOfVariationPercent": 4.814698156055864
+                  "mean": 13181212.510543078,
+                  "min": 12890884.655651277,
+                  "max": 13682387.268998373,
+                  "coefficientOfVariationPercent": 2.699800665303159
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 95623850.66666667,
-                  "min": 95432704,
-                  "max": 95989760,
-                  "coefficientOfVariationPercent": 0.2706682607438419
+                  "mean": 94575274.66666667,
+                  "min": 94392320,
+                  "max": 94695424,
+                  "coefficientOfVariationPercent": 0.13901056018953037
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 28667,
-                  "min": 27625,
-                  "max": 29300,
-                  "coefficientOfVariationPercent": 2.5899414957396862
+                  "mean": 28139.333333333332,
+                  "min": 26571,
+                  "max": 29368,
+                  "coefficientOfVariationPercent": 4.146711039030489
                 }
               ]
             },
@@ -2915,37 +2915,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 7221.854655555556,
-                  "min": 6957.631266666666,
-                  "max": 7401.489566666667,
-                  "coefficientOfVariationPercent": 2.6422707813361526
+                  "mean": 6982.298922222221,
+                  "min": 6950.831,
+                  "max": 7023.080966666666,
+                  "coefficientOfVariationPercent": 0.43284135670265256
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 138566.83873150536,
-                  "min": 135107.93888078933,
-                  "max": 143727.07630985024,
-                  "coefficientOfVariationPercent": 2.6836997999157526
+                  "mean": 143221.98343469718,
+                  "min": 142387.65076840992,
+                  "max": 143867.69006468434,
+                  "coefficientOfVariationPercent": 0.43203542289066665
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 109533866.66666667,
-                  "min": 109436928,
-                  "max": 109625344,
-                  "coefficientOfVariationPercent": 0.07031376641281621
+                  "mean": 108664149.33333333,
+                  "min": 108302336,
+                  "max": 109027328,
+                  "coefficientOfVariationPercent": 0.2723789961765619
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 26428.666666666668,
-                  "min": 25973,
-                  "max": 26674,
-                  "coefficientOfVariationPercent": 1.2203478355543922
+                  "mean": 26638.333333333332,
+                  "min": 26508,
+                  "max": 26705,
+                  "coefficientOfVariationPercent": 0.3459965770366677
                 }
               ]
             },
@@ -2956,37 +2956,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 544.0613533333334,
-                  "min": 537.608485,
-                  "max": 554.31844,
-                  "coefficientOfVariationPercent": 1.3478290503901889
+                  "mean": 539.6753883333332,
+                  "min": 533.137805,
+                  "max": 548.059905,
+                  "coefficientOfVariationPercent": 1.1544600002222385
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 1838359.1179429188,
-                  "min": 1804017.1999329482,
-                  "max": 1860089.6896186452,
-                  "coefficientOfVariationPercent": 1.3363616717828877
+                  "mean": 1853211.5448516526,
+                  "min": 1824618.058859825,
+                  "max": 1875687.6564024568,
+                  "coefficientOfVariationPercent": 1.1489825007651142
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 117547008,
-                  "min": 116871168,
-                  "max": 118636544,
-                  "coefficientOfVariationPercent": 0.6617062618223898
+                  "mean": 115899050.66666667,
+                  "min": 115048448,
+                  "max": 116924416,
+                  "coefficientOfVariationPercent": 0.6693467186416943
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 35690.333333333336,
-                  "min": 34775,
-                  "max": 36196,
-                  "coefficientOfVariationPercent": 1.8168053939792033
+                  "mean": 36115,
+                  "min": 35889,
+                  "max": 36231,
+                  "coefficientOfVariationPercent": 0.4425443837520598
                 }
               ]
             }
@@ -3002,55 +3002,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 783.3245515328084,
-                  "min": 757.4797166077192,
-                  "max": 797.551710850307,
-                  "coefficientOfVariationPercent": 2.3369728684567943
+                  "mean": 943.1929160391661,
+                  "min": 866.3506639335925,
+                  "max": 996.4592564127073,
+                  "coefficientOfVariationPercent": 5.902422655989814
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.2763674846666682,
-                  "min": 1.2530331680000015,
-                  "max": 1.319085500000003,
-                  "coefficientOfVariationPercent": 2.369946424599226
+                  "mean": 1.0632063469999995,
+                  "min": 1.0026701949999997,
+                  "max": 1.153457237999999,
+                  "coefficientOfVariationPercent": 6.1178775844020965
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.1870376666666667,
-                  "min": 1.155715,
-                  "max": 1.242522,
-                  "coefficientOfVariationPercent": 3.31431086428185
+                  "mean": 0.9519626666666667,
+                  "min": 0.921033,
+                  "max": 0.972207,
+                  "coefficientOfVariationPercent": 2.333706297153667
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.7881280000000002,
-                  "min": 1.76008,
-                  "max": 1.820395,
-                  "coefficientOfVariationPercent": 1.3871243320015938
+                  "mean": 1.515310333333333,
+                  "min": 1.267737,
+                  "max": 1.663474,
+                  "coefficientOfVariationPercent": 11.627231394285136
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 9.068876000000001,
-                  "min": 7.319987,
-                  "max": 11.67563,
-                  "coefficientOfVariationPercent": 20.71705282175138
+                  "mean": 10.110106666666667,
+                  "min": 4.349546,
+                  "max": 13.341448,
+                  "coefficientOfVariationPercent": 40.38933133622056
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 783.3245515328084,
-                  "min": 757.4797166077192,
-                  "max": 797.551710850307,
-                  "coefficientOfVariationPercent": 2.3369728684567943
+                  "mean": 943.1929160391661,
+                  "min": 866.3506639335925,
+                  "max": 996.4592564127073,
+                  "coefficientOfVariationPercent": 5.902422655989814
                 },
                 {
                   "metric": "writtenBytes",
@@ -3070,55 +3070,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 326.59939976586946,
-                  "min": 320.1175430643087,
-                  "max": 332.29096702976625,
-                  "coefficientOfVariationPercent": 1.531263867407629
+                  "mean": 329.55763637613524,
+                  "min": 307.69618655777333,
+                  "max": 341.73946226974374,
+                  "coefficientOfVariationPercent": 4.7008756394269176
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 3.061229241666666,
-                  "min": 3.008050659999999,
-                  "max": 3.122396215000001,
-                  "coefficientOfVariationPercent": 1.5360460406766476
+                  "mean": 3.040048310000001,
+                  "min": 2.924924490000001,
+                  "max": 3.248633599999999,
+                  "coefficientOfVariationPercent": 4.860349293938926
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.851256333333333,
-                  "min": 2.799919,
-                  "max": 2.88142,
-                  "coefficientOfVariationPercent": 1.279647740348855
+                  "mean": 2.809734666666667,
+                  "min": 2.767853,
+                  "max": 2.868048,
+                  "coefficientOfVariationPercent": 1.513403244840381
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 4.931458666666667,
-                  "min": 4.838369,
-                  "max": 5.10269,
-                  "coefficientOfVariationPercent": 2.4583502279369607
+                  "mean": 5.065781666666667,
+                  "min": 4.795681,
+                  "max": 5.310938,
+                  "coefficientOfVariationPercent": 4.166997385425761
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 12.783206333333332,
-                  "min": 11.920669,
-                  "max": 14.026815,
-                  "coefficientOfVariationPercent": 7.048809899020069
+                  "mean": 17.318423999999997,
+                  "min": 13.02528,
+                  "max": 24.8451,
+                  "coefficientOfVariationPercent": 30.832568354698818
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 41804.72317003129,
-                  "min": 40975.04551223151,
-                  "max": 42533.24377981008,
-                  "coefficientOfVariationPercent": 1.531263867407629
+                  "mean": 42183.37745614531,
+                  "min": 39385.111879394986,
+                  "max": 43742.6511705272,
+                  "coefficientOfVariationPercent": 4.7008756394269176
                 },
                 {
                   "metric": "writtenBytes",
@@ -3138,55 +3138,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 634.7529228771283,
-                  "min": 616.8054400006972,
-                  "max": 661.3703763177434,
-                  "coefficientOfVariationPercent": 3.024592973837356
+                  "mean": 679.6557648972752,
+                  "min": 666.5623163360442,
+                  "max": 693.9494043120097,
+                  "coefficientOfVariationPercent": 1.649790182078216
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.5755861316666666,
-                  "min": 1.5109666224999996,
-                  "max": 1.6199920999999993,
-                  "coefficientOfVariationPercent": 2.967029990413168
+                  "mean": 1.470522585833333,
+                  "min": 1.4396652149999989,
+                  "max": 1.4990658775000008,
+                  "coefficientOfVariationPercent": 1.6528383689743855
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.474863,
-                  "min": 1.448289,
-                  "max": 1.513386,
-                  "coefficientOfVariationPercent": 1.890788608343629
+                  "mean": 1.3822863333333333,
+                  "min": 1.319301,
+                  "max": 1.431057,
+                  "coefficientOfVariationPercent": 3.3797815163073865
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.1293393333333333,
-                  "min": 2.043036,
-                  "max": 2.224551,
-                  "coefficientOfVariationPercent": 3.492653085184705
+                  "mean": 2.0040566666666666,
+                  "min": 1.938583,
+                  "max": 2.086523,
+                  "coefficientOfVariationPercent": 3.072761823211422
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 7.662037999999999,
-                  "min": 5.022142,
-                  "max": 9.545918,
-                  "coefficientOfVariationPercent": 25.09304146992199
+                  "mean": 6.999759999999999,
+                  "min": 4.459428,
+                  "max": 11.963814,
+                  "coefficientOfVariationPercent": 50.15084884317923
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 634.7529228771283,
-                  "min": 616.8054400006972,
-                  "max": 661.3703763177434,
-                  "coefficientOfVariationPercent": 3.024592973837356
+                  "mean": 679.6557648972752,
+                  "min": 666.5623163360442,
+                  "max": 693.9494043120097,
+                  "coefficientOfVariationPercent": 1.649790182078216
                 },
                 {
                   "metric": "writtenBytes",
@@ -3206,55 +3206,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 635.0604075304049,
-                  "min": 627.9710438469871,
-                  "max": 640.8259641738491,
-                  "coefficientOfVariationPercent": 0.8394206401773084
+                  "mean": 646.2140021568722,
+                  "min": 587.336952747381,
+                  "max": 709.2877171204399,
+                  "coefficientOfVariationPercent": 7.717961957824134
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.5736637833333338,
-                  "min": 1.55920216,
-                  "max": 1.5913684774999999,
-                  "coefficientOfVariationPercent": 0.8471040440093833
+                  "mean": 1.5555692233333331,
+                  "min": 1.4088947199999995,
+                  "max": 1.7014552475000009,
+                  "coefficientOfVariationPercent": 7.678130598058646
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.3667736666666668,
-                  "min": 1.305174,
-                  "max": 1.472163,
-                  "coefficientOfVariationPercent": 5.478257080624034
+                  "mean": 1.382833,
+                  "min": 1.267607,
+                  "max": 1.491722,
+                  "coefficientOfVariationPercent": 6.6243882342236695
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.4546936666666666,
-                  "min": 2.098285,
-                  "max": 2.67453,
-                  "coefficientOfVariationPercent": 10.359789765833858
+                  "mean": 2.1827116666666666,
+                  "min": 1.84127,
+                  "max": 2.5036,
+                  "coefficientOfVariationPercent": 12.405916404109336
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 9.237328333333332,
-                  "min": 8.910834,
-                  "max": 9.482596,
-                  "coefficientOfVariationPercent": 2.6023044751080158
+                  "mean": 12.443862000000001,
+                  "min": 7.565525,
+                  "max": 18.410138,
+                  "coefficientOfVariationPercent": 36.11124694291977
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 635.0604075304049,
-                  "min": 627.9710438469871,
-                  "max": 640.8259641738491,
-                  "coefficientOfVariationPercent": 0.8394206401773084
+                  "mean": 646.2140021568722,
+                  "min": 587.336952747381,
+                  "max": 709.2877171204399,
+                  "coefficientOfVariationPercent": 7.717961957824134
                 },
                 {
                   "metric": "writtenBytes",
@@ -3274,55 +3274,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 641.2479462029918,
-                  "min": 607.5496882538001,
-                  "max": 659.916145742197,
-                  "coefficientOfVariationPercent": 3.723132648597731
+                  "mean": 613.7724021157336,
+                  "min": 598.0166183824809,
+                  "max": 626.5367301331249,
+                  "coefficientOfVariationPercent": 1.9280554518949602
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.5606861450000002,
-                  "min": 1.5141525675000005,
-                  "max": 1.6450057725,
-                  "coefficientOfVariationPercent": 3.8271521525236833
+                  "mean": 1.6287446216666666,
+                  "min": 1.594876495,
+                  "max": 1.6711635474999997,
+                  "coefficientOfVariationPercent": 1.9478528984185102
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.4195906666666664,
-                  "min": 1.390767,
-                  "max": 1.451865,
-                  "coefficientOfVariationPercent": 1.7654534413039233
+                  "mean": 1.496842,
+                  "min": 1.433534,
+                  "max": 1.535413,
+                  "coefficientOfVariationPercent": 3.0143710967645254
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.143449,
-                  "min": 2.007991,
-                  "max": 2.311326,
-                  "coefficientOfVariationPercent": 5.875570846664594
+                  "mean": 2.237999,
+                  "min": 2.127662,
+                  "max": 2.365575,
+                  "coefficientOfVariationPercent": 4.373974999340739
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 7.112852666666666,
-                  "min": 4.569401,
-                  "max": 10.378857,
-                  "coefficientOfVariationPercent": 34.108802810228134
+                  "mean": 7.101761666666667,
+                  "min": 4.314591,
+                  "max": 10.731982,
+                  "coefficientOfVariationPercent": 37.83362627461022
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 641.2479462029918,
-                  "min": 607.5496882538001,
-                  "max": 659.916145742197,
-                  "coefficientOfVariationPercent": 3.723132648597731
+                  "mean": 613.7724021157336,
+                  "min": 598.0166183824809,
+                  "max": 626.5367301331249,
+                  "coefficientOfVariationPercent": 1.9280554518949602
                 },
                 {
                   "metric": "writtenBytes",
@@ -3342,55 +3342,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 365.4582907736839,
-                  "min": 349.1921972780035,
-                  "max": 383.2212042566924,
-                  "coefficientOfVariationPercent": 3.8123486441480625
+                  "mean": 413.0684339877982,
+                  "min": 398.81307698082503,
+                  "max": 425.98079109483405,
+                  "coefficientOfVariationPercent": 2.694893324513034
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.73879846,
-                  "min": 2.608171346666667,
-                  "max": 2.862233539999999,
-                  "coefficientOfVariationPercent": 3.791628250833439
+                  "mean": 2.4210172311111116,
+                  "min": 2.346000320000001,
+                  "max": 2.505930946666667,
+                  "coefficientOfVariationPercent": 2.712304976197852
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.556845666666667,
-                  "min": 2.411679,
-                  "max": 2.692654,
-                  "coefficientOfVariationPercent": 4.493751014270249
+                  "mean": 2.241425,
+                  "min": 2.14944,
+                  "max": 2.297537,
+                  "coefficientOfVariationPercent": 2.925189030408876
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 3.8804796666666665,
-                  "min": 3.507553,
-                  "max": 4.13546,
-                  "coefficientOfVariationPercent": 6.946768264504926
+                  "mean": 3.4836113333333336,
+                  "min": 3.294196,
+                  "max": 3.767308,
+                  "coefficientOfVariationPercent": 5.865434233419949
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 11.027428333333333,
-                  "min": 10.155327,
-                  "max": 11.66966,
-                  "coefficientOfVariationPercent": 5.7967687498849365
+                  "mean": 14.089255,
+                  "min": 11.089534,
+                  "max": 17.443695,
+                  "coefficientOfVariationPercent": 18.49759550252841
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 365.4582907736839,
-                  "min": 349.1921972780035,
-                  "max": 383.2212042566924,
-                  "coefficientOfVariationPercent": 3.8123486441480625
+                  "mean": 413.0684339877982,
+                  "min": 398.81307698082503,
+                  "max": 425.98079109483405,
+                  "coefficientOfVariationPercent": 2.694893324513034
                 },
                 {
                   "metric": "writtenBytes",
@@ -3410,55 +3410,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 772.7774079301886,
-                  "min": 716.1311940918123,
-                  "max": 840.9231680775958,
-                  "coefficientOfVariationPercent": 6.676042470773979
+                  "mean": 793.7484418397453,
+                  "min": 749.221024224714,
+                  "max": 818.2859038512296,
+                  "coefficientOfVariationPercent": 3.9735920410528838
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.298839613,
-                  "min": 1.1884288110000008,
-                  "max": 1.395498606,
-                  "coefficientOfVariationPercent": 6.551487750257171
+                  "mean": 1.2610301569999998,
+                  "min": 1.2212521010000017,
+                  "max": 1.3338071400000002,
+                  "coefficientOfVariationPercent": 4.086774912066075
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.2120183333333332,
-                  "min": 1.128301,
-                  "max": 1.264413,
-                  "coefficientOfVariationPercent": 4.935478160440181
+                  "mean": 1.1772073333333335,
+                  "min": 1.113914,
+                  "max": 1.257597,
+                  "coefficientOfVariationPercent": 5.087556931500843
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.7135679999999998,
-                  "min": 1.548591,
-                  "max": 1.851964,
-                  "coefficientOfVariationPercent": 7.310453577143977
+                  "mean": 1.7381403333333332,
+                  "min": 1.605896,
+                  "max": 1.936327,
+                  "coefficientOfVariationPercent": 8.211606371280542
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 16.920288666666668,
-                  "min": 7.242784,
-                  "max": 35.480571,
-                  "coefficientOfVariationPercent": 77.58798635693465
+                  "mean": 7.1362283333333325,
+                  "min": 4.366724,
+                  "max": 10.969483,
+                  "coefficientOfVariationPercent": 39.21602211858703
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 772.7774079301886,
-                  "min": 716.1311940918123,
-                  "max": 840.9231680775958,
-                  "coefficientOfVariationPercent": 6.676042470773979
+                  "mean": 793.7484418397453,
+                  "min": 749.221024224714,
+                  "max": 818.2859038512296,
+                  "coefficientOfVariationPercent": 3.9735920410528838
                 },
                 {
                   "metric": "writtenBytes",
@@ -3478,55 +3478,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 511.35840173201774,
-                  "min": 485.0824658948543,
-                  "max": 540.4309645109254,
-                  "coefficientOfVariationPercent": 4.435694656966584
+                  "mean": 537.9497375216465,
+                  "min": 514.5728065101721,
+                  "max": 558.5427310342283,
+                  "coefficientOfVariationPercent": 3.3568680848872265
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.957665506666667,
-                  "min": 1.8492139533333336,
-                  "max": 2.059806953333333,
-                  "coefficientOfVariationPercent": 4.397581566574177
+                  "mean": 1.8595548177777783,
+                  "min": 1.788980713333334,
+                  "max": 1.941803913333334,
+                  "coefficientOfVariationPercent": 3.384338235296831
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 1.8384666666666665,
-                  "min": 1.728729,
-                  "max": 1.936868,
-                  "coefficientOfVariationPercent": 4.642436852406557
+                  "mean": 1.7459586666666667,
+                  "min": 1.669227,
+                  "max": 1.836974,
+                  "coefficientOfVariationPercent": 3.964768563327135
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.4805726666666668,
-                  "min": 2.22689,
-                  "max": 2.658383,
-                  "coefficientOfVariationPercent": 7.423482970751493
+                  "mean": 2.4841153333333335,
+                  "min": 2.396316,
+                  "max": 2.613942,
+                  "coefficientOfVariationPercent": 3.771315855018929
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 7.017450666666666,
-                  "min": 5.43348,
-                  "max": 7.943211,
-                  "coefficientOfVariationPercent": 16.03644675602971
+                  "mean": 5.030957666666667,
+                  "min": 4.91151,
+                  "max": 5.182511,
+                  "coefficientOfVariationPercent": 2.244918250270141
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 511.35840173201774,
-                  "min": 485.0824658948543,
-                  "max": 540.4309645109254,
-                  "coefficientOfVariationPercent": 4.435694656966584
+                  "mean": 537.9497375216465,
+                  "min": 514.5728065101721,
+                  "max": 558.5427310342283,
+                  "coefficientOfVariationPercent": 3.3568680848872265
                 },
                 {
                   "metric": "writtenBytes",
@@ -3546,55 +3546,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 4647.314735579097,
-                  "min": 4540.853834909994,
-                  "max": 4748.595128131343,
-                  "coefficientOfVariationPercent": 1.8266269211531432
+                  "mean": 4195.355701705957,
+                  "min": 3787.7855280078334,
+                  "max": 4652.0910451434265,
+                  "coefficientOfVariationPercent": 8.451243907339796
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.21256986666666666,
-                  "min": 0.20807952500000004,
-                  "max": 0.21760419999999997,
-                  "coefficientOfVariationPercent": 1.838177788042438
+                  "mean": 0.23779865833333336,
+                  "min": 0.212707325,
+                  "max": 0.261825775,
+                  "coefficientOfVariationPercent": 8.438499316383966
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.17871766666666666,
-                  "min": 0.174112,
-                  "max": 0.182725,
-                  "coefficientOfVariationPercent": 1.9816756956473667
+                  "mean": 0.18409866666666666,
+                  "min": 0.179297,
+                  "max": 0.186918,
+                  "coefficientOfVariationPercent": 1.8535942850494853
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.3862590000000001,
-                  "min": 0.374956,
-                  "max": 0.40384,
-                  "coefficientOfVariationPercent": 3.262000510917913
+                  "mean": 0.42120266666666667,
+                  "min": 0.395351,
+                  "max": 0.457239,
+                  "coefficientOfVariationPercent": 6.237376620278288
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.575135,
-                  "min": 0.550574,
-                  "max": 0.597667,
-                  "coefficientOfVariationPercent": 3.3520991835364393
+                  "mean": 1.3057930000000002,
+                  "min": 0.518149,
+                  "max": 2.466451,
+                  "coefficientOfVariationPercent": 64.17430582758819
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 4647.314735579097,
-                  "min": 4540.853834909994,
-                  "max": 4748.595128131343,
-                  "coefficientOfVariationPercent": 1.8266269211531432
+                  "mean": 4195.355701705957,
+                  "min": 3787.7855280078334,
+                  "max": 4652.0910451434265,
+                  "coefficientOfVariationPercent": 8.451243907339796
                 },
                 {
                   "metric": "writtenBytes",
@@ -3614,55 +3614,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 8.390164061946152,
-                  "min": 8.31008652991863,
-                  "max": 8.4352546465848,
-                  "coefficientOfVariationPercent": 0.6766662044793454
+                  "mean": 8.561008044529597,
+                  "min": 8.376909425710108,
+                  "max": 8.741243551692532,
+                  "coefficientOfVariationPercent": 1.7376909918399244
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 119.18932219444444,
-                  "min": 118.54648329166668,
-                  "max": 120.33243279166665,
-                  "coefficientOfVariationPercent": 0.6799216716303762
+                  "mean": 116.84051375000001,
+                  "min": 114.39692141666666,
+                  "max": 119.37185837500003,
+                  "coefficientOfVariationPercent": 1.7390861130569981
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 119.00025733333332,
-                  "min": 118.121805,
-                  "max": 120.460259,
-                  "coefficientOfVariationPercent": 0.8735008782109966
+                  "mean": 116.29444533333333,
+                  "min": 114.60633,
+                  "max": 119.56114,
+                  "coefficientOfVariationPercent": 1.9866252040084533
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 123.60088266666666,
-                  "min": 122.726904,
-                  "max": 124.542569,
-                  "coefficientOfVariationPercent": 0.6009558113437014
+                  "mean": 121.80733733333334,
+                  "min": 118.415966,
+                  "max": 124.022655,
+                  "coefficientOfVariationPercent": 1.9993091087532393
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 124.88661333333334,
-                  "min": 124.220682,
-                  "max": 125.279014,
-                  "coefficientOfVariationPercent": 0.37904669741205205
+                  "mean": 123.00407299999999,
+                  "min": 120.92031,
+                  "max": 124.730226,
+                  "coefficientOfVariationPercent": 1.2811061430918762
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 8.390164061946152,
-                  "min": 8.31008652991863,
-                  "max": 8.4352546465848,
-                  "coefficientOfVariationPercent": 0.6766662044793454
+                  "mean": 8.561008044529597,
+                  "min": 8.376909425710108,
+                  "max": 8.741243551692532,
+                  "coefficientOfVariationPercent": 1.7376909918399244
                 },
                 {
                   "metric": "writtenBytes",
@@ -3682,55 +3682,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 8.91106903354291,
-                  "min": 8.901621058818634,
-                  "max": 8.928262692701901,
-                  "coefficientOfVariationPercent": 0.13665699574631948
+                  "mean": 114.08498428856053,
+                  "min": 111.07453056571147,
+                  "max": 118.11061868497586,
+                  "coefficientOfVariationPercent": 2.5952654726536184
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 112.21326440277778,
-                  "min": 111.99696479166663,
-                  "max": 112.33204529166666,
-                  "coefficientOfVariationPercent": 0.13651954679169218
+                  "mean": 8.767170111111112,
+                  "min": 8.462857625,
+                  "max": 8.999007041666665,
+                  "coefficientOfVariationPercent": 2.5641285376602965
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 111.76718533333333,
-                  "min": 111.499004,
-                  "max": 111.965762,
-                  "coefficientOfVariationPercent": 0.17608637328665516
+                  "mean": 8.290269,
+                  "min": 8.0259,
+                  "max": 8.52644,
+                  "coefficientOfVariationPercent": 2.4765791338096004
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 117.18664133333334,
-                  "min": 116.049801,
-                  "max": 118.495547,
-                  "coefficientOfVariationPercent": 0.8583378155851298
+                  "mean": 10.178745333333334,
+                  "min": 9.939107,
+                  "max": 10.536105,
+                  "coefficientOfVariationPercent": 2.53023928918761
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 119.62665133333333,
-                  "min": 118.073056,
-                  "max": 120.959549,
-                  "coefficientOfVariationPercent": 0.9936700925062937
+                  "mean": 13.704955666666665,
+                  "min": 12.73663,
+                  "max": 15.149041,
+                  "coefficientOfVariationPercent": 7.593854592520272
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 8.91106903354291,
-                  "min": 8.901621058818634,
-                  "max": 8.928262692701901,
-                  "coefficientOfVariationPercent": 0.13665699574631948
+                  "mean": 114.08498428856053,
+                  "min": 111.07453056571147,
+                  "max": 118.11061868497586,
+                  "coefficientOfVariationPercent": 2.5952654726536184
                 },
                 {
                   "metric": "writtenBytes",
@@ -3750,64 +3750,64 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 2953.532489097905,
-                  "min": 2822.9386404504494,
-                  "max": 3048.9352584513817,
-                  "coefficientOfVariationPercent": 3.2354307845029653
+                  "mean": 2855.3148230287684,
+                  "min": 2698.0353385565904,
+                  "max": 2943.879428119038,
+                  "coefficientOfVariationPercent": 3.9052869129416203
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.33788214166666686,
-                  "min": 0.32691204,
-                  "max": 0.3531965775000003,
-                  "coefficientOfVariationPercent": 3.303419711764646
+                  "mean": 0.3497378008333334,
+                  "min": 0.3386082800000002,
+                  "max": 0.36954692250000015,
+                  "coefficientOfVariationPercent": 4.015244387693971
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.2923556666666667,
-                  "min": 0.288683,
-                  "max": 0.294855,
-                  "coefficientOfVariationPercent": 0.9073839465798587
+                  "mean": 0.30094033333333337,
+                  "min": 0.297355,
+                  "max": 0.307414,
+                  "coefficientOfVariationPercent": 1.5240260507019088
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.4436253333333333,
-                  "min": 0.428761,
-                  "max": 0.464097,
-                  "coefficientOfVariationPercent": 3.372403156303855
+                  "mean": 0.4827086666666667,
+                  "min": 0.440737,
+                  "max": 0.561272,
+                  "coefficientOfVariationPercent": 11.517520089419993
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 4.3119266666666665,
-                  "min": 3.320043,
-                  "max": 5.391849,
-                  "coefficientOfVariationPercent": 19.66868102554419
+                  "mean": 4.1025936666666665,
+                  "min": 3.411017,
+                  "max": 4.84485,
+                  "coefficientOfVariationPercent": 14.294756855742305
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 2953.532489097905,
-                  "min": 2822.9386404504494,
-                  "max": 3048.9352584513817,
-                  "coefficientOfVariationPercent": 3.2354307845029653
+                  "mean": 2855.3148230287684,
+                  "min": 2698.0353385565904,
+                  "max": 2943.879428119038,
+                  "coefficientOfVariationPercent": 3.9052869129416203
                 },
                 {
                   "metric": "writtenBytes",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 1365.3333333333333,
+                  "mean": 0,
                   "min": 0,
-                  "max": 4096,
-                  "coefficientOfVariationPercent": 141.4213562373095
+                  "max": 0,
+                  "coefficientOfVariationPercent": 0
                 }
               ]
             },
@@ -3818,55 +3818,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 23094.76653782684,
-                  "min": 22142.86808776051,
-                  "max": 24011.994663670353,
-                  "coefficientOfVariationPercent": 3.305776838592312
+                  "mean": 24049.051662584116,
+                  "min": 23650.175682965044,
+                  "max": 24311.740107692745,
+                  "coefficientOfVariationPercent": 1.1923006272276597
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.04307837833333334,
-                  "min": 0.041377178999999986,
-                  "max": 0.044863613,
-                  "coefficientOfVariationPercent": 3.306927105434197
+                  "mean": 0.04132221633333328,
+                  "min": 0.04084205499999996,
+                  "max": 0.04201692299999992,
+                  "coefficientOfVariationPercent": 1.2174031624279116
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.027812666666666666,
-                  "min": 0.027329,
-                  "max": 0.028518,
-                  "coefficientOfVariationPercent": 1.8340078323128293
+                  "mean": 0.027371999999999997,
+                  "min": 0.027355,
+                  "max": 0.027388,
+                  "coefficientOfVariationPercent": 0.04928663438269543
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.07676566666666666,
-                  "min": 0.073882,
-                  "max": 0.080939,
-                  "coefficientOfVariationPercent": 3.9365143672220237
+                  "mean": 0.07100833333333333,
+                  "min": 0.069581,
+                  "max": 0.072671,
+                  "coefficientOfVariationPercent": 1.7919240125681315
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.869002,
-                  "min": 0.755466,
-                  "max": 0.985315,
-                  "coefficientOfVariationPercent": 10.800436011343475
+                  "mean": 0.798774,
+                  "min": 0.762036,
+                  "max": 0.835925,
+                  "coefficientOfVariationPercent": 3.7765965757019178
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 23094.76653782684,
-                  "min": 22142.86808776051,
-                  "max": 24011.994663670353,
-                  "coefficientOfVariationPercent": 3.305776838592312
+                  "mean": 24049.051662584116,
+                  "min": 23650.175682965044,
+                  "max": 24311.740107692745,
+                  "coefficientOfVariationPercent": 1.1923006272276597
                 },
                 {
                   "metric": "writtenBytes",
@@ -3886,55 +3886,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 245152.38424478975,
-                  "min": 242920.65446225202,
-                  "max": 246841.06687424355,
-                  "coefficientOfVariationPercent": 0.6713868715644816
+                  "mean": 249053.00601226604,
+                  "min": 246455.79621210994,
+                  "max": 253682.5993080173,
+                  "coefficientOfVariationPercent": 1.3176825397220073
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.003915312666666664,
-                  "min": 0.0038985532499999976,
-                  "max": 0.0039391227499999985,
-                  "coefficientOfVariationPercent": 0.44176629222019104
+                  "mean": 0.0038523300000000006,
+                  "min": 0.0037777515000000077,
+                  "max": 0.0038962849999999976,
+                  "coefficientOfVariationPercent": 1.3761819876845947
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.003186333333333333,
-                  "min": 0.003169,
-                  "max": 0.003203,
-                  "coefficientOfVariationPercent": 0.4358754400251024
+                  "mean": 0.0031839999999999998,
+                  "min": 0.003113,
+                  "max": 0.003223,
+                  "coefficientOfVariationPercent": 1.5793294461971645
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.007515,
-                  "min": 0.007473,
-                  "max": 0.007595,
-                  "coefficientOfVariationPercent": 0.7530553268469024
+                  "mean": 0.007667666666666666,
+                  "min": 0.007605,
+                  "max": 0.007768,
+                  "coefficientOfVariationPercent": 0.9347921159537425
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.051672666666666665,
-                  "min": 0.03677,
-                  "max": 0.070136,
-                  "coefficientOfVariationPercent": 26.807879773191193
+                  "mean": 0.03297233333333333,
+                  "min": 0.028841,
+                  "max": 0.039213,
+                  "coefficientOfVariationPercent": 13.615543355344263
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 245152.38424478975,
-                  "min": 242920.65446225202,
-                  "max": 246841.06687424355,
-                  "coefficientOfVariationPercent": 0.6713868715644816
+                  "mean": 249053.00601226604,
+                  "min": 246455.79621210994,
+                  "max": 253682.5993080173,
+                  "coefficientOfVariationPercent": 1.3176825397220073
                 },
                 {
                   "metric": "writtenBytes",
@@ -3954,55 +3954,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 1407.4573936361048,
-                  "min": 1405.6229669684367,
-                  "max": 1410.7367076864086,
-                  "coefficientOfVariationPercent": 0.1651397789416087
+                  "mean": 1440.2782328663209,
+                  "min": 1417.100425755069,
+                  "max": 1457.9555138816145,
+                  "coefficientOfVariationPercent": 1.1891117286200936
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.709399427,
-                  "min": 0.7077310890000004,
-                  "max": 0.7103584050000006,
-                  "coefficientOfVariationPercent": 0.1669139268397383
+                  "mean": 0.6933207016666666,
+                  "min": 0.684787981,
+                  "max": 0.70462917,
+                  "coefficientOfVariationPercent": 1.2021186764245064
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.6658036666666667,
-                  "min": 0.663547,
-                  "max": 0.667129,
-                  "coefficientOfVariationPercent": 0.24088043779649793
+                  "mean": 0.661957,
+                  "min": 0.655538,
+                  "max": 0.672659,
+                  "coefficientOfVariationPercent": 1.150759579601509
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.8685666666666667,
-                  "min": 0.856148,
-                  "max": 0.884782,
-                  "coefficientOfVariationPercent": 1.380906746242586
+                  "mean": 0.8394353333333333,
+                  "min": 0.817961,
+                  "max": 0.856946,
+                  "coefficientOfVariationPercent": 1.9251580396524361
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 6.464866333333333,
-                  "min": 4.51528,
-                  "max": 7.629472,
-                  "coefficientOfVariationPercent": 21.45829397296614
+                  "mean": 4.221559,
+                  "min": 3.765572,
+                  "max": 5.110096,
+                  "coefficientOfVariationPercent": 14.884628861045565
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 1407.4573936361048,
-                  "min": 1405.6229669684367,
-                  "max": 1410.7367076864086,
-                  "coefficientOfVariationPercent": 0.1651397789416087
+                  "mean": 1440.2782328663209,
+                  "min": 1417.100425755069,
+                  "max": 1457.9555138816145,
+                  "coefficientOfVariationPercent": 1.1891117286200936
                 },
                 {
                   "metric": "writtenBytes",
@@ -4022,55 +4022,55 @@
                   "metric": "completedThroughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 5047.998796278072,
-                  "min": 4994.746587973103,
-                  "max": 5137.369074951838,
-                  "coefficientOfVariationPercent": 1.2595147395601307
+                  "mean": 5229.167428164449,
+                  "min": 5110.013610776753,
+                  "max": 5364.956605079066,
+                  "coefficientOfVariationPercent": 2.0030463943742616
                 },
                 {
                   "metric": "meanLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.19727084666666675,
-                  "min": 0.19377008249999997,
-                  "max": 0.19938589750000027,
-                  "coefficientOfVariationPercent": 1.263875037718415
+                  "mean": 0.1905678674999999,
+                  "min": 0.18568498500000005,
+                  "max": 0.19497187249999978,
+                  "coefficientOfVariationPercent": 1.997423511312543
                 },
                 {
                   "metric": "p50Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.169484,
-                  "min": 0.165679,
-                  "max": 0.171525,
-                  "coefficientOfVariationPercent": 1.5888914341255973
+                  "mean": 0.16458799999999998,
+                  "min": 0.163085,
+                  "max": 0.166269,
+                  "coefficientOfVariationPercent": 0.793461285750768
                 },
                 {
                   "metric": "p95Latency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.27091833333333337,
-                  "min": 0.270589,
-                  "max": 0.271407,
-                  "coefficientOfVariationPercent": 0.13009100445610852
+                  "mean": 0.24431466666666668,
+                  "min": 0.230313,
+                  "max": 0.259178,
+                  "coefficientOfVariationPercent": 4.829766496935361
                 },
                 {
                   "metric": "maxLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 3.507251,
-                  "min": 2.946901,
-                  "max": 4.069166,
-                  "coefficientOfVariationPercent": 13.063339468254014
+                  "mean": 4.034208,
+                  "min": 3.046736,
+                  "max": 6.004452,
+                  "coefficientOfVariationPercent": 34.534020415305285
                 },
                 {
                   "metric": "recordThroughput",
                   "unit": "records/s",
                   "samples": 3,
-                  "mean": 5047.998796278072,
-                  "min": 4994.746587973103,
-                  "max": 5137.369074951838,
-                  "coefficientOfVariationPercent": 1.2595147395601307
+                  "mean": 5229.167428164449,
+                  "min": 5110.013610776753,
+                  "max": 5364.956605079066,
+                  "coefficientOfVariationPercent": 2.0030463943742616
                 },
                 {
                   "metric": "writtenBytes",
@@ -4095,19 +4095,19 @@
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 41174407.13073065,
-                  "min": 39603973.13989235,
-                  "max": 42429861.19861165,
-                  "coefficientOfVariationPercent": 2.8536335426311403
+                  "mean": 41476244.4496228,
+                  "min": 39818167.55060842,
+                  "max": 42880506.607457265,
+                  "coefficientOfVariationPercent": 3.04514399268135
                 },
                 {
                   "metric": "batchLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.00019445559566666666,
-                  "min": 0.000188546457,
-                  "max": 0.000201999935,
-                  "coefficientOfVariationPercent": 2.886391141833373
+                  "mean": 0.00019306220166666666,
+                  "min": 0.00018656496,
+                  "max": 0.000200913314,
+                  "coefficientOfVariationPercent": 3.0743482950826713
                 },
                 {
                   "metric": "writtenBytes",
@@ -4122,10 +4122,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 9356.333333333334,
-                  "min": 7032,
-                  "max": 12078,
-                  "coefficientOfVariationPercent": 22.22122457879866
+                  "mean": 10729.666666666666,
+                  "min": 9520,
+                  "max": 12064,
+                  "coefficientOfVariationPercent": 9.714356174572872
                 }
               ]
             },
@@ -4136,19 +4136,19 @@
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 41564.0980240244,
-                  "min": 40772.30652168123,
-                  "max": 42179.90851772799,
-                  "coefficientOfVariationPercent": 1.4146099307650484
+                  "mean": 44045.18445278999,
+                  "min": 42850.956186826166,
+                  "max": 45170.976699332314,
+                  "coefficientOfVariationPercent": 2.153197510940157
                 },
                 {
                   "metric": "batchLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 3.080200970703125,
-                  "min": 3.034620142578125,
-                  "max": 3.139385796875,
-                  "coefficientOfVariationPercent": 1.4232451838505316
+                  "mean": 2.9074579889322916,
+                  "min": 2.8336779355468753,
+                  "max": 2.98709787109375,
+                  "coefficientOfVariationPercent": 2.158942099828815
                 },
                 {
                   "metric": "writtenBytes",
@@ -4163,10 +4163,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 23828.333333333332,
-                  "min": 23406,
-                  "max": 24331,
-                  "coefficientOfVariationPercent": 1.602621979592298
+                  "mean": 21565,
+                  "min": 20396,
+                  "max": 23115,
+                  "coefficientOfVariationPercent": 5.296788560739651
                 }
               ]
             },
@@ -4177,19 +4177,19 @@
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 394300.7155262626,
-                  "min": 383810.35715319257,
-                  "max": 405446.7283715907,
-                  "coefficientOfVariationPercent": 2.2432549022989274
+                  "mean": 396743.7363258601,
+                  "min": 387605.558753646,
+                  "max": 402357.33356000535,
+                  "coefficientOfVariationPercent": 1.642799686602928
                 },
                 {
                   "metric": "batchLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.020299275306666666,
-                  "min": 0.01973132212,
-                  "max": 0.0208436272,
-                  "coefficientOfVariationPercent": 2.238519362925936
+                  "mean": 0.020169651973333334,
+                  "min": 0.01988282388,
+                  "max": 0.02063953888,
+                  "coefficientOfVariationPercent": 1.6606634618975458
                 },
                 {
                   "metric": "writtenBytes",
@@ -4204,10 +4204,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 34360,
-                  "min": 6985,
-                  "max": 48049,
-                  "coefficientOfVariationPercent": 56.33599584903176
+                  "mean": 30289.333333333332,
+                  "min": -4412,
+                  "max": 47924,
+                  "coefficientOfVariationPercent": 81.01414284373638
                 }
               ]
             },
@@ -4218,19 +4218,19 @@
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 10041.022227720563,
-                  "min": 9983.517088492936,
-                  "max": 10125.489340851807,
-                  "coefficientOfVariationPercent": 0.6076570260608559
+                  "mean": 9892.047951498287,
+                  "min": 9723.057780619936,
+                  "max": 10083.252462182469,
+                  "coefficientOfVariationPercent": 1.4949932663060828
                 },
                 {
                   "metric": "batchLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 0.7967609469999998,
-                  "min": 0.7900852719999999,
-                  "max": 0.8013208099999999,
-                  "coefficientOfVariationPercent": 0.6055412002737854
+                  "mean": 0.8089106226666666,
+                  "min": 0.7933947929999999,
+                  "max": 0.82278643,
+                  "coefficientOfVariationPercent": 1.4902752046410346
                 },
                 {
                   "metric": "writtenBytes",
@@ -4245,10 +4245,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 223250.66666666666,
-                  "min": 222274,
-                  "max": 225104,
-                  "coefficientOfVariationPercent": 0.5872951335688433
+                  "mean": 240105,
+                  "min": 222072,
+                  "max": 271112,
+                  "coefficientOfVariationPercent": 9.171954187253531
                 }
               ]
             },
@@ -4259,19 +4259,19 @@
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 57394.43232916392,
-                  "min": 55246.09759673128,
-                  "max": 61184.60480957954,
-                  "coefficientOfVariationPercent": 4.683418781885762
+                  "mean": 58979.222945221605,
+                  "min": 57057.99312919933,
+                  "max": 60685.19541544091,
+                  "coefficientOfVariationPercent": 2.523941924385655
                 },
                 {
                   "metric": "batchLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 2.2349308450520833,
-                  "min": 2.092029529296875,
-                  "max": 2.316905728515625,
-                  "coefficientOfVariationPercent": 4.537554510039312
+                  "mean": 2.171647100260417,
+                  "min": 2.10924590625,
+                  "max": 2.2433316171875,
+                  "coefficientOfVariationPercent": 2.538738626315709
                 },
                 {
                   "metric": "writtenBytes",
@@ -4286,10 +4286,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 170666.33333333334,
-                  "min": 170311,
-                  "max": 171238,
-                  "coefficientOfVariationPercent": 0.2391760748299261
+                  "mean": 169023,
+                  "min": 168115,
+                  "max": 169492,
+                  "coefficientOfVariationPercent": 0.37993039970141235
                 }
               ]
             },
@@ -4300,19 +4300,19 @@
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 16915.983046555546,
-                  "min": 15053.53445347837,
-                  "max": 18088.42316783169,
-                  "coefficientOfVariationPercent": 7.871820498221659
+                  "mean": 18559.70062011662,
+                  "min": 17125.74126895864,
+                  "max": 20212.01565544964,
+                  "coefficientOfVariationPercent": 6.839503658609321
                 },
                 {
                   "metric": "batchLatency",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 7.61652934375,
-                  "min": 7.076349265625,
-                  "max": 8.502986484375,
-                  "coefficientOfVariationPercent": 8.295098940165751
+                  "mean": 6.928588057291667,
+                  "min": 6.33286665625,
+                  "max": 7.47412903125,
+                  "coefficientOfVariationPercent": 6.744052201634779
                 },
                 {
                   "metric": "writtenBytes",
@@ -4327,10 +4327,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 427974.6666666667,
-                  "min": 421987,
-                  "max": 431257,
-                  "coefficientOfVariationPercent": 0.9908220704498822
+                  "mean": 425723,
+                  "min": 420548,
+                  "max": 430038,
+                  "coefficientOfVariationPercent": 0.9211884103380343
                 }
               ]
             }
@@ -4346,37 +4346,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 15.280343333333334,
-                  "min": 13.550862,
-                  "max": 16.911525,
-                  "coefficientOfVariationPercent": 8.99027269429491
+                  "mean": 16.695375333333335,
+                  "min": 16.334617,
+                  "max": 17.075083,
+                  "coefficientOfVariationPercent": 1.8124228247695555
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 65984186.46983089,
-                  "min": 59131272.90412898,
-                  "max": 73796043.38085651,
-                  "coefficientOfVariationPercent": 9.13119490850944
+                  "mean": 59916478.14827988,
+                  "min": 58564869.05510211,
+                  "max": 61219678.42894632,
+                  "coefficientOfVariationPercent": 1.8097889450227982
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 106850986.66666667,
-                  "min": 106442752,
-                  "max": 107401216,
-                  "coefficientOfVariationPercent": 0.3780666670013635
+                  "mean": 106403157.33333333,
+                  "min": 106037248,
+                  "max": 106733568,
+                  "coefficientOfVariationPercent": 0.2682040057237366
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 23782.333333333332,
-                  "min": 23668,
-                  "max": 23967,
-                  "coefficientOfVariationPercent": 0.5542298235133176
+                  "mean": 23819.333333333332,
+                  "min": 23521,
+                  "max": 24049,
+                  "coefficientOfVariationPercent": 0.9276330305839059
                 }
               ]
             },
@@ -4387,37 +4387,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 30.87676,
-                  "min": 27.620999,
-                  "max": 36.640573,
-                  "coefficientOfVariationPercent": 13.236642704150068
+                  "mean": 27.53966966666667,
+                  "min": 25.859026,
+                  "max": 28.409607,
+                  "coefficientOfVariationPercent": 4.3161030410189785
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 32915531.821125466,
-                  "min": 27292149.606939822,
-                  "max": 36204338.59036018,
-                  "coefficientOfVariationPercent": 12.138248312702613
+                  "mean": 36381159.37255881,
+                  "min": 35199360.55433642,
+                  "max": 38671216.77359387,
+                  "coefficientOfVariationPercent": 4.4517366601579775
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 99682986.66666667,
-                  "min": 98930688,
-                  "max": 100306944,
-                  "coefficientOfVariationPercent": 0.5709460265830094
+                  "mean": 97748309.33333333,
+                  "min": 97288192,
+                  "max": 98537472,
+                  "coefficientOfVariationPercent": 0.573495331977507
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29016.666666666668,
-                  "min": 27896,
-                  "max": 29577,
-                  "coefficientOfVariationPercent": 2.7309511755877915
+                  "mean": 29418.666666666668,
+                  "min": 29198,
+                  "max": 29643,
+                  "coefficientOfVariationPercent": 0.6175976345660397
                 }
               ]
             },
@@ -4428,37 +4428,37 @@
                   "metric": "medianLatency",
                   "unit": "ns/op",
                   "samples": 3,
-                  "mean": 19.279711333333335,
-                  "min": 18.777358,
-                  "max": 19.68046,
-                  "coefficientOfVariationPercent": 1.9482903568869796
+                  "mean": 15.400264,
+                  "min": 14.158416,
+                  "max": 17.797178,
+                  "coefficientOfVariationPercent": 11.007891758922865
                 },
                 {
                   "metric": "throughput",
                   "unit": "ops/s",
                   "samples": 3,
-                  "mean": 51887844.14156876,
-                  "min": 50811820.45541619,
-                  "max": 53255628.400971,
-                  "coefficientOfVariationPercent": 1.9634419057641017
+                  "mean": 65672382.565252565,
+                  "min": 56188683.39688461,
+                  "max": 70629369.83911194,
+                  "coefficientOfVariationPercent": 10.214778233675926
                 },
                 {
                   "metric": "peakRss",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 107664725.33333333,
-                  "min": 107114496,
-                  "max": 108421120,
-                  "coefficientOfVariationPercent": 0.5136210143940153
+                  "mean": 106860544,
+                  "min": 106549248,
+                  "max": 107094016,
+                  "coefficientOfVariationPercent": 0.21439873313175298
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 29735,
-                  "min": 28559,
-                  "max": 30523,
-                  "coefficientOfVariationPercent": 2.849975001549414
+                  "mean": 29623,
+                  "min": 28428,
+                  "max": 30332,
+                  "coefficientOfVariationPercent": 2.868996175301103
                 }
               ]
             }
@@ -4474,28 +4474,28 @@
                   "metric": "elapsed",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 91.941823,
-                  "min": 91.75856399999999,
-                  "max": 92.217951,
-                  "coefficientOfVariationPercent": 0.21612415039877148
+                  "mean": 79.81666333333334,
+                  "min": 79.25403899999999,
+                  "max": 80.305437,
+                  "coefficientOfVariationPercent": 0.541736915532839
                 },
                 {
                   "metric": "allocatedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 3108878,
-                  "min": 2743188,
-                  "max": 3486368,
-                  "coefficientOfVariationPercent": 9.762900799091828
+                  "mean": 1063675,
+                  "min": 1063675,
+                  "max": 1063675,
+                  "coefficientOfVariationPercent": 0
                 },
                 {
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": 6637.333333333333,
-                  "min": 6600,
-                  "max": 6712,
-                  "coefficientOfVariationPercent": 0.7954596172448105
+                  "mean": 5170.666666666667,
+                  "min": 4200,
+                  "max": 5656,
+                  "coefficientOfVariationPercent": 13.274206722635547
                 }
               ]
             },
@@ -4506,10 +4506,10 @@
                   "metric": "elapsed",
                   "unit": "ms",
                   "samples": 3,
-                  "mean": 3.5932050000000024,
-                  "min": 3.446938000000003,
-                  "max": 3.6796039999999977,
-                  "coefficientOfVariationPercent": 2.894128966561943
+                  "mean": 3.668767333333335,
+                  "min": 3.491414000000006,
+                  "max": 3.9890510000000035,
+                  "coefficientOfVariationPercent": 6.18492052050617
                 },
                 {
                   "metric": "allocatedHeap",
@@ -4524,10 +4524,10 @@
                   "metric": "retainedHeap",
                   "unit": "bytes",
                   "samples": 3,
-                  "mean": -5394.666666666667,
-                  "min": -6440,
+                  "mean": -4872,
+                  "min": -4872,
                   "max": -4872,
-                  "coefficientOfVariationPercent": 13.701723095656282
+                  "coefficientOfVariationPercent": 0
                 }
               ]
             }
@@ -4547,22 +4547,22 @@
           "metric": "peakRss",
           "unit": "bytes",
           "samples": 3,
-          "mean": 132300800,
-          "min": 131244032,
-          "max": 134197248,
-          "coefficientOfVariationPercent": 1.0158038950452544
+          "mean": 130224128,
+          "min": 128651264,
+          "max": 131948544,
+          "coefficientOfVariationPercent": 1.0369566963841237
         }
       },
       "totals": {
         "measuredOperations": 394548253,
-        "rcharBytes": 193171973.33333334,
-        "wcharBytes": 195669679.33333334,
-        "readBytes": 0,
-        "writeBytes": 247130794.66666666,
-        "readSyscalls": 50169.666666666664,
-        "writeSyscalls": 275485,
-        "mockRootBytes": 15845171.666666666,
-        "mockRootFiles": 144.33333333333334
+        "rcharBytes": 193229194,
+        "wcharBytes": 194484957.66666666,
+        "readBytes": 2730.6666666666665,
+        "writeBytes": 247119872,
+        "readSyscalls": 50049.333333333336,
+        "writeSyscalls": 128326.33333333333,
+        "mockRootBytes": 15845171,
+        "mockRootFiles": 144
       }
     }
   }

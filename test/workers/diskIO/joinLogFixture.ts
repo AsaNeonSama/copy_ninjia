@@ -56,6 +56,7 @@ const {
   purgeJoinLogDeletions,
 } = await import("../../../packages/workers/diskIO/joinLogRecovery");
 const {
+  assertJoinLogSchema,
   isRecentJoinLogDay,
   joinLogSnapshotChunks,
   joinLogSnapshotEntryBytes,
@@ -206,6 +207,7 @@ export {
   maintainJoinLogFiles,
   maintainJoinLogRetention,
   readJoinLog,
+  assertJoinLogSchema,
   isRecentJoinLogDay,
   joinLogSnapshotChunks,
   joinLogSnapshotEntryBytes,

@@ -7,7 +7,6 @@ import type {
   LockdownEffect,
   LockdownPreparedState,
   LockdownPreparingState,
-  LockdownReconcilingState,
   LockdownRestoreReason,
   LockdownRestoringState,
   LockdownState,
@@ -78,40 +77,6 @@ export function activeOf(
     kind: "active",
     originalPermissions,
     intentId,
-    announced: announcement.announced,
-    announcementPending: announcement.announcementPending,
-    announcementMessageId: announcement.announcementMessageId,
-  };
-}
-
-/** reconcilingOf 的入参。 */
-export interface LockdownReconcilingParams {
-  /** 进入私密模式前读取到的群原始权限。 */
-  readonly originalPermissions: ChatPermissions;
-  /** 本轮私密模式意图序号。 */
-  readonly intentId: number;
-  /** 是否等待本阶段落盘回执后再启动重新收紧。 */
-  readonly reapplyAfterPersist: boolean;
-  /** 本轮封锁公告记账字段。 */
-  readonly announcement: LockdownAnnouncement;
-}
-
-/**
- * 构造 reconciling 阶段状态。
- * @param params 原权限、意图序号、落盘后纠偏标志与公告记账参数。
- * @returns 初始化完成的 LockdownReconcilingState。
- */
-export function reconcilingOf({
-  originalPermissions,
-  intentId,
-  reapplyAfterPersist,
-  announcement,
-}: LockdownReconcilingParams): LockdownReconcilingState {
-  return {
-    kind: "reconciling",
-    originalPermissions,
-    intentId,
-    reapplyAfterPersist,
     announced: announcement.announced,
     announcementPending: announcement.announcementPending,
     announcementMessageId: announcement.announcementMessageId,

@@ -32,7 +32,6 @@ let adDetectReadiness: ConfigReadiness = { ok: true };
 const { chatStateCache: states } = await import("../../packages/cache/main/chatState");
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 100,
 }));
 mock.module("../../packages/config/readiness", () => ({

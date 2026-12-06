@@ -168,7 +168,6 @@ describe("Mini App 前端副本与服务端定义一致", () => {
     expect(frontendMiniAppConsts.MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE).toBe(serverMiniAppConsts.MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_KINDS).toEqual(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_KINDS);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE).toBe(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE);
-    expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE).toBe(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH).toBe(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_PREVIEW_PAGE_SIZE).toBe(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_PREVIEW_PAGE_SIZE);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_PREVIEW_SKELETON_INDICES).toHaveLength(

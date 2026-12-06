@@ -22,10 +22,7 @@ import {
 } from "../../packages/mini-app-api-server";
 import type { MiniAppAdBlacklistPreviewResponse } from "../../packages/types/miniApp/adBlacklists";
 import {
-  buildSuperAdminHeaders,
-  ensureReusableTestSession,
-} from "../helpers/miniAppInitData";
-import {
+  createSuperAdminHeaders,
   dispatchMiniAppTestRequest as handleMiniAppHttpRequest,
   dispatchRawMiniAppTestRequest,
 } from "../helpers/miniAppRequest";
@@ -53,14 +50,12 @@ const SAMPLE_INVALID_BYTES: Uint8Array = new Uint8Array([
 
 const originalFetch: typeof fetch = globalThis.fetch;
 
-function superAdminHeaders(): Record<string, string> {
-  return buildSuperAdminHeaders({
-    botToken: BOT_TOKEN,
-    superAdminUserId: SUPER_ADMIN_USER_ID,
-    sessionToken: ensureReusableTestSession(issueMiniAppAuthSession).token,
-    username: "super_admin",
-  });
-}
+const superAdminHeaders: () => Record<string, string> = createSuperAdminHeaders({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+  issueSession: issueMiniAppAuthSession,
+  username: "super_admin",
+});
 
 function makeSticker(
   index: number,

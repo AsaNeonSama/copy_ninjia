@@ -66,7 +66,6 @@ const invalidateChatReplies = mock(async (_chatId: number): Promise<void> => {
   calls.push("invalidate");
 });
 const quiesceAiChatReplies = mock(async (): Promise<void> => { calls.push("drainReplies"); });
-const initTelegramClients = mock((): void => { calls.push("telegram"); });
 const currentMood = mock(() => ({ name: "平静", weight: 1, instruction: "" }));
 const switchMood = mock(() => ({ name: "开心", weight: 1, instruction: "" }));
 const refreshMood = mock((): void => {});
@@ -105,7 +104,6 @@ mock.module("../../../packages/workers/aiChat/replyGeneration", () => ({
   invalidateChatReplies,
   quiesceAiChatReplies,
 }));
-mock.module("../../../packages/infra/telegram", () => ({ initTelegramClients }));
 const handleSynthesizeVoice = mock((..._args: unknown[]): void => { calls.push("synthesizeVoice"); });
 const handleCancelVoiceSynthesis = mock((..._args: unknown[]): void => { calls.push("cancelVoiceSynthesis"); });
 mock.module("../../../packages/workers/aiChat/voiceSynthesis", () => ({ handleCancelVoiceSynthesis, handleSynthesizeVoice }));
@@ -116,6 +114,8 @@ mock.module("../../../packages/infra/logger", () => ({
 }));
 
 const worker = await import("../../../packages/workers/aiChatWorker");
+const { telegramApiState } = await import("../../../packages/cache/perThread/telegramApi");
+const { workerTelegramApi } = await import("../../../packages/infra/telegram/workerClient");
 const { runAiWorkerJob } = await import("../../../packages/workers/aiChat/workerJob");
 const { botInfoState, superAdminUserIdState, atmosphereState } = await import("../../../packages/cache/workers/aiChat/identity");
 const { stickerMenuRevision } = await import("../../../packages/cache/workers/aiChat/stickers/menu");
@@ -137,6 +137,7 @@ beforeEach(() => {
   calls.length = 0;
   postMessage.mockClear();
   workerSelf.onmessage = null;
+  telegramApiState.current = null;
   botInfoState.current = null;
   superAdminUserIdState.current = null;
   // 新 isolate 的 holder 为空：init 之前取配置 fail-closed。
@@ -163,7 +164,6 @@ beforeEach(() => {
     resolveRepliedBotImage,
     generateAndSendReply,
     invalidateChatReplies,
-    initTelegramClients,
     currentMood,
     switchMood,
     refreshMood,
@@ -182,6 +182,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  telegramApiState.current = null;
   if (originalSelfDescriptor) Object.defineProperty(globalThis, "self", originalSelfDescriptor);
   else delete (globalThis as { self?: unknown }).self;
 });
@@ -616,7 +617,7 @@ describe("AI Chat Worker lifecycle", () => {
       .toBeLessThan(flushDirtyStickerCatalogs.mock.invocationCallOrder[0]!);
   });
 
-  test("显式启动只安装双工 handler 与维护 timer，不初始化 Telegram 客户端，天气刷新留给 init", () => {
+  test("显式启动安装双工 handler、代理 Telegram API 与维护 timer，天气刷新留给 init", () => {
     const originalSetInterval: typeof setInterval = globalThis.setInterval;
     let maintenance: (() => void) | null = null;
     globalThis.setInterval = ((handler: (...args: unknown[]) => void): ReturnType<typeof setInterval> => {
@@ -626,7 +627,7 @@ describe("AI Chat Worker lifecycle", () => {
     try {
       worker.startAiChatWorker();
       worker.startAiChatWorker();
-      expect(initTelegramClients).not.toHaveBeenCalled();
+      expect(telegramApiState.current).toBe(workerTelegramApi);
       expect(startWeatherRefreshLoop).not.toHaveBeenCalled();
       expect(workerSelf.onmessage).not.toBeNull();
       expect(maintenance).not.toBeNull();

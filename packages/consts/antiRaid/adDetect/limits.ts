@@ -1,3 +1,4 @@
+import type OpenAI from "openai";
 import type {
   AdBundleMediaSlice,
   CachedCustomEmojiMeta,
@@ -87,10 +88,10 @@ export const AD_DETECT_MAX_OUTPUT_TOKENS: number = 16_384;
  */
 export const AD_DETECT_TEMPERATURE: number = 0.5;
 
-/** OpenAI 兼容广告检测每次 SDK 尝试的超时。 */
+/** OpenAI 兼容广告检测每次 SDK 尝试的超时；所属模块：workers/antiRaid/adDetect/ai/openai.ts 与 workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
 export const AD_DETECT_OPENAI_REQUEST_TIMEOUT_MS: number = 60_000;
 
-/** OpenAI SDK 的重试次数（不含首次）；请求异常只由 SDK 重试，业务层不重试。 */
+/** OpenAI SDK 的重试次数（不含首次）；请求异常只由 SDK 重试，业务层不重试。所属模块：workers/antiRaid/adDetect/ai/openai.ts 与 workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
 export const AD_DETECT_OPENAI_REQUEST_MAX_RETRIES: number = 2;
 
 /** Anthropic 广告检测每次 SDK 尝试的超时；所属模块：workers/antiRaid/adDetect/ai/anthropic.ts。 */
@@ -111,10 +112,10 @@ export const AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS: number = 2;
 /** 单次广告消息束送检最多附带的多模态视觉图片张数上限（覆盖照片、贴纸与自定义表情）。所属模块：workers/antiRaid/adDetect/。 */
 export const AD_DETECT_MAX_IMAGES_PER_BUNDLE: number = 8;
 
-/** Google Decisions API 判定整体消息束为广告的最低置信度概率阈值（含）。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts。 */
+/** Decisions API（Google / OpenAI）判定整体消息束为广告的最低置信度概率阈值（含）。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts 与 workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
 export const AD_DETECT_DECISION_AD_THRESHOLD: number = 0.8;
 
-/** Google Decisions API 将单个贴纸包或自定义表情包归因为广告并自动拉黑的最低置信度概率阈值（含）。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts。 */
+/** Decisions API（Google / OpenAI）将单个贴纸包或自定义表情包归因为广告并自动拉黑的最低置信度概率阈值（含）。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts 与 workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
 export const AD_DETECT_DECISION_PACK_THRESHOLD: number = 0.8;
 
 /** 匹配以 `/<apiVersion>/decisions` 结尾的 Google Decisions 自定义端点 URL。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts。 */
@@ -124,6 +125,21 @@ export const AD_DETECT_DECISIONS_FULL_PATH_PATTERN: Readonly<RegExp> =
 /** 匹配以 `/<apiVersion>` 结尾的 Google Decisions 自定义端点 URL。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts。 */
 export const AD_DETECT_DECISIONS_VERSION_PATH_PATTERN: Readonly<RegExp> =
   /^(https?:\/\/.+)\/(v[0-9][A-Za-z0-9_-]*)$/u;
+
+/** 匹配以 `/decisions` 结尾的 OpenAI Decisions 自定义端点 URL。所属模块：workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
+export const AD_DETECT_OPENAI_DECISIONS_PATH_PATTERN: Readonly<RegExp> =
+  /^(https?:\/\/.+)\/decisions$/u;
+
+/** OpenAI Decisions API 广告检测请求的 `prompt_cache_key` 命名空间前缀（加上 `:` 与 43 字符 SHA-256 base64url 摘要后固定 61 字符，不超过 `OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH`）。所属模块：workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
+export const AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_KEY_PREFIX: string = "hunhebi-ad-detect";
+
+/** OpenAI Decisions API `prompt_cache_options.ttl` 允许的缓存存活时长字面量类型。 */
+type OpenAiDecisionPromptCacheTtl = NonNullable<
+  NonNullable<OpenAI.Decisions.DecisionCreateParams["prompt_cache_options"]>["ttl"]
+>;
+
+/** OpenAI Decisions API 显式 `prompt_cache_breakpoint` 的缓存存活时间（`"30m"`）。所属模块：workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
+export const AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_TTL: OpenAiDecisionPromptCacheTtl = "30m";
 
 /** 广告检测提取图片文件消息（`message.document`）时允许的 MIME 类型白名单。所属模块：libs/telegramImage.ts。 */
 export const AD_DETECT_IMAGE_DOCUMENT_MIME_TYPES: ReadonlySet<string> = new Set<string>([

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import { fetchMiniAppGalleryImageObjectUrl } from "../api/galleryFile";
-import { MINI_APP_GALLERY_BLOB_CACHE_MAX } from "../consts/miniApp";
+import { MINI_APP_GALLERY_BLOB_CACHE_MAX } from "../consts/miniApp/gallery";
 import { notifyMiniAppIfAuthError } from "../store/app";
 import type { MiniAppGalleryItem } from "../types/miniApp/gallery";
+import { syncPinnedMiniAppGalleryImages } from "./galleryImageCache";
 
 /** 更新图片对象 URL 只读字典状态的 React 状态派发器类型。 */
 type SetImageObjectUrls = React.Dispatch<
@@ -137,7 +138,7 @@ function createGalleryImageUrlsController(
 }
 
 /**
- * 释放控制器持有的全部在途请求、`blob:` 对象 URL 与状态集合，并递增代际号使滞后微任务与回调失效。
+ * 释放控制器持有的全部在途请求、`blob:` 对象 URL 与状态集合，解除图库缓存钉住并递增代际号使滞后微任务与回调失效。
  *
  * @param ctrl 图库图片 URL 控制器实例
  */
@@ -158,6 +159,7 @@ function disposeGalleryImageUrlsController(
   ctrl.failedThumbSet.clear();
   ctrl.itemSet.clear();
   ctrl.visibleSet.clear();
+  syncPinnedMiniAppGalleryImages(ctrl.visibleSet);
   ctrl.failedPreviewKey = null;
   ctrl.prevDeletingFileName = null;
 }
@@ -271,7 +273,7 @@ function startGalleryImageFetch(
  * - 在组件实例内以单一控制器 `useRef` 维护已就绪缓存 `Map<string, string>`（上限 `MINI_APP_GALLERY_BLOB_CACHE_MAX`）、在途请求 `Map<string, AbortController>` 与复用的可见文件名集合；
  * - 通过 `fetchMiniAppGalleryImageObjectUrl`（底层复用 7 天本地 `ETag` 协商缓存）并发拉取当前页缩略图与预览大图，并以 `queueMicrotask` 将同轮并发完成合并为单次 React 快照提交；
  * - 当 `deletingFileName` 由非空回落为 `null` 且原删除文件名已不在可见集合内时，立即调用 `URL.revokeObjectURL` 释放并移除其缓存条目及刷新快照；
- * - 切离页面的在途请求立即中止，超出上限时按插入顺序淘汰最旧非可见条目，组件卸载时中止全部在途请求、失效滞后微任务并 `URL.revokeObjectURL` 释放全部对象 URL；
+ * - 切离页面的在途请求立即中止，超出上限时按插入顺序淘汰最旧非可见条目；同步维护图库底层协商缓存的当前可见钉住集合（卸载时清空解钉），组件卸载时中止全部在途请求、失效滞后微任务并 `URL.revokeObjectURL` 释放全部对象 URL；
  * - 单张拉取失败时调用 `onMarkThumbLoaded` / `onMarkPreviewLoaded` 结算骨架屏，命中会话失效/锁定时通过全局 `notify` 触发门禁锁定。
  *
  * @param params 当前可见图片列表、预览条目、删除状态与骨架屏结算回调
@@ -339,6 +341,7 @@ export function useGalleryImageUrls({
     } else {
       ctrl.failedPreviewKey = null;
     }
+    syncPinnedMiniAppGalleryImages(ctrl.visibleSet);
 
     ctrl.previewFileName = previewFileName;
     ctrl.batchEpoch = batchEpoch;

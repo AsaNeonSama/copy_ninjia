@@ -45,7 +45,7 @@
   - **代表ファイル**：`workerBridge.ts`、`hydration.ts`、`messageIngress.ts`、`abuseMark.ts`、`botImages.ts`（Bot 自身の送信画像のプレースホルダー自己記録）、`voiceSynthesis.ts`（`/send` や cron からの音声合成ジョブ待機・解決）、`webDigest.ts`（cron による Web ダイジェスト生成待機・解決）、`memoryMirror.ts`、`stickerMirror.ts`（スタンプ目録スナップショットのメインスレッドミラー）、`workerJob.ts`（AI Worker へのキャンセル可能ジョブ発行基盤）、`availability.ts`、`selfRecord.ts`、`stickerDescribe.ts`。`index.ts` は薄い公開エクスポートのみ提供。
 - **`packages/aiProviders/`**
   - **責務**：AI 会話 Worker と Anti-Raid 広告検出 Worker の両スレッドが共用するモデルプロバイダ SDK 構築・拒否フォールバックログ・メディア非対応エラー分類・応答パース補助（スレッド専有キャッシュを持たず、特定 Worker やメインスレッドプロキシにも依存しない）。
-  - **代表ファイル**：`finishDetails.ts`、`mediaSupportError.ts`、`anthropic/`（`response.ts`、`sdkClient.ts`）、`gemini/`（`response.ts`）。
+  - **代表ファイル**：`finishDetails.ts`、`mediaSupportError.ts`、`anthropic/`（`response.ts`、`sdkClient.ts`）、`gemini/`（`response.ts`、`sdkClient.ts`）、`openai/`（`sdkClient.ts`）。
 - **`packages/antiRaid/`**
   - **責務**：メインスレッド側の Anti-Raid プロキシ。Worker 監視、確実なメッセージ配信（durable delivery）、update 受付、広告候補の収集・判定・処分、広告パック自動ブラックリストの SQLite `ad_pack_blacklists` 永続化、ブラックリスト／認証／スパム（flood）防御のオーケストレーション。
   - **代表ファイル**：`workerBridge/`（`controller.ts`、`events.ts`、`observers.ts`、`replay.ts`）、`durableDelivery.ts`、`updateIngress.ts`、`adCandidate.ts`、`adDetect.ts`、`adBlacklistPersistence.ts`、`adPunishment.ts`。`index.ts` は薄い公開エクスポートのみ提供。
@@ -81,7 +81,7 @@
   - **代表ファイル**：`rollingMemory.ts`、`replyPipeline.ts`、`replyRound.ts`、`replyModel.ts`、`provider.ts`、`providerFacades.ts`、`providerLanes.ts`、`capabilityClient.ts`、`gemini/`、`openai/`、`anthropic/`、`ai/`（`tools/replyToolset/`、`tools/webSearch.ts`、`webDigest.ts`、`mediaInputSupport.ts`、`utils/`、`stickers/`、`voiceSynthesis.ts`、`ttsUsage.ts`）。
 - **`packages/workers/antiRaid/adDetect/`**
   - **責務**：プロバイダルーティングされる広告判定パイプライン。バッチキュー、送信者ごとのメッセージバンドル、マルチモーダルメディア取得・容量予算管理、分類判定、引用型広告の警告エスカレーション、命中時の処分実行。
-  - **代表ファイル**：`queue.ts`、`queueState.ts`、`verdict.ts`（判定と処分のオーケストレーション）、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`（メインスレッドからの設定スナップショット受信）、`ai/`（`provider.ts` が設定に応じて `google.ts`、`googleDecision.ts`、`openai.ts`、`anthropic.ts` のいずれかを選択し、空本文の再試行は `emptyBodyRetry.ts` が担う）。
+  - **代表ファイル**：`queue.ts`、`queueState.ts`、`verdict.ts`（判定と処分のオーケストレーション）、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`（メインスレッドからの設定スナップショット受信）、`ai/`（`provider.ts` が設定に応じて `google.ts`、`googleDecision.ts`、`openai.ts`、`openaiDecision.ts`、`anthropic.ts` のいずれかを選択し、Decisions 共通処理は `decisionShared.ts`、空本文の再試行は `emptyBodyRetry.ts` が担う）。
 - **`packages/infra/`**
   - **責務**：メインスレッド側の唯一の Telegram クライアントと送信ゲート、管理対象グループの権限およびランタイム解体オーケストレーション、`chat_states` のホットキャッシュ・永続化ファサード、Worker 監視ホスト、ロガー、メインスレッド I/O プロキシ、画像ライブラリ・ファイル管理。
   - **代表ディレクトリ・ファイル**：
@@ -92,7 +92,7 @@
     - `botAdmin.ts`、`chatTeardown.ts`、`chatTeardownRegistry.ts`、`chatFeatureSwitch.ts`、`chatStateStorage.ts`
     - `logger.ts` と `logger/`（`forwarding.ts`、`redaction.ts`、`serialization.ts`）
     - `supervisedWorker.ts`、`workerSupervisor.ts`
-    - `aiCacheUsage.ts`（Prompt キャッシュ消費量集計）
+    - `aiCacheUsage.ts` と `aiCacheUsage/`（`core.ts`、`openai.ts`、`xai.ts`、`anthropic.ts`、`gemini.ts`。Prompt キャッシュ消費量集計）
     - `imageGallery.ts` と `imageGallery/`（`cache.ts`、`inspection.ts`、`operations.ts`）、`mediaGroups.ts`
     - `telegram/fileDownload.ts`、`telegram/commandPhotos.ts`、`commandExecutor.ts`
 - **`packages/infra/identityPolicy/`**

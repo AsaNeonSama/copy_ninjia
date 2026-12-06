@@ -82,8 +82,6 @@ mock.module("../../packages/commands/targetResolution", () => ({ resolveCommandT
 mock.module("../../packages/users/senderIdentity", () => ({ updateCachedIdentity }));
 mock.module("../../packages/commands/copyShared", () => ({
   claimCopyCooldownOrReject: copySideEffect,
-  stealAvatarInBackground: copySideEffect,
-  restoreAvatarInBackground: copySideEffect,
 }));
 mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
   hasWhitelistPermission: (_id: number, key: string): boolean => allowed && key === "isCanControllTranslatePermission",

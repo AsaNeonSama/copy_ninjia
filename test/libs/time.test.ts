@@ -464,9 +464,47 @@ describe("libs/time shiftDateKey 与 isCanonicalDateKey", () => {
     expect(isCanonicalDateKey(shiftDateKey("2024-02-28", 1))).toBeTrue();
   });
 
-  test("拒绝格式不符与会被归一化的日期", () => {
-    expect(isCanonicalDateKey("2026-02-28")).toBeTrue();
-    expect(isCanonicalDateKey("2026-02-30")).toBeFalse();
-    expect(isCanonicalDateKey("2026-2-28")).toBeFalse();
+  test("接受合法公历日期（含 0000 年与闰年边界）并拒绝非法形态、非 ASCII 数字与不存在的公历日", () => {
+    for (const valid of [
+      "0000-01-01",
+      "0000-02-29",
+      "2000-02-29",
+      "2400-02-29",
+      "2024-02-29",
+      "2026-02-28",
+      "2026-04-30",
+      "2026-06-30",
+      "2026-09-30",
+      "2026-11-30",
+      "9999-12-31",
+    ]) {
+      expect(isCanonicalDateKey(valid)).toBeTrue();
+    }
+    for (const invalid of [
+      "",
+      "2026-2-28",
+      "2026/02/28",
+      "2026-02-28 ",
+      " 2026-02-28",
+      "0000-02-30",
+      "1900-02-29",
+      "2100-02-29",
+      "2026-02-29",
+      "2026-02-30",
+      "2026-04-31",
+      "2026-06-31",
+      "2026-09-31",
+      "2026-11-31",
+      "2026-00-15",
+      "2026-13-01",
+      "2026-01-00",
+      "2026-01-32",
+      "２０２６-01-15",
+      "2026-０１-15",
+      "2026-01-١٥",
+      "2026-01-１５",
+    ]) {
+      expect(isCanonicalDateKey(invalid)).toBeFalse();
+    }
   });
 });

@@ -1,16 +1,13 @@
-import { memo, useEffect, useState } from "react";
+import { memo } from "react";
 import type React from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import { MINI_APP_SEARCH_DEBOUNCE_MS } from "../consts/miniApp";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { readEventTargetValue } from "../libs/formatters";
 import {
   ChevronDownSvgIcon,
-  CloseSvgIcon,
   PlusSvgIcon,
-  SearchSvgIcon,
 } from "../resource";
 import { useMiniAppStore } from "../store/app";
 import type { MiniAppUiStoreState } from "../store/app";
@@ -23,6 +20,7 @@ import type { MiniAppLanguage } from "../types/miniApp/ui";
 import { AddModeButtonList } from "./AddModeButtonList";
 import { CollapseGrid } from "./animations/CollapseGrid";
 import { useClosingSnapshot } from "./animations/useDelayedUnmount";
+import { DebouncedSearchInput } from "./DebouncedSearchInput";
 
 /** `IdentitySearchAndAddCard` 顶部搜索栏与折叠添加抽屉订阅的状态与动作切片。 */
 type IdentitySearchAndAddCardSlice = Pick<
@@ -108,24 +106,6 @@ function IdentitySearchAndAddCardView({
     store,
     useShallow(selectIdentitySearchAndAddCardSlice)
   );
-  const [isComposing, setIsComposing]: [
-    boolean,
-    React.Dispatch<React.SetStateAction<boolean>>
-  ] = useState<boolean>(false);
-
-  useEffect((): (() => void) | undefined => {
-    if (isComposing) {
-      return undefined;
-    }
-    const trimmed: string = searchInput.trim();
-    const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
-      commitSearchQuery(trimmed);
-    }, MINI_APP_SEARCH_DEBOUNCE_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [commitSearchQuery, isComposing, searchInput]);
-
   const displayIdFormOpen: boolean = useClosingSnapshot(
     idFormOpen,
     addMenuOpen
@@ -144,55 +124,14 @@ function IdentitySearchAndAddCardView({
   return (
     <div className="card">
       <div className="search-and-add-bar">
-        <div className="search-input-wrap">
-          <SearchSvgIcon size={16} className="search-input-icon" />
-          <input
-            type="text"
-            inputMode="text"
-            lang=""
-            className="search-input"
-            value={searchInput}
-            onCompositionStart={(): void => {
-              setIsComposing(true);
-            }}
-            onCompositionEnd={(
-              event: React.CompositionEvent<HTMLInputElement>
-            ): void => {
-              setIsComposing(false);
-              setSearchInput(readEventTargetValue(event));
-            }}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-              setSearchInput(readEventTargetValue(event));
-            }}
-            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>): void => {
-              if (event.key === "Enter" && !isComposing) {
-                event.preventDefault();
-                commitSearchQuery(searchInput.trim());
-              }
-            }}
-            placeholder={t.identities.searchPlaceholder}
-          />
-          {searchInput.length > 0
-            ? (
-              <button
-                type="button"
-                className="search-clear-btn"
-                aria-label={t.identities.searchClearAria}
-                onMouseDown={(
-                  event: React.MouseEvent<HTMLButtonElement>
-                ): void => {
-                  event.preventDefault();
-                }}
-                onClick={(): void => {
-                  setIsComposing(false);
-                  clearSearch();
-                }}
-              >
-                <CloseSvgIcon size={14} />
-              </button>
-            )
-            : null}
-        </div>
+        <DebouncedSearchInput
+          value={searchInput}
+          placeholder={t.identities.searchPlaceholder}
+          clearAriaLabel={t.identities.searchClearAria}
+          onChange={setSearchInput}
+          onCommit={commitSearchQuery}
+          onClear={clearSearch}
+        />
 
         <button
           type="button"

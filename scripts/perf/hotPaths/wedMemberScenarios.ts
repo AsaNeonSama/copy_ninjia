@@ -1,7 +1,7 @@
 import { Context } from "grammy";
 import type { FifoMap } from "../../../packages/libs/fifoMap";
 import type { Chat, Update, User } from "grammy/types";
-import { resetWedMemberStates, wedMemberStates } from "../../../packages/cache/main/wedMembers";
+import { resetWedMemberStates, wedMemberFlushState, wedMemberStates } from "../../../packages/cache/main/wedMembers";
 import { WED_MEMBER_LIMIT } from "../../../packages/consts/wed";
 import { STATE_MANAGED_CHAT_LIMIT } from "../../../packages/consts/storage";
 import { observeWedMembers } from "../../../packages/commands/wed/members";
@@ -50,7 +50,7 @@ export function wedMemberScenario(mode: "hit" | "growth" | "churn"): Scenario {
     },
     run: (iterations: number): number => {
       const previousSize: number = wedMemberStates.get(BENCHMARK_CHAT_ID)?.members.size ?? 0;
-      const previousRevision: number = wedMemberStates.get(BENCHMARK_CHAT_ID)?.revision ?? 0;
+      const previousChanges: number = wedMemberFlushState.changes;
       for (let index: number = 0; index < iterations; index++) {
         user.id = mode === "hit" ? BENCHMARK_SENDER_ID + (index % WED_MEMBER_LIMIT) : nextId++;
         observeLikePreamble(ctx);
@@ -59,8 +59,8 @@ export function wedMemberScenario(mode: "hit" | "growth" | "churn"): Scenario {
       const size: number = members?.size ?? 0;
       const expectedSize: number = mode === "growth" ? Math.min(previousSize + iterations, WED_MEMBER_LIMIT) : WED_MEMBER_LIMIT;
       if (size !== expectedSize) throw new Error("Wed member observer did not consume the fixture.");
-      if ((wedMemberStates.get(BENCHMARK_CHAT_ID)?.revision ?? 0) - previousRevision !== (mode === "hit" ? 0 : iterations)) {
-        throw new Error("Wed member observer revision does not match the window changes.");
+      if (wedMemberFlushState.changes - previousChanges !== (mode === "hit" ? 0 : iterations)) {
+        throw new Error("Wed member observer change count does not match the window changes.");
       }
       if (mode === "churn" && members?.oldestKey() !== nextId - WED_MEMBER_LIMIT) {
         throw new Error("Wed member observer did not evict the earliest member.");

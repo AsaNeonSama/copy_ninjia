@@ -12,6 +12,11 @@ import {
   decodeBlocklistEntryData,
 } from "../../database/codec/identity";
 import {
+  awaitCursorPageFlushBarrier,
+  compareNumbersAscending,
+  validateCursorPage,
+} from "../../libs/pagination";
+import {
   currentIdentityPolicyText,
   rawIdentityPolicyRows,
 } from "./shared";
@@ -32,60 +37,6 @@ export function hasAnyBlockedIdentity(): boolean {
 }
 
 /**
- * 校验 Disk I/O 回传的游标页仍满足固定大小、严格升序与续读游标契约。
- *
- * @param page Disk I/O Worker 返回的名单 ID 游标页。
- * @param afterId 本次分页读取传入的起始游标 ID（首页为 `null`）。
- * @returns 校验通过的原游标页对象。
- */
-function validateIdentityIdPage(
-  page: IdentityIdPage,
-  afterId: number | null
-): IdentityIdPage {
-  if (page.ids.length > BLOCKLIST_SWEEP_PAGE_SIZE) {
-    throw new Error(
-      `Identity ID page exceeds ${BLOCKLIST_SWEEP_PAGE_SIZE} entries.`
-    );
-  }
-  let previous: number | null = afterId;
-  for (const id of page.ids) {
-    assertTelegramIdentityId(id, "identity ID page");
-    if (previous !== null && id <= previous) {
-      throw new Error("Identity ID page must be strictly ordered after its cursor.");
-    }
-    previous = id;
-  }
-  const expectedCursor: number | null = page.ids.length === 0
-    ? afterId
-    : page.ids[page.ids.length - 1]!;
-  if (page.nextCursor !== expectedCursor) {
-    throw new Error("Identity ID page returned an inconsistent next cursor.");
-  }
-  if (!page.done && page.ids.length !== BLOCKLIST_SWEEP_PAGE_SIZE) {
-    throw new Error("A non-final identity ID page must fill the fixed page size.");
-  }
-  return page;
-}
-
-/**
- * 指定名单里 revision 不晚于 coveredRevision、仍未收到 durable ACK 的写入条数。
- *
- * @param table 名单类型（白名单或黑名单）。
- * @param coveredRevision 本次 flush 发起前捕获的身份写入 revision 上界。
- * @returns `revision <= coveredRevision` 且尚未收到落盘确认的该名单写入条数。
- */
-function countUnacknowledgedWritesThrough(
-  table: IdentityPolicyTable,
-  coveredRevision: number
-): number {
-  let count: number = 0;
-  for (const write of unacknowledgedIdentityWrites(table).values()) {
-    if (write.revision <= coveredRevision) count++;
-  }
-  return count;
-}
-
-/**
  * 按稳定主键游标读取一页名单 ID：读取前提交该名单的事务，并确认 flush 发出前已登记的
  * 本地 revision 均已 ACK。flush 期间新排入的写（如并发 `/block`、回执驱动的销号计数）
  * 不属于这一批、不参与核对，由之后的读取叠加本地最终值覆盖。黑名单页供群级补扫，
@@ -100,17 +51,26 @@ export async function readIdentitySweepPage(
   afterId: number | null
 ): Promise<IdentityIdPage> {
   const coveredRevision: number = identityWriteRevision.current;
-  const outcome: DomainFlushOutcome = await diskIO.flushDiskIODomain(table);
-  if (outcome.result !== "flushed") {
-    throw new Error(`Identity ID page flush for ${table} ${outcome.result}.`);
-  }
-  const unacknowledged: number = countUnacknowledgedWritesThrough(table, coveredRevision);
-  if (unacknowledged !== 0) {
-    throw new Error(
-      `Identity ID page flush for ${table} left ${unacknowledged} unacknowledged write(s).`
-    );
-  }
-  return validateIdentityIdPage(await diskIO.readIdentityIdPage(table, afterId), afterId);
+  await awaitCursorPageFlushBarrier({
+    pageLabel: "Identity ID page",
+    scopeLabel: table,
+    coveredRevision,
+    flush: (): Promise<DomainFlushOutcome> => diskIO.flushDiskIODomain(table),
+    unacknowledgedWrites: unacknowledgedIdentityWrites(table),
+  });
+  const page: IdentityIdPage = await diskIO.readIdentityIdPage(table, afterId);
+  validateCursorPage({
+    items: page.ids,
+    afterCursor: afterId,
+    nextCursor: page.nextCursor,
+    done: page.done,
+    pageSize: BLOCKLIST_SWEEP_PAGE_SIZE,
+    pageLabel: "Identity ID page",
+    nonFinalPageLabel: "identity ID page",
+    assertKey: (id: number): void => assertTelegramIdentityId(id, "identity ID page"),
+    compare: compareNumbersAscending,
+  });
+  return page;
 }
 
 /**

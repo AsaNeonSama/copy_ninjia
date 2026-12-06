@@ -13,24 +13,21 @@ type LockdownRowLabel =
   | "applying:preparing"
   | "applying:prepared"
   | "active"
-  | "reconciling"
   | "restoring";
 /** 转移后的 next：删除记录、原样返回同一对象，或新对象所在阶段。 */
 type LockdownNextLabel = Exclude<LockdownRowLabel, "inactive"> | "inactive" | "same";
 /** 矩阵列：每个事件类型一列，带 ok 的结果事件拆成成功与失败两列。 */
 type LockdownColumnLabel =
-  | Exclude<LockdownMachineEvent["type"], "applyResult" | "restoreResult" | "reapplyResult">
+  | Exclude<LockdownMachineEvent["type"], "applyResult" | "restoreResult">
   | "applyResult:ok"
   | "applyResult:failed"
   | "restoreResult:ok"
-  | "restoreResult:failed"
-  | "reapplyResult:ok"
-  | "reapplyResult:failed";
+  | "restoreResult:failed";
 type LockdownCell = readonly [LockdownNextLabel, readonly LockdownEffect["kind"][]];
 
 const MATRIX_INTENT_ID: number = 7;
 
-/** 每格现造一份状态；除 preparing 外都带一条已落地的封锁公告，`reconciling` / `restoring` 为等落盘回执状态（`*AfterPersist: true`）。 */
+/** 每格现造一份状态；除 preparing 外都带一条已落地的封锁公告，`restoring` 为等落盘回执状态（`restoreAfterPersist: true`）。 */
 const LOCKDOWN_ROWS: Readonly<Record<LockdownRowLabel, () => LockdownState | undefined>> = {
   inactive: (): LockdownState | undefined => undefined,
   "applying:preparing": (): LockdownState => ({
@@ -52,13 +49,6 @@ const LOCKDOWN_ROWS: Readonly<Record<LockdownRowLabel, () => LockdownState | und
     kind: "active",
     originalPermissions: PERMS,
     intentId: MATRIX_INTENT_ID,
-    ...ANNOUNCED,
-  }),
-  reconciling: (): LockdownState => ({
-    kind: "reconciling",
-    originalPermissions: PERMS,
-    intentId: MATRIX_INTENT_ID,
-    reapplyAfterPersist: true,
     ...ANNOUNCED,
   }),
   restoring: (): LockdownState => ({
@@ -109,13 +99,10 @@ const LOCKDOWN_COLUMNS: Readonly<Record<
     intentId: MATRIX_INTENT_ID + 1,
   }),
   restoreRetryFired: (): LockdownMachineEvent => ({ type: "restoreRetryFired" }),
-  reapplyRetryFired: (): LockdownMachineEvent => ({ type: "reapplyRetryFired" }),
   deactivate: (): LockdownMachineEvent => ({ type: "deactivate", intentId: MATRIX_INTENT_ID + 1 }),
   chatGone: (): LockdownMachineEvent => ({ type: "chatGone" }),
   "restoreResult:ok": (): LockdownMachineEvent => ({ type: "restoreResult", ok: true }),
   "restoreResult:failed": (): LockdownMachineEvent => ({ type: "restoreResult", ok: false }),
-  "reapplyResult:ok": (): LockdownMachineEvent => ({ type: "reapplyResult", ok: true }),
-  "reapplyResult:failed": (): LockdownMachineEvent => ({ type: "reapplyResult", ok: false }),
   announcementResult: (): LockdownMachineEvent => ({
     type: "announcementResult",
     messageId: ANNOUNCEMENT_MESSAGE_ID + 1,
@@ -146,11 +133,9 @@ const LOCKDOWN_COLUMNS_BY_EVENT_TYPE: Readonly<Record<
   applyResult: ["applyResult:ok", "applyResult:failed"],
   restoreTimerFired: ["restoreTimerFired"],
   restoreRetryFired: ["restoreRetryFired"],
-  reapplyRetryFired: ["reapplyRetryFired"],
   deactivate: ["deactivate"],
   chatGone: ["chatGone"],
   restoreResult: ["restoreResult:ok", "restoreResult:failed"],
-  reapplyResult: ["reapplyResult:ok", "reapplyResult:failed"],
   announcementResult: ["announcementResult"],
   adopt: ["adopt"],
 };
@@ -179,13 +164,10 @@ const LOCKDOWN_MATRIX: Readonly<Record<LockdownRowLabel, Readonly<Record<Lockdow
     "applyResult:failed": GONE,
     restoreTimerFired: GONE,
     restoreRetryFired: GONE,
-    reapplyRetryFired: GONE,
     deactivate: GONE,
     chatGone: GONE,
     "restoreResult:ok": GONE,
     "restoreResult:failed": GONE,
-    "reapplyResult:ok": GONE,
-    "reapplyResult:failed": GONE,
     announcementResult: GONE,
     adopt: ["active", ["prefetchAdmins", "scheduleRestore"]],
   },
@@ -213,17 +195,6 @@ const LOCKDOWN_MATRIX: Readonly<Record<LockdownRowLabel, Readonly<Record<Lockdow
     restoreTimerFired: ["restoring", ["persistState"]],
     deactivate: ["restoring", ["persistState"]],
     chatGone: ["inactive", ["reportUnlock"]],
-    "restoreResult:ok": ["reconciling", ["persistState"]],
-  }),
-  reconciling: lockdownRow({
-    thresholdExceeded: ["same", ["prefetchAdmins"]],
-    statePersisted: ["reconciling", ["beginReapply"]],
-    persistFailed: ["restoring", ["persistState", "beginRestore", "suppressRetrigger"]],
-    restoreTimerFired: ["restoring", ["persistState"]],
-    deactivate: ["restoring", ["persistState"]],
-    chatGone: ["inactive", ["reportUnlock"]],
-    "reapplyResult:ok": ["active", ["persistState"]],
-    "reapplyResult:failed": ["same", ["scheduleReapplyRetry"]],
   }),
   restoring: lockdownRow({
     thresholdExceeded: ["same", ["prefetchAdmins"]],
@@ -274,7 +245,7 @@ describe("状态 × 事件矩阵", () => {
     });
   }
 
-  test("恢复/纠偏重试计时器到点：仅落盘已完成（AfterPersist: false）的状态重发恢复或纠偏，等落盘与非目标阶段无操作", () => {
+  test("恢复重试计时器到点：仅落盘已完成（restoreAfterPersist: false）的 restoring 状态重发恢复，等落盘与非目标阶段无操作", () => {
     const waitingRestore: LockdownState | undefined = LOCKDOWN_ROWS.restoring();
     expect(transitionLockdown(waitingRestore, { type: "restoreRetryFired" })).toEqual({
       next: waitingRestore,
@@ -287,19 +258,6 @@ describe("状态 × 事件矩阵", () => {
     const retried: LockdownTransition = transitionLockdown(restoring, { type: "restoreRetryFired" });
     expect(retried.next).toBe(restoring);
     expect(retried.effects).toEqual([{ kind: "beginRestore", originalPermissions: PERMS }]);
-
-    const waitingReapply: LockdownState | undefined = LOCKDOWN_ROWS.reconciling();
-    expect(transitionLockdown(waitingReapply, { type: "reapplyRetryFired" })).toEqual({
-      next: waitingReapply,
-      effects: [],
-    });
-    const reconciling: LockdownState = {
-      ...(waitingReapply as Extract<LockdownState, { kind: "reconciling" }>),
-      reapplyAfterPersist: false,
-    };
-    const reapplied: LockdownTransition = transitionLockdown(reconciling, { type: "reapplyRetryFired" });
-    expect(reapplied.next).toBe(reconciling);
-    expect(reapplied.effects).toEqual([{ kind: "beginReapply" }]);
 
     const active: LockdownState | undefined = LOCKDOWN_ROWS.active();
     const ignored: LockdownTransition = transitionLockdown(active, { type: "restoreRetryFired" });

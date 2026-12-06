@@ -95,6 +95,7 @@ function statusSnapshot(): BotStatusSnapshot {
       apiKey: "secret-ad-key",
       baseUrl: "https://secret-ad.example/v1",
       model: "ad-model",
+      useDecision: false,
     },
     chatState: chatStateOf({
       isInitEnabled: true,

@@ -290,4 +290,296 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
       env.restore();
     }
   });
+
+  test("openPicker 忙碌期拒绝重入；预备期切换或关闭动作中止预备，launch 后切换或关闭保留后台结果轮询", async () => {
+    jest.useFakeTimers();
+    const requestChatCalls: { readonly id: string; readonly cb: (accepted: boolean) => void }[] = [];
+    (globalThis as { Telegram?: unknown }).Telegram = {
+      WebApp: {
+        requestChat: (id: string, cb: (accepted: boolean) => void): void => {
+          requestChatCalls.push({ id, cb });
+        },
+      },
+    };
+
+    const identitiesStore = createIdentitiesStore();
+    const chatsStore = createChatsStore();
+    try {
+      // 1. openPicker busyAction 守卫：预备在途时第二次 selectAddMode 不得重复调用 prepare。
+      let prepareCalls: number = 0;
+      const firstGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      route("POST /api/picker/prepare", async (): Promise<Response> => {
+        prepareCalls += 1;
+        await firstGate.promise;
+        return json({ ok: true, requestId: 301, preparedButtonId: "btn-guard-1" });
+      });
+      identitiesStore.getState().toggleAddMenu();
+      identitiesStore.getState().selectAddMode("users");
+      await flushAsyncTicks(2);
+      expect(identitiesStore.getState().busyAction).toBeTrue();
+      expect(identitiesStore.getState().preparingPickerMode).toBe("users");
+      identitiesStore.getState().selectAddMode("channel");
+      await flushAsyncTicks(2);
+      expect(prepareCalls).toBe(1);
+
+      // 预备期切换子标签中止预备，响应到达后不唤起 requestChat 且不误关已打开的添加菜单。
+      identitiesStore.getState().selectSubTab("blocklist");
+      expect(identitiesStore.getState().preparingPickerMode).toBeNull();
+      firstGate.resolve();
+      await flushAsyncTicks();
+      expect(requestChatCalls).toHaveLength(0);
+      expect(identitiesStore.getState().busyAction).toBeFalse();
+      expect(identitiesStore.getState().addMenuOpen).toBeTrue();
+
+      // 预备期收起添加菜单同样中止预备，且预备失败时不弹出过期错误提示。
+      const failGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      route("POST /api/picker/prepare", async (): Promise<Response> => {
+        await failGate.promise;
+        return json({ error: "stale prepare fail" }, 500);
+      });
+      useMiniAppStore.getState().clearToast();
+      identitiesStore.getState().selectAddMode("users");
+      await flushAsyncTicks(2);
+      identitiesStore.getState().toggleAddMenu();
+      expect(identitiesStore.getState().addMenuOpen).toBeFalse();
+      expect(identitiesStore.getState().preparingPickerMode).toBeNull();
+      failGate.resolve();
+      await flushAsyncTicks();
+      expect(identitiesStore.getState().busyAction).toBeFalse();
+      expect(useMiniAppStore.getState().toastText).toBe("");
+
+      // launch() 之后 preparingPickerMode 已置空，切换子标签不得中止后台结果轮询。
+      let identitiesPolls: number = 0;
+      route("POST /api/picker/prepare", (): Response =>
+        json({ ok: true, requestId: 302, preparedButtonId: "btn-bg-identities" })
+      );
+      route("GET /api/picker/result", (): Response => {
+        identitiesPolls += 1;
+        return json({
+          result: identitiesPolls < 2
+            ? null
+            : { requestId: 302, addedIds: [1234], duplicateIds: [], summary: "bg-identities-ok" },
+        });
+      });
+      route("GET /api/identities/whitelist", (): Response =>
+        json({ page: 1, items: [], whitelistTotal: 1, blocklistTotal: 0 })
+      );
+      route("GET /api/identities/blocklist", (): Response =>
+        json({ page: 1, items: [], whitelistTotal: 1, blocklistTotal: 0 })
+      );
+      identitiesStore.getState().selectAddMode("users");
+      await flushAsyncTicks();
+      expect(requestChatCalls).toHaveLength(1);
+      expect(identitiesStore.getState().preparingPickerMode).toBeNull();
+      requestChatCalls[0]!.cb(true);
+      identitiesStore.getState().selectSubTab("whitelist");
+      jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
+      await flushAsyncTicks();
+      jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
+      await flushAsyncTicks();
+      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
+      await flushAsyncTicks();
+      expect(identitiesPolls).toBe(2);
+      expect(useMiniAppStore.getState().toastText).toBe("bg-identities-ok");
+
+      // 2. chatsStore 各切换/关闭动作在预备期中止预备，但 launch() 后不得中止后台结果轮询。
+      route("GET /api/chats", (): Response => json({ items: [] }));
+      route("GET /api/chats/detail", (url: URL): Response =>
+        json({
+          detail: {
+            chatId: Number(url.searchParams.get("chatId")),
+            title: "Chat",
+            features: { init: true, translation: true },
+            botPermissions: { canDeleteMessages: true, grantedLabels: [] },
+          },
+        })
+      );
+      route("GET /api/chats/targets", (url: URL): Response =>
+        json({
+          targets: {
+            chatId: Number(url.searchParams.get("chatId")),
+            qaItems: [],
+            qaMax: 50,
+            qaQuestionMaxChars: 100,
+            qaAnswerMaxChars: 500,
+            deleteMessageTargets: [],
+            deleteMessageMax: 50,
+            translateTargets: [],
+            translateMax: 50,
+            isTranslationEnabled: true,
+          },
+        })
+      );
+
+      const cancelActions: readonly { readonly name: string; readonly trigger: () => void }[] = [
+        { name: "openTargetsModal", trigger: (): void => chatsStore.getState().openTargetsModal("translate") },
+        { name: "switchTargetsModalTab", trigger: (): void => chatsStore.getState().switchTargetsModalTab("translate") },
+        { name: "closeTargetsModal", trigger: (): void => chatsStore.getState().closeTargetsModal() },
+        { name: "closeTargetAddMenu", trigger: (): void => chatsStore.getState().closeTargetAddMenu() },
+        { name: "selectChat", trigger: (): void => chatsStore.getState().selectChat(-200) },
+        { name: "closeDetail", trigger: (): void => chatsStore.getState().closeDetail() },
+        { name: "openMessages", trigger: (): void => chatsStore.getState().openMessages() },
+      ];
+
+      const requestCountBeforeCancelMatrix: number = requestChatCalls.length;
+      for (const action of cancelActions) {
+        chatsStore.setState({
+          selectedChatId: -100,
+          activeTargetsModal: "deleteMessage",
+          targetAddMenuOpen: true,
+          mutatingTargets: false,
+          preparingPickerMode: null,
+          chatDetail: {
+            chatId: -100,
+            title: "Chat A",
+            features: { init: true, translation: true } as never,
+            botPermissions: { canDeleteMessages: true, grantedLabels: [] } as never,
+          } as never,
+        });
+        const gate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+        route("POST /api/picker/prepare", async (): Promise<Response> => {
+          await gate.promise;
+          return json({ ok: true, requestId: 400, preparedButtonId: `btn-${action.name}` });
+        });
+        chatsStore.getState().selectTargetAddMode("users");
+        await flushAsyncTicks(2);
+        expect(chatsStore.getState().preparingPickerMode).toBe("users");
+        action.trigger();
+        expect(chatsStore.getState().preparingPickerMode).toBeNull();
+        gate.resolve();
+        await flushAsyncTicks();
+        expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix);
+        expect(chatsStore.getState().mutatingTargets).toBeFalse();
+      }
+
+      // resetRemovedChat（关闭 /init 移出受管群列表）同样在预备期中止预备且不重置在途 mutatingTargets。
+      chatsStore.setState({
+        selectedChatId: -100,
+        activeTargetsModal: "deleteMessage",
+        targetAddMenuOpen: true,
+        mutatingTargets: false,
+        preparingPickerMode: null,
+        chatDetail: {
+          chatId: -100,
+          title: "Chat A",
+          features: { init: true, translation: true } as never,
+          botPermissions: { canDeleteMessages: true, grantedLabels: [] } as never,
+        } as never,
+      });
+      const removedChatPrepareGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      route("POST /api/picker/prepare", async (): Promise<Response> => {
+        await removedChatPrepareGate.promise;
+        return json({ ok: true, requestId: 404, preparedButtonId: "btn-removed-chat" });
+      });
+      route("POST /api/chats/feature", (): Response =>
+        json({ ok: true, message: "init-off", removedFromList: true, detail: null })
+      );
+      chatsStore.getState().selectTargetAddMode("users");
+      await flushAsyncTicks(2);
+      expect(chatsStore.getState().preparingPickerMode).toBe("users");
+      expect(chatsStore.getState().mutatingTargets).toBeTrue();
+      const disableInit: Promise<void> = chatsStore.getState().toggleFeature("init", false);
+      useMiniAppStore.getState().resolveConfirm(true);
+      await flushAsyncTicks(2);
+      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
+      await flushAsyncTicks();
+      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
+      await flushAsyncTicks();
+      await disableInit;
+      expect(chatsStore.getState().preparingPickerMode).toBeNull();
+      expect(chatsStore.getState().mutatingTargets).toBeTrue();
+      removedChatPrepareGate.resolve();
+      await flushAsyncTicks();
+      expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix);
+      expect(chatsStore.getState().mutatingTargets).toBeFalse();
+
+      // launch() 之后（preparingPickerMode === null），openTargetsModal / switchTargetsModalTab / closeTargetsModal / openMessages 不得中止后台轮询。
+      chatsStore.setState({
+        selectedChatId: -100,
+        activeTargetsModal: "deleteMessage",
+        targetAddMenuOpen: true,
+        mutatingTargets: false,
+        preparingPickerMode: null,
+        chatDetail: {
+          chatId: -100,
+          title: "Chat A",
+          features: { init: true, translation: true } as never,
+          botPermissions: { canDeleteMessages: true, grantedLabels: [] } as never,
+        } as never,
+      });
+      let chatPickerPolls: number = 0;
+      route("POST /api/picker/prepare", (): Response =>
+        json({ ok: true, requestId: 405, preparedButtonId: "btn-chat-bg" })
+      );
+      route("GET /api/picker/result", (): Response => {
+        chatPickerPolls += 1;
+        return json({
+          result: chatPickerPolls < 2
+            ? null
+            : { requestId: 405, addedIds: [999], duplicateIds: [], summary: "bg-chat-ok" },
+        });
+      });
+      chatsStore.getState().selectTargetAddMode("users");
+      await flushAsyncTicks();
+      expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix + 1);
+      expect(chatsStore.getState().preparingPickerMode).toBeNull();
+      requestChatCalls[requestCountBeforeCancelMatrix]!.cb(true);
+
+      chatsStore.getState().switchTargetsModalTab("translate");
+      chatsStore.getState().openTargetsModal("qa");
+      chatsStore.getState().closeTargetsModal();
+      chatsStore.getState().closeTargetAddMenu();
+      chatsStore.getState().openMessages();
+      jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
+      await flushAsyncTicks();
+      jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
+      await flushAsyncTicks();
+      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
+      await flushAsyncTicks();
+      expect(chatPickerPolls).toBe(2);
+      expect(useMiniAppStore.getState().toastText).toBe("bg-chat-ok");
+
+      // launch() 后切换群或关闭详情同样不得中止后台结果轮询。
+      chatsStore.setState({
+        selectedChatId: -100,
+        activeTargetsModal: "deleteMessage",
+        targetAddMenuOpen: true,
+        mutatingTargets: false,
+        preparingPickerMode: null,
+        chatDetail: {
+          chatId: -100,
+          title: "Chat A",
+          features: { init: true, translation: true } as never,
+          botPermissions: { canDeleteMessages: true, grantedLabels: [] } as never,
+        } as never,
+      });
+      let crossChatPolls: number = 0;
+      route("POST /api/picker/prepare", (): Response =>
+        json({ ok: true, requestId: 406, preparedButtonId: "btn-chat-bg-2" })
+      );
+      route("GET /api/picker/result", (): Response => {
+        crossChatPolls += 1;
+        return json({
+          result: crossChatPolls < 2
+            ? null
+            : { requestId: 406, addedIds: [1000], duplicateIds: [], summary: "bg-chat-cross-ok" },
+        });
+      });
+      chatsStore.getState().selectTargetAddMode("users");
+      await flushAsyncTicks();
+      expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix + 2);
+      requestChatCalls[requestCountBeforeCancelMatrix + 1]!.cb(true);
+      chatsStore.getState().closeDetail();
+      chatsStore.getState().selectChat(-200);
+      jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
+      await flushAsyncTicks();
+      jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
+      await flushAsyncTicks();
+      expect(crossChatPolls).toBe(2);
+      expect(useMiniAppStore.getState().toastText).toBe("bg-chat-cross-ok");
+    } finally {
+      identitiesStore.getState().cancelPendingPicker();
+      chatsStore.getState().cancelPendingRefresh();
+    }
+  });
 });

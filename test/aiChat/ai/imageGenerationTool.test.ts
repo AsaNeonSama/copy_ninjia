@@ -72,7 +72,11 @@ const {
   imageToolStatusAvailable,
 } = await import("../../../packages/consts/aiChat/prompts/tools");
 const { acceptRoundText, createRoundMessageState } = await import("../../../packages/workers/aiChat/ai/tools/replyToolset/messageState");
-const { claimImageGeneration, resetImageGenerationCache } = await import("../../../packages/cache/workers/aiChat/imageGeneration");
+const {
+  claimImageGeneration,
+  getImageGenerationAvailability,
+  resetImageGenerationCache,
+} = await import("../../../packages/cache/workers/aiChat/imageGeneration");
 const { HARD_MAX_ACTIONS_PER_REPLY } = await import("../../../packages/consts/aiChat/tools");
 
 /** 默认给一份全新的本轮已发消息状态；动作预算默认「整轮还没用过动作」，验证图注补发预算闸的用例才传别的值。 */
@@ -736,7 +740,7 @@ describe("generate_image 工具执行器", () => {
     expect(generateImage).toHaveBeenCalledTimes(2);
   });
 
-  test("部署没有生图供应商时按生成失败结算：不发图、不重试，仍占冷却", async () => {
+  test("部署没有生图供应商时按生成失败结算：不发图、不重试，退还群冷却占位但保留本轮接纳限额", async () => {
     imageProvider.current = null;
     const execute = buildExecutor(buildContext(-1001));
 
@@ -745,7 +749,36 @@ describe("generate_image 工具执行器", () => {
     expect(result.error).toBe("Image generation failed or returned no usable image");
     expect(result.retryable).toBe(false);
     expect(sendPhotoWithResult).not.toHaveBeenCalled();
+    expect(getImageGenerationAvailability({ chatId: -1001, bypassCooldown: false })).toEqual({ allowed: true });
     expect(JSON.parse(await execute(JSON.stringify({ prompt: "retry" }))).error).toContain("Image limit reached");
+  });
+
+  test("排队期间热重载移除生图供应商时退还群冷却占位，恢复配置后同群可直接生图", async () => {
+    const ctx: ReplyToolContext = buildContext(-1001);
+    const prepare = createGenerateImageExecutor(ctx, createRoundMessageState(), (): number => 0);
+    const queued = prepare(JSON.stringify({ prompt: "热重载前已入队" }));
+    if (typeof queued === "string") throw new Error("Expected queued image execution");
+
+    // 入队时已认领群冷却占位。
+    expect(getImageGenerationAvailability({ chatId: -1001, bypassCooldown: false }).allowed).toBe(false);
+
+    // 模拟排队期间热重载移除了 agent.image 配置。
+    imageProvider.current = null;
+    const failed = JSON.parse(
+      await queued.run(ctx.chatAction, createSimulatedPause(ctx.chatAction, ctx.signal))
+    );
+
+    expect(failed.error).toBe("Image generation failed or returned no usable image");
+    expect(failed.retryable).toBe(false);
+    expect(generateImage).not.toHaveBeenCalled();
+    expect(sendPhotoWithResult).not.toHaveBeenCalled();
+    expect(getImageGenerationAvailability({ chatId: -1001, bypassCooldown: false })).toEqual({ allowed: true });
+
+    // 热重载恢复供应商后，新一轮在同一群无需等待冷却即可生图。
+    imageProvider.current = { name: "gemini", generateImage };
+    const recovered = JSON.parse(await buildExecutor(buildContext(-1001))(JSON.stringify({ prompt: "恢复后生图" })));
+    expect(recovered.success).toBe(true);
+    expect(generateImage).toHaveBeenCalledTimes(1);
   });
 
   test("失败尝试仍占冷却，superAdmin 绕过冷却但每轮仍只能成功发送一张", async () => {

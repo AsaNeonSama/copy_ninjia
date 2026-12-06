@@ -4,7 +4,7 @@ import {
   IDENTITY_DATABASE_TIME_ZONE_KEY,
 } from "../../consts/identityStorage";
 import { storageMetadata } from "../schema/metadata";
-import { closeStorageDatabase, enableStorageDatabaseWal, openStorageDatabase } from "./connection";
+import { closeStorageDatabase, openStorageDatabase } from "./connection";
 import { createStorageDatabase } from "./migration";
 import type {
   StorageDatabase,
@@ -57,8 +57,8 @@ export function bootstrapStorageDatabase(path: string, timeZone: string): void {
   const database: StorageDatabase = openStorageDatabase({ path });
   try {
     initializeStorageDatabase(database, timeZone);
+    database.$client.run("PRAGMA journal_mode = WAL;");
   } finally {
     closeStorageDatabase(database);
   }
-  enableStorageDatabaseWal(path);
 }

@@ -1,8 +1,9 @@
 import { createPrivateKey } from "node:crypto";
 import { GOOGLE_AUTH_FILE_PATH } from "../consts/paths";
-import { invalidInput, readJsonInput, requiredString } from "../libs/inputValidation";
+import { invalidInput, requiredString } from "../libs/inputValidation";
 import { isPlainRecord } from "../libs/record";
 import type { GoogleServiceAccountKey } from "../types/config";
+import { loadJsonConfig } from "./snapshotHolder";
 
 /**
  * SDK 消费的可选字符串字段：缺省不影响其它存在字段的严格校验；存在时按去掉首尾空白后
@@ -59,5 +60,5 @@ export function parseGoogleServiceAccountKey(
  * @returns 已通过校验的 Google 服务账号密钥对象。
  */
 export async function validateGoogleServiceAccountKey(): Promise<GoogleServiceAccountKey> {
-  return parseGoogleServiceAccountKey(await readJsonInput(GOOGLE_AUTH_FILE_PATH), GOOGLE_AUTH_FILE_PATH);
+  return loadJsonConfig(GOOGLE_AUTH_FILE_PATH, parseGoogleServiceAccountKey);
 }

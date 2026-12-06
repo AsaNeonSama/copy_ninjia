@@ -2,10 +2,7 @@
  * Mini App 服务端对外公共入口：导出 HTTP 源站启停、路由处理、二次认证会话与 TOTP 存储，以及原生身份选择器接入钩子。
  */
 
-export {
-  clearAllMiniAppAuthSessions,
-  issueMiniAppAuthSession,
-} from "./auth/session";
+export { issueMiniAppAuthSession } from "./auth/session";
 export { loadMiniAppTotpRecord } from "./auth/totpStorage";
 export { prepareMiniAppPicker } from "./picker/prepare";
 export { getMiniAppPickerResult } from "./picker/sessions";

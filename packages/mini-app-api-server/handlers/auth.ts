@@ -68,7 +68,11 @@ import {
 import { deriveMiniAppHandshakeKeys } from "../libs/handshakeCrypto";
 import type { DerivedMiniAppHandshakeKeys } from "../libs/handshakeCrypto";
 import { extractSessionToken, readJsonObjectBody, resolveSafeClientIp } from "../libs/request";
-import { accessErrorResponse, jsonResponse } from "../libs/response";
+import {
+  accessErrorResponse,
+  encryptJsonResponseEnvelope,
+  jsonResponse,
+} from "../libs/response";
 
 /** 模块内复用的 UTF-8 编码器。 */
 const UTF8_ENCODER: TextEncoder = new TextEncoder();
@@ -148,32 +152,6 @@ function parseDecryptedLoginCredentials(
     ...(typeof parsed.password === "string" ? { password: parsed.password } : {}),
     ...(typeof parsed.totpCode === "string" ? { totpCode: parsed.totpCode } : {}),
   };
-}
-
-/**
- * 使用本次握手派生的 `s2cKey` 与固定 `MINI_APP_LOGIN_RESPONSE_AAD` 将既有错误 `Response` 的 JSON 正文封装为加密信封，
- * 同时原样保留其 HTTP 状态码、`X-Request-Id` 与防缓存安全响应头。
- * @param s2cKey 服务端到客户端方向的 `AES-256-GCM` 加密密钥。
- * @param rawResponse 待加密封装的原始 JSON 响应。
- * @returns 正文已加密的 `Response` 实例。
- */
-async function encryptLoginResponseEnvelope(
-  s2cKey: CryptoKey,
-  rawResponse: Response
-): Promise<Response> {
-  const plainText: string = await rawResponse.text();
-  const envelope: Readonly<MiniAppEncryptedEnvelope> = await encryptMiniAppEnvelope(
-    s2cKey,
-    plainText,
-    LOGIN_RESPONSE_AAD_BYTES
-  );
-  const headers: Headers = new Headers(rawResponse.headers);
-  headers.delete("Content-Length");
-  headers.set("Content-Type", "application/json; charset=utf-8");
-  return new Response(JSON.stringify(envelope), {
-    status: rawResponse.status,
-    headers,
-  });
 }
 
 /**
@@ -369,9 +347,10 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
           });
         }
         const lockoutResponse: Response = checkSuperAdminPasswordLockout(request, authNowMs)!;
-        const encryptedLockoutResponse: Response = await encryptLoginResponseEnvelope(
+        const encryptedLockoutResponse: Response = await encryptJsonResponseEnvelope(
+          lockoutResponse,
           derivedKeys.s2cKey,
-          lockoutResponse
+          LOGIN_RESPONSE_AAD_BYTES
         );
         return attachClearMiniAppPageGateCookie(encryptedLockoutResponse, request);
       }
@@ -394,7 +373,11 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
         error: errorCode,
         remainingAttempts: remaining,
       });
-      return encryptLoginResponseEnvelope(derivedKeys.s2cKey, errorResponse);
+      return encryptJsonResponseEnvelope(
+        errorResponse,
+        derivedKeys.s2cKey,
+        LOGIN_RESPONSE_AAD_BYTES
+      );
     }
 
     miniAppPasswordGuardHolder.current = null;

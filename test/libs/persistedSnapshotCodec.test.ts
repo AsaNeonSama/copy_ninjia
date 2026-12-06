@@ -86,3 +86,32 @@ for (const at of ["", "2026-09-01T00:59:59Z", "2026/02/29 00:00:00", "2026/09/31
     expect((): AiMemorySnapshot => parseAiMemorySnapshot(bytes({ ...base, at }), source)).toThrow("$.buffer[0].at must be");
   });
 }
+
+test("非首条缓冲消息的各类非法字段仍惰性报告精确下标与嵌套路径", (): void => {
+  const withSecond = (second: unknown): string => JSON.stringify({
+    version: 1,
+    buffer: [base, second],
+    summaries: [],
+    pendingSummary: null,
+    savedAt: timestamp,
+  });
+
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond("bad"), source))
+    .toThrow(`${source}: $.buffer[1] must be the current buffered message object.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, id: 0 }), source))
+    .toThrow(`${source}: $.buffer[1].id must be a nonzero safe integer.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, messageId: 0 }), source))
+    .toThrow(`${source}: $.buffer[1].messageId must be a positive safe integer.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, text: "" }), source))
+    .toThrow(`${source}: $.buffer[1].text must be a non-empty single-line string.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, replyTo: "bad" }), source))
+    .toThrow(`${source}: $.buffer[1].replyTo must be the current buffered reply reference object.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, replyTo: {
+    messageId: 1, id: 0, firstName: "甲", lastName: "", text: "正文",
+  } }), source)).toThrow(`${source}: $.buffer[1].replyTo.id must be a nonzero safe integer.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, pendingImage: {
+    origin: "command", caption: "第一行\n第二行",
+  } }), source)).toThrow(`${source}: $.buffer[1].pendingImage.caption must be a single-line string containing only ordinary spaces as whitespace.`);
+  expect((): AiMemorySnapshot => parseAiMemorySnapshot(withSecond({ ...base, at: "2026/02/29 00:00:00" }), source))
+    .toThrow(`${source}: $.buffer[1].at must be a valid local calendar time in YYYY/MM/DD HH:mm:ss format.`);
+});

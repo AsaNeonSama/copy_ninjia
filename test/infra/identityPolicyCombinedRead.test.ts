@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import {
-  isProtectedFromAdDisposal,
-  readAdCandidateSenderStatus,
-} from "../../packages/antiRaid/memberFacts";
+import { isProtectedFromAdDisposal } from "../../packages/antiRaid/memberFacts";
 import { identityPolicyCache, resetIdentityStorageCache } from "../../packages/cache/main/identityStorage";
 import { SUPER_ADMIN_USER_ID } from "../../packages/config/bot";
 import { DAY_MS } from "../../packages/consts/time";
@@ -118,7 +115,7 @@ describe("身份策略单次 LRU 合并读取等价与不变量", () => {
       sequence.push(ids[state % ids.length]!);
     }
 
-    // 1. 候选构建读取（readAdCandidateSenderStatus vs (isWhitelisted || hasActiveTemporaryAdBypassAt) + isUserBlocked）
+    // 1. 候选构建读取（readEffectiveWhitelistOrBlocked vs (isWhitelisted || hasActiveTemporaryAdBypassAt) + isUserBlocked）
     seedMixedIdentities(ids);
     const baselineCandidate: ("allowed" | "blocked" | "none")[] = [];
     for (const id of sequence) {
@@ -135,7 +132,7 @@ describe("身份策略单次 LRU 合并读取等价与不变量", () => {
     seedMixedIdentities(ids);
     const combinedCandidate: ("allowed" | "blocked" | "none")[] = [];
     for (const id of sequence) {
-      combinedCandidate.push(readAdCandidateSenderStatus(id, BASE_NOW_MS));
+      combinedCandidate.push(readEffectiveWhitelistOrBlocked(id, BASE_NOW_MS));
     }
     const combinedCandidateOrder: number[] = [...identityPolicyCache.keys()];
 
@@ -176,7 +173,7 @@ describe("身份策略单次 LRU 合并读取等价与不变量", () => {
 
     const getSpy = spyOn(identityPolicyCache, "get");
     try {
-      expect(readAdCandidateSenderStatus(regularId, BASE_NOW_MS)).toBe("blocked");
+      expect(readEffectiveWhitelistOrBlocked(regularId, BASE_NOW_MS)).toBe("blocked");
       expect(getSpy).toHaveBeenCalledTimes(1);
 
       getSpy.mockClear();
@@ -188,7 +185,7 @@ describe("身份策略单次 LRU 合并读取等价与不变量", () => {
       expect(getSpy).toHaveBeenCalledTimes(1);
 
       getSpy.mockClear();
-      expect(readAdCandidateSenderStatus(SUPER_ADMIN_USER_ID, BASE_NOW_MS)).toBe("allowed");
+      expect(readEffectiveWhitelistOrBlocked(SUPER_ADMIN_USER_ID, BASE_NOW_MS)).toBe("allowed");
       expect(isProtectedFromAdDisposal(SUPER_ADMIN_USER_ID)).toBeTrue();
       expect(getEffectiveWhitelistPermissions(SUPER_ADMIN_USER_ID)).toBeDefined();
       expect(getSpy).not.toHaveBeenCalled();
@@ -241,23 +238,22 @@ describe("身份策略单次 LRU 合并读取等价与不变量", () => {
         idPermanent,
         idInactiveTemp,
       ]) {
-        readAdCandidateSenderStatus(id);
+        readEffectiveWhitelistOrBlocked(id);
         isProtectedFromAdDisposal(id);
         getEffectiveWhitelistPermissions(id);
       }
       // 永久白名单即使关闭 isCanBypassAdDetection 也受保护且放行，无需触碰墙钟。
-      expect(readAdCandidateSenderStatus(idPermanent)).toBe("allowed");
+      expect(readEffectiveWhitelistOrBlocked(idPermanent)).toBe("allowed");
       expect(isProtectedFromAdDisposal(idPermanent)).toBeTrue();
       expect(clockSpy).not.toHaveBeenCalled();
 
       // 显式传入 now 时，即使存在已授予的临时免检也不读墙钟。
-      expect(readAdCandidateSenderStatus(idActiveTemp, BASE_NOW_MS)).toBe("allowed");
       expect(readEffectiveWhitelistOrBlocked(idActiveTemp, BASE_NOW_MS)).toBe("allowed");
       expect(readEffectiveWhitelistOrBlocked(idBlocked, BASE_NOW_MS)).toBe("blocked");
       expect(clockSpy).not.toHaveBeenCalled();
 
       // 省略 now 且命中已授予的临时免检时按需读一次墙钟。
-      expect(readAdCandidateSenderStatus(idActiveTemp)).toBe("allowed");
+      expect(readEffectiveWhitelistOrBlocked(idActiveTemp)).toBe("allowed");
       expect(isProtectedFromAdDisposal(idActiveTemp)).toBeTrue();
       expect(clockSpy).toHaveBeenCalledTimes(2);
     } finally {

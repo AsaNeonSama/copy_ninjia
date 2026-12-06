@@ -47,7 +47,6 @@ const loggerWarn = mock((..._args: unknown[]): void => {});
 const loggerError = mock((..._args: unknown[]): void => {});
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: SUPER_ADMIN_ID,
 }));
 mock.module("../../packages/infra/botAdmin", () => ({ botChatPermissionsIn }));

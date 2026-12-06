@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { JoinLogDiskMessage, ReadJoinLogRequest } from "../../../packages/types/diskIO/messages";
 import type { JoinLogFileCache } from "../../../packages/types/diskIO/storage";
-import { FLUSH_MAX_ENTRIES } from "../../../packages/consts/diskIO/appendOnly";
+import { DAY_FILE_JSON_INDENT, FLUSH_MAX_ENTRIES } from "../../../packages/consts/diskIO/appendOnly";
 import { DAY_MS } from "../../../packages/consts/time";
 import { JOIN_LOG_REOPEN_RETRY_MS } from "../../../packages/consts/diskIO/joinLog";
 import { writeFileEntries } from "../../../packages/workers/diskIO/joinLogWrites";
@@ -20,6 +20,7 @@ import {
   maintainJoinLogFiles,
   maintainJoinLogRetention,
   readJoinLog,
+  assertJoinLogSchema,
   isRecentJoinLogDay,
   joinLogSnapshotChunks,
   joinLogSnapshotEntryBytes,
@@ -574,6 +575,56 @@ describe("diskIO/joinLogFiles", () => {
       "    \"joinedAt\": 1800000000042\n" +
       "  }"
     );
+  });
+
+  test("单条、多条与跨分块快照输出与标准 JSON.stringify 逐字节等价", () => {
+    for (const count of [1, 2, 1_500]) {
+      const records: Map<number, { userId: number; joinedAt: number }> =
+        new Map<number, { userId: number; joinedAt: number }>();
+      const expectedObject: Record<string, { userId: number; joinedAt: number }> = {};
+      for (let userId: number = 1; userId <= count; userId += 1) {
+        const record: { userId: number; joinedAt: number } = {
+          userId,
+          joinedAt: 1_700_000_000_000 + userId,
+        };
+        records.set(userId, record);
+        expectedObject[`${record.joinedAt}:${record.userId}`] = record;
+      }
+      const chunks: string[] = [...joinLogSnapshotChunks(records)];
+      const content: string = chunks.join("");
+      const expectedText: string = JSON.stringify(expectedObject, null, DAY_FILE_JSON_INDENT);
+
+      expect(content).toBe(expectedText);
+      expect(UTF8_ENCODER.encode(content).byteLength).toBe(measureJoinLogSnapshotBytes(records));
+      if (count === 1_500) {
+        expect(chunks.length).toBeGreaterThan(1);
+        for (const chunk of chunks) {
+          expect(UTF8_ENCODER.encode(chunk).byteLength).toBeLessThanOrEqual(
+            JOIN_LOG_SNAPSHOT_CHUNK_BYTES + 2
+          );
+        }
+      }
+    }
+  });
+
+  test("assertJoinLogSchema 接受两键任意顺序并拒绝缺键、多键、错键与非法值", () => {
+    expect((): void => assertJoinLogSchema("fixture", {
+      "100:1": { userId: 1, joinedAt: 100 },
+      "200:2": { joinedAt: 200, userId: 2 },
+    })).not.toThrow();
+
+    for (const bad of [
+      { "100:1": { userId: 1 } },
+      { "100:1": { userId: 1, joinedAt: 100, extra: true } },
+      { "100:1": { userId: 1, other: 100 } },
+      { "100:1": { userId: 0, joinedAt: 100 } },
+      { "100:1": { userId: 1, joinedAt: -1 } },
+      { "100:1": { userId: 1.5, joinedAt: 100 } },
+      { "100:1": null },
+      { "100:1": [] },
+    ]) {
+      expect((): void => assertJoinLogSchema("fixture", bad)).toThrow("$.<record>");
+    }
   });
 
   test("群日索引使用 LRU 并始终受硬顶约束", async () => {

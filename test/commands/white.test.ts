@@ -5,7 +5,7 @@ import { replyCommandNoticeVia, settleTestBatch } from "../helpers/common";
 import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
 import { longestTemplatePart } from "../helpers/templateText";
 
-/** 本文件的默认通知风格（BOT_ATMOSPHERE 替身为 teasing）下 /white 的文案表。 */
+/** preload 接管的默认通知风格（`botAtmosphereState` 为 teasing）下 /white 的文案表。 */
 const TEASING_WHITE = ATMOSPHERE_TEXTS.teasing.WHITE_COMMAND_TEXTS;
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
@@ -24,7 +24,8 @@ const hasWhitelistPermission = mock(
 const clearIdentityAdDetection = mock((_id: number): boolean => true);
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing", SUPER_ADMIN_USER_ID: 1 }));
+  SUPER_ADMIN_USER_ID: 1,
+}));
 mock.module("../../packages/antiRaid", () => ({
   clearIdentityAdDetection,
 }));

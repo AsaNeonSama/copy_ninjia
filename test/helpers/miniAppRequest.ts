@@ -1,9 +1,10 @@
 /**
- * Mini App 服务端进程内 HTTP 请求分发与 TLS 模式 ECDH 登录握手测试助手：
+ * Mini App 服务端进程内 HTTP 请求分发、TLS 模式 ECDH 登录握手与超级管理员请求头工厂测试助手：
  * - `dispatchRawMiniAppTestRequest` 原样复刻 `Bun.serve` 的 `routes` 精确匹配与 `fetch` 兜底顺序；
  * - `dispatchMiniAppTestRequest` 在此基础上为携带活跃会话令牌的已认证加密路由自动执行 AES-256-GCM 查询参数封装（`?e=`）、请求信封加密与响应信封解密核验；
  * - `performMiniAppTestEcdhLogin` 完整复刻 `GET /api/auth/precheck`（Ed25519 验签）→ `POST /api/auth/login`（临时 X25519 ECDH + HKDF-SHA256 双向加解密）换取 45 分钟 AES PSK 的真实端到端流程；
- *   客户端角色一律调用 `packages/mini-app-frontend/` 的实现，服务端角色由被测路由完成。
+ *   客户端角色一律调用 `packages/mini-app-frontend/` 的实现，服务端角色由被测路由完成；
+ * - `createSuperAdminHeaders` 基于调用方动态注入的 `issueMiniAppAuthSession` 构造复用活跃会话的超管请求头。
  */
 
 import { miniAppAuthSessions } from "../../packages/cache/main/miniApp";
@@ -49,8 +50,10 @@ import { setMiniAppServerSigningPublicKeyForTest } from "../../packages/mini-app
 import type {
   MiniAppAuthHandshakeOffer,
   MiniAppAuthPrecheckResponse,
+  MiniAppAuthSession,
 } from "../../packages/types/miniApp/auth";
 import type { MiniAppEncryptedPayload } from "../../packages/types/miniApp/configs";
+import { buildSuperAdminHeaders, ensureReusableTestSession } from "./miniAppInitData";
 
 /**
  * 判断归一化后的路由路径与 HTTP 方法在服务端是否启用会话临时密钥加密。
@@ -468,4 +471,40 @@ export async function performMiniAppTestEcdhLogin({
     status: loginResponse.status,
     payload,
   };
+}
+
+/** `createSuperAdminHeaders` 构造复用活跃会话的超级管理员测试请求头工厂的参数。 */
+export interface CreateSuperAdminHeadersOptions {
+  /** 当前生效的 Bot Token。 */
+  readonly botToken: string;
+  /** 超级管理员数字 ID。 */
+  readonly superAdminUserId: number;
+  /** 调用方动态导入的 `issueMiniAppAuthSession` 会话签发函数。 */
+  readonly issueSession: (nowMs?: number) => Readonly<MiniAppAuthSession>;
+  /** 可选附加用户名（如 `"super_admin"`）。 */
+  readonly username?: string;
+  /** 可选 `Content-Type` 头（如 `"application/json"`）。 */
+  readonly contentType?: string;
+}
+
+/**
+ * 构造复用活跃测试会话的超级管理员请求头工厂；由调用方注入动态导入的 `issueSession` 以保持 `mock.module` 时序。
+ * @param options Bot Token、超管 ID、会话签发函数与可选附加头字段。
+ * @returns 每次调用返回最新签名 `initData` 与有效会话令牌请求头的无参函数。
+ */
+export function createSuperAdminHeaders({
+  botToken,
+  superAdminUserId,
+  issueSession,
+  username,
+  contentType,
+}: Readonly<CreateSuperAdminHeadersOptions>): () => Record<string, string> {
+  return (): Record<string, string> =>
+    buildSuperAdminHeaders({
+      botToken,
+      superAdminUserId,
+      sessionToken: ensureReusableTestSession(issueSession).token,
+      username,
+      contentType,
+    });
 }

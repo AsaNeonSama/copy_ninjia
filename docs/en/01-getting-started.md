@@ -216,7 +216,7 @@ config/
          - `daily_limit` (default `TTS_DEFAULT_DAILY_LIMIT`) and `daily_reserve_quota` (default `TTS_DEFAULT_DAILY_RESERVE_QUOTA`, must be less than `daily_limit`) partition daily synthesis volume between AI chatter and administrative `/send`/cron broadcasts.
     3. **Search & Moderation**:
        - `web_search`: Function tool for real-time web search (`max_calls_per_use` limits calls per turn, default `WEB_SEARCH_DEFAULT_MAX_CALLS_PER_USE`). If omitted, the text model's native search is used if supported.
-       - `ad_detect`: Dedicated multimodal and text spam/ad classifier model (inspects text, photos, stickers, and custom emojis). With `provider: "google"`, an optional boolean `use_decision` (default `false`) enables the Google Decisions API. Omitting this block disables ad detection.
+       - `ad_detect`: Dedicated multimodal and text spam/ad classifier model (inspects text, photos, stickers, and custom emojis). With `provider: "google"` or `provider: "openai"`, an optional boolean `use_decision` (default `false`) enables the Google or OpenAI Decisions API. Omitting this block disables ad detection.
     4. **Common Capability Attributes**:
        - `provider`: `google` | `openai` | `anthropic`.
        - `api_key`: API key string (placeholders trigger startup failure).

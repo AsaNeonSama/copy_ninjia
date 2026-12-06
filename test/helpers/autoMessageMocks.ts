@@ -6,6 +6,7 @@
  */
 
 import { mock } from "bun:test";
+import type { ChatState } from "../../packages/types/chatState";
 import type { TranslateState } from "../../packages/types/translate";
 import { clearAbuseMarkedUsers } from "../../packages/aiChat/abuseMark";
 import { chatQaEntries } from "../../packages/cache/main/qa";
@@ -47,11 +48,27 @@ export const autoMessageCopyState: { targetId: number | undefined } = { targetId
 /** 各群的翻译会话；`getChatState(chatId).translate` 按群读取，没有条目即无会话。 */
 export const autoMessageTranslateSessions = new Map<number, readonly TranslateState[]>();
 
+/**
+ * 按当前测试旋钮 `autoMessageChatState` 与 `autoMessageTranslateSessions` 构造本群状态快照。
+ * @param chatId 目标群 ID。
+ * @returns 供 `chatStateStorage.getChatState` 与入口测试包装器共用的群状态快照。
+ */
+export function readAutoMessageChatState(chatId: number): Readonly<ChatState> {
+  return {
+    translate: autoMessageTranslateSessions.get(chatId),
+    isAIChatEnabled: autoMessageChatState.isAIChatEnabled,
+    isTranslationEnabled: autoMessageChatState.isTranslationEnabled,
+    isInitEnabled: autoMessageChatState.isInitEnabled,
+    quietUntil: autoMessageChatState.quietUntilOffsetMs === undefined
+      ? undefined
+      : Date.now() + autoMessageChatState.quietUntilOffsetMs,
+  } as Readonly<ChatState>;
+}
+
 mock.module("../../packages/infra/telegram", () => ({
   copyMessage: copyMessageMock,
   sendMessage: sendMessageMock,
   sendVoiceWithResult: async (): Promise<undefined> => undefined,
-  bot: { api: {} },
   logApiError: (): void => {},
 }));
 mock.module("../../packages/infra/storage/stateStore", () => ({
@@ -63,15 +80,7 @@ mock.module("../../packages/infra/chatStateStorage", () => ({
   clearChatStateField: (): boolean => false,
   disableChatStateSwitch: (): boolean => false,
   getActiveProxySendTarget: (): undefined => undefined,
-  getChatState: (chatId: number): Record<string, unknown> => ({
-    translate: autoMessageTranslateSessions.get(chatId),
-    isAIChatEnabled: autoMessageChatState.isAIChatEnabled,
-    isTranslationEnabled: autoMessageChatState.isTranslationEnabled,
-    isInitEnabled: autoMessageChatState.isInitEnabled,
-    quietUntil: autoMessageChatState.quietUntilOffsetMs === undefined
-      ? undefined
-      : Date.now() + autoMessageChatState.quietUntilOffsetMs,
-  }),
+  getChatState: readAutoMessageChatState,
   getChatStateCache: (): ReadonlyMap<number, unknown> => new Map(),
   getOrCreateChatState: (): Record<string, unknown> => ({}),
   persistChatState: async (): Promise<void> => {},

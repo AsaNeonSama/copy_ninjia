@@ -13,7 +13,10 @@ import {
   adDetectGoogleClientHolder,
   adDetectGoogleDecisionClientHolder,
 } from "../../../cache/workers/antiRaid/google";
-import { adDetectOpenAiClientHolder } from "../../../cache/workers/antiRaid/openai";
+import {
+  adDetectOpenAiClientHolder,
+  adDetectOpenAiDecisionClientHolder,
+} from "../../../cache/workers/antiRaid/openai";
 import { adDetectAnthropicClientHolder } from "../../../cache/workers/antiRaid/anthropic";
 import { adoptAdDetectConfig } from "../../../config/adDetectConfig";
 import { adoptAdDetectAgentConfig } from "../../../config/agent";
@@ -36,6 +39,7 @@ export function adoptAdDetectConfigMessage(msg: AntiRaidAgentConfigMessage): voi
   adDetectGoogleClientHolder.current = null;
   adDetectGoogleDecisionClientHolder.current = null;
   adDetectOpenAiClientHolder.current = null;
+  adDetectOpenAiDecisionClientHolder.current = null;
   adDetectAnthropicClientHolder.current = null;
   adDetectVisionSupport.current = "unknown";
   if (msg.adDetectConfig !== null) {

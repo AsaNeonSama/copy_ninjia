@@ -263,9 +263,15 @@ export function assertStoredIdentityPolicies(
     )
     .iterate();
   for (const row of whitelistRows) {
-    const path: string = storageRowSource(source, "permission_list", row.id);
-    assertTelegramIdentityId(row.id, path);
-    decodeWhitelistEntryData(row.data, path);
+    try {
+      assertTelegramIdentityId(row.id, source);
+      decodeWhitelistEntryData(row.data, source);
+    } catch (error: unknown) {
+      const path: string = storageRowSource(source, "permission_list", row.id);
+      assertTelegramIdentityId(row.id, path);
+      decodeWhitelistEntryData(row.data, path);
+      throw error;
+    }
   }
   const blocklistRows: IterableIterator<StoredIdentityPolicyRow> = database.$client
     .query<StoredIdentityPolicyRow, []>(
@@ -273,9 +279,15 @@ export function assertStoredIdentityPolicies(
     )
     .iterate();
   for (const row of blocklistRows) {
-    const path: string = storageRowSource(source, "blocklist_entries", row.id);
-    assertTelegramIdentityId(row.id, path);
-    decodeBlocklistEntryData(row.data, path);
+    try {
+      assertTelegramIdentityId(row.id, source);
+      decodeBlocklistEntryData(row.data, source);
+    } catch (error: unknown) {
+      const path: string = storageRowSource(source, "blocklist_entries", row.id);
+      assertTelegramIdentityId(row.id, path);
+      decodeBlocklistEntryData(row.data, path);
+      throw error;
+    }
   }
   const temporaryRows: IterableIterator<{
     readonly id: number;
@@ -300,10 +312,16 @@ export function assertStoredIdentityPolicies(
     "FROM temporary_ad_bypass_entries ORDER BY id ASC;"
   ).iterate();
   for (const row of temporaryRows) {
-    const path: string = `${source}:temporary_ad_bypass_entries[${row.id}]`;
-    assertTelegramIdentityId(row.id, path);
+    try {
+      assertTelegramIdentityId(row.id, source);
+    } catch (error: unknown) {
+      assertTelegramIdentityId(row.id, storageRowSource(source, "temporary_ad_bypass_entries", row.id));
+      throw error;
+    }
     if (row.adBypass !== 0 && row.adBypass !== 1) {
-      throw new Error(`${path}.ad_bypass: expected SQLite integer 0 or 1.`);
+      throw new Error(
+        `${storageRowSource(source, "temporary_ad_bypass_entries", row.id)}.ad_bypass: expected SQLite integer 0 or 1.`
+      );
     }
     const activity: StoredTemporaryAdBypassActivity = {
       id: row.id,
@@ -314,7 +332,15 @@ export function assertStoredIdentityPolicies(
       countedAt: row.countedAt,
       qualifiedAt: row.qualifiedAt,
     };
-    assertTemporaryAdBypassActivity(activity, path);
+    try {
+      assertTemporaryAdBypassActivity(activity, source);
+    } catch (error: unknown) {
+      assertTemporaryAdBypassActivity(
+        activity,
+        storageRowSource(source, "temporary_ad_bypass_entries", row.id)
+      );
+      throw error;
+    }
   }
 }
 
@@ -406,18 +432,6 @@ export function readStorageDatabasePendingRemovalPage(
   database: StorageDatabase,
   afterRemovalId: number | null
 ): readonly StoredPendingRemovalStartupRow[] {
-  if (afterRemovalId === null) {
-    return database
-      .select({
-        removalId: pendingBlockedRemovals.removalId,
-        data: guardedStrictJsonbTextProjection(pendingBlockedRemovals.data),
-        storageClass: jsonbStorageClass(pendingBlockedRemovals.data),
-      })
-      .from(pendingBlockedRemovals)
-      .orderBy(asc(pendingBlockedRemovals.removalId))
-      .limit(BLOCKLIST_REMOVAL_HYDRATION_PAGE_SIZE)
-      .all();
-  }
   return database
     .select({
       removalId: pendingBlockedRemovals.removalId,
@@ -425,7 +439,7 @@ export function readStorageDatabasePendingRemovalPage(
       storageClass: jsonbStorageClass(pendingBlockedRemovals.data),
     })
     .from(pendingBlockedRemovals)
-    .where(gt(pendingBlockedRemovals.removalId, afterRemovalId))
+    .where(afterRemovalId === null ? undefined : gt(pendingBlockedRemovals.removalId, afterRemovalId))
     .orderBy(asc(pendingBlockedRemovals.removalId))
     .limit(BLOCKLIST_REMOVAL_HYDRATION_PAGE_SIZE)
     .all();

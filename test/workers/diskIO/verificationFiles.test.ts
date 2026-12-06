@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recoverVerificationDay } from "./verificationDayRecovery";
+import { decodeVerificationDay, storedVerificationSnapshot } from "../../../packages/workers/diskIO/verificationCodec";
 import {
   adoptVerificationDay,
   compactVerificationDay,
@@ -918,5 +919,39 @@ describe("pending verification daily append JSON", () => {
     }]);
     expect(verificationPendingChanges.size).toBe(0);
     expect((await recoverVerificationDay(DAY_ONE, dir)).get("-1001:42")).toMatchObject({ revision: 1 });
+  });
+
+  test("decodeVerificationDay 仅遍历自有属性、拦截自有 __proto__ 并忽略原型链可枚举键", () => {
+    const active: VerificationSnapshot = snapshot(1);
+    const validJson: string = JSON.stringify({
+      "-1001:42": storedVerificationSnapshot(active),
+      "-1001:43": null,
+    });
+    const decoded = decodeVerificationDay("fixture.json", validJson);
+    expect([...decoded.keys()]).toEqual(["-1001:42", "-1001:43"]);
+    expect(decoded.get("-1001:42")).toEqual(active);
+    expect(decoded.get("-1001:43")).toBeNull();
+
+    // JSON.parse 会将 "__proto__" 解析为自有可枚举属性，必须被校验并拒绝。
+    expect(() => decodeVerificationDay("fixture.json", '{"__proto__":null}'))
+      .toThrow("$.<record> must be a current verification record or null tombstone");
+    expect(() => decodeVerificationDay("fixture.json", '{"-1001:42":null,"__proto__":null}'))
+      .toThrow("$.<record> must be a current verification record or null tombstone");
+
+    // 原型链上的可枚举属性必须被 Object.hasOwn 过滤掉。
+    const protoKey: string = "__copyNinjiaTestInheritedVerificationKey__";
+    Object.defineProperty(Object.prototype, protoKey, {
+      value: "not-a-verification-record",
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const filtered = decodeVerificationDay("fixture.json", validJson);
+      expect([...filtered.keys()]).toEqual(["-1001:42", "-1001:43"]);
+      expect(filtered.has(protoKey)).toBeFalse();
+    } finally {
+      delete (Object.prototype as Record<string, unknown>)[protoKey];
+    }
   });
 });

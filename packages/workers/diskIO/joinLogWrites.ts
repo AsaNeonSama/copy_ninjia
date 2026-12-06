@@ -186,15 +186,15 @@ async function takeOverJoinLogFile(path: string): Promise<JoinLogFileCache> {
   const parsed: Record<string, JoinLogRecord> = existing === null
     ? {}
     : existing.parsed;
+  const latestByUser: Map<number, JoinLogRecord> =
+    latestJoinLogRecords(parsed);
   const state: AppendOnlyFileState = existing === null
     ? await openAppendOnlyFile(path, PERSISTED_FILE_MODE)
     : openValidatedAppendOnlyFile({
       path,
       content: existing.content,
-      empty: Object.keys(parsed).length === 0,
+      empty: latestByUser.size === 0,
     });
-  const latestByUser: Map<number, JoinLogRecord> =
-    latestJoinLogRecords(parsed);
   if (latestByUser.size > JOIN_LOG_MAX_USERS_PER_CHAT_DAY) {
     return invalidInput(
       path,

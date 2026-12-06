@@ -194,17 +194,31 @@ async function collectIdentityPageIds(
   const requestedPage: number = clampRequestedPage(params.page);
 
   if (params.afterId !== undefined && params.afterId !== null) {
-    const cursorSweep: IdentityIdPage = await readOverlaySweepPage(
-      table,
-      params.afterId
-    );
+    const collected: number[] = [];
+    let cursor: number = params.afterId;
+    let sweep: IdentityIdPage;
+    while (true) {
+      sweep = await readOverlaySweepPage(table, cursor);
+      for (const id of sweep.ids) {
+        collected.push(id);
+      }
+      if (
+        collected.length >= pageSize ||
+        sweep.done ||
+        sweep.nextCursor === null ||
+        sweep.nextCursor <= cursor
+      ) {
+        break;
+      }
+      cursor = sweep.nextCursor;
+    }
     const knownTotal: number = getIdentityEntryCount(table);
-    const sliceIds: readonly number[] = cursorSweep.ids.slice(0, pageSize);
+    const sliceIds: readonly number[] = collected.slice(0, pageSize);
     const hasMore: boolean =
-      cursorSweep.ids.length > sliceIds.length || !cursorSweep.done;
+      collected.length > sliceIds.length || !sweep.done;
     const nextAfterId: number | null =
       hasMore && sliceIds.length > 0 ? sliceIds[sliceIds.length - 1]! : null;
-    const total: number = Math.max(knownTotal, sliceIds.length);
+    const total: number = Math.max(knownTotal, collected.length);
     const totalPages: number = totalPagesFor(total, pageSize);
     return {
       sliceIds,

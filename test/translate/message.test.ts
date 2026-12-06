@@ -91,6 +91,7 @@ function holdNextTranslation(): { readonly result: PromiseWithResolvers<string |
 }
 
 beforeEach(() => {
+  translateRuntime.accepting = true;
   translateRuntime.controller = new AbortController();
   translateStates.clear();
   chatStateFor(-1001);
@@ -360,6 +361,16 @@ describe("独立翻译消息", () => {
     result.resolve("こんにちは");
     await Promise.allSettled([...translateRuntime.tasks]);
 
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  test("translateRuntime.accepting 关闭（停机排空）后直接拒绝入队，不写积压表也不排任务", async (): Promise<void> => {
+    translateRuntime.accepting = false;
+    queueTranslateMessage(params("你好", "ja"));
+
+    expect(translateMessageBacklogs.size).toBe(0);
+    expect(translateRuntime.tasks.size).toBe(0);
+    expect(translateText).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
   });
 });

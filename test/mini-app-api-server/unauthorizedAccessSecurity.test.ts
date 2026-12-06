@@ -434,7 +434,8 @@ describe("Mini App 服务端未授权访问全路由安全矩阵", () => {
       ["/api/status", { [MINI_APP_INIT_DATA_HEADER]: validInitData, authorization: `${MINI_APP_TMA_AUTH_PREFIX}${otherInitData}` }, 401, "INVALID_SIGNATURE"],
       ["/api/status", { [MINI_APP_INIT_DATA_HEADER]: `auth_date=1&hash=${"a".repeat(MINI_APP_MAX_INIT_DATA_LENGTH)}` }, 401, "MALFORMED_INIT_DATA"],
       ["/api/status", { [MINI_APP_INIT_DATA_HEADER]: `auth_date=1&hash=${"a".repeat(64)}&x=\u0007` }, 401, "MALFORMED_INIT_DATA"],
-      ["/api/status", { [MINI_APP_INIT_DATA_HEADER]: "auth_date=1700000000&user=%7B%7D" }, 401, "MALFORMED_INIT_DATA"],
+      ["/api/status", { [MINI_APP_INIT_DATA_HEADER]: "auth_date=1700000000&user=%7B%7D" }, 401, "MISSING_HASH"],
+      ["/api/status", { [MINI_APP_INIT_DATA_HEADER]: `user=%7B%7D&hash=${"a".repeat(64)}` }, 401, "MALFORMED_INIT_DATA"],
       [`${downloadPath}?initData=${"x".repeat(MINI_APP_MAX_INIT_DATA_LENGTH + 5)}`, {}, 401, "MISSING_INIT_DATA"],
       [`${downloadPath}?initData=${encodeURIComponent(`auth_date=1&hash=${"a".repeat(64)}&\u0007=1`)}`, {}, 401, "MISSING_INIT_DATA"],
       [`${downloadPath}?initData=only_user_no_hash`, {}, 401, "MISSING_INIT_DATA"],
@@ -468,6 +469,7 @@ describe("Mini App 服务端未授权访问全路由安全矩阵", () => {
       [signInitDataForUser(SUPER_ADMIN_USER_ID, nowSec, "123456:wrong-bot-token"), true, 401, "INVALID_SIGNATURE"],
       [signedForIntruder.toString(), true, 401, "INVALID_SIGNATURE"],
       [`auth_date=${nowSec}&user=%7B%22id%22%3A1%7D&hash=${"z".repeat(64)}`, true, 401, "MALFORMED_INIT_DATA"],
+      [`auth_date=${nowSec}&user=%7B%22id%22%3A1%7D&xhash=${"a".repeat(64)}`, true, 401, "MISSING_HASH"],
       [`${validSuperAdminRaw}&auth_date=${nowSec}`, true, 401, "MALFORMED_INIT_DATA"],
       [signInitDataForUser(SUPER_ADMIN_USER_ID, nowSec - MINI_APP_AUTH_MAX_AGE_SECONDS - 10), false, 401, "EXPIRED_AUTH_DATE"],
       // 未来偏移超限即使携带有效 45 分钟解锁会话也不可豁免。

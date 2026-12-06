@@ -11,8 +11,6 @@ import type {
 } from "../../packages/types/miniApp/identities";
 import { botPermissions } from "../helpers/botPermissions";
 import {
-  buildSuperAdminHeaders,
-  ensureReusableTestSession,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -32,24 +30,21 @@ const {
   prepareMiniAppPicker,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
-const { dispatchMiniAppTestRequest } = await import("../helpers/miniAppRequest");
+const {
+  createSuperAdminHeaders,
+  dispatchMiniAppTestRequest,
+} = await import("../helpers/miniAppRequest");
 const { bot } = await import("../../packages/infra/telegram/mainClient");
 
 /** 夹具群 ID。 */
 const CHAT_ID: number = -1_009_500_001;
 
-/**
- * 构造超级管理员的签名与密码会话请求头。
- * @returns 请求头。
- */
-function superAdminHeaders(): Record<string, string> {
-  return buildSuperAdminHeaders({
-    botToken: BOT_TOKEN,
-    superAdminUserId: SUPER_ADMIN_USER_ID,
-    sessionToken: ensureReusableTestSession(issueMiniAppAuthSession).token,
-    contentType: "application/json",
-  });
-}
+const superAdminHeaders: () => Record<string, string> = createSuperAdminHeaders({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+  issueSession: issueMiniAppAuthSession,
+  contentType: "application/json",
+});
 
 /**
  * 以超级管理员身份发一条 JSON 请求，返回状态码与错误码。

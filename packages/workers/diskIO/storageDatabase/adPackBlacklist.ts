@@ -22,6 +22,11 @@ import {
 } from "../../../database/interact/adPackBlacklist";
 import { errorMessage } from "../../../libs/errorMessage";
 import { invalidInput } from "../../../libs/inputValidation";
+import {
+  buildEffectiveCursorPage,
+  compareStringsAscending,
+} from "../../../libs/pagination";
+import type { OverlaidCursorPage } from "../../../libs/pagination";
 import { storageWriteCost } from "../../../libs/storageWriteBudget";
 import type {
   AdPackBlacklistKind,
@@ -46,19 +51,6 @@ import {
   storageSource,
 } from "./context";
 import { flushIfStorageFull } from "./flush";
-
-/**
- * 按 ASCII 字典序升序比较两个包名。
- *
- * @param left 左侧包名。
- * @param right 右侧包名。
- * @returns 升序比较结果（`-1`、`0` 或 `1`）。
- */
-function comparePackNamesAscending(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
 
 /**
  * 校验并接收一条广告包黑名单写入或删除，不设条数硬上限，按 `(kind, pack)` 覆写进事务缓冲。
@@ -190,33 +182,25 @@ function effectiveAdPackBlacklistPage(
 ): AdPackBlacklistPage {
   const pendingWrites: Map<string, PendingAdPackBlacklistWrite> =
     pendingAdPackBlacklistWrites[kind];
-  if (pendingWrites.size > AD_PACK_BLACKLIST_PAGE_PENDING_DELTA_MAX_ENTRIES) {
-    throw new Error(
-      `Pending ad pack blacklist ${kind} delta exceeds ${AD_PACK_BLACKLIST_PAGE_PENDING_DELTA_MAX_ENTRIES} entries; ` +
-      "refusing to expand a blacklist page."
-    );
-  }
-  const storedPacks: readonly string[] = readStoredAdPackBlacklistPage(
-    requireStorageDatabase(),
-    kind,
-    { afterPack, limit: AD_PACK_BLACKLIST_PAGE_SIZE + pendingWrites.size + 1 }
-  );
-  const candidates: Set<string> = new Set<string>();
-  for (const pack of storedPacks) {
-    if (pendingWrites.get(pack)?.blacklisted !== false) candidates.add(pack);
-  }
-  for (const [pack, pending] of pendingWrites) {
-    if (pending.blacklisted && (afterPack === null || pack > afterPack)) {
-      candidates.add(pack);
-    }
-  }
-  const ordered: string[] = [...candidates].sort(comparePackNamesAscending);
-  const done: boolean = ordered.length <= AD_PACK_BLACKLIST_PAGE_SIZE;
-  const packs: string[] = done ? ordered : ordered.slice(0, AD_PACK_BLACKLIST_PAGE_SIZE);
+  const page: Readonly<OverlaidCursorPage<string>> = buildEffectiveCursorPage({
+    afterCursor: afterPack,
+    pageSize: AD_PACK_BLACKLIST_PAGE_SIZE,
+    maxPendingDelta: AD_PACK_BLACKLIST_PAGE_PENDING_DELTA_MAX_ENTRIES,
+    pendingDeltaLabel: `ad pack blacklist ${kind}`,
+    pageKindLabel: "blacklist",
+    pendingWrites,
+    readStoredPage: (limit: number): readonly string[] => readStoredAdPackBlacklistPage(
+      requireStorageDatabase(),
+      kind,
+      { afterPack, limit }
+    ),
+    isDeleted: (pending: PendingAdPackBlacklistWrite): boolean => !pending.blacklisted,
+    compare: compareStringsAscending,
+  });
   return {
-    packs,
-    nextCursor: packs.length === 0 ? afterPack : packs[packs.length - 1]!,
-    done,
+    packs: page.items,
+    nextCursor: page.nextCursor,
+    done: page.done,
   };
 }
 

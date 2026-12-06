@@ -7,7 +7,7 @@ import {
   clearStorageBusinessTables,
   seedStorageDatabase,
 } from "../../scripts/fixtures/storageDatabase";
-import { readStoredAdPackBlacklists } from "../../packages/database/interact/adPackBlacklist";
+import { readStoredAdPackBlacklists } from "../helpers/storageDatabase";
 import { readStoredChatQa } from "../../packages/database/interact/chatQa";
 import {
   closeStorageDatabase,

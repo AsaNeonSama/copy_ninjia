@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   budgetWithinDeadline,
   createMonotonicDeadline,
-  isMonotonicDeadlineExpired,
   remainingMonotonicTime,
 } from "../../packages/libs/monotonicDeadline";
 
@@ -19,7 +18,7 @@ describe("monotonic deadline", () => {
     expect(wallTime).toBe(200_000);
     expect(remainingMonotonicTime(deadline, clock)).toBe(60);
     monotonicTime += 60;
-    expect(isMonotonicDeadlineExpired(deadline, clock)).toBeTrue();
+    expect(remainingMonotonicTime(deadline, clock)).toBe(0);
   });
 
   test("零预算与负预算立即到期，到期后剩余值稳定为零", () => {
@@ -28,10 +27,11 @@ describe("monotonic deadline", () => {
     const zeroDeadline: number = createMonotonicDeadline(0, clock);
     const negativeDeadline: number = createMonotonicDeadline(-1, clock);
 
-    expect(isMonotonicDeadlineExpired(zeroDeadline, clock)).toBeTrue();
-    expect(isMonotonicDeadlineExpired(negativeDeadline, clock)).toBeTrue();
+    expect(remainingMonotonicTime(zeroDeadline, clock)).toBe(0);
+    expect(remainingMonotonicTime(negativeDeadline, clock)).toBe(0);
     monotonicTime += 1_000;
     expect(remainingMonotonicTime(zeroDeadline, clock)).toBe(0);
+    expect(remainingMonotonicTime(negativeDeadline, clock)).toBe(0);
   });
 
   test("分段预算取自身预算与总截止剩余时间的较小值，剩余时间向下取整", () => {

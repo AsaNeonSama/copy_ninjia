@@ -33,10 +33,6 @@ import type {
   MiniAppAdBlacklistsResponse,
 } from "../../packages/types/miniApp/adBlacklists";
 import { diskIOReplyStub, diskIOStub } from "../helpers/diskIOMock";
-import {
-  buildSuperAdminHeaders,
-  ensureReusableTestSession,
-} from "../helpers/miniAppInitData";
 
 const postedMessages: DiskBusinessMessage[] = [];
 const persistedListeners: ((reply: IdentityStoragePersistedReply) => void)[] = [];
@@ -152,22 +148,17 @@ const { mutateMiniAppAdBlacklist } = await import(
   "../../packages/mini-app-api-server/view/adBlacklists"
 );
 const {
+  createSuperAdminHeaders,
   dispatchMiniAppTestRequest: handleMiniAppHttpRequest,
   dispatchRawMiniAppTestRequest,
 } = await import("../helpers/miniAppRequest");
 
-/**
- * 构造携带有效超级管理员 `initData` 与会话令牌的测试请求头。
- * @returns HTTP 请求头字典。
- */
-function superAdminHeaders(): Record<string, string> {
-  return buildSuperAdminHeaders({
-    botToken: BOT_TOKEN,
-    superAdminUserId: SUPER_ADMIN_USER_ID,
-    sessionToken: ensureReusableTestSession(issueMiniAppAuthSession).token,
-    username: "super_admin",
-  });
-}
+const superAdminHeaders: () => Record<string, string> = createSuperAdminHeaders({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+  issueSession: issueMiniAppAuthSession,
+  username: "super_admin",
+});
 
 let savedStickerConfig: StickerConfig | null = null;
 

@@ -33,9 +33,6 @@ mock.module("../../packages/infra/telegram", () => ({
   sendMessageWithResult: sendMessageMock,
   deleteMessage: deleteMessageMock,
   setMessageReaction: setMessageReactionMock,
-  sendChooseStickerAction: mock(async (): Promise<boolean> => true),
-  sendTypingAction: mock(async (): Promise<boolean> => true),
-  sendUploadPhotoAction: mock(async (): Promise<boolean> => true),
   sendSticker: sendStickerMock,
 }));
 

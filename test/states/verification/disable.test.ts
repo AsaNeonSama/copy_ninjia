@@ -20,9 +20,7 @@ function pending(reminderMessageId: number | undefined, replyReminderMessageId: 
     invitedBy: 77,
     reminderMessageId,
     replyReminderMessageId,
-    replyReminderRequested: replyReminderMessageId !== undefined,
     welcomeAnchorMessageId: 704,
-    reminderSuperseded: false,
     joinedAt: NOW - 10_000,
     expiresAt: NOW + 50_000,
   };

@@ -35,7 +35,6 @@ mock.module("../../../packages/infra/telegram", () => ({
   deleteMessage: async (): Promise<boolean> => true,
   deleteMessageWithOutcome: async (): Promise<string> => "deleted",
   deleteMessageAfter(): void {},
-  kickChatMember: async (): Promise<boolean> => true,
   kickChatMemberWithOutcome: async (): Promise<"kicked"> => "kicked",
   probeChatMembership: async (): Promise<boolean> => true,
   answerCallbackQuery: async (): Promise<boolean> => true,

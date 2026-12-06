@@ -109,15 +109,67 @@ describe("Telegram 提示留存门禁的边界豁免", () => {
     ]);
   });
 
-  test("gag 与 /qa 边界文件以别名导入发送函数时按普通命令文本报错", async (): Promise<void> => {
-    // 命令目录按 readdir 顺序遍历，跨文件的报告顺序不固定。
+  test("gag 与 /qa 边界文件以别名导入 sendMessage/sendEphemeralMessage 时按边界校验调用点，且封堵括号与伪装导入绕过", async (): Promise<void> => {
+    // 别名在合法边界内调用放行。
+    expect(await problemsFor({
+      "commands/gag.ts": 'import { sendMessage as send } from "../infra/telegram";\n' +
+        "export async function gag(): Promise<void> {\n" +
+        '  const publicNoticeMessageId = await send({ chatId: 1, text: "notice" });\n' +
+        "  void publicNoticeMessageId;\n}\n",
+      "commands/gag/notices.ts": 'import { sendEphemeralMessage as notify } from "../../infra/telegram";\n' +
+        "export function sendGagSpeakNotice(): unknown { return notify({ chatId: 1 }); }\n",
+      "commands/qa/notices.ts": 'import { sendMessage as postForm } from "../../infra/telegram";\n' +
+        "export function sendQaForm(): unknown { return postForm({ chatId: 1 }); }\n",
+    })).toEqual([]);
+
+    // 别名、括号包裹与类型断言包裹在边界外调用均按旁路报错；sendMessageWithResult 改名为 sendMessage 按普通命令文本报错。
     expect([...await problemsFor({
-      "commands/gag.ts": 'import { sendMessage as send } from "../infra/telegram";\n',
-      "commands/qa/notices.ts": '\nimport { sendEphemeralMessage as notify } from "../../infra/telegram";\n',
+      "commands/gag.ts": 'import { sendMessage as send, sendMessageWithResult as sendMessage } from "../infra/telegram";\n' +
+        "export async function gag(): Promise<void> {\n" +
+        '  const receiptMessageId = await send({ chatId: 1, text: "receipt" });\n' +
+        '  await (send)({ chatId: 1, text: "paren" });\n' +
+        "  void receiptMessageId;\n}\n",
+      "commands/gag/notices.ts": 'import { sendEphemeralMessage as notify } from "../../infra/telegram";\n' +
+        "export function sendGagReleaseNotice(): unknown {\n" +
+        "  return (notify as typeof notify)({ chatId: 1 });\n}\n",
+      "commands/qa/notices.ts": 'import { sendMessage } from "../../infra/telegram";\n' +
+        "export function sendQaExtra(): unknown {\n" +
+        "  return (sendMessage)({ chatId: 1 });\n}\n",
     })].sort()).toEqual([
       `packages/commands/gag.ts:1 ${COMMAND_TEXT_PROBLEM}`,
-      `packages/commands/qa/notices.ts:2 ${COMMAND_TEXT_PROBLEM}`,
+      `packages/commands/gag.ts:3 ${GAG_BYPASS_PROBLEM}`,
+      `packages/commands/gag.ts:4 ${GAG_BYPASS_PROBLEM}`,
+      `packages/commands/gag/notices.ts:3 ${GAG_BYPASS_PROBLEM}`,
+      `packages/commands/qa/notices.ts:3 ${GAG_BYPASS_PROBLEM}`,
     ]);
+  });
+
+  test("纯类型导入（clause 级与 specifier 级）不触发命令文本、状态消息或别名调用误报", async (): Promise<void> => {
+    expect(await problemsFor({
+      "commands/typeOnly.ts": 'import type { sendMessage, sendEphemeralMessage, sendMessageWithResult } from "../infra/telegram";\n' +
+        'import { type sendMessage as SendFn, type sendEphemeralMessage as EphemeralFn, type sendMessageWithResult as ResultFn, type sendPhotoWithResult as localPhoto } from "../infra/telegram";\n' +
+        "export type Refs = [typeof sendMessage, typeof sendEphemeralMessage, typeof sendMessageWithResult, typeof SendFn, typeof EphemeralFn, typeof ResultFn];\n" +
+        "function localPhoto(): void {}\n" +
+        "export function useLocal(): void { localPhoto(); }\n",
+      "commands/gag.ts": 'import type { sendMessage as aliasedType, sendMessageWithResult } from "../infra/telegram";\n' +
+        'import { type sendEphemeralMessage as ephemeralType } from "../infra/telegram";\n' +
+        "export type GagTypes = [typeof aliasedType, typeof sendMessageWithResult, typeof ephemeralType];\n" +
+        "function aliasedType(): void {}\n" +
+        "export function other(): void { aliasedType(); }\n",
+      "commands/wed/messages.ts": 'import type { sendCommandMessage } from "../../infra/telegram";\n' +
+        'import { type sendCommandMessage as CmdSend } from "../../infra/telegram";\n' +
+        "export type WedTypes = [typeof sendCommandMessage, typeof CmdSend];\n",
+      "commands/luckChallenge/inline.ts": 'import type { sendCommandMessage, sendCommandPhoto } from "../../infra/telegram";\n' +
+        'import { type sendCommandMessage as A, type sendCommandPhoto as B } from "../../infra/telegram";\n' +
+        "export type LuckTypes = [typeof sendCommandMessage, typeof sendCommandPhoto, typeof A, typeof B];\n",
+      "copy/avatarQueue.ts": 'import type { sendEphemeralMessage, sendMessageWithResult } from "../infra/telegram";\n' +
+        'import { type sendMessage } from "../infra/telegram";\n' +
+        "export type QueueTypes = [typeof sendEphemeralMessage, typeof sendMessageWithResult, typeof sendMessage];\n",
+      "antiRaid/typeOnly.ts": 'import type { sendMessage as directAlias } from "../infra/telegram";\n' +
+        "export type DirectRef = typeof directAlias;\n" +
+        "function directAlias(): void {}\n" +
+        "export function notifyLocal(): void { directAlias(); }\n",
+    })).toEqual([]);
   });
 
   test("头像队列与命令目录一样只能经 sendCommandMessage 发文本", async (): Promise<void> => {
@@ -139,13 +191,24 @@ describe("Telegram 提示留存门禁的命名边界函数", () => {
     ]);
   });
 
-  test("/h_image 结果图在 draw.ts 里也只能由 sendHImageResult 发送", async (): Promise<void> => {
+  test("/h_image 结果图在 draw.ts 里也只能由 sendHImageResult 发送（含别名与括号调用绕过）", async (): Promise<void> => {
     expect(await problemsFor({
       "commands/hImage/draw.ts":
+        'import { sendPhotoWithResult as pushPhoto } from "../../infra/telegram";\n' +
+        "export function sendHImageResult(): unknown { return pushPhoto({ chatId: 1 }); }\n",
+    })).toEqual([]);
+
+    expect([...await problemsFor({
+      "commands/hImage/draw.ts":
+        'import { sendPhotoWithResult as pushPhoto } from "../../infra/telegram";\n' +
         "export function sendHImageResult(): unknown { return sendPhotoWithResult({ chatId: 1 }); }\n" +
-        "export function retryHImage(): unknown { return sendPhotoWithResult({ chatId: 1 }); }\n",
-    })).toEqual([
+        "export function retryHImage(): unknown { return (pushPhoto)({ chatId: 1 }); }\n",
+      "commands/otherPhoto.ts":
+        'import { sendPhotoWithResult as sendImg } from "../infra/telegram";\n' +
+        "export function leakPhoto(): unknown { return sendImg({ chatId: 1 }); }\n",
+    })].sort()).toEqual([
       "packages/commands/hImage/draw.ts: long-lived command photos must use sendHImageResult",
+      "packages/commands/otherPhoto.ts: long-lived command photos must use sendHImageResult",
     ]);
   });
 

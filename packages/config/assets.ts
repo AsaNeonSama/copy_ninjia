@@ -34,9 +34,10 @@ import {
   RANDOM_H_IMAGE_DIR_FIELD,
 } from "../consts/ui/assets";
 import { defaultAvatarPhotoType } from "../libs/avatarPhotoType";
-import { invalidInput, readJsonInput, requiredString } from "../libs/inputValidation";
+import { invalidInput, requiredString } from "../libs/inputValidation";
 import { isPlainRecord } from "../libs/record";
 import type { AssetConfig, DefaultAvatarSource } from "../types/config";
+import { loadJsonConfig } from "./snapshotHolder";
 
 /** 通过形态校验的一个顶层分组：分组名、组内字段与报错文件路径。 */
 interface AssetGroup {
@@ -239,7 +240,7 @@ export function parseAssetConfig(value: unknown, sourcePath: string = ASSETS_CON
  * @returns 已通过完整校验的素材配置。
  */
 export async function loadAssetConfig(path: string = ASSETS_CONFIG_PATH): Promise<AssetConfig> {
-  const config: AssetConfig = parseAssetConfig(await readJsonInput(path), path);
+  const config: AssetConfig = await loadJsonConfig(path, parseAssetConfig);
   if (config.botDefaultAvatar.kind === "path") await verifyDefaultAvatarFile(config.botDefaultAvatar.path, path);
   return config;
 }

@@ -1,5 +1,5 @@
 /**
- * Mini App 服务端集成测试共用的 Disk I/O 内存夹具、Telegram `initData` 签名构造器与超级管理员请求头工厂。
+ * Mini App 服务端集成测试共用的 Disk I/O 内存夹具、Telegram `initData` 签名构造器（含超级管理员快捷工厂）与超级管理员请求头工厂。
  */
 
 import { mock } from "bun:test";
@@ -341,6 +341,56 @@ export function buildSignedTestInitData(params: {
   return searchParams.toString();
 }
 
+/** 构造超级管理员测试 `initData` 的参数。 */
+export interface SuperAdminInitDataOptions {
+  /** 当前生效的 Bot Token。 */
+  readonly botToken: string;
+  /** 超级管理员数字 ID。 */
+  readonly superAdminUserId: number;
+  /** 可选附加用户名（如 `"super_admin"`）。 */
+  readonly username?: string;
+  /** 可选签名秒级时间戳；缺省取当前时刻 `Math.floor(Date.now() / 1_000)`。 */
+  readonly authDate?: number;
+}
+
+/**
+ * 构造已按当前（或指定）时刻签名的超级管理员测试 `initData`。
+ * @param options Bot Token、超管用户 ID 与可选用户名/时间戳参数。
+ * @returns URLSearchParams 编码后的 `initData`。
+ */
+export function buildAdminInitData({
+  botToken,
+  superAdminUserId,
+  username,
+  authDate,
+}: Readonly<SuperAdminInitDataOptions>): string {
+  return buildSignedTestInitData({
+    botToken,
+    authDate: authDate ?? Math.floor(Date.now() / 1_000),
+    user: {
+      id: superAdminUserId,
+      first_name: "SuperAdmin",
+      ...(username === undefined ? {} : { username }),
+    },
+  });
+}
+
+/**
+ * 构造按调用时刻签名的超级管理员 `initData` 工厂函数，默认附带 `username: "super_admin"`（显式传 `username: undefined` 可省略）。
+ * @param options 固定的 Bot Token、超管 ID 与可选用户名。
+ * @returns 每次调用按当前时刻签发 `initData` 的无参函数。
+ */
+export function createAdminInitData(
+  options: Readonly<Omit<SuperAdminInitDataOptions, "authDate">>
+): () => string {
+  const effectiveOptions: Readonly<SuperAdminInitDataOptions> = {
+    botToken: options.botToken,
+    superAdminUserId: options.superAdminUserId,
+    username: "username" in options ? options.username : "super_admin",
+  };
+  return (): string => buildAdminInitData(effectiveOptions);
+}
+
 /** 构造超级管理员测试请求头的参数。 */
 export interface SuperAdminHeadersOptions {
   /** 当前生效的 Bot Token。 */
@@ -367,14 +417,10 @@ export function buildSuperAdminHeaders({
   username,
   contentType,
 }: SuperAdminHeadersOptions): Record<string, string> {
-  const initData: string = buildSignedTestInitData({
+  const initData: string = buildAdminInitData({
     botToken,
-    authDate: Math.floor(Date.now() / 1000),
-    user: {
-      id: superAdminUserId,
-      first_name: "SuperAdmin",
-      ...(username === undefined ? {} : { username }),
-    },
+    superAdminUserId,
+    username,
   });
   return {
     [MINI_APP_INIT_DATA_HEADER]: initData,

@@ -2,7 +2,7 @@
  * `config/dynamic/agent.json` 中单项 AI 能力的严格解码（纯函数，不读盘、不接触缓存）：
  * - 通用字段：`provider`（`google`、`openai` 或 `anthropic`，其中 `image` 与 `tts` 仅支持 `google` 和 `openai`）、`api_key`、`base_url`、`model`。
  * - 提供商可选字段：`anthropic` 支持 `fallback_model`。
- * - 能力专属字段：`ad_detect`（仅 `google`）包含可选 `use_decision`；`image` 包含 `image_protocol` 与 `max_reference_images`；`web_search` 包含 `max_calls_per_use`。
+ * - 能力专属字段：`ad_detect`（`google` 与 `openai`）包含可选 `use_decision`；`image` 包含 `image_protocol` 与 `max_reference_images`；`web_search` 包含 `max_calls_per_use`。
  * - `tts` 能力解码位于 `config/agentTts.ts`，文件级加载、分段快照与 holder 位于 `config/agent.ts`。
  * - 报错只输出文件路径、字段路径与期望形态，不回显配置值。
  */
@@ -15,6 +15,7 @@ import {
   isAgentProvider,
 } from "../consts/agent";
 import { AGENT_BASE_URL_POLICY } from "../consts/configUrl";
+import { AGENT_CONFIG_PATH } from "../consts/paths";
 import {
   IMAGE_GENERATION_DEFAULT_REFERENCE_IMAGES,
   IMAGE_GENERATION_MAX_REFERENCE_IMAGES,
@@ -256,26 +257,28 @@ export function parseCapability(
 }
 
 /**
- * 解码广告检测能力；`google` 协议接受可选布尔字段 `use_decision`（缺省为 `false`），
- * `openai` 与 `anthropic` 协议不接受 `use_decision`。
+ * 解码广告检测能力；`google` 与 `openai` 协议接受可选布尔字段 `use_decision`（缺省为 `false`），
+ * `anthropic` 协议不接受 `use_decision`；`base_url` 缺省时在客户端构造处使用所选供应商的官方端点常量
+ * （OPENAI_API_BASE_URL / GEMINI_API_BASE_URL / ANTHROPIC_API_BASE_URL）。
  * @param value 待校验的 `$.agent.ad_detect` 字段值。
  * @param sourcePath 配置文件路径，用于构造致命错误诊断。
  * @returns 已通过校验的广告检测能力配置。
  */
-export function parseAdDetectCapability(
+export function parseAdDetectAgentConfig(
   value: unknown,
-  sourcePath: string
+  sourcePath: string = AGENT_CONFIG_PATH
 ): AdDetectAgentConfig {
   const context: string = "$.agent.ad_detect";
   const record: Readonly<Record<string, unknown>> = capabilityRecord(value, context, sourcePath);
   const provider: AgentProvider = requiredProvider(record.provider, `${context}.provider`, sourcePath);
-  const extraKeys: readonly string[] = provider === "google" ? ["use_decision"] : [];
-  const extraShape: string = provider === "google" ? ", use_decision?" : "";
+  const supportsUseDecision: boolean = provider === "google" || provider === "openai";
+  const extraKeys: readonly string[] = supportsUseDecision ? ["use_decision"] : [];
+  const extraShape: string = supportsUseDecision ? ", use_decision?" : "";
   if (!hasOnlyKeys(record, capabilityKeys(provider, extraKeys))) {
     return invalidInput(sourcePath, context, capabilityShape(provider, extraShape));
   }
   const fields: AgentCapabilityConfig = parseCapabilityFields({ value: record, provider, context, sourcePath });
-  if (fields.provider !== "google") return fields;
+  if (fields.provider === "anthropic") return fields;
   const rawUseDecision: unknown = record.use_decision;
   if (rawUseDecision !== undefined && typeof rawUseDecision !== "boolean") {
     return invalidInput(sourcePath, `${context}.use_decision`, "a boolean");

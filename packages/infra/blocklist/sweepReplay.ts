@@ -55,6 +55,22 @@ export function replayPendingBlockedRemovalsForChat(chatId: number): void {
 }
 
 /**
+ * 补扫任务 `removalId` 仍是该群当前补扫进度时，释放其分页认领、记一次 `delivery-boundary` 失败并按退避重排补扫。
+ *
+ * @param chatId 受管群 ID。
+ * @param removalId 本次重投关联的补扫任务编号。
+ * @returns 该任务仍是当前补扫进度并已释放时返回 `true`；进度已被更新任务取代时返回 `false`。
+ */
+function releaseReplayedSweepClaim(chatId: number, removalId: number): boolean {
+  const progress: BlocklistSweepRecord | undefined = blocklistSweepState.get(chatId);
+  if (progress?.removalId !== removalId) return false;
+  blocklistSweepPages.delete(removalId);
+  recordPendingRemovalFailure(removalId, chatId, "delivery-boundary");
+  noteSweepAttemptFailed(chatId, progress.failedSweeps, Date.now());
+  return true;
+}
+
+/**
  * durable 重投交接失败后，让涉及的群重新欠一次全名单补扫。
  *
  * @param chatIds 重投失败涉及的受管群 ID 可迭代集合。
@@ -65,25 +81,13 @@ function rearmSweepAfterFailedReplay(
   sweepRemovalIds: ReadonlyMap<number, number> = new Map()
 ): void {
   for (const chatId of chatIds) {
-    const progress: BlocklistSweepRecord | undefined =
-      blocklistSweepState.get(chatId);
     const sweepRemovalId: number | undefined = sweepRemovalIds.get(chatId);
-    if (
-      sweepRemovalId !== undefined &&
-      progress?.removalId === sweepRemovalId
-    ) {
-      blocklistSweepPages.delete(sweepRemovalId);
-      recordPendingRemovalFailure(
-        sweepRemovalId,
-        chatId,
-        "delivery-boundary"
-      );
-      noteSweepAttemptFailed(chatId, progress.failedSweeps, Date.now());
+    if (sweepRemovalId !== undefined && releaseReplayedSweepClaim(chatId, sweepRemovalId)) {
       continue;
     }
     requestBlocklistResweep(
       chatId,
-      Date.now() + sweepRetryDelayMs(progress?.failedSweeps ?? 0)
+      Date.now() + sweepRetryDelayMs(blocklistSweepState.get(chatId)?.failedSweeps ?? 0)
     );
   }
 }
@@ -148,13 +152,24 @@ async function replayPendingBlockedRemovalsAsync(
       );
     }
     if (pending.params.probeMembership) {
+      const progress: BlocklistSweepRecord | undefined =
+        blocklistSweepState.get(pending.params.chatId);
+      if (progress?.removalId === removalId) {
+        blocklistSweepState.set(pending.params.chatId, {
+          ...progress,
+          nextRetryAt: Math.max(
+            progress.nextRetryAt,
+            Date.now() + sweepRetryDelayMs(progress.failedSweeps)
+          ),
+        });
+        replayedSweepRemovalIds.set(pending.params.chatId, removalId);
+      }
       blocklistSweepPages.set(removalId, {
         chatId: pending.params.chatId,
         nextCursor: page.nextCursor,
         done: page.done,
         awaitingAck: true,
       });
-      replayedSweepRemovalIds.set(pending.params.chatId, removalId);
     }
     removals.push(params);
     replayedChatIds.add(pending.params.chatId);
@@ -166,14 +181,31 @@ async function replayPendingBlockedRemovalsAsync(
     );
   }
   if (removals.length === 0) return;
-  await blockedMemberRemoverHolder.current(removals).catch(
-    (error: unknown): void => {
-      logger.error(
-        "Failed to replay blocklist removal batches:",
-        { batchCount: removals.length },
-        error
-      );
-      rearmSweepAfterFailedReplay(replayedChatIds, replayedSweepRemovalIds);
+  let deliveredRemovalIds: ReadonlySet<number>;
+  try {
+    deliveredRemovalIds = await blockedMemberRemoverHolder.current(removals);
+  } catch (error: unknown) {
+    logger.error(
+      "Failed to replay blocklist removal batches:",
+      { batchCount: removals.length },
+      error
+    );
+    rearmSweepAfterFailedReplay(replayedChatIds, replayedSweepRemovalIds);
+    return;
+  }
+  let undeliveredSweepCount: number = 0;
+  for (const [chatId, removalId] of replayedSweepRemovalIds) {
+    if (!deliveredRemovalIds.has(removalId) && releaseReplayedSweepClaim(chatId, removalId)) {
+      undeliveredSweepCount++;
     }
-  );
+  }
+  if (undeliveredSweepCount > 0) {
+    logger.error(
+      "Blocklist replay withheld sweep batches; undelivered sweeps stay in durable outbox and were rescheduled.",
+      {
+        batchCount: removals.length,
+        undeliveredSweepCount,
+      }
+    );
+  }
 }

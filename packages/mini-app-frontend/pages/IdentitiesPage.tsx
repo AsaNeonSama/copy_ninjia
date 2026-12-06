@@ -184,6 +184,7 @@ export function IdentitiesPage(): React.JSX.Element {
       <IdentitySubtabsBar
         subTab={subTab}
         loadingList={loadingList}
+        busyAction={busyAction}
         t={t}
         onSelectSubTab={selectSubTab}
         onRefresh={reloadList}

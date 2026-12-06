@@ -47,3 +47,9 @@ export const RANDOM_IMAGE_TEMP_PREFIX: string = ".h_image-add-";
  * 启动时仅校验名称形态；入库去重计算内容摘要。测试用它断言收图写下的文件名形态。
  */
 export const RANDOM_IMAGE_CONTENT_NAME_PATTERN: Readonly<RegExp> = /^[0-9a-f]{64}$/;
+
+/**
+ * Mini App 图库缓存首次冷加载时批量 `lstat` 的最大并发数，属 infra/imageGallery/cache.ts；
+ * 正整数上界，经 `runBoundedSettledBatch` 限制同时在途的文件系统元数据查询数量。
+ */
+export const RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY: number = 32;

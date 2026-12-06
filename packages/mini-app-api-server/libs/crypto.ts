@@ -108,6 +108,36 @@ export async function importMiniAppAesGcmKey(hexKey: string): Promise<CryptoKey>
 }
 
 /**
+ * 使用给定的 256-bit `AES-GCM` `CryptoKey` 与随机 12 字节 IV 加密已编码的 UTF-8 字节序列。
+ * @param cryptoKey 已导入的 `AES-GCM` 对称密钥。
+ * @param plainBytes 待加密的 UTF-8 明文字节数组。
+ * @param additionalData 可选的附加认证数据（AAD）。
+ * @returns Base64 编码的 `{ iv, payload }` 载荷。
+ */
+async function encryptMiniAppPayloadBytes(
+  cryptoKey: CryptoKey,
+  plainBytes: Uint8Array,
+  additionalData?: Uint8Array<ArrayBuffer>
+): Promise<Readonly<MiniAppEncryptedPayload>> {
+  const iv: Uint8Array<ArrayBuffer> = new Uint8Array(MINI_APP_AES_GCM_IV_BYTES);
+  crypto.getRandomValues(iv);
+  const cipherBuffer: ArrayBuffer = await crypto.subtle.encrypt(
+    {
+      name: MINI_APP_AES_GCM_ALGORITHM,
+      iv,
+      tagLength: MINI_APP_AES_GCM_TAG_BITS,
+      additionalData,
+    },
+    cryptoKey,
+    toArrayBufferView(plainBytes)
+  );
+  return {
+    iv: iv.toBase64(),
+    payload: new Uint8Array(cipherBuffer).toBase64(),
+  };
+}
+
+/**
  * 使用给定的 256-bit `AES-GCM` `CryptoKey` 与随机 12 字节 IV 加密 UTF-8 文本。
  * @param cryptoKey 已导入的 `AES-GCM` 对称密钥。
  * @param plaintext 待加密的 UTF-8 明文字符串。
@@ -119,22 +149,32 @@ async function encryptMiniAppText(
   plaintext: string,
   additionalData?: Uint8Array<ArrayBuffer>
 ): Promise<Readonly<MiniAppEncryptedPayload>> {
-  const iv: Uint8Array<ArrayBuffer> = new Uint8Array(MINI_APP_AES_GCM_IV_BYTES);
-  crypto.getRandomValues(iv);
-  const plainBytes: Uint8Array<ArrayBuffer> = UTF8_ENCODER.encode(plaintext);
-  const cipherBuffer: ArrayBuffer = await crypto.subtle.encrypt(
-    {
-      name: MINI_APP_AES_GCM_ALGORITHM,
-      iv,
-      tagLength: MINI_APP_AES_GCM_TAG_BITS,
-      additionalData,
-    },
+  return encryptMiniAppPayloadBytes(
     cryptoKey,
-    plainBytes
+    UTF8_ENCODER.encode(plaintext),
+    additionalData
   );
+}
+
+/**
+ * 使用给定的 256-bit `AES-GCM` `CryptoKey` 加密已编码的合法 UTF-8 字节序列并包装为标准传输信封；
+ * 仅用于 `jsonResponse`/`Response.json` 产出的合法 UTF-8 JSON 响应体，按原始字节加密且不执行 BOM 剥离或非法字节替换。
+ * @param cryptoKey 已导入的 `AES-GCM` 对称密钥。
+ * @param plainBytes 待加密的合法 UTF-8 明文字节序列。
+ * @param additionalData 可选的附加认证数据（AAD）。
+ * @returns 带 `encrypted: true` 标记的 `MiniAppEncryptedEnvelope`。
+ */
+export async function encryptMiniAppEnvelopeBytes(
+  cryptoKey: CryptoKey,
+  plainBytes: Uint8Array,
+  additionalData?: Uint8Array<ArrayBuffer>
+): Promise<Readonly<MiniAppEncryptedEnvelope>> {
+  const encrypted: Readonly<MiniAppEncryptedPayload> =
+    await encryptMiniAppPayloadBytes(cryptoKey, plainBytes, additionalData);
   return {
-    iv: iv.toBase64(),
-    payload: new Uint8Array(cipherBuffer).toBase64(),
+    encrypted: true,
+    iv: encrypted.iv,
+    payload: encrypted.payload,
   };
 }
 
@@ -150,16 +190,11 @@ export async function encryptMiniAppEnvelope(
   plaintext: string,
   additionalData?: Uint8Array<ArrayBuffer>
 ): Promise<Readonly<MiniAppEncryptedEnvelope>> {
-  const encrypted: Readonly<MiniAppEncryptedPayload> = await encryptMiniAppText(
+  return encryptMiniAppEnvelopeBytes(
     cryptoKey,
-    plaintext,
+    UTF8_ENCODER.encode(plaintext),
     additionalData
   );
-  return {
-    encrypted: true,
-    iv: encrypted.iv,
-    payload: encrypted.payload,
-  };
 }
 
 /**

@@ -33,6 +33,7 @@ import {
   MINI_APP_HTML_TITLE,
   TRANSLATE_CHAT_USER_LIMIT,
 } from "../../packages/mini-app-frontend/consts/miniApp";
+import { MINI_APP_CHAT_TARGET_KINDS } from "../../packages/mini-app-frontend/consts/miniApp/chats";
 import { WHITELIST_PERMISSION_KEYS } from "../../packages/mini-app-frontend/consts/whitelist";
 import { getMiniAppTranslations } from "../../packages/mini-app-frontend/i18n";
 import { useComponentStoreApi } from "../../packages/mini-app-frontend/libs/componentStore";
@@ -307,9 +308,13 @@ describe("Mini App 前端格式化与展示组件", () => {
     }));
     expect(targetsMenuHtml).toContain("chat-targets-dropdown");
     const subtabsHtml: string = renderToStaticMarkup(createElement(IdentitySubtabsBar, {
-      subTab: "whitelist", loadingList: false, t: getMiniAppTranslations("zh"), onSelectSubTab: (): void => undefined, onRefresh: (): void => undefined,
+      subTab: "whitelist", loadingList: false, busyAction: false, t: getMiniAppTranslations("zh"), onSelectSubTab: (): void => undefined, onRefresh: (): void => undefined,
     }));
     expect(subtabsHtml).toContain("subtabs-bar");
+    const busySubtabsHtml: string = renderToStaticMarkup(createElement(IdentitySubtabsBar, {
+      subTab: "whitelist", loadingList: false, busyAction: true, t: getMiniAppTranslations("zh"), onSelectSubTab: (): void => undefined, onRefresh: (): void => undefined,
+    }));
+    expect(busySubtabsHtml.match(/disabled=""/g)?.length).toBe(3);
     const loadingBoxHtml: string = renderToStaticMarkup(createElement(LoadingBox, { children: createElement("div", { className: "skeleton-line" }) }));
     expect(loadingBoxHtml).toContain('class="loading-box" aria-hidden="true"');
     expect(loadingBoxHtml).toContain('class="skeleton-stack"');
@@ -457,6 +462,124 @@ describe("Mini App 前端格式化与展示组件", () => {
       });
     } finally {
       sizerSpy?.mockRestore();
+      environment.restore();
+    }
+  });
+
+  test("IdentitySubtabsBar 与 ChatTargetsModal 在忙碌期禁用页签切换并拦截点击", async () => {
+    const environment: MiniDomEnvironment = installMiniDom();
+    try {
+      const selectedTabs: string[] = [];
+      const container: MiniDomNode = environment.document.createElement("div");
+      const root: ReturnType<typeof createRoot> = createRoot(container as unknown as Element);
+      await act(async (): Promise<void> => {
+        root.render(createElement(IdentitySubtabsBar, {
+          subTab: "whitelist",
+          loadingList: false,
+          busyAction: true,
+          t: getMiniAppTranslations("zh"),
+          onSelectSubTab: (tab: "whitelist" | "blocklist"): void => {
+            selectedTabs.push(tab);
+          },
+          onRefresh: (): void => undefined,
+        }));
+      });
+      const subtabButtons: MiniDomNode[] = findElements(
+        container,
+        (el: MiniDomNode): boolean => el.tagName === "BUTTON" && hasClass(el, "subtab-btn")
+      );
+      expect(subtabButtons).toHaveLength(2);
+      for (const btn of subtabButtons) {
+        expect(btn.getAttribute("disabled")).not.toBeNull();
+        await act(async (): Promise<void> => {
+          btn.triggerClick();
+        });
+      }
+      expect(selectedTabs).toEqual([]);
+
+      await act(async (): Promise<void> => {
+        root.render(createElement(IdentitySubtabsBar, {
+          subTab: "whitelist",
+          loadingList: false,
+          busyAction: false,
+          t: getMiniAppTranslations("zh"),
+          onSelectSubTab: (tab: "whitelist" | "blocklist"): void => {
+            selectedTabs.push(tab);
+          },
+          onRefresh: (): void => undefined,
+        }));
+      });
+      const enabledSubtabButtons: MiniDomNode[] = findElements(
+        container,
+        (el: MiniDomNode): boolean => el.tagName === "BUTTON" && hasClass(el, "subtab-btn")
+      );
+      expect(enabledSubtabButtons[1]!.getAttribute("disabled")).toBeNull();
+      await act(async (): Promise<void> => {
+        enabledSubtabButtons[1]!.triggerClick();
+      });
+      expect(selectedTabs).toEqual(["blocklist"]);
+
+      const chatsStore: MiniAppChatsStore = createChatsStore();
+      chatsStore.setState({
+        selectedChatId: -1001,
+        chatDetail: {
+          chatId: -1001, title: "Doro群", isLockdownActive: false, quietRemainingMs: 0, lockdownRemainingMs: 0,
+          activeSessions: { gag: 0, wed: false, verify: 0, qaSet: false },
+          hotMessageCount: 0, hotMessageMax: VERBATIM_CONTEXT_MAX,
+          qaPairCount: 0, deleteMessageTargetCount: 0, translateTargetCount: 0,
+          joinedCountsByHour: [], batchKickRunning: false, lastBatchKickCompletion: null,
+          features: { init: true, aiChat: true, translation: true, adDetect: false, floodControl: false, antiRaid: false, proxySend: false },
+          botPermissions: null,
+        },
+        chatTargets: {
+          chatId: -1001,
+          qaItems: [],
+          qaMax: CHAT_QA_MAX_PER_CHAT,
+          qaQuestionMaxChars: CHAT_QA_QUESTION_MAX_CHARS,
+          qaAnswerMaxChars: CHAT_QA_ANSWER_MAX_CHARS,
+          deleteMessageTargets: [],
+          deleteMessageMax: DELETE_MESSAGE_CHAT_TARGET_MAX,
+          translateTargets: [],
+          translateMax: TRANSLATE_CHAT_USER_LIMIT,
+          isTranslationEnabled: true,
+        },
+        loadingTargets: false,
+        mutatingTargets: true,
+        activeTargetsModal: "qa",
+      });
+      await act(async (): Promise<void> => {
+        root.render(createElement(ChatTargetsModal, { store: chatsStore }));
+      });
+      const modalTabs: MiniDomNode[] = findElements(
+        container,
+        (el: MiniDomNode): boolean => el.tagName === "BUTTON" && el.getAttribute("role") === "tab"
+      );
+      expect(modalTabs).toHaveLength(MINI_APP_CHAT_TARGET_KINDS.length);
+      for (const tabBtn of modalTabs) {
+        expect(tabBtn.getAttribute("disabled")).not.toBeNull();
+        await act(async (): Promise<void> => {
+          tabBtn.triggerClick();
+        });
+      }
+      expect(chatsStore.getState().activeTargetsModal).toBe("qa");
+
+      await act(async (): Promise<void> => {
+        chatsStore.setState({ mutatingTargets: false });
+      });
+      const enabledModalTabs: MiniDomNode[] = findElements(
+        container,
+        (el: MiniDomNode): boolean => el.tagName === "BUTTON" && el.getAttribute("role") === "tab"
+      );
+      expect(enabledModalTabs[1]!.getAttribute("disabled")).toBeNull();
+      await act(async (): Promise<void> => {
+        enabledModalTabs[1]!.triggerClick();
+      });
+      expect(chatsStore.getState().activeTargetsModal).toBe(MINI_APP_CHAT_TARGET_KINDS[1]!);
+
+      await act(async (): Promise<void> => {
+        root.unmount();
+      });
+    } finally {
       environment.restore();
     }
   });

@@ -368,6 +368,7 @@ describe("classifyWithGoogleDecision", () => {
       apiKey: "openai-key",
       baseUrl: undefined,
       model: "gpt-test",
+      useDecision: false,
     };
     await expect(classifyWithGoogleDecision({
       model: "gpt-test",

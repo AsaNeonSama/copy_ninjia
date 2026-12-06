@@ -39,7 +39,7 @@ const backingStore: Readonly<Record<AdPackBlacklistKind, Set<string>>> = {
   emoji: new Set<string>(),
 };
 
-const flushDiskIODomain = mock(async (domain: DiskIODomain): Promise<DomainFlushOutcome> => {
+async function defaultFlushDiskIODomain(domain: DiskIODomain): Promise<DomainFlushOutcome> {
   if (domain === "adPackBlacklist" && flushOutcome.result === "flushed" && acknowledgeOnFlush) {
     const writes: AdPackBlacklistPersistedRevision[] = [];
     for (const message of diskMessages) {
@@ -64,7 +64,9 @@ const flushDiskIODomain = mock(async (domain: DiskIODomain): Promise<DomainFlush
     }
   }
   return flushOutcome;
-});
+}
+
+const flushDiskIODomain = mock(defaultFlushDiskIODomain);
 
 mock.module("../../packages/infra/diskIO", () => (diskIOStub({
   isDiskIOInitialized: (): boolean => true,
@@ -160,7 +162,8 @@ beforeEach((): void => {
   backingStore.emoji.clear();
   flushOutcome = { result: "flushed" };
   acknowledgeOnFlush = true;
-  flushDiskIODomain.mockClear();
+  flushDiskIODomain.mockReset();
+  flushDiskIODomain.mockImplementation(defaultFlushDiskIODomain);
   resetAdPackBlacklistCache();
   savedStickerCache = defaultStickerConfigCache.current;
   savedObserver = adPackBlacklistObserver.current;
@@ -305,6 +308,37 @@ describe("persistAutoBlacklistedAdPacks", () => {
     expect(flushDiskIODomain).not.toHaveBeenCalled();
     expect(warnLogs).toHaveLength(1);
     expect(warnLogs[0]?.[0]).toContain("failed to queue auto-blacklisted packs");
+  });
+
+  test("刷盘抛错时不向调用方抛错，记录告警并保留内存生效态", async () => {
+    const flushError: Error = new Error("disk IO flush channel closed");
+    flushDiskIODomain.mockRejectedValueOnce(flushError);
+
+    await persistAutoBlacklistedAdPacks({
+      stickerPacks: ["ThrowFlushSticker"],
+      emojiPacks: ["ThrowFlushEmoji"],
+    });
+
+    expect(getAdPackBlacklistCounts()).toEqual({ sticker: 1, emoji: 1 });
+    expect(peekCachedAdPackBlacklist("sticker", "ThrowFlushSticker")).toBeTrue();
+    expect(peekCachedAdPackBlacklist("emoji", "ThrowFlushEmoji")).toBeTrue();
+    expect(observedCounts).toEqual([{ sticker: 1, emoji: 1 }]);
+    expect(warnLogs).toEqual([[
+      "Ad detection failed to flush auto-blacklisted packs to SQLite; retaining in memory for replay.",
+      {
+        addedStickerPacks: ["ThrowFlushSticker"],
+        addedEmojiPacks: ["ThrowFlushEmoji"],
+      },
+      flushError,
+    ]]);
+    expect(infoLogs).toEqual([[
+      "Auto-blacklisted ad packs.",
+      {
+        addedStickerPacks: ["ThrowFlushSticker"],
+        addedEmojiPacks: ["ThrowFlushEmoji"],
+        persistedToDisk: false,
+      },
+    ]]);
   });
 
   test("stickers.json 未配置时按原样放行贴纸包", async () => {

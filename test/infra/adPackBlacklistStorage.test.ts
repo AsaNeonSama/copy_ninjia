@@ -34,6 +34,7 @@ import { loggerStub } from "../helpers/loggerMock";
 
 const posted: DiskBusinessMessage[] = [];
 const errorLogs: unknown[][] = [];
+let diskIOInitialized: boolean = true;
 let acceptDiskPost: boolean = true;
 let flushResult: DomainFlushOutcome = { result: "flushed" };
 let acknowledgeOnFlush: boolean = true;
@@ -45,18 +46,18 @@ const backingStore: Readonly<Record<AdPackBlacklistKind, Set<string>>> = {
   emoji: new Set<string>(),
 };
 
-const readAdPackBlacklistsMock = mock(async (
+async function defaultReadAdPackBlacklists(
   kind: AdPackBlacklistKind,
   packs: readonly string[]
-): Promise<readonly string[]> => {
+): Promise<readonly string[]> {
   const rows: ReadonlySet<string> = backingStore[kind];
   return packs.filter((pack: string): boolean => rows.has(pack));
-});
+}
 
-const readAdPackBlacklistPageMock = mock(async (
+async function defaultReadAdPackBlacklistPage(
   kind: AdPackBlacklistKind,
   afterPack: string | null
-): Promise<AdPackBlacklistPage> => {
+): Promise<AdPackBlacklistPage> {
   const sorted: string[] = [...backingStore[kind]]
     .filter((pack: string): boolean => afterPack === null || pack > afterPack)
     .sort((left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0));
@@ -66,7 +67,10 @@ const readAdPackBlacklistPageMock = mock(async (
     nextCursor: packs.length === 0 ? afterPack : packs[packs.length - 1]!,
     done: sorted.length <= AD_PACK_BLACKLIST_PAGE_SIZE,
   };
-});
+}
+
+const readAdPackBlacklistsMock = mock(defaultReadAdPackBlacklists);
+const readAdPackBlacklistPageMock = mock(defaultReadAdPackBlacklistPage);
 
 const flushDiskIODomain = mock(async (domain: DiskIODomain): Promise<DomainFlushOutcome> => {
   if (domain === "adPackBlacklist" && flushResult.result === "flushed" && acknowledgeOnFlush) {
@@ -96,7 +100,7 @@ const flushDiskIODomain = mock(async (domain: DiskIODomain): Promise<DomainFlush
 });
 
 mock.module("../../packages/infra/diskIO", () => (diskIOStub({
-  isDiskIOInitialized: (): boolean => true,
+  isDiskIOInitialized: (): boolean => diskIOInitialized,
   postDiskIO: (message: DiskBusinessMessage): boolean => {
     posted.push(message);
     return acceptDiskPost;
@@ -157,12 +161,15 @@ beforeEach((): void => {
   observed.length = 0;
   backingStore.sticker.clear();
   backingStore.emoji.clear();
+  diskIOInitialized = true;
   acceptDiskPost = true;
   flushResult = { result: "flushed" };
   acknowledgeOnFlush = true;
   flushDiskIODomain.mockClear();
-  readAdPackBlacklistsMock.mockClear();
-  readAdPackBlacklistPageMock.mockClear();
+  readAdPackBlacklistsMock.mockReset();
+  readAdPackBlacklistsMock.mockImplementation(defaultReadAdPackBlacklists);
+  readAdPackBlacklistPageMock.mockReset();
+  readAdPackBlacklistPageMock.mockImplementation(defaultReadAdPackBlacklistPage);
   diskIORuntime.fatalSignaled = false;
   resetAdPackBlacklistCache();
   savedObserver = adPackBlacklistObserver.current;
@@ -528,5 +535,321 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     expect(slice.outOfRange).toBeFalse();
     expect(slice.packs).toEqual(seeded.slice(260));
     expect(adPackBlacklistCache.size).toBe(0);
+  });
+
+  test("listAdPackBlacklistPage 叠加 flush 窗口内新排入的本地未 ACK 增删（overlayCursorPage）且支持空表页", async () => {
+    // 空表首页：覆盖空页 expectedCursor=afterPack 分支。
+    const emptySlice = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 1,
+      pageSize: 10,
+      clampPage: false,
+    });
+    expect(emptySlice).toEqual({
+      packs: [],
+      page: 1,
+      pageSize: 10,
+      total: 0,
+      totalPages: 1,
+      kindTotal: 0,
+      outOfRange: false,
+    });
+
+    for (const pack of ["Pack_A", "Pack_C", "Pack_D"]) {
+      backingStore.sticker.add(pack);
+    }
+    hydrateAdPackBlacklistCounts({ sticker: 3, emoji: 0 });
+
+    // 模拟 flush 屏障完成后、游标页返回前并发到达的新本地增删：revision 高于 coveredRevision，
+    // 须由 overlayCursorPage 实时叠加并按 ASCII 升序合并，不污染 768 LRU 页扫描结果。
+    readAdPackBlacklistPageMock.mockImplementationOnce(async (): Promise<AdPackBlacklistPage> => {
+      await addAdPackBlacklistEntry("sticker", "Pack_B");
+      await addAdPackBlacklistEntry("sticker", "Pack_E");
+      await removeAdPackBlacklistEntry("sticker", "Pack_C");
+      return {
+        packs: ["Pack_A", "Pack_C", "Pack_D"],
+        nextCursor: "Pack_D",
+        done: true,
+      };
+    });
+
+    const overlaid = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 1,
+      pageSize: 10,
+      clampPage: false,
+    });
+    expect(overlaid).toEqual({
+      packs: ["Pack_A", "Pack_B", "Pack_D", "Pack_E"],
+      page: 1,
+      pageSize: 10,
+      total: 4,
+      totalPages: 1,
+      kindTotal: 4,
+      outOfRange: false,
+    });
+  });
+
+  test("validateAdPackBlacklistPage 严格执行 4 处游标页契约守卫，并在 flush 失败或残留未 ACK 时拒绝分页", async () => {
+    const oversized: string[] = Array.from(
+      { length: AD_PACK_BLACKLIST_PAGE_SIZE + 1 },
+      (_u: unknown, index: number): string => `Over_${String(index).padStart(4, "0")}`
+    );
+    readAdPackBlacklistPageMock.mockResolvedValueOnce({
+      packs: oversized,
+      nextCursor: oversized.at(-1)!,
+      done: true,
+    });
+    await expect(listAdPackBlacklistPage({ kind: "sticker", page: 1, pageSize: 10 })).rejects.toThrow(
+      `Ad pack blacklist page exceeds ${AD_PACK_BLACKLIST_PAGE_SIZE} entries.`
+    );
+
+    readAdPackBlacklistPageMock.mockResolvedValueOnce({
+      packs: ["Pack_B", "Pack_A"],
+      nextCursor: "Pack_A",
+      done: true,
+    });
+    await expect(listAdPackBlacklistPage({ kind: "sticker", page: 1, pageSize: 10 })).rejects.toThrow(
+      "Ad pack blacklist page must be strictly ordered after its cursor."
+    );
+
+    readAdPackBlacklistPageMock.mockResolvedValueOnce({
+      packs: ["Pack_A", "Pack_B"],
+      nextCursor: "Pack_A",
+      done: true,
+    });
+    await expect(listAdPackBlacklistPage({ kind: "sticker", page: 1, pageSize: 10 })).rejects.toThrow(
+      "Ad pack blacklist page returned an inconsistent next cursor."
+    );
+
+    readAdPackBlacklistPageMock.mockResolvedValueOnce({
+      packs: ["Pack_A"],
+      nextCursor: "Pack_A",
+      done: false,
+    });
+    await expect(listAdPackBlacklistPage({ kind: "sticker", page: 1, pageSize: 10 })).rejects.toThrow(
+      "A non-final ad pack blacklist page must fill the fixed page size."
+    );
+
+    flushResult = { result: "failed", failedDomains: ["adPackBlacklist"] };
+    await expect(listAdPackBlacklistPage({ kind: "sticker", page: 1, pageSize: 10 })).rejects.toThrow(
+      "Ad pack blacklist page flush for sticker failed."
+    );
+
+    flushResult = { result: "flushed" };
+    acknowledgeOnFlush = false;
+    await addAdPackBlacklistEntry("sticker", "StillUnacked");
+    await expect(listAdPackBlacklistPage({ kind: "sticker", page: 1, pageSize: 10 })).rejects.toThrow(
+      "Ad pack blacklist page flush for sticker left 1 unacknowledged write(s)."
+    );
+  });
+
+  test("多游标页冷读与搜索覆盖翻页、outOfRange 判定以及计数低估/高估时的精确收敛", async () => {
+    const seeded: string[] = [];
+    for (let index: number = 0; index < AD_PACK_BLACKLIST_PAGE_SIZE + 14; index++) {
+      const pack: string = `Multi_${String(index).padStart(4, "0")}`;
+      seeded.push(pack);
+      backingStore.sticker.add(pack);
+    }
+    hydrateAdPackBlacklistCounts({ sticker: seeded.length, emoji: 0 });
+
+    // 多游标页流式搜索：翻越首游标页并命中越界 outOfRange。
+    const searchSlice = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 2,
+      pageSize: 10,
+      query: "multi_",
+      clampPage: false,
+    });
+    expect(searchSlice.total).toBe(seeded.length);
+    expect(searchSlice.packs).toEqual(seeded.slice(10, 20));
+    expect(searchSlice.outOfRange).toBeFalse();
+
+    const searchOutOfRange = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 99,
+      pageSize: 10,
+      query: "multi_",
+      clampPage: false,
+    });
+    expect(searchOutOfRange).toEqual({
+      packs: [],
+      page: 99,
+      pageSize: 10,
+      total: seeded.length,
+      totalPages: Math.ceil(seeded.length / 10),
+      kindTotal: seeded.length,
+      outOfRange: true,
+    });
+
+    // 无搜索多游标页：请求页码在首游标页即明显越界，直接返回 outOfRange 不继续拉下一页。
+    readAdPackBlacklistPageMock.mockClear();
+    const fastOutOfRange = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 20,
+      pageSize: 20,
+      clampPage: false,
+    });
+    expect(fastOutOfRange.outOfRange).toBeTrue();
+    expect(fastOutOfRange.packs).toEqual([]);
+    expect(readAdPackBlacklistPageMock).toHaveBeenCalledTimes(1);
+
+    // 无搜索多游标页：正常跨游标页切出末页切片。
+    const normalTail = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 14,
+      pageSize: 20,
+      clampPage: false,
+    });
+    expect(normalTail).toEqual({
+      packs: seeded.slice(260),
+      page: 14,
+      pageSize: 20,
+      total: seeded.length,
+      totalPages: 14,
+      kindTotal: seeded.length,
+      outOfRange: false,
+    });
+
+    // 计数高估且 clampPage=false：扫描到达末尾后发现实际总页数小于请求页，返回 outOfRange。
+    hydrateAdPackBlacklistCounts({ sticker: AD_PACK_BLACKLIST_PAGE_SIZE + 40, emoji: 0 });
+    const shrunkOutOfRange = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 15,
+      pageSize: 20,
+      clampPage: false,
+    });
+    expect(shrunkOutOfRange).toEqual({
+      packs: [],
+      page: 15,
+      pageSize: 20,
+      total: seeded.length,
+      totalPages: 14,
+      kindTotal: seeded.length,
+      outOfRange: true,
+    });
+
+    // 计数低估且扫描跨多页仍未结束（!done）：扫描完目标页后按 scanned + 1 修正总条数下界，保持非越界。
+    for (let index: number = seeded.length; index < AD_PACK_BLACKLIST_PAGE_SIZE * 2 + 5; index++) {
+      backingStore.sticker.add(`Multi_${String(index).padStart(4, "0")}`);
+    }
+    hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
+    const underestimated = await listAdPackBlacklistPage({
+      kind: "sticker",
+      page: 2,
+      pageSize: 150,
+      clampPage: false,
+    });
+    expect(underestimated.outOfRange).toBeFalse();
+    expect(underestimated.packs).toHaveLength(150);
+    expect(underestimated.total).toBe(AD_PACK_BLACKLIST_PAGE_SIZE * 2 + 1);
+    expect(underestimated.totalPages).toBe(Math.ceil((AD_PACK_BLACKLIST_PAGE_SIZE * 2 + 1) / 150));
+  });
+
+  test("冷回填并发覆盖：SQLite 迟到结果不得覆盖并发产生的本地未 ACK 增删最终值", async () => {
+    // 场景 A：冷读在途期间并发新增 RaceAdd，迟到的空 DB 回复被本地未 ACK=true 覆盖。
+    hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
+    let releaseStaleMiss: (() => void) | undefined;
+    readAdPackBlacklistsMock.mockImplementationOnce(
+      async (): Promise<readonly string[]> => {
+        await new Promise<void>((resolve: () => void): void => {
+          releaseStaleMiss = resolve;
+        });
+        return [];
+      }
+    );
+
+    const staleReadPromise: Promise<ReadonlyMap<string, boolean>> =
+      readAdPackBlacklistStates("sticker", ["RaceAdd"]);
+    await Bun.sleep(0);
+    expect(releaseStaleMiss).toBeFunction();
+
+    expect(await addAdPackBlacklistEntry("sticker", "RaceAdd")).toBe("added");
+    releaseStaleMiss!();
+    const resolvedAfterAdd: ReadonlyMap<string, boolean> = await staleReadPromise;
+    expect(resolvedAfterAdd.get("RaceAdd")).toBeTrue();
+    expect(peekCachedAdPackBlacklist("sticker", "RaceAdd")).toBeTrue();
+
+    // 场景 B：冷读在途期间并发删除 RaceRemove，迟到的正命中 DB 回复被本地未 ACK=false 覆盖。
+    resetAdPackBlacklistCache();
+    backingStore.sticker.add("RaceRemove");
+    hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
+    let releaseStaleHit: (() => void) | undefined;
+    readAdPackBlacklistsMock.mockImplementationOnce(
+      async (): Promise<readonly string[]> => {
+        await new Promise<void>((resolve: () => void): void => {
+          releaseStaleHit = resolve;
+        });
+        return ["RaceRemove"];
+      }
+    );
+
+    const staleMatchPromise: Promise<string | null> =
+      findFirstBlacklistedAdPack("sticker", ["RaceRemove"]);
+    await Bun.sleep(0);
+    expect(releaseStaleHit).toBeFunction();
+
+    expect(await removeAdPackBlacklistEntry("sticker", "RaceRemove")).toBeTrue();
+    releaseStaleHit!();
+    expect(await staleMatchPromise).toBeNull();
+    expect(peekCachedAdPackBlacklist("sticker", "RaceRemove")).toBeFalse();
+  });
+
+  test("读路径边界：非法参数、异常观察者隔离、越权/重复回传校验、未初始化降级与单/多包冷读", async () => {
+    const badKind: AdPackBlacklistKind = "invalid" as AdPackBlacklistKind;
+    expect(() => peekCachedAdPackBlacklist(badKind, "Pack_1")).toThrow('"sticker" or "emoji"');
+    await expect(readAdPackBlacklistStates(badKind, ["Pack_1"])).rejects.toThrow('"sticker" or "emoji"');
+    await expect(findFirstBlacklistedAdPack(badKind, ["Pack_1"])).rejects.toThrow('"sticker" or "emoji"');
+    expect(() => hydrateAdPackBlacklistCounts({ sticker: -1, emoji: 0 })).toThrow("sticker pack blacklist count");
+    expect(() => hydrateAdPackBlacklistCounts({ sticker: 0, emoji: 1.5 })).toThrow("emoji pack blacklist count");
+
+    // 观察者抛错仅记录错误日志，不中断正常写入。
+    registerAdPackBlacklistObserver((): void => {
+      throw new Error("observer boom");
+    });
+    expect(await addAdPackBlacklistEntry("sticker", "ObserverSafe")).toBe("added");
+    expect(errorLogs).toContainEqual([
+      "Failed to publish the ad pack blacklist count change:",
+      expect.any(Error),
+    ]);
+    registerAdPackBlacklistObserver((counts: Readonly<AdPackBlacklistCounts>): void => {
+      observed.push({ ...counts });
+    });
+
+    // Disk I/O 回传越权包名或重复包名时 fail-closed 抛错。
+    hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
+    readAdPackBlacklistsMock.mockResolvedValueOnce(["UnexpectedPack"]);
+    await expect(readAdPackBlacklistStates("sticker", ["RequestedPack"])).rejects.toThrow(
+      "unexpected or duplicate"
+    );
+    readAdPackBlacklistsMock.mockResolvedValueOnce(["RequestedPack", "RequestedPack"]);
+    await expect(readAdPackBlacklistStates("sticker", ["RequestedPack"])).rejects.toThrow(
+      "unexpected or duplicate"
+    );
+
+    // 单包冷读正命中、多包混合热/冷读与多包冷读全未命中。
+    backingStore.sticker.add("SingleCold");
+    hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
+    expect(await findFirstBlacklistedAdPack("sticker", ["SingleCold"])).toBe("SingleCold");
+    readAdPackBlacklistsMock.mockClear();
+    const mixedStates: ReadonlyMap<string, boolean> = await readAdPackBlacklistStates(
+      "sticker",
+      ["SingleCold", "ColdMissA", "SingleCold"]
+    );
+    expect(readAdPackBlacklistsMock).toHaveBeenCalledTimes(1);
+    expect(readAdPackBlacklistsMock).toHaveBeenCalledWith("sticker", ["ColdMissA"]);
+    expect(mixedStates.get("SingleCold")).toBeTrue();
+    expect(mixedStates.get("ColdMissA")).toBeFalse();
+    expect(await findFirstBlacklistedAdPack("sticker", ["ColdMissB", "ColdMissC"])).toBeNull();
+
+    // Disk I/O 未初始化时单包与多包冷读均安全回落 false/null，不打 Disk I/O。
+    diskIOInitialized = false;
+    readAdPackBlacklistsMock.mockClear();
+    expect((await readAdPackBlacklistStates("sticker", ["UninitializedOne"])).get("UninitializedOne")).toBeFalse();
+    const uninitMulti = await readAdPackBlacklistStates("sticker", ["UninitializedA", "UninitializedB"]);
+    expect(uninitMulti.get("UninitializedA")).toBeFalse();
+    expect(uninitMulti.get("UninitializedB")).toBeFalse();
+    expect(await findFirstBlacklistedAdPack("sticker", ["UninitializedOne"])).toBeNull();
+    expect(readAdPackBlacklistsMock).not.toHaveBeenCalled();
   });
 });

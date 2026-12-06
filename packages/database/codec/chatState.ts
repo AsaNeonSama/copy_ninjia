@@ -166,10 +166,9 @@ function decodeLockdown(
   if (
     phaseValue !== "applying" &&
     phaseValue !== "active" &&
-    phaseValue !== "reconciling" &&
     phaseValue !== "restoring"
   ) {
-    return invalidInput(source, `${path}.phase`, "applying, active, reconciling, or restoring");
+    return invalidInput(source, `${path}.phase`, "applying, active, or restoring");
   }
   const phase: LockdownPhase = phaseValue;
   const context: InputFieldContext = { source, path };

@@ -67,12 +67,13 @@ async function translateMessage(
  * 将翻译目标的消息经 `runOutsideUpdateScope` 脱离触发 update 上下文并投入按群串行的后台翻译链后立即返回，
  * 执行期间改绑定 `translateRuntime.controller.signal`，既不阻塞串行 update 循环且保证同群译文按序发出，也不被触发 update 中止误伤。
  *
- * - **入队过滤**：正文与图注统一按纯文本处理（带图注的媒体仅翻译图注）；无文字载荷、含可渲染命令或 `needsNoTranslation` 命中的消息在入队前直接跳过。
+ * - **入队过滤**：`translateRuntime.accepting` 为 `false`（未启动或已停机排空）时立即返回不写积压表也不排任务；正文与图注统一按纯文本处理（带图注的媒体仅翻译图注）；无文字载荷、含可渲染命令或 `needsNoTranslation` 命中的消息在入队前直接跳过。
  * - **积压上限**：本群在途与排队总数达到 `TRANSLATE_CHAT_BACKLOG_MAX` 时丢弃新消息，同一段满载周期只记录一次错误日志。
  * - **停机追踪**：任务登记在 `translateRuntime.tasks` 供停机阶段 `drainTranslate` 等待；非取消异常记错误日志。
  * @param params 翻译消息所属群聊、原消息、会话与话题参数。
  */
 export function queueTranslateMessage(params: TranslateMessageParams): void {
+  if (!translateRuntime.accepting) return;
   const source: string | undefined = params.message.text ?? params.message.caption;
   if (source === undefined || containsRenderableCommand(source) || needsNoTranslation(source, params.state.language)) {
     return;

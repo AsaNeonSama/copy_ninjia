@@ -30,7 +30,7 @@ export function publishLockdownState(chatId: number): void {
   } else {
     intentId = state.intentId;
     originalPermissions = state.originalPermissions;
-    if (state.kind === "active" || state.kind === "reconciling") {
+    if (state.kind === "active") {
       if (entry.restoreAt === undefined) {
         throw new Error(
           `Lockdown ${state.kind} state for chat ${chatId} is missing its restore deadline.`

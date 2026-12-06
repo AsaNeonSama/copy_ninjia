@@ -6,7 +6,7 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { imageFixture } from "../helpers/image";
 import {
-  buildSignedTestInitData,
+  createAdminInitData,
   installMiniAppTestDiskIOMock,
   miniAppTestWhitelistRows,
   resetMiniAppTestDiskIOState,
@@ -94,21 +94,10 @@ import type {
 } from "../../packages/types/miniApp/identities";
 import type { MiniAppStatusView } from "../../packages/types/miniApp/server";
 
-/**
- * 构造当前时刻签名的超级管理员 `initData`。
- * @returns 已签名的 `initData` 查询字符串。
- */
-function adminInitData(): string {
-  return buildSignedTestInitData({
-    botToken: BOT_TOKEN,
-    authDate: Math.floor(Date.now() / 1_000),
-    user: {
-      id: SUPER_ADMIN_USER_ID,
-      first_name: "SuperAdmin",
-      username: "super_admin",
-    },
-  });
-}
+const adminInitData: () => string = createAdminInitData({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+});
 
 /**
  * 执行完整 TLS 模式 ECDH 握手登录（`GET /api/auth/precheck` 验签临时 X25519 公钥 + `POST /api/auth/login` 双向 ECDH/HKDF 加密交换 45 分钟会话密钥）并返回会话载荷。

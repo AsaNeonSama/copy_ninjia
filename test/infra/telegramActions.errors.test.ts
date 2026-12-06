@@ -12,7 +12,6 @@ const copyMessageApi = mock(async (..._args: unknown[]) => ({ message_id: 91 }))
 const telegramApi = { copyMessage: copyMessageApi };
 
 mock.module("../../packages/infra/telegram/client", () => ({
-  bot: { api: telegramApi },
   telegramApi,
   logApiError,
 }));

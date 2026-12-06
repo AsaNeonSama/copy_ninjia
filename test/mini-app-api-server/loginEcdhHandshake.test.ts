@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import {
-  buildSignedTestInitData,
+  createAdminInitData,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -17,6 +17,7 @@ import type {
 installMiniAppTestDiskIOMock();
 
 const {
+  miniAppActiveConfigHolder,
   miniAppAuthHandshakes,
   miniAppAuthSessions,
   miniAppBundledAssetsHolder,
@@ -27,6 +28,7 @@ const {
   miniAppRuntimeSigningKeyHolder,
   miniAppTotpRecordHolder,
 } = await import("../../packages/cache/main/miniApp");
+const { botConfigCache } = await import("../../packages/cache/perThread/config");
 const { telegramApiState } = await import(
   "../../packages/cache/perThread/telegramApi"
 );
@@ -120,17 +122,10 @@ const LOW_ORDER_ZERO_X25519_PUBLIC_KEY_BASE64: string = new Uint8Array(
   MINI_APP_X25519_PUBLIC_KEY_BYTES
 ).toBase64();
 
-function adminInitData(): string {
-  return buildSignedTestInitData({
-    botToken: BOT_TOKEN,
-    authDate: Math.floor(Date.now() / 1_000),
-    user: {
-      id: SUPER_ADMIN_USER_ID,
-      first_name: "SuperAdmin",
-      username: "super_admin",
-    },
-  });
-}
+const adminInitData: () => string = createAdminInitData({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+});
 
 function adminHeaders(): Record<string, string> {
   return {
@@ -962,5 +957,56 @@ describe("Mini App TLS 模式 X25519 ECDH + Ed25519 验签登录握手", () => {
       credentialPayload: { totpCode: nextCode },
     });
     expect(nextStepSuccess.status).toBe(200);
+  });
+
+  test("未配置 mini_app 时 precheck 返回 503 MINI_APP_NOT_CONFIGURED，登录载荷 encryptedPayload 畸形时直接 400 且不误烧有效握手", async () => {
+    const prevActiveConfig = miniAppActiveConfigHolder.current;
+    const prevBotConfig = botConfigCache.current;
+    try {
+      miniAppActiveConfigHolder.current = null;
+      if (prevBotConfig !== null) {
+        botConfigCache.current = { ...prevBotConfig, miniApp: undefined };
+      }
+      const unconfiguredRes: Response = await dispatchRawMiniAppTestRequest(
+        new Request("http://127.0.0.1:3000/api/auth/precheck", {
+          method: "GET",
+          headers: { [MINI_APP_INIT_DATA_HEADER]: adminInitData() },
+        })
+      );
+      expect(unconfiguredRes.status).toBe(503);
+      expect(await unconfiguredRes.json()).toEqual({
+        ok: false, code: "MINI_APP_NOT_CONFIGURED", error: "MINI_APP_NOT_CONFIGURED",
+      });
+      expect(miniAppAuthHandshakes.size).toBe(0);
+    } finally {
+      botConfigCache.current = prevBotConfig;
+      miniAppActiveConfigHolder.current = prevActiveConfig;
+    }
+
+    const offer: Readonly<MiniAppAuthHandshakeOffer> = await fetchPrecheckOffer();
+    const client = await generateClientMiniAppX25519KeyPair();
+    const malformedEncryptedPayloads: readonly unknown[] = [
+      null, "not-an-object", { iv: "missing-payload" }, { iv: "", payload: "abc" },
+      { iv: "iv with space", payload: "abc" }, { iv: "abc", payload: "payload\nnewline" },
+      { iv: "abc", payload: "def", extra: true },
+    ];
+    for (const malformedPayload of malformedEncryptedPayloads) {
+      const badRes: Response = await dispatchRawMiniAppTestRequest(
+        new Request("http://127.0.0.1:3000/api/auth/login", {
+          method: "POST",
+          headers: adminHeaders(),
+          body: JSON.stringify({
+            handshakeId: offer.handshakeId,
+            clientPublicKey: client.publicKeyBase64,
+            encryptedPayload: malformedPayload,
+          }),
+        })
+      );
+      expect(badRes.status).toBe(400);
+      expect(await badRes.json()).toEqual({
+        ok: false, code: MINI_APP_INVALID_HANDSHAKE_CODE, error: MINI_APP_INVALID_HANDSHAKE_CODE,
+      });
+      expect(miniAppAuthHandshakes.has(offer.handshakeId)).toBeTrue();
+    }
   });
 });

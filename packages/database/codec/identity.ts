@@ -18,6 +18,7 @@ import type {
   BlocklistEntryData,
   TelegramIdentityMetadata,
   WhitelistEntryData,
+  WhitelistPermissionKey,
   WhitelistPermissions,
 } from "../../types/identityPolicy";
 
@@ -64,7 +65,26 @@ function parseIdentityMetadata(
 }
 
 /**
- * 严格解析白名单条目的布尔权限对象。
+ * 校验并返回白名单权限对象中的单个布尔字段；类型非布尔时抛出精确字段路径错误。
+ * @param value 已确认为普通记录的权限对象。
+ * @param key 白名单权限键名。
+ * @param source 来源标识，用于构造致命错误诊断。
+ * @returns 校验通过的布尔权限值。
+ */
+function requireBooleanPermission(
+  value: Record<string, unknown>,
+  key: WhitelistPermissionKey,
+  source: string
+): boolean {
+  const permission: unknown = value[key];
+  if (typeof permission !== "boolean") {
+    return invalidInput(source, `$.permissions.${key}`, "a boolean");
+  }
+  return permission;
+}
+
+/**
+ * 严格解析白名单条目的布尔权限对象，按与 `WHITELIST_PERMISSION_KEYS` 一致的固定字面量键序构造返回对象。
  * @param value 待校验的 `permissions` 字段值。
  * @param source 来源标识，用于构造致命错误诊断。
  * @returns 已通过校验的白名单权限对象。
@@ -76,15 +96,26 @@ function parseStoredPermissions(
   if (!isPlainRecord(value) || !hasExactKeys(value, WHITELIST_PERMISSION_KEYS)) {
     return invalidInput(source, "$.permissions", "the complete supported boolean permission object");
   }
-  const permissions: WhitelistPermissions = {} as WhitelistPermissions;
-  for (const key of WHITELIST_PERMISSION_KEYS) {
-    const permission: unknown = value[key];
-    if (typeof permission !== "boolean") {
-      return invalidInput(source, `$.permissions.${key}`, "a boolean");
-    }
-    permissions[key] = permission;
-  }
-  return permissions;
+  return {
+    isCanMute: requireBooleanPermission(value, "isCanMute", source),
+    isCanUnMute: requireBooleanPermission(value, "isCanUnMute", source),
+    isCanGag: requireBooleanPermission(value, "isCanGag", source),
+    isCanViewBotStatus: requireBooleanPermission(value, "isCanViewBotStatus", source),
+    isCanBlock: requireBooleanPermission(value, "isCanBlock", source),
+    isCanUnBlock: requireBooleanPermission(value, "isCanUnBlock", source),
+    isCanWhiteOther: requireBooleanPermission(value, "isCanWhiteOther", source),
+    isCanSwitchMood: requireBooleanPermission(value, "isCanSwitchMood", source),
+    isCanBypassAdDetection: requireBooleanPermission(value, "isCanBypassAdDetection", source),
+    isCanBypassFloodControl: requireBooleanPermission(value, "isCanBypassFloodControl", source),
+    isCanControllAIPermission: requireBooleanPermission(value, "isCanControllAIPermission", source),
+    isCanClearContext: requireBooleanPermission(value, "isCanClearContext", source),
+    isCanControllAdDetectPermission: requireBooleanPermission(value, "isCanControllAdDetectPermission", source),
+    isCanControllFloodControlPermission: requireBooleanPermission(value, "isCanControllFloodControlPermission", source),
+    isCanControllTranslatePermission: requireBooleanPermission(value, "isCanControllTranslatePermission", source),
+    isCanControllAntiRaidPermission: requireBooleanPermission(value, "isCanControllAntiRaidPermission", source),
+    isCanControllQaPermission: requireBooleanPermission(value, "isCanControllQaPermission", source),
+    isCanAddHImage: requireBooleanPermission(value, "isCanAddHImage", source),
+  };
 }
 
 /**

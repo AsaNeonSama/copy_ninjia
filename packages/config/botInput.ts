@@ -12,10 +12,11 @@ import {
 import { DEFAULT_LOG_LEVEL, LOG_LEVELS } from "../consts/logger";
 import { BOT_CONFIG_PATH } from "../consts/paths";
 import { TELEGRAM_BOT_TOKEN_PLACEHOLDER } from "../consts/telegram";
-import { invalidInput, readJsonInput } from "../libs/inputValidation";
+import { invalidInput } from "../libs/inputValidation";
 import { hasOnlyKeys, isPlainRecord } from "../libs/record";
 import type { BotConfig, BotMiniAppConfig } from "../types/config";
 import type { LogLevel } from "../types/diskIO/messages";
+import { loadJsonConfig } from "./snapshotHolder";
 import { parseTimeZone } from "./timeZoneInput";
 import { parseConfigUrl } from "./urlPolicy";
 
@@ -185,5 +186,5 @@ export function parseBotConfig(
 export async function loadBotConfig(
   path: string = BOT_CONFIG_PATH
 ): Promise<BotConfig> {
-  return parseBotConfig(await readJsonInput(path), path);
+  return loadJsonConfig(path, parseBotConfig);
 }

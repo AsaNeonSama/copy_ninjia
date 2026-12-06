@@ -64,7 +64,8 @@ async function unexpectedTelegramCall(): Promise<never> {
 }
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing", SUPER_ADMIN_USER_ID: 1 }));
+  SUPER_ADMIN_USER_ID: 1,
+}));
 mock.module("../../packages/infra/logger", () => ({
   logger: loggerStub({ error: loggerError }),
 }));

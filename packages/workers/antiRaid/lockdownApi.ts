@@ -1,6 +1,6 @@
 /**
  * 临时私密模式的 Telegram API 执行层（Anti-Raid Worker 侧）：
- * 按群串行执行权限快照读取、加锁提交、公告发送与清理、到期权限恢复及冲突纠偏（约束见 `docs/cn/04-invariants.md`）。
+ * 按群串行执行权限快照读取、加锁提交、公告发送与清理及到期权限恢复（约束见 `docs/cn/04-invariants.md`）。
  */
 import { workerAtmosphere } from "./atmosphere";
 import type { ChatPermissions, ChatFullInfo } from "grammy/types";
@@ -41,7 +41,7 @@ export function nextLockdownIntentId(): number {
 }
 
 /**
- * 私密模式加锁/纠偏共用：在给定权限上关闭 can_invite_users，其余字段原样保留。
+ * 私密模式加锁专用：在给定权限上关闭 can_invite_users，其余字段原样保留。
  * @param permissions 群组当前的默认权限对象。
  * @returns 将 `can_invite_users` 置为 `false` 后的权限对象。
  */
@@ -209,7 +209,8 @@ export function commitApplyLockdown(chatId: number, dispatchLockdown: LockdownDi
 
 /**
  * 异步恢复群组原本的默认权限，结果以 restoreResult 回投（失败由状态机安排重试）；
- * 开跑前条目已删除（含 chatGone）或已被新一轮替换时直接放弃，不调 Telegram。
+ * 开跑前条目已删除（含 chatGone）、已被新一轮替换或已不处于 restoring 时直接放弃、不调 Telegram；
+ * 等待返回期间条目被删除或替换时丢弃结果，不改计数、不记日志也不回投。
  *
  * 权限被拒的失败计入条目的 restorePermanentFailures，超过 RESTORE_PERMANENT_FAILURE_LOG_LIMIT
  * 后降为 warn（重试退避见 lockdownRuntime.ts 的 restoreRetryDelayMs）；Worker 停机撤销的请求
@@ -228,21 +229,18 @@ export function beginRestoreLockdown(chatId: number, originalPermissions: ChatPe
         originalPermissions,
         api: telegramApi,
       });
-      const currentEntry: LockdownEntry | undefined = lockdownEntries.get(chatId);
-      if (currentEntry !== undefined) currentEntry.restorePermanentFailures = 0;
+      if (lockdownEntries.get(chatId) !== entry) return;
+      entry.restorePermanentFailures = 0;
       logger.info("Anti-raid lockdown lifted; invite permissions restored.", { chatId });
       dispatchLockdown(chatId, { type: "restoreResult", ok: true });
     } catch (error: unknown) {
+      if (lockdownEntries.get(chatId) !== entry) return;
       if (isAbortError(error)) {
         dispatchLockdown(chatId, { type: "restoreResult", ok: false });
         return;
       }
-      const currentEntry: LockdownEntry | undefined = lockdownEntries.get(chatId);
-      let failures: number = 0;
-      if (currentEntry !== undefined) {
-        currentEntry.restorePermanentFailures = isPermissionDenied(error) ? currentEntry.restorePermanentFailures + 1 : 0;
-        failures = currentEntry.restorePermanentFailures;
-      }
+      entry.restorePermanentFailures = isPermissionDenied(error) ? entry.restorePermanentFailures + 1 : 0;
+      const failures: number = entry.restorePermanentFailures;
       if (failures <= RESTORE_PERMANENT_FAILURE_LOG_LIMIT) {
         logger.error("Failed to restore chat permissions; retrying shortly:", { chatId }, error);
       } else {
@@ -253,39 +251,6 @@ export function beginRestoreLockdown(chatId: number, originalPermissions: ChatPe
         );
       }
       dispatchLockdown(chatId, { type: "restoreResult", ok: false });
-    }
-  });
-}
-
-/**
- * 当前 owner 仍处于 RECONCILING 时重新读取权限并关闭 invite，保留其它字段。
- * 成功或失败回投状态机，由其安排后续阶段与重试；顺序见 docs/cn/04-invariants.md。
- * @param chatId 群组 ID。
- * @param dispatchLockdown 私密模式状态机派发函数。
- */
-export function reapplyLockdownRestriction(chatId: number, dispatchLockdown: LockdownDispatcher): void {
-  const entry: LockdownEntry | undefined = lockdownEntries.get(chatId);
-  const isCurrent = (): boolean => entry !== undefined && lockdownEntries.get(chatId) === entry &&
-    entry.state.kind === "reconciling";
-  runLockdownApiCall(chatId, async (): Promise<void> => {
-    if (!isCurrent()) return;
-    try {
-      const chat: ChatFullInfo = await telegramApi.getChat(chatId);
-      if (!isCurrent()) return;
-      if (!("permissions" in chat) || !chat.permissions) throw new Error("getChat response missing permissions");
-      await telegramApi.setChatPermissions(
-        chatId,
-        restrictedPermissions(chat.permissions),
-        INDEPENDENT_CHAT_PERMISSIONS_OTHER
-      );
-      if (isCurrent()) dispatchLockdown(chatId, { type: "reapplyResult", ok: true });
-    } catch (error: unknown) {
-      logLockdownApiError(
-        "Error reapplying anti-raid restriction after a stale restore succeeded; retrying shortly:",
-        { chatId },
-        error
-      );
-      if (isCurrent()) dispatchLockdown(chatId, { type: "reapplyResult", ok: false });
     }
   });
 }

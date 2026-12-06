@@ -10,7 +10,9 @@ import {
   MINI_APP_X_FRAME_OPTIONS_VALUE,
 } from "../../consts/miniApp";
 import type { MiniAppAccessDiagnostics } from "../../types/miniApp/auth";
+import type { MiniAppEncryptedEnvelope } from "../../types/miniApp/configs";
 import type { BundledMiniAppAsset } from "../../types/miniApp/server";
+import { encryptMiniAppEnvelopeBytes, generateMiniAppRandomHex } from "./crypto";
 import { firstForwardedHost, resolveSafeClientIp } from "./request";
 
 /** `serveCachedAssetResponse` 与 `serveGalleryFileResponse` 所需的已解析资源元数据。 */
@@ -156,6 +158,32 @@ export function jsonResponse(
       requestId === undefined
         ? JSON_NO_STORE_HEADERS
         : buildNoStoreHeaders("application/json; charset=utf-8", requestId),
+  });
+}
+
+/**
+ * 以原始字节（`rawResponse.bytes()`）读取 `jsonResponse`/`Response.json` 产出的合法 UTF-8 JSON 响应体并按 `AES-256-GCM` 封装为
+ * `MiniAppEncryptedEnvelope`（不执行 BOM 剥离或非法字节替换，仅用于 `jsonResponse`/`Response.json` 产出的合法 UTF-8 JSON 响应），
+ * 使用 Bun 原生 `Response.json` 返回，同时原样保留原响应状态码与除 `Content-Length` 外的全部响应头。
+ * @param rawResponse 待加密封装的原始合法 UTF-8 JSON `Response`。
+ * @param cryptoKey 本次响应使用的 256-bit `AES-GCM` 对称密钥。
+ * @param additionalData 绑定请求/路由方向的 UTF-8 AEAD 附加认证数据（AAD）。
+ * @returns 正文已加密为 `MiniAppEncryptedEnvelope` 的 `Response` 实例。
+ */
+export async function encryptJsonResponseEnvelope(
+  rawResponse: Response,
+  cryptoKey: CryptoKey,
+  additionalData: Uint8Array<ArrayBuffer>
+): Promise<Response> {
+  const plainBytes: Uint8Array = await rawResponse.bytes();
+  const envelope: Readonly<MiniAppEncryptedEnvelope> =
+    await encryptMiniAppEnvelopeBytes(cryptoKey, plainBytes, additionalData);
+  const headers: Headers = new Headers(rawResponse.headers);
+  headers.delete("Content-Length");
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  return Response.json(envelope, {
+    status: rawResponse.status,
+    headers,
   });
 }
 
@@ -351,9 +379,7 @@ export function buildMiniAppAccessDiagnostics(
   request: Request,
   params: Readonly<BuildMiniAppAccessDiagnosticsParams>
 ): Readonly<MiniAppAccessDiagnostics> {
-  const randomBytes: Uint8Array = new Uint8Array(8);
-  crypto.getRandomValues(randomBytes);
-  const requestId: string = randomBytes.toHex();
+  const requestId: string = generateMiniAppRandomHex(8);
   const timestamp: string = `${new Date().toISOString().slice(0, 19).replace("T", " ")} UTC`;
   const clientIp: string = resolveSafeClientIp(request);
   const parsedUrl: URL | null = URL.parse(request.url);

@@ -63,7 +63,7 @@ export interface StorageChainDependencies {
   readonly validateAgentDeploymentConfig: typeof validateAgentDeploymentConfig;
   readonly identityPolicyCache: Pick<typeof identityPolicyCache, "set">;
   readonly unacknowledgedTemporaryAdBypassWrites:
-  Pick<typeof unacknowledgedTemporaryAdBypassWrites, "has">;
+    Pick<typeof unacknowledgedTemporaryAdBypassWrites, "has">;
 }
 
 /**

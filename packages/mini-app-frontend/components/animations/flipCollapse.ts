@@ -20,12 +20,9 @@ export {
 export type {
   FlipAnimatableElement,
   FlipClassList,
-  FlipDataset,
   FlipFollowScrollResolver,
-  FlipStyleDeclaration,
 } from "./flipCollapseGeometry";
 export { runFlipCollapseTransition } from "./flipCollapseTransition";
-export type { RunFlipCollapseTransitionOptions } from "./flipCollapseTransition";
 
 /** `useFlipCollapseLayoutEffect` Hook 的入参接口。 */
 export interface UseFlipCollapseLayoutEffectOptions {

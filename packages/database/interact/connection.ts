@@ -52,16 +52,3 @@ export function openStorageDatabase({
 export function closeStorageDatabase(database: StorageDatabase): void {
   database.$client.close(true);
 }
-
-/**
- * 打开指定路径的共享存储数据库，设置 WAL 模式后关闭连接。
- * @param path SQLite 数据库文件的路径。
- */
-export function enableStorageDatabaseWal(path: string): void {
-  const database: StorageDatabase = openStorageDatabase({ path });
-  try {
-    database.$client.run("PRAGMA journal_mode = WAL;");
-  } finally {
-    closeStorageDatabase(database);
-  }
-}

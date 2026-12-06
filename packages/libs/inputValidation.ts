@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import type { Stats } from "node:fs";
-import { LOCAL_TIMESTAMP_PATTERN } from "../consts/time";
 import { isErrno } from "./errno";
+import { daysInGregorianMonth } from "./gregorianCalendar";
 
 /**
  * 不可信部署输入的安全错误。消息只包含来源、字段路径和期望形态，不携带
@@ -107,10 +107,37 @@ export function optionalTimestampField(
 }
 
 /**
+ * 从字符串指定偏移读取两位 ASCII 十进制数字；任一位不是 `0`–`9` 时返回 `-1`。
+ * @param value 源字符串。
+ * @param offset 起始 UTF-16 下标。
+ * @returns `0`–`99` 的整数，或非 ASCII 数字时的 `-1`。
+ */
+function parseTwoAsciiDigits(value: string, offset: number): number {
+  const tens: number = value.charCodeAt(offset) - 48;
+  const ones: number = value.charCodeAt(offset + 1) - 48;
+  if ((tens >>> 0) > 9 || (ones >>> 0) > 9) return -1;
+  return tens * 10 + ones;
+}
+
+/**
+ * 从字符串指定偏移读取四位 ASCII 十进制数字；任一位不是 `0`–`9` 时返回 `-1`。
+ * @param value 源字符串。
+ * @param offset 起始 UTF-16 下标。
+ * @returns `0`–`9999` 的整数，或非 ASCII 数字时的 `-1`。
+ */
+function parseFourAsciiDigits(value: string, offset: number): number {
+  const d0: number = value.charCodeAt(offset) - 48;
+  const d1: number = value.charCodeAt(offset + 1) - 48;
+  const d2: number = value.charCodeAt(offset + 2) - 48;
+  const d3: number = value.charCodeAt(offset + 3) - 48;
+  if ((d0 >>> 0) > 9 || (d1 >>> 0) > 9 || (d2 >>> 0) > 9 || (d3 >>> 0) > 9) return -1;
+  return d0 * 1_000 + d1 * 100 + d2 * 10 + d3;
+}
+
+/**
  * 断言字段值为格式严格且公历日期时间合法的本地时间戳（`YYYY/MM/DD HH:mm:ss`）。
  *
- * 先按 `LOCAL_TIMESTAMP_PATTERN` 核对字面形态，再经 `Temporal.PlainDateTime.from(..., { overflow: "reject" })`
- * 往返校验，拒绝 `2026/02/29`、`2026/13/45`、`24:00:00` 等不存在的公历日期时间。
+ * 按纯 ASCII 码元解析定长日期时间段并结合公历闰年规则校验，拒绝 `2026/02/29`、`2026/13/45`、`24:00:00` 等不存在的公历日期时间。
  * @param value 待校验的未知字段值。
  * @param source 输入来源标识。
  * @param field 字段路径。
@@ -122,16 +149,36 @@ export function assertLocalTimestamp(
   field: string
 ): asserts value is string {
   const expected: string = "a valid local calendar time in YYYY/MM/DD HH:mm:ss format";
-  if (typeof value !== "string" || !LOCAL_TIMESTAMP_PATTERN.test(value)) {
+  if (
+    typeof value !== "string" ||
+    value.length !== 19 ||
+    value.charCodeAt(4) !== 0x2f /* "/" */ ||
+    value.charCodeAt(7) !== 0x2f /* "/" */ ||
+    value.charCodeAt(10) !== 0x20 /* " " */ ||
+    value.charCodeAt(13) !== 0x3a /* ":" */ ||
+    value.charCodeAt(16) !== 0x3a /* ":" */
+  ) {
     invalidInput(source, field, expected);
   }
-  try {
-    const normalized: string = value.replaceAll("/", "-").replace(" ", "T");
-    const local: Temporal.PlainDateTime = Temporal.PlainDateTime.from(normalized, { overflow: "reject" });
-    if (local.toString({ fractionalSecondDigits: 0 }) !== normalized) {
-      invalidInput(source, field, expected);
-    }
-  } catch {
+  const year: number = parseFourAsciiDigits(value, 0);
+  const month: number = parseTwoAsciiDigits(value, 5);
+  const day: number = parseTwoAsciiDigits(value, 8);
+  const hour: number = parseTwoAsciiDigits(value, 11);
+  const minute: number = parseTwoAsciiDigits(value, 14);
+  const second: number = parseTwoAsciiDigits(value, 17);
+  if (
+    year < 0 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInGregorianMonth(year, month) ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
     invalidInput(source, field, expected);
   }
 }

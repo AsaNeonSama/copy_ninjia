@@ -4,7 +4,6 @@ import {
   activeOf,
   preparedOf,
   preparingOf,
-  reconcilingOf,
   restoringOf,
 } from "../../packages/states/lockdown/shared";
 import type {
@@ -12,15 +11,14 @@ import type {
   LockdownAnnouncement,
   LockdownPreparedState,
   LockdownPreparingState,
-  LockdownReconcilingState,
   LockdownRestoringState,
 } from "../../packages/types/states/lockdown";
 
 /**
- * 私密模式五个阶段构造函数产出对象的属性顺序固定为类型声明顺序（阶段专有字段在前，
+ * 私密模式四个阶段构造函数产出对象的属性顺序固定为类型声明顺序（阶段专有字段在前，
  * LockdownAnnouncement 三字段在末），并用编译期 `Record<keyof State, true>` 锁定字段全集。
  */
-test("私密模式五个阶段构造函数按类型声明顺序产出全部字段", () => {
+test("私密模式四个阶段构造函数按类型声明顺序产出全部字段", () => {
   const announcement: LockdownAnnouncement = {
     announced: true,
     announcementPending: false,
@@ -53,15 +51,6 @@ test("私密模式五个阶段构造函数按类型声明顺序产出全部字�
     announcementPending: true,
     announcementMessageId: true,
   };
-  const reconcilingKeys: Record<keyof LockdownReconcilingState, true> = {
-    kind: true,
-    originalPermissions: true,
-    intentId: true,
-    reapplyAfterPersist: true,
-    announced: true,
-    announcementPending: true,
-    announcementMessageId: true,
-  };
   const restoringKeys: Record<keyof LockdownRestoringState, true> = {
     kind: true,
     originalPermissions: true,
@@ -87,16 +76,6 @@ test("私密模式五个阶段构造函数按类型声明顺序产出全部字�
   expect(Object.keys(activeOf(originalPermissions, 1, announcement))).toEqual(
     Object.keys(activeKeys)
   );
-  expect(
-    Object.keys(
-      reconcilingOf({
-        originalPermissions,
-        intentId: 1,
-        reapplyAfterPersist: true,
-        announcement,
-      })
-    )
-  ).toEqual(Object.keys(reconcilingKeys));
   expect(
     Object.keys(
       restoringOf({

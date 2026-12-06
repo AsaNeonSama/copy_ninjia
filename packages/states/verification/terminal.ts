@@ -114,19 +114,26 @@ export function handleExpelSettled(
 }
 
 /**
- * 驱逐播报发出后置位对应标记；只作用于当前 expelling 终态，快照随之重发。
+ * 驱逐播报发出后置位对应标记；只作用于当前 expelling 终态，目标标记首次置位时重发快照，已置位时保持幂等。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param notice 已发出的驱逐播报种类（success / failure / unconfirmed）。
- * @returns 更新播报标志并携带 snapshotChanged 的转移结果。
+ * @returns 首次更新播报标志时携带 snapshotChanged 的转移结果。
  */
 export function handleExpelNoticeSent(
   state: VerificationState | undefined,
   notice: ExpelNoticeKind
 ): VerificationTransition {
   if (state?.kind !== "expelling") return { next: state, effects: NO_VERIFICATION_EFFECTS };
-  if (notice === "success") state.successNoticeSent = true;
-  else if (notice === "failure") state.failureNoticeSent = true;
-  else state.unconfirmedNoticeSent = true;
+  if (notice === "success") {
+    if (state.successNoticeSent === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
+    state.successNoticeSent = true;
+  } else if (notice === "failure") {
+    if (state.failureNoticeSent === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
+    state.failureNoticeSent = true;
+  } else {
+    if (state.unconfirmedNoticeSent === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
+    state.unconfirmedNoticeSent = true;
+  }
   return { next: state, effects: NO_VERIFICATION_EFFECTS, snapshotChanged: true };
 }
 

@@ -14,8 +14,8 @@ import type {
 import type { MiniAppGalleryDownloadTicketRecord } from "../../packages/types/miniApp/gallery";
 import { imageFixture } from "../helpers/image";
 import {
-  buildSignedTestInitData,
   buildSuperAdminHeaders,
+  createAdminInitData,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -34,6 +34,7 @@ const { BOT_TOKEN, SUPER_ADMIN_USER_ID, getBotMiniAppConfig } = await import(
 );
 const {
   MINI_APP_INIT_DATA_HEADER,
+  MINI_APP_NO_STORE_CACHE_CONTROL,
   MINI_APP_SESSION_HEADER,
   MINI_APP_SESSION_MAX,
   MINI_APP_SESSION_TTL_MS,
@@ -75,21 +76,10 @@ const {
   performMiniAppTestEcdhLogin,
 } = await import("../helpers/miniAppRequest");
 
-/**
- * 构造当前时刻签名的超级管理员 `initData`。
- * @returns 已签名的 `initData` 查询字符串。
- */
-function adminInitData(): string {
-  return buildSignedTestInitData({
-    botToken: BOT_TOKEN,
-    authDate: Math.floor(Date.now() / 1_000),
-    user: {
-      id: SUPER_ADMIN_USER_ID,
-      first_name: "SuperAdmin",
-      username: "super_admin",
-    },
-  });
-}
+const adminInitData: () => string = createAdminInitData({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+});
 
 afterEach(async (): Promise<void> => {
   await stopMiniAppServer();
@@ -611,5 +601,71 @@ describe("Mini App 下载票据按谱系绑定与生命周期测试", () => {
     });
     expect(revokeMiniAppAuthSessionByLineage(lineageId, baseMs)).toBeFalse();
     expect(miniAppGalleryDownloadTickets.has(strayTicket.ticket)).toBeFalse();
+  });
+
+  test("一次性下载票据拒绝直接文档导航与嵌套加载 Fetch Metadata 头，且拒绝时不消耗有效票据", async () => {
+    const baseMs: number = 1_787_300_000_000;
+    setSystemTime(new Date(baseMs));
+    const galleryDir: string = getAssetConfig().randomHImageDirectory;
+    mkdirSync(galleryDir, { recursive: true });
+    const pngBytes: Uint8Array<ArrayBuffer> = new Uint8Array(
+      await new Bun.Image(imageFixture(8, 8)).png().bytes()
+    );
+    const fileName: string = `${Bun.SHA256.hash(pngBytes, "hex")}.png`;
+    await Bun.write(join(galleryDir, fileName), pngBytes);
+
+    const session: Readonly<MiniAppAuthSession> = issueMiniAppAuthSession(baseMs);
+    const ticketRecord: Readonly<MiniAppGalleryDownloadTicketRecord> =
+      issueMiniAppGalleryDownloadTicket({
+        sessionLineageId: session.lineageId,
+        fileName,
+        downloadFileName: "direct-nav-guard.png",
+        nowMs: baseMs,
+      });
+    const ticketUrl: string =
+      `http://127.0.0.1:3000/api/gallery/download?ticket=${encodeURIComponent(ticketRecord.ticket)}`;
+
+    const disallowedHeaderCases: readonly Readonly<Record<string, string>>[] = [
+      { "sec-fetch-mode": "navigate" },
+      { "sec-fetch-mode": "nested-navigate" },
+      { "sec-fetch-mode": "websocket" },
+      { "sec-fetch-dest": "document" },
+      { "sec-fetch-dest": "iframe" },
+    ];
+    for (const headers of disallowedHeaderCases) {
+      const blockedRes: Response = await dispatchRawMiniAppTestRequest(
+        new Request(ticketUrl, { method: "GET", headers })
+      );
+      expect(blockedRes.status).toBe(403);
+      expect(blockedRes.headers.get("cache-control")).toBe(
+        MINI_APP_NO_STORE_CACHE_CONTROL
+      );
+      const body = (await blockedRes.json()) as {
+        readonly status: number;
+        readonly code: string;
+        readonly error: string;
+      };
+      expect(body.status).toBe(403);
+      expect(body.code).toBe("DIRECT_NAVIGATION_FORBIDDEN");
+      expect(body.error).toBe("DIRECT_NAVIGATION_FORBIDDEN");
+      expect(miniAppGalleryDownloadTickets.has(ticketRecord.ticket)).toBeTrue();
+    }
+
+    const headBlockedRes: Response = await dispatchRawMiniAppTestRequest(
+      new Request(ticketUrl, {
+        method: "HEAD",
+        headers: { "sec-fetch-mode": "navigate" },
+      })
+    );
+    expect(headBlockedRes.status).toBe(403);
+    expect(miniAppGalleryDownloadTickets.has(ticketRecord.ticket)).toBeTrue();
+
+    // 正常非导航下载仍可消费该票据并获取完整图片字节。
+    const allowedRes: Response = await dispatchRawMiniAppTestRequest(
+      new Request(ticketUrl, { method: "GET" })
+    );
+    expect(allowedRes.status).toBe(200);
+    expect(await allowedRes.bytes()).toEqual(pngBytes);
+    expect(miniAppGalleryDownloadTickets.has(ticketRecord.ticket)).toBeFalse();
   });
 });

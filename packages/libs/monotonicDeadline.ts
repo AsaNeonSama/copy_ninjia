@@ -36,19 +36,6 @@ export function remainingMonotonicTime(
 }
 
 /**
- * 判断单调截止点是否已经到期。
- * @param deadline 单调时钟下的绝对截止时间点。
- * @param clock 单调时钟读取函数，默认为 `performance.now()`。
- * @returns 剩余时间归零（已到期）时返回 true，否则返回 false。
- */
-export function isMonotonicDeadlineExpired(
-  deadline: number,
-  clock: MonotonicClock = defaultMonotonicClock
-): boolean {
-  return remainingMonotonicTime(deadline, clock) === 0;
-}
-
-/**
  * 取一段等待自身的预算与总截止点剩余时间的较小值，多段等待由此共用一条总截止。
  * @param budgetMs 这一段自身的毫秒预算。
  * @param deadline 单调时钟下的绝对总截止时间点。

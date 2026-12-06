@@ -17,7 +17,6 @@ import {
 import { encodeChatStateData } from "../../packages/database/codec/chatState";
 import {
   closeStorageDatabase,
-  enableStorageDatabaseWal,
   openStorageDatabase,
 } from "../../packages/database/interact/connection";
 import { createChatState } from "../../packages/libs/chatState";
@@ -26,6 +25,7 @@ import type { DiskIOMessage } from "../../packages/types/diskIO/messages";
 import type { DiskIOReply } from "../../packages/types/diskIO/replies";
 import type { StorageDatabase } from "../../packages/types/storageDatabase";
 import { clearStorageBusinessTables } from "../../scripts/fixtures/storageDatabase";
+import { enableStorageDatabaseWal } from "../helpers/storageDatabase";
 
 const REPLY_TIMEOUT_MS: number = 5_000;
 

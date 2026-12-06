@@ -291,7 +291,9 @@ export function decodeVerificationDay(
   if (!isPlainRecord(parsed)) return invalidInput(path, "$", "a JSON object of verification records");
 
   const decoded: Map<string, VerificationDayValue> = new Map();
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const key in parsed) {
+    if (!Object.hasOwn(parsed, key)) continue;
+    const value: unknown = parsed[key];
     if (value === null) {
       if (!isVerificationTombstoneKey(key)) {
         return invalidInput(path, "$.<record>", "a current verification record or null tombstone");

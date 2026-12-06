@@ -15,8 +15,8 @@ import type {
   MiniAppTotpSetupResponse,
 } from "../../packages/types/miniAppTotp";
 import {
-  buildSignedTestInitData,
   buildSuperAdminHeaders,
+  createAdminInitData,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -80,21 +80,10 @@ const {
   performMiniAppTestEcdhLogin,
 } = await import("../helpers/miniAppRequest");
 
-/**
- * 构造当前时刻签名的超级管理员 `initData`。
- * @returns 已签名的 `initData` 查询字符串。
- */
-function adminInitData(): string {
-  return buildSignedTestInitData({
-    botToken: BOT_TOKEN,
-    authDate: Math.floor(Date.now() / 1_000),
-    user: {
-      id: SUPER_ADMIN_USER_ID,
-      first_name: "SuperAdmin",
-      username: "super_admin",
-    },
-  });
-}
+const adminInitData: () => string = createAdminInitData({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+});
 
 afterEach(async (): Promise<void> => {
   await stopMiniAppServer();

@@ -154,7 +154,7 @@ describe("durable 重投交接失败后重新欠一次补扫", () => {
       failedSweeps: 0,
       permissionBlocked: false,
     });
-    remover.mockImplementationOnce(async (): Promise<number> => { throw new Error("Anti-Raid Worker is unavailable."); });
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => { throw new Error("Anti-Raid Worker is unavailable."); });
     const before: number = Date.now();
 
     replayPendingBlockedRemovals();
@@ -181,7 +181,7 @@ describe("durable 重投交接失败后重新欠一次补扫", () => {
       permissionBlocked: true,
     });
     remover.mockClear();
-    remover.mockImplementationOnce(async (): Promise<number> => { throw new Error("Anti-Raid Worker is unavailable."); });
+    remover.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => { throw new Error("Anti-Raid Worker is unavailable."); });
     const before: number = Date.now();
 
     noteBanPermissionObserved(-1001, true);

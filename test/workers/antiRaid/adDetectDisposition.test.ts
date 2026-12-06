@@ -40,9 +40,11 @@ const confirmBlocklistPersisted = mock(async (): Promise<boolean> => true);
 const isUserBlocked = mock((userId: number): boolean => blockedIds.has(userId));
 const diskMessages: unknown[] = [];
 const postDiskIO = mock((message: unknown): boolean => (diskMessages.push(message), true));
-async function dispatchBlockedRemovalsStub(removals: readonly RemoveBlockedMembersParams[]): Promise<number> {
+async function dispatchBlockedRemovalsStub(
+  removals: readonly RemoveBlockedMembersParams[]
+): Promise<ReadonlySet<number>> {
   dispatched.push([...removals]);
-  return removals.length;
+  return new Set(removals.map((params: RemoveBlockedMembersParams): number => params.removalId));
 }
 const dispatchBlockedRemovals = mock(dispatchBlockedRemovalsStub);
 let removalCounter: number = 0;
@@ -83,7 +85,6 @@ mock.module("../../../packages/infra/logger", () => ({
   logger: loggerStub({ error(...args: unknown[]): void { errorLogs.push(args); } }),
 }));
 mock.module("../../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 1,
   getBotConfig: (): BotConfig => ({
     timeZone: getTimeZone(),
@@ -978,8 +979,10 @@ describe("广告判定命中后的处置", () => {
   test("排空受预算约束：预算为 0 时立刻结算成 timedOut，不拖到强制退出线", async () => {
     // 异常退出路径把全部预算设成 0（EMERGENCY_FLUSH_TIMEOUTS）；排空不裸等处置内部的落盘确认与 outbox 屏障。
     let release: (() => void) | undefined;
-    dispatchBlockedRemovals.mockImplementationOnce((): Promise<number> =>
-      new Promise<number>((resolve) => { release = (): void => resolve(1); }));
+    dispatchBlockedRemovals.mockImplementationOnce((): Promise<ReadonlySet<number>> =>
+      new Promise<ReadonlySet<number>>((resolve) => {
+        release = (): void => resolve(new Set<number>([1]));
+      }));
 
     handleAdDetected(detected());
     expect(await drainAdDisposals(0)).toBe("timedOut");
@@ -995,7 +998,7 @@ describe("广告判定命中后的处置", () => {
   });
 
   test("投递失败不上抛，处置任务照样从在途集合里摘掉", async () => {
-    dispatchBlockedRemovals.mockImplementationOnce(async (): Promise<number> => {
+    dispatchBlockedRemovals.mockImplementationOnce(async (): Promise<ReadonlySet<number>> => {
       throw new Error("worker unavailable");
     });
 

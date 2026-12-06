@@ -8,6 +8,7 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { imageFixture } from "../helpers/image";
 import {
   buildSignedTestInitData,
+  createAdminInitData,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -75,21 +76,10 @@ import type { MiniAppLoginSuccessResponse } from "../../packages/types/miniApp/a
 import type { MiniAppEncryptedEnvelope } from "../../packages/types/miniApp/configs";
 import type { MiniAppGalleryUploadResult } from "../../packages/types/miniApp/gallery";
 
-/**
- * 构造当前时刻签名的超级管理员 `initData`。
- * @returns 已签名的 `initData` 查询字符串。
- */
-function adminInitData(): string {
-  return buildSignedTestInitData({
-    botToken: BOT_TOKEN,
-    authDate: Math.floor(Date.now() / 1_000),
-    user: {
-      id: SUPER_ADMIN_USER_ID,
-      first_name: "SuperAdmin",
-      username: "super_admin",
-    },
-  });
-}
+const adminInitData: () => string = createAdminInitData({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+});
 
 afterEach(async (): Promise<void> => {
   await stopMiniAppServer();

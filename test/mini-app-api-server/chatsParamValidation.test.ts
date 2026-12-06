@@ -4,8 +4,6 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-  buildSuperAdminHeaders,
-  ensureReusableTestSession,
   installMiniAppTestDiskIOMock,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
@@ -22,22 +20,17 @@ const {
   issueMiniAppAuthSession,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
-const { dispatchMiniAppTestRequest: handleMiniAppHttpRequest } = await import(
-  "../helpers/miniAppRequest"
-);
+const {
+  createSuperAdminHeaders,
+  dispatchMiniAppTestRequest: handleMiniAppHttpRequest,
+} = await import("../helpers/miniAppRequest");
 
-/**
- * 构造携带当前 `BOT_TOKEN`、`SUPER_ADMIN_USER_ID` 签名与有效密码会话令牌的测试请求头。
- * @returns 包含 `X-Telegram-Init-Data` 与 `X-Mini-App-Session` 的请求头。
- */
-function superAdminHeaders(): Record<string, string> {
-  return buildSuperAdminHeaders({
-    botToken: BOT_TOKEN,
-    superAdminUserId: SUPER_ADMIN_USER_ID,
-    sessionToken: ensureReusableTestSession(issueMiniAppAuthSession).token,
-    username: "super_admin",
-  });
-}
+const superAdminHeaders: () => Record<string, string> = createSuperAdminHeaders({
+  botToken: BOT_TOKEN,
+  superAdminUserId: SUPER_ADMIN_USER_ID,
+  issueSession: issueMiniAppAuthSession,
+  username: "super_admin",
+});
 
 afterEach(async (): Promise<void> => {
   await stopMiniAppServer();

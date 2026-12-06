@@ -1,11 +1,11 @@
 /**
  * 广告判定领域逻辑：组装判定提示词（见 config/adDetectConfig.ts 与 consts/antiRaid/adDetect/prompts.ts）、
- * 路由至 Google Decisions API 或三家生成式多模态/纯文本传输（./ai/provider.ts），
+ * 路由至 Google / OpenAI Decisions API 或三家生成式多模态/纯文本传输（./ai/provider.ts），
  * 并在纯文本模型拒绝视觉输入时记忆状态并回退纯文本判定。
  * 请求失败、超时或响应形态不符时统一返回 null。
  */
 
-import { parseAdDetectPackNameList } from "./ai/googleDecision";
+import { isAdDetectDecisionEnabled, parseAdDetectPackNameList } from "./ai/decisionShared";
 import { requestAdDetectDecision, requestAdDetectJson } from "./ai/provider";
 import { adDetectPrompts, adDetectVisionSupport } from "../../../cache/workers/antiRaid/adDetect";
 import { getAdDetectConfig } from "../../../config/adDetectConfig";
@@ -195,7 +195,7 @@ export async function classifyAdText({
   const hasText: boolean = text.trim().length > 0;
   const hasAttachments: boolean = mediaAttachments.length > 0;
 
-  if (agentConfig.provider === "google" && agentConfig.useDecision) {
+  if (isAdDetectDecisionEnabled(agentConfig)) {
     if (!hasText && !hasAttachments) return { isAd: false, reason: "" };
     return requestAdDetectDecision({
       model: agentConfig.model,

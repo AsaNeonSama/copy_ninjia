@@ -78,3 +78,9 @@ export const CRON_TASK_KEYS: readonly string[] = [
 
 /** cron 单次图片动作的图片数上限，等于 Telegram 相册容量，不拆分发送。 */
 export const CRON_MAX_IMAGES: number = 10;
+
+/**
+ * cron.json 本地文件/目录来源存在性批量核验的最大并发数，属 packages/config/cron.ts；
+ * 正整数上界，经 `runBoundedSettledBatch` 限制同时在途的 `stat` I/O 数量。
+ */
+export const CRON_LOCAL_SOURCE_VERIFY_CONCURRENCY: number = 32;

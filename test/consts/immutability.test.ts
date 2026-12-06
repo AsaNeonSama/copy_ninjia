@@ -1,40 +1,143 @@
-import {
-  BOTH_MENTION_FACTS,
-  BOT_MENTION_FACTS,
-  NO_MENTION_FACTS,
-  OTHER_MENTION_FACTS,
-  RANDOM_ECHO_MODES,
-} from "../../packages/consts/auto";
-import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
-import {
-  RELEASE_BUNDLED_PATHS,
-  RELEASE_PLATFORMS,
-  RELEASE_REQUIRED_FILES,
-  RELEASE_VERSION_PATTERN,
-} from "../../packages/consts/release";
-import {
-  CONSOLE_METHOD_BY_LOG_LEVEL,
-  CONSOLE_PREFIX_BY_LOG_LEVEL,
-  LOG_LEVEL_PRIORITY,
-  LOG_LEVELS,
-  LOGGER_HTTP_URL_PATTERN,
-  LOGGER_SENSITIVE_FIELD_NAMES,
-} from "../../packages/consts/logger";
-import {
-  AI_CACHE_SUMMARY_ALLOWED_FIELDS,
-  AI_CACHE_TOKEN_ROW_ALLOWED_FIELDS,
-  AI_CACHE_TOTALS_ALLOWED_FIELDS,
-} from "../../packages/consts/diskIO/aiCache";
-import {
-  AD_PACK_BLACKLIST_KINDS,
-  STORAGE_MIGRATION_LINEAGE,
-} from "../../packages/consts/identityStorage";
-import { AI_WORKER_JOB_ABORTED, AI_WORKER_JOB_TIMED_OUT, AI_WORKER_JOB_UNAVAILABLE } from "../../packages/consts/aiChat/workerJob";
-import { VOICE_LANGUAGE_PROMPTS } from "../../packages/consts/aiChat/prompts/tools";
-import { TTS_BOT_LANGUAGES } from "../../packages/consts/aiChat/voiceMessage";
+import { expect, test } from "bun:test";
+import { AGENT_AI_CHAT_REQUIRED_CAPABILITIES, AGENT_API_KEY_PLACEHOLDERS, AGENT_CAPABILITY_NAMES } from "../../packages/consts/agent";
+import { GEMINI_SAFETY_SETTINGS, GEMINI_SERVER_TOOL_CONFIG } from "../../packages/consts/aiChat/gemini";
+import * as Media from "../../packages/consts/aiChat/media";
+import { EMPTY_OUTPUT_ITEMS, OPENAI_FLEXIBLE_IMAGE_SIZE_BY_ASPECT_RATIO, OPENAI_STANDARD_IMAGE_SIZE_BY_ASPECT_RATIO } from "../../packages/consts/aiChat/openai";
 import { REPLY_CONTEXT_SECTION_TEXT } from "../../packages/consts/aiChat/prompts/memory";
+import { VOICE_LANGUAGE_PROMPTS } from "../../packages/consts/aiChat/prompts/tools";
 import { SELF_ACTION_TAG_PATTERNS } from "../../packages/consts/aiChat/prompts/transcript";
+import { WEB_DIGEST_LANGUAGE_NAMES } from "../../packages/consts/aiChat/prompts/webDigest";
+import { EMPTY_STICKER_MENU } from "../../packages/consts/aiChat/stickers";
+import { EMPTY_FUNCTION_CALLS } from "../../packages/consts/aiChat/tools";
+import { TTS_BOT_LANGUAGES } from "../../packages/consts/aiChat/voiceMessage";
+import { AI_WORKER_JOB_ABORTED, AI_WORKER_JOB_TIMED_OUT, AI_WORKER_JOB_UNAVAILABLE } from "../../packages/consts/aiChat/workerJob";
+import {
+  AD_BLOCK_SCOPES,
+  AD_DETECT_CONFIG_KEYS,
+  AD_DETECT_DECISIONS_FULL_PATH_PATTERN,
+  AD_DETECT_DECISIONS_VERSION_PATH_PATTERN,
+  AD_DETECT_IMAGE_DOCUMENT_MIME_TYPES,
+  AD_DETECT_OPENAI_DECISIONS_PATH_PATTERN,
+  AD_PUNISHMENT_BAN_CHAT,
+  AD_PUNISHMENT_BLOCK_GLOBAL,
+  AD_PUNISHMENT_DELETE_ONLY,
+  AD_PUNISHMENT_KEYS,
+  AD_PUNISHMENT_KICK,
+  AD_PUNISHMENT_KICK_KEYS,
+  AD_PUNISHMENT_MUTE_KEYS,
+  EMPTY_AD_CANDIDATE_ENTRIES,
+  EMPTY_RESOLVED_AD_BUNDLE_MEDIA,
+  MISSING_CUSTOM_EMOJI_META,
+} from "../../packages/consts/antiRaid/adDetect/limits";
+import {
+  AD_DETECT_DECISION_AD_CRITERIA,
+  AD_DETECT_DECISION_CATEGORIES,
+  AD_DETECT_DECISION_EMOJI_PACK_CRITERIA,
+  AD_DETECT_DECISION_STICKER_PACK_CRITERIA,
+  AD_DETECT_JSON_SCHEMA,
+  AD_DETECT_OPENAI_DECISION_CATEGORY_CHOICES,
+  AD_DETECT_PACK_JSON_SCHEMA,
+} from "../../packages/consts/antiRaid/adDetect/prompts";
+import { NO_LOCKDOWN_EFFECTS } from "../../packages/consts/antiRaid/lockdown";
+import { CHANNEL_COMMENT_JOIN_EXEMPTION, IDENTITY_JOIN_EXEMPTION, NO_JOIN_EXEMPTION, NO_VERIFICATION_EFFECTS, VERIFICATION_CLEANUP_SETTLED } from "../../packages/consts/antiRaid/verification";
+import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
+import { AD_DETECT_TOGGLE_TEXTS, AI_CHAT_TOGGLE_TEXTS, BLOCK_TARGET_TEXTS, BOT_COMMANDS, COPY_TARGET_TEXTS, FLOOD_CONTROL_TOGGLE_TEXTS, INIT_TOGGLE_TEXTS, MUTE_TARGET_TEXTS, NYA_COPY_TARGET_TEXTS, REVERSE_COPY_TARGET_TEXTS, STEAL_ICON_TARGET_TEXTS, UNBLOCK_TARGET_TEXTS, UNMUTE_TARGET_TEXTS } from "../../packages/consts/atmosphere/teasing/commands";
+import { GAG_INLINE_RESULT_TEXTS, GAG_TARGET_TEXTS, UNGAG_TARGET_TEXTS } from "../../packages/consts/atmosphere/teasing/gag";
+import { H_IMAGE_TEXTS } from "../../packages/consts/atmosphere/teasing/hImage";
+import { TRANSLATE_TARGET_TEXTS, TRANSLATE_TOGGLE_TEXTS } from "../../packages/consts/atmosphere/teasing/translate";
+import { PERMISSION_COMMAND_TEXTS, WHITE_COMMAND_TEXTS } from "../../packages/consts/atmosphere/teasing/whitelist";
+import { BOTH_MENTION_FACTS, BOT_MENTION_FACTS, NO_MENTION_FACTS, OTHER_MENTION_FACTS, RANDOM_ECHO_MODES } from "../../packages/consts/auto";
+import { BOT_ATMOSPHERES } from "../../packages/consts/bot";
+import { BOT_CHAT_PERMISSION_LABELS } from "../../packages/consts/botAdmin";
+import { BOT_STATUS_FEATURE_LABELS } from "../../packages/consts/botStatus";
+import { CHAT_FEATURE_SWITCHES } from "../../packages/consts/chatFeatureSwitch";
+import { CHAT_TEARDOWN_ORDER } from "../../packages/consts/chatTeardown";
+import { AGENT_BASE_URL_POLICY, HTTP_OR_HTTPS_CONFIG_URL_POLICY, HTTPS_CONFIG_URL_POLICY } from "../../packages/consts/configUrl";
+import { AI_CACHE_SUMMARY_ALLOWED_FIELDS, AI_CACHE_TOKEN_ROW_ALLOWED_FIELDS, AI_CACHE_TOTALS_ALLOWED_FIELDS } from "../../packages/consts/diskIO/aiCache";
+import { DISK_IO_REQUEST_REJECTED, DISK_IO_REQUEST_TIMED_OUT, DISK_IO_RESPAWN_PRIORITIES } from "../../packages/consts/diskIO/common";
+import { GAG_MIN_OPERATION_TIERS, GAG_REPLACEMENT_CHARACTERS } from "../../packages/consts/gag";
+import { AD_PACK_BLACKLIST_KINDS, STORAGE_MIGRATION_LINEAGE } from "../../packages/consts/identityStorage";
+import { RANDOM_IMAGE_EXTENSIONS } from "../../packages/consts/imageGallery";
+import { CONSOLE_METHOD_BY_LOG_LEVEL, CONSOLE_PREFIX_BY_LOG_LEVEL, LOG_LEVEL_PRIORITY, LOG_LEVELS, LOGGER_HTTP_URL_PATTERN, LOGGER_SENSITIVE_FIELD_NAMES } from "../../packages/consts/logger";
+import { LUCK_TIERS } from "../../packages/consts/luckChallenge";
+import {
+  MINI_APP_AD_BLACKLIST_KINDS,
+  MINI_APP_API_AUTH_POLICY,
+  MINI_APP_CHAT_TARGETS_MUTATION_ACTIONS,
+  MINI_APP_FEATURE_KEYS,
+  MINI_APP_GALLERY_DOWNLOAD_AUTH_POLICY,
+  MINI_APP_INIT_DATA_AUTH_POLICY,
+  MINI_APP_PICKER_SUBJECT_KINDS,
+  MINI_APP_PICKER_TARGET_LISTS,
+  MINI_APP_PROTECTED_ASSET_AUTH_POLICY,
+  MINI_APP_TRANSLATE_LANGUAGES,
+} from "../../packages/consts/miniApp";
+import { MINI_APP_AD_BLACKLIST_STICKERSET_INVALID_PATTERN } from "../../packages/consts/miniApp/features";
+import { MINI_APP_DYNAMIC_CONFIG_FILES, MINI_APP_SERVICE_RESTART_COMMAND, MINI_APP_STATIC_CONFIG_FILES } from "../../packages/consts/miniAppConfig";
+import { MINI_APP_CONFIG_SAVE_AUTH_POLICY, MINI_APP_GALLERY_FILE_AUTH_POLICY, MINI_APP_GALLERY_UPLOAD_AUTH_POLICY } from "../../packages/consts/miniAppCrypto";
+import { QR_ALIGNMENT_CENTERS_V4_TO_V8, QR_L_DATA_CODEWORDS_PER_BLOCK, QR_L_EC_CODEWORDS_PER_BLOCK, QR_L_MAX_BYTES, QR_L_NUM_BLOCKS, QR_L_VERSIONS, QR_PAD_BYTES } from "../../packages/consts/miniAppTotp";
+import { HOT_PATH_GC_CPU_BUDGETS } from "../../packages/consts/performance";
+import { QA_ANSWER_LABELS, QA_QUESTION_LABELS } from "../../packages/consts/qa";
+import { RELEASE_BUNDLED_PATHS, RELEASE_PLATFORMS, RELEASE_REQUIRED_FILES, RELEASE_VERSION_PATTERN } from "../../packages/consts/release";
+import { CHAT_STATE_KEYS } from "../../packages/consts/storageSchema";
+import { DISABLED_LINK_PREVIEW, EMPTY_MESSAGE_ENTITIES, MUTED_CHAT_PERMISSIONS, TELEGRAM_PERMISSION_DENIED_DESCRIPTION_PATTERN } from "../../packages/consts/telegram";
+import { TOOL_DECLARATIONS, WEB_SEARCH_TOOL_DECLARATION } from "../../packages/consts/tools";
+import { TRANSLATE_LANGUAGE_CODES, TRANSLATE_LANGUAGE_LABELS } from "../../packages/consts/translate";
+import { DEFAULT_ASSET_CONFIG } from "../../packages/consts/ui/assets";
+import { WEATHER_CODE_DESCRIPTIONS } from "../../packages/consts/weather";
+import { WEB_DIGEST_JSON_SCHEMA, WEB_DIGEST_LANGUAGES, WEB_DIGEST_RESEARCH_URL_PATTERN, WEB_DIGEST_RESEARCH_URL_TRAILING_PUNCTUATION_PATTERN, WEB_DIGEST_SOURCE_LABELS } from "../../packages/consts/webDigest";
+import { DEFAULT_WHITELIST_PERMISSIONS, NON_WHITELIST_PERMISSIONS, SUPER_ADMIN_WHITELIST_PERMISSIONS, TEMPORARY_AD_BYPASS_PERMISSIONS, WHITELIST_PERMISSION_KEY_BY_LOWERCASE } from "../../packages/consts/whitelist";
+import { getChatState } from "../../packages/infra/chatStateStorage";
+import { adoptChatState, createChatState, DEFAULT_CHAT_STATE, isEmptyChatState } from "../../packages/libs/chatState";
+import {
+  MINI_APP_ACCESS_DENIED_ERROR_CODES,
+  MINI_APP_AD_BLACKLIST_KINDS as FRONTEND_MINI_APP_AD_BLACKLIST_KINDS,
+  MINI_APP_AD_BLACKLIST_MUTATION_CODES,
+  MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS,
+  MINI_APP_AD_BLACKLIST_PREVIEW_SKELETON_INDICES,
+  MINI_APP_BATCH_KICK_PRESET_HOURS,
+  MINI_APP_CHATS_PAGE_SIZE_OPTIONS,
+  MINI_APP_CHAT_TARGET_KINDS as FRONTEND_MINI_APP_CHAT_TARGET_KINDS,
+  MINI_APP_FEATURE_KEYS as FRONTEND_MINI_APP_FEATURE_KEYS,
+  MINI_APP_FLIP_BOUNDARY_CLASS_NAMES,
+  MINI_APP_FLIP_BOUNDARY_TAG_NAMES,
+  MINI_APP_FLIP_COLLAPSE_EASING_POINTS,
+  MINI_APP_FLIP_FADE_INNER_GRID_CLASS_NAMES,
+  MINI_APP_FLIP_TRIGGER_CLASS_NAMES,
+  MINI_APP_FOLLOW_SCROLL_ABORT_EVENTS,
+  MINI_APP_GALLERY_PAGE_SIZE_OPTIONS,
+  MINI_APP_IDENTITY_ADD_MODES,
+  MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS,
+  MINI_APP_LANGUAGES,
+  MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS,
+  MINI_APP_SESSION_REAUTH_ERROR_CODES,
+  MINI_APP_STATUS_SKELETON_CAPABILITY_INDICES,
+  MINI_APP_STATUS_SKELETON_MEMORY_INDICES,
+  MINI_APP_TAB_KEYS,
+  MINI_APP_TARGETS_SKELETON_ROW_INDICES,
+  MINI_APP_TELEGRAM_PACK_TG_LINK_PATTERN,
+  MINI_APP_TELEGRAM_PACK_WEB_LINK_PATTERN,
+  MINI_APP_THEME_MODES,
+  MINI_APP_TRANSLATE_LANGUAGES as FRONTEND_MINI_APP_TRANSLATE_LANGUAGES,
+  STICKER_PACK_NAME_PATTERN as FRONTEND_STICKER_PACK_NAME_PATTERN,
+} from "../../packages/mini-app-frontend/consts/miniApp";
+import { STATUS_QUAD_CHECK_BOX_HEIGHTS_PX, STATUS_QUAD_CHECK_BOX_WIDTHS_PX } from "../../packages/mini-app-frontend/consts/statusMosaic";
+import { WHITELIST_PERMISSION_KEYS as FRONTEND_WHITELIST_PERMISSION_KEYS } from "../../packages/mini-app-frontend/consts/whitelist";
 import type { PreparedReplyAction, ReplyActionChains, ReplyToolset } from "../../packages/types/aiChat/replies";
+import type { ChatState } from "../../packages/types/chatState";
+import type { BotConfig } from "../../packages/types/config";
+import type { CronConfig, CronTask } from "../../packages/types/cron";
+import type { MiniAppBunRouteTable } from "../../packages/types/miniApp/server";
+import { botPermissions } from "../helpers/botPermissions";
+
+/**
+ * 共享常量表的编译期不可变性测试。
+ *
+ * `bun run check:conventions`（scripts/conventions/constImmutability.ts）检查导出常量容器本身为只读类型，
+ * 并要求元素含对象的常量表在本文件中有对应的 `@ts-expect-error` 改写断言。
+ * `@ts-expect-error` 只压制类型报错，底下那行若被调用仍会执行；编译期断言放在不调用的函数中，
+ * 以 `void assert*Readonly;` 保持引用而不修改共享表。
+ */
 
 function assertReleaseAndLogConstantsReadonly(): void {
   // @ts-expect-error 发行平台表禁止调用方增删。
@@ -168,20 +271,6 @@ function assertAtmosphereReadonly(): void {
   ATMOSPHERE_TEXTS.teasing.AD_DETECT_BLACKLIST_TEXTS.listEmpty = (): string => "changed";
 }
 void assertAtmosphereReadonly;
-import { TRANSLATE_LANGUAGE_CODES, TRANSLATE_LANGUAGE_LABELS } from "../../packages/consts/translate";
-import { TRANSLATE_TARGET_TEXTS, TRANSLATE_TOGGLE_TEXTS } from "../../packages/consts/atmosphere/teasing/translate";
-import { expect, test } from "bun:test";
-import {
-  DISK_IO_REQUEST_REJECTED,
-  DISK_IO_REQUEST_TIMED_OUT,
-  DISK_IO_RESPAWN_PRIORITIES,
-} from "../../packages/consts/diskIO/common";
-import { HOT_PATH_GC_CPU_BUDGETS } from "../../packages/consts/performance";
-import {
-  AGENT_BASE_URL_POLICY,
-  HTTP_OR_HTTPS_CONFIG_URL_POLICY,
-  HTTPS_CONFIG_URL_POLICY,
-} from "../../packages/consts/configUrl";
 
 function assertConfigUrlPoliciesReadonly(): void {
   // @ts-expect-error AI base_url URL 策略容器与协议列表必须在编译期保持只读。
@@ -228,443 +317,215 @@ function assertWedRecoveryPriorityReadonly(): void {
   DISK_IO_RESPAWN_PRIORITIES.WED_MEMBERS = 0;
 }
 void assertWedRecoveryPriorityReadonly;
-import { AD_DETECT_TOGGLE_TEXTS, AI_CHAT_TOGGLE_TEXTS, BLOCK_TARGET_TEXTS, BOT_COMMANDS, COPY_TARGET_TEXTS, FLOOD_CONTROL_TOGGLE_TEXTS, INIT_TOGGLE_TEXTS, MUTE_TARGET_TEXTS, NYA_COPY_TARGET_TEXTS, REVERSE_COPY_TARGET_TEXTS, STEAL_ICON_TARGET_TEXTS, UNBLOCK_TARGET_TEXTS, UNMUTE_TARGET_TEXTS } from "../../packages/consts/atmosphere/teasing/commands";
-import { CHAT_TEARDOWN_ORDER } from "../../packages/consts/chatTeardown";
-import {
-  AGENT_AI_CHAT_REQUIRED_CAPABILITIES,
-  AGENT_API_KEY_PLACEHOLDERS,
-  AGENT_CAPABILITY_NAMES,
-} from "../../packages/consts/agent";
-import { LUCK_TIERS } from "../../packages/consts/luckChallenge";
-import { GAG_MIN_OPERATION_TIERS, GAG_REPLACEMENT_CHARACTERS } from "../../packages/consts/gag";
-import { GAG_INLINE_RESULT_TEXTS, GAG_TARGET_TEXTS, UNGAG_TARGET_TEXTS } from "../../packages/consts/atmosphere/teasing/gag";
-import { GEMINI_SAFETY_SETTINGS, GEMINI_SERVER_TOOL_CONFIG } from "../../packages/consts/aiChat/gemini";
-import {
-  OPENAI_FLEXIBLE_IMAGE_SIZE_BY_ASPECT_RATIO,
-  OPENAI_STANDARD_IMAGE_SIZE_BY_ASPECT_RATIO,
-  EMPTY_OUTPUT_ITEMS,
-} from "../../packages/consts/aiChat/openai";
-import { RANDOM_IMAGE_EXTENSIONS } from "../../packages/consts/imageGallery";
-import { H_IMAGE_TEXTS } from "../../packages/consts/atmosphere/teasing/hImage";
-import {
-  EMPTY_MESSAGE_ENTITIES,
-  MUTED_CHAT_PERMISSIONS,
-  DISABLED_LINK_PREVIEW,
-  TELEGRAM_PERMISSION_DENIED_DESCRIPTION_PATTERN,
-} from "../../packages/consts/telegram";
-import { QA_ANSWER_LABELS, QA_QUESTION_LABELS } from "../../packages/consts/qa";
-import { DEFAULT_CHAT_STATE, adoptChatState, createChatState, isEmptyChatState } from "../../packages/libs/chatState";
-import { CHAT_STATE_KEYS } from "../../packages/consts/storageSchema";
-import { botPermissions } from "../helpers/botPermissions";
-import type { ChatState } from "../../packages/types/chatState";
-import { DEFAULT_WHITELIST_PERMISSIONS, NON_WHITELIST_PERMISSIONS, SUPER_ADMIN_WHITELIST_PERMISSIONS, TEMPORARY_AD_BYPASS_PERMISSIONS, WHITELIST_PERMISSION_KEY_BY_LOWERCASE } from "../../packages/consts/whitelist";
-import { PERMISSION_COMMAND_TEXTS, WHITE_COMMAND_TEXTS } from "../../packages/consts/atmosphere/teasing/whitelist";
-import { WEATHER_CODE_DESCRIPTIONS } from "../../packages/consts/weather";
-import { BOT_CHAT_PERMISSION_LABELS } from "../../packages/consts/botAdmin";
-import { BOT_STATUS_FEATURE_LABELS } from "../../packages/consts/botStatus";
-import { CHAT_FEATURE_SWITCHES } from "../../packages/consts/chatFeatureSwitch";
-import { getChatState } from "../../packages/infra/chatStateStorage";
 
-import * as Media from "../../packages/consts/aiChat/media";
-import {
-  AD_BLOCK_SCOPES,
-  AD_DETECT_CONFIG_KEYS,
-  AD_DETECT_DECISIONS_FULL_PATH_PATTERN,
-  AD_DETECT_DECISIONS_VERSION_PATH_PATTERN,
-  AD_DETECT_IMAGE_DOCUMENT_MIME_TYPES,
-  AD_PUNISHMENT_BAN_CHAT,
-  AD_PUNISHMENT_BLOCK_GLOBAL,
-  AD_PUNISHMENT_DELETE_ONLY,
-  AD_PUNISHMENT_KEYS,
-  AD_PUNISHMENT_KICK,
-  AD_PUNISHMENT_KICK_KEYS,
-  AD_PUNISHMENT_MUTE_KEYS,
-  EMPTY_AD_CANDIDATE_ENTRIES,
-  EMPTY_RESOLVED_AD_BUNDLE_MEDIA,
-  MISSING_CUSTOM_EMOJI_META,
-} from "../../packages/consts/antiRaid/adDetect/limits";
-import {
-  AD_DETECT_DECISION_AD_CRITERIA,
-  AD_DETECT_DECISION_CATEGORIES,
-  AD_DETECT_DECISION_EMOJI_PACK_CRITERIA,
-  AD_DETECT_DECISION_STICKER_PACK_CRITERIA,
-  AD_DETECT_JSON_SCHEMA,
-  AD_DETECT_PACK_JSON_SCHEMA,
-} from "../../packages/consts/antiRaid/adDetect/prompts";
-import {
-  CHANNEL_COMMENT_JOIN_EXEMPTION,
-  IDENTITY_JOIN_EXEMPTION,
-  NO_JOIN_EXEMPTION,
-  NO_VERIFICATION_EFFECTS,
-  VERIFICATION_CLEANUP_SETTLED,
-} from "../../packages/consts/antiRaid/verification";
-import { NO_LOCKDOWN_EFFECTS } from "../../packages/consts/antiRaid/lockdown";
-import { EMPTY_FUNCTION_CALLS } from "../../packages/consts/aiChat/tools";
-import { EMPTY_STICKER_MENU } from "../../packages/consts/aiChat/stickers";
-
-/**
- * 共享常量表的编译期不可变性测试。
- *
- * `bun run check:conventions`（scripts/conventions/constImmutability.ts）检查导出常量容器本身为只读类型，
- * 并要求元素含对象的常量表在本文件中有对应的 `@ts-expect-error` 改写断言。
- * `@ts-expect-error` 只压制类型报错，底下那行仍会执行，这里只做函数闭包断言，不修改共享表。
- */
-
-test("常量表本身不可整体替换或就地增删", () => {
+function assertConstantTablesReadonly(): void {
   // @ts-expect-error Agent 示例占位凭据表由配置严格解析共享，不允许追加。
-  expect(() => AGENT_API_KEY_PLACEHOLDERS.push("replace-with-extra-api-key")).toBeDefined();
+  AGENT_API_KEY_PLACEHOLDERS.push("replace-with-extra-api-key");
   // @ts-expect-error 只读数组不允许就地追加
-  expect(() => AGENT_CAPABILITY_NAMES.push("video")).toBeDefined();
+  AGENT_CAPABILITY_NAMES.push("video");
   // @ts-expect-error 只读数组不允许按下标改写
-  expect(() => { AGENT_AI_CHAT_REQUIRED_CAPABILITIES[0] = "image"; }).toBeDefined();
+  AGENT_AI_CHAT_REQUIRED_CAPABILITIES[0] = "image";
   // @ts-expect-error 只读数组不允许就地追加
-  expect(() => BOT_COMMANDS.push({ command: "x", description: "x" })).toBeDefined();
+  BOT_COMMANDS.push({ command: "x", description: "x" });
   // @ts-expect-error 只读数组不允许按下标改写
-  expect(() => { RANDOM_ECHO_MODES[0] = "nya"; }).toBeDefined();
+  RANDOM_ECHO_MODES[0] = "nya";
   // @ts-expect-error 只读数组不允许排序（原地改动）
-  expect(() => LUCK_TIERS.sort()).toBeDefined();
+  LUCK_TIERS.sort();
   // @ts-expect-error gag 替换候选跨所有 inline 查询共享，不允许追加
-  expect(() => GAG_REPLACEMENT_CHARACTERS.push("篡改")).toBeDefined();
+  GAG_REPLACEMENT_CHARACTERS.push("篡改");
   // @ts-expect-error gag 操作保底档位不允许追加
-  expect(() => GAG_MIN_OPERATION_TIERS.push([99, 99])).toBeDefined();
+  GAG_MIN_OPERATION_TIERS.push([99, 99]);
   // @ts-expect-error 问答字段标签是投递消息的唯一判据，追加一个就等于放宽认领口径
-  expect(() => QA_QUESTION_LABELS.push("篡改:")).toBeDefined();
+  QA_QUESTION_LABELS.push("篡改:");
   // @ts-expect-error 同上；答案标签同样跨每条投递消息共享
-  expect(() => QA_ANSWER_LABELS.push("篡改:")).toBeDefined();
+  QA_ANSWER_LABELS.push("篡改:");
   // @ts-expect-error 共享空实体表被每条无代码块的问答直答复用，追加会污染所有调用方
-  expect(() => EMPTY_MESSAGE_ENTITIES.push({ type: "bold", offset: 0, length: 1 })).toBeDefined();
+  EMPTY_MESSAGE_ENTITIES.push({ type: "bold", offset: 0, length: 1 });
   // @ts-expect-error teardown 派发顺序是承重的（同步段顺序 + 穷尽 owner），不允许追加
-  expect(() => CHAT_TEARDOWN_ORDER.push("copy")).toBeDefined();
+  CHAT_TEARDOWN_ORDER.push("copy");
   // @ts-expect-error 同上，也不允许按下标换掉某个 owner
-  expect(() => { CHAT_TEARDOWN_ORDER[0] = "qa"; }).toBeDefined();
-});
+  CHAT_TEARDOWN_ORDER[0] = "qa";
+}
+void assertConstantTablesReadonly;
 
-test("准入、媒体、Telegram 固定载荷和各领域空列表均不可写", () => {
-  const assertReadonly = (): void => {
-    // @ts-expect-error 模态关闭结果必须只读。
-    Media.MEDIA_CLOSED_RESULT.ok = false;
-    // @ts-expect-error 退避结果必须只读。
-    Media.MEDIA_BACKOFF_RESULT.ok = false;
-    // @ts-expect-error 拒绝结果必须只读。
-    Media.MEDIA_TASK_REJECTED_RESULT.ok = false;
-    // @ts-expect-error 取消结果必须只读。
-    Media.MEDIA_CANCELLED_RESULT.ok = false;
-    // @ts-expect-error 模态初始状态由两种模态共享，必须只读。
-    Media.INITIAL_MEDIA_INPUT_STATE.support = "supported";
-    // @ts-expect-error 禁用链接预览的共享载荷必须只读。
-    DISABLED_LINK_PREVIEW.is_disabled = true;
-    // @ts-expect-error Telegram 权限拒绝描述匹配表达式的游标禁止调用方改写。
-    TELEGRAM_PERMISSION_DENIED_DESCRIPTION_PATTERN.lastIndex = 1;
-    // @ts-expect-error 广告候选的共享空列表不得追加。
-    EMPTY_AD_CANDIDATE_ENTRIES.push({});
-    // @ts-expect-error 自定义表情负缓存共享单例禁止调用方改写。
-    MISSING_CUSTOM_EMOJI_META.setName = "pack";
-    // @ts-expect-error 多模态广告检测空解析结果共享单例禁止调用方改写。
-    EMPTY_RESOLVED_AD_BUNDLE_MEDIA.hasUncheckedAttachments = true;
-    // @ts-expect-error 多模态广告检测空切片的附件数组禁止调用方追加。
-    EMPTY_RESOLVED_AD_BUNDLE_MEDIA.combined.attachments.push({} as never);
-    // @ts-expect-error OpenAI 输出的共享空列表不得追加。
-    EMPTY_OUTPUT_ITEMS.push({});
-    // @ts-expect-error 各供应商共用的无工具调用空列表不得追加。
-    EMPTY_FUNCTION_CALLS.push({});
-    // @ts-expect-error 贴纸共享空菜单不得追加。
-    EMPTY_STICKER_MENU.push({});
-    // @ts-expect-error 验证状态机共享的空效果表不得追加。
-    NO_VERIFICATION_EFFECTS.push({ kind: "sendReminder", label: "x", isBot: false });
-    // @ts-expect-error 私密模式状态机共享的空效果表不得追加。
-    NO_LOCKDOWN_EFFECTS.push({ kind: "persistState" });
-    // @ts-expect-error 模态支持度状态机共享的空效果表不得追加。
-    Media.NO_MEDIA_INPUT_EFFECTS.push({ kind: "logMisconfiguredMediaEndpoint", capability: "media" });
-  };
-  expect(assertReadonly).toBeFunction();
-});
+function assertFixedPayloadsAndEmptyListsReadonly(): void {
+  // @ts-expect-error 模态关闭结果必须只读。
+  Media.MEDIA_CLOSED_RESULT.ok = false;
+  // @ts-expect-error 退避结果必须只读。
+  Media.MEDIA_BACKOFF_RESULT.ok = false;
+  // @ts-expect-error 拒绝结果必须只读。
+  Media.MEDIA_TASK_REJECTED_RESULT.ok = false;
+  // @ts-expect-error 取消结果必须只读。
+  Media.MEDIA_CANCELLED_RESULT.ok = false;
+  // @ts-expect-error 模态初始状态由两种模态共享，必须只读。
+  Media.INITIAL_MEDIA_INPUT_STATE.support = "supported";
+  // @ts-expect-error 禁用链接预览的共享载荷必须只读。
+  DISABLED_LINK_PREVIEW.is_disabled = true;
+  // @ts-expect-error Telegram 权限拒绝描述匹配表达式的游标禁止调用方改写。
+  TELEGRAM_PERMISSION_DENIED_DESCRIPTION_PATTERN.lastIndex = 1;
+  // @ts-expect-error 广告候选的共享空列表不得追加。
+  EMPTY_AD_CANDIDATE_ENTRIES.push({});
+  // @ts-expect-error 自定义表情负缓存共享单例禁止调用方改写。
+  MISSING_CUSTOM_EMOJI_META.setName = "pack";
+  // @ts-expect-error 多模态广告检测空解析结果共享单例禁止调用方改写。
+  EMPTY_RESOLVED_AD_BUNDLE_MEDIA.hasUncheckedAttachments = true;
+  // @ts-expect-error 多模态广告检测空切片的附件数组禁止调用方追加。
+  EMPTY_RESOLVED_AD_BUNDLE_MEDIA.combined.attachments.push({} as never);
+  // @ts-expect-error OpenAI 输出的共享空列表不得追加。
+  EMPTY_OUTPUT_ITEMS.push({});
+  // @ts-expect-error 各供应商共用的无工具调用空列表不得追加。
+  EMPTY_FUNCTION_CALLS.push({});
+  // @ts-expect-error 贴纸共享空菜单不得追加。
+  EMPTY_STICKER_MENU.push({});
+  // @ts-expect-error 验证状态机共享的空效果表不得追加。
+  NO_VERIFICATION_EFFECTS.push({ kind: "sendReminder", label: "x", isBot: false });
+  // @ts-expect-error 私密模式状态机共享的空效果表不得追加。
+  NO_LOCKDOWN_EFFECTS.push({ kind: "persistState" });
+  // @ts-expect-error 模态支持度状态机共享的空效果表不得追加。
+  Media.NO_MEDIA_INPUT_EFFECTS.push({ kind: "logMisconfiguredMediaEndpoint", capability: "media" });
+}
+void assertFixedPayloadsAndEmptyListsReadonly;
 
-test("对象元素的字段同样不可写", () => {
+function assertObjectElementFieldsReadonly(): void {
   // @ts-expect-error BotCommand 元素经 Readonly<> 包裹，字段只读
-  expect(() => { BOT_COMMANDS[0]!.command = "hijacked"; }).toBeDefined();
+  BOT_COMMANDS[0]!.command = "hijacked";
   // @ts-expect-error LuckTier 自身字段即为 readonly
-  expect(() => { LUCK_TIERS[0]!.weight = 999; }).toBeDefined();
+  LUCK_TIERS[0]!.weight = 999;
   // @ts-expect-error LuckTier.fortunePercentRange 是只读元组
-  expect(() => { LUCK_TIERS[0]!.fortunePercentRange[0] = 0; }).toBeDefined();
+  LUCK_TIERS[0]!.fortunePercentRange[0] = 0;
   // @ts-expect-error gag 档位里的上界与保底数同样是只读元组
-  expect(() => { GAG_MIN_OPERATION_TIERS[0]![0] = 99; }).toBeDefined();
+  GAG_MIN_OPERATION_TIERS[0]![0] = 99;
   // @ts-expect-error SafetySetting 元素经 Readonly<> 包裹，字段只读
-  expect(() => { GEMINI_SAFETY_SETTINGS[0]!.threshold = undefined; }).toBeDefined();
-});
+  GEMINI_SAFETY_SETTINGS[0]!.threshold = undefined;
+}
+void assertObjectElementFieldsReadonly;
 
-test("Readonly<Record<…>> 形态的常量不可写入", () => {
+function assertRecordConstantsReadonly(): void {
   // @ts-expect-error OpenAI 任意画幅尺寸表不允许覆盖既有比例
-  expect(() => { OPENAI_FLEXIBLE_IMAGE_SIZE_BY_ASPECT_RATIO["1:1"] = "1536x1536"; }).toBeDefined();
+  OPENAI_FLEXIBLE_IMAGE_SIZE_BY_ASPECT_RATIO["1:1"] = "1536x1536";
   // @ts-expect-error OpenAI 标准画幅尺寸表同样只读
-  expect(() => { OPENAI_STANDARD_IMAGE_SIZE_BY_ASPECT_RATIO["1:1"] = "1536x1536"; }).toBeDefined();
+  OPENAI_STANDARD_IMAGE_SIZE_BY_ASPECT_RATIO["1:1"] = "1536x1536";
   // @ts-expect-error Readonly<ChatPermissions> 的字段只读
-  expect(() => { MUTED_CHAT_PERMISSIONS.can_send_messages = true; }).toBeDefined();
+  MUTED_CHAT_PERMISSIONS.can_send_messages = true;
   // @ts-expect-error Readonly<Record<number, string>> 不允许新增/覆盖键
-  expect(() => { WEATHER_CODE_DESCRIPTIONS[0] = "篡改"; }).toBeDefined();
+  WEATHER_CODE_DESCRIPTIONS[0] = "篡改";
   // @ts-expect-error 权限中文名表被 /bot_status 回执与缺权限提示共用，改坏它等于
   // 对着所有群报错一个权限位的含义。
-  expect(() => { BOT_CHAT_PERMISSION_LABELS.canDeleteMessages = "篡改"; }).toBeDefined();
+  BOT_CHAT_PERMISSION_LABELS.canDeleteMessages = "篡改";
   // @ts-expect-error 群功能开关中文名表被 /bot_status 功能块使用，不允许调用方改写。
-  expect(() => { BOT_STATUS_FEATURE_LABELS.isInitEnabled = "篡改"; }).toBeDefined();
+  BOT_STATUS_FEATURE_LABELS.isInitEnabled = "篡改";
   // @ts-expect-error 群功能开关描述表被开关命令与 Mini App 共用，不允许整项替换。
-  expect(() => { CHAT_FEATURE_SWITCHES.aiChat = CHAT_FEATURE_SWITCHES.translation; }).toBeDefined();
+  CHAT_FEATURE_SWITCHES.aiChat = CHAT_FEATURE_SWITCHES.translation;
   // @ts-expect-error 描述项字段只读；改写落盘原因串会让两条入口的诊断不再同源。
-  expect(() => { CHAT_FEATURE_SWITCHES.antiRaid.persistReason = "篡改"; }).toBeDefined();
+  CHAT_FEATURE_SWITCHES.antiRaid.persistReason = "篡改";
   // @ts-expect-error Readonly<WhitelistPermissions> 的字段只读；这份默认值被
   // setWhitelistMembership 逐条展开复用，写坏它等于改掉此后所有新增成员的缺省权限。
-  expect(() => { DEFAULT_WHITELIST_PERMISSIONS.isCanBlock = true; }).toBeDefined();
+  DEFAULT_WHITELIST_PERMISSIONS.isCanBlock = true;
   // @ts-expect-error 新增白名单授权默认值同样只能在编译期读取。
-  expect(() => { DEFAULT_WHITELIST_PERMISSIONS.isCanWhiteOther = true; }).toBeDefined();
+  DEFAULT_WHITELIST_PERMISSIONS.isCanWhiteOther = true;
   // @ts-expect-error Readonly<WhitelistPermissions> 的字段只读；这一份是
   // getEffectiveWhitelistPermissions 直接交给调用方的超级管理员视图，写坏它
   // 就是当场把超级管理员降权。
-  expect(() => { SUPER_ADMIN_WHITELIST_PERMISSIONS.isCanBlock = false; }).toBeDefined();
+  SUPER_ADMIN_WHITELIST_PERMISSIONS.isCanBlock = false;
   // @ts-expect-error 非白名单 query 复用这份逐项 false 视图，不允许调用方改写。
-  expect(() => { NON_WHITELIST_PERMISSIONS.isCanBlock = true; }).toBeDefined();
+  NON_WHITELIST_PERMISSIONS.isCanBlock = true;
   // @ts-expect-error 临时广告免检共享这份仅广告豁免视图，不允许调用方扩权。
-  expect(() => { TEMPORARY_AD_BYPASS_PERMISSIONS.isCanMute = true; }).toBeDefined();
-  const compileOnly: () => void = (): void => {
-    // @ts-expect-error 权限键规范化索引是跨命令调用共享的只读查表，不允许增删。
-    WHITELIST_PERMISSION_KEY_BY_LOWERCASE.set("x", "isCanMute");
-  };
+  TEMPORARY_AD_BYPASS_PERMISSIONS.isCanMute = true;
+  // @ts-expect-error 权限键规范化索引是跨命令调用共享的只读查表，不允许增删。
+  WHITELIST_PERMISSION_KEY_BY_LOWERCASE.set("x", "isCanMute");
   // 逐场景纳秒软上报阈值不是代码常量：它随运行时重测而变，存放在仓库根 performance-result.json 里，
   // 只读性由 test/perf/hotPathGateResult.test.ts 在解析结果上断言。
-  expect(compileOnly).toBeFunction();
-});
+}
+void assertRecordConstantsReadonly;
 
 /**
  * 开关命令文案表是跨调用方共享的单例：resolveSuperAdminToggleArg 与 toggleReplyText 各读一次。
  * ToggleCommandTexts 的字段本身声明为 readonly，这里逐张确认那层只读在常量声明处没有被放宽。
  */
-test("白名单命令文案表不可写入，嵌套的目标提示同样只读", () => {
+function assertWhitelistCommandTextsReadonly(): void {
   // @ts-expect-error PermissionCommandTexts.usage 只读
-  expect(() => { PERMISSION_COMMAND_TEXTS.usage = "篡改"; }).toBeDefined();
+  PERMISSION_COMMAND_TEXTS.usage = "篡改";
   // @ts-expect-error PermissionCommandTexts.superAdminTarget 只读
-  expect(() => { PERMISSION_COMMAND_TEXTS.superAdminTarget = "篡改"; }).toBeDefined();
+  PERMISSION_COMMAND_TEXTS.superAdminTarget = "篡改";
   // @ts-expect-error CommandTargetMessages.selfTarget 只读；嵌套一层同样锁死
-  expect(() => { PERMISSION_COMMAND_TEXTS.target.selfTarget = "篡改"; }).toBeDefined();
+  PERMISSION_COMMAND_TEXTS.target.selfTarget = "篡改";
   // @ts-expect-error WhiteCommandTexts.usage 只读
-  expect(() => { WHITE_COMMAND_TEXTS.usage = "篡改"; }).toBeDefined();
+  WHITE_COMMAND_TEXTS.usage = "篡改";
   // @ts-expect-error WhiteCommandTexts.alreadyEnabled 只读
-  expect(() => { WHITE_COMMAND_TEXTS.alreadyEnabled = (): string => "篡改"; }).toBeDefined();
+  WHITE_COMMAND_TEXTS.alreadyEnabled = (): string => "篡改";
   // @ts-expect-error CommandTargetMessages.missingTarget 只读
-  expect(() => { WHITE_COMMAND_TEXTS.target.missingTarget = "篡改"; }).toBeDefined();
-});
+  WHITE_COMMAND_TEXTS.target.missingTarget = "篡改";
+}
+void assertWhitelistCommandTextsReadonly;
 
-/**
- * help / query 两条回执在正文里嵌 JSON 代码块，pre 实体的 offset 就是前缀的 UTF-16 长度；
- * 前缀以换行结尾，代码块从下一行开始。
- */
-test("/permission 的代码块前缀以换行结尾", () => {
-  expect(PERMISSION_COMMAND_TEXTS.helpPrefix.endsWith("\n")).toBeTrue();
-  expect(PERMISSION_COMMAND_TEXTS.queryPrefix("目标").endsWith("\n")).toBeTrue();
-});
-
-test("/white 成员关系的四种结局互不相同", () => {
-  const outcomes: readonly string[] = [
-    WHITE_COMMAND_TEXTS.enabled("目标"),
-    WHITE_COMMAND_TEXTS.alreadyEnabled("目标"),
-    WHITE_COMMAND_TEXTS.disabled("目标"),
-    WHITE_COMMAND_TEXTS.alreadyDisabled("目标"),
-  ];
-  expect(new Set(outcomes).size).toBe(4);
-  for (const outcome of outcomes) expect(outcome).toContain("目标");
-});
-
-test("随机图片的扩展名表与 /h_image 文案表不可写入", () => {
+function assertRandomImageAndHImageConstantsReadonly(): void {
   // @ts-expect-error RANDOM_IMAGE_EXTENSIONS 是 ReadonlyMap，没有 set
-  expect(() => { RANDOM_IMAGE_EXTENSIONS.set(".gif", "image/png"); }).toBeDefined();
+  RANDOM_IMAGE_EXTENSIONS.set(".gif", "image/png");
   // @ts-expect-error H_IMAGE_TEXTS.usage 只读
-  expect(() => { H_IMAGE_TEXTS.usage = "篡改"; }).toBeDefined();
+  H_IMAGE_TEXTS.usage = "篡改";
   // @ts-expect-error H_IMAGE_TEXTS.tooLarge 只读
-  expect(() => { H_IMAGE_TEXTS.tooLarge = (): string => "篡改"; }).toBeDefined();
-});
+  H_IMAGE_TEXTS.tooLarge = (): string => "篡改";
+}
+void assertRandomImageAndHImageConstantsReadonly;
 
-test("各命令的目标解析文案表不可写入", () => {
+function assertCommandTargetTextsReadonly(): void {
   // @ts-expect-error CommandTargetMessages.missingTarget 只读
-  expect(() => { BLOCK_TARGET_TEXTS.missingTarget = "篡改"; }).toBeDefined();
+  BLOCK_TARGET_TEXTS.missingTarget = "篡改";
   // @ts-expect-error CommandTargetMessages.selfTarget 只读
-  expect(() => { UNBLOCK_TARGET_TEXTS.selfTarget = "篡改"; }).toBeDefined();
+  UNBLOCK_TARGET_TEXTS.selfTarget = "篡改";
   // @ts-expect-error CommandTargetMessages.invalidUsername 只读
-  expect(() => { MUTE_TARGET_TEXTS.invalidUsername = (): string => "篡改"; }).toBeDefined();
+  MUTE_TARGET_TEXTS.invalidUsername = (): string => "篡改";
   // @ts-expect-error CommandTargetMessages.unknownUsername 只读
-  expect(() => { UNMUTE_TARGET_TEXTS.unknownUsername = (): string => "篡改"; }).toBeDefined();
+  UNMUTE_TARGET_TEXTS.unknownUsername = (): string => "篡改";
   // @ts-expect-error CommandTargetMessages.conflictingTarget 只读
-  expect(() => { COPY_TARGET_TEXTS.conflictingTarget = (): string => "篡改"; }).toBeDefined();
+  COPY_TARGET_TEXTS.conflictingTarget = (): string => "篡改";
   // @ts-expect-error CommandTargetMessages.missingTarget 只读
-  expect(() => { REVERSE_COPY_TARGET_TEXTS.missingTarget = "篡改"; }).toBeDefined();
+  REVERSE_COPY_TARGET_TEXTS.missingTarget = "篡改";
   // @ts-expect-error CommandTargetMessages.selfTarget 只读
-  expect(() => { NYA_COPY_TARGET_TEXTS.selfTarget = "篡改"; }).toBeDefined();
+  NYA_COPY_TARGET_TEXTS.selfTarget = "篡改";
   // @ts-expect-error CommandTargetMessages.unknownUsername 只读
-  expect(() => { TRANSLATE_TARGET_TEXTS.unknownUsername = (): string => "篡改"; }).toBeDefined();
+  TRANSLATE_TARGET_TEXTS.unknownUsername = (): string => "篡改";
   // @ts-expect-error CommandTargetMessages.missingTarget 只读
-  expect(() => { STEAL_ICON_TARGET_TEXTS.missingTarget = "篡改"; }).toBeDefined();
+  STEAL_ICON_TARGET_TEXTS.missingTarget = "篡改";
   // @ts-expect-error gag 的目标文案表同样跨调用共享，不允许改写
-  expect(() => { GAG_TARGET_TEXTS.selfTarget = "篡改"; }).toBeDefined();
+  GAG_TARGET_TEXTS.selfTarget = "篡改";
   // @ts-expect-error ungag 的目标文案表同样跨调用共享，不允许改写
-  expect(() => { UNGAG_TARGET_TEXTS.missingTarget = "篡改"; }).toBeDefined();
+  UNGAG_TARGET_TEXTS.missingTarget = "篡改";
   // @ts-expect-error gag inline 结果文案表同样跨调用共享，不允许改写
-  expect(() => { GAG_INLINE_RESULT_TEXTS.channelTitle = "篡改"; }).toBeDefined();
-});
+  GAG_INLINE_RESULT_TEXTS.channelTitle = "篡改";
+}
+void assertCommandTargetTextsReadonly;
 
-/**
- * 逐张确认表情互动动作提示里使用的是各自命令名。
- */
-test("目标解析文案念的是各自的命令名", () => {
-  for (const [command, texts] of [
-    ["/block", BLOCK_TARGET_TEXTS],
-    ["/block disable", UNBLOCK_TARGET_TEXTS],
-    ["/mute", MUTE_TARGET_TEXTS],
-    ["/unmute", UNMUTE_TARGET_TEXTS],
-    ["/copy", COPY_TARGET_TEXTS],
-    ["/copy reverse", REVERSE_COPY_TARGET_TEXTS],
-    ["/copy nya", NYA_COPY_TARGET_TEXTS],
-    ["/translate", TRANSLATE_TARGET_TEXTS],
-    ["/icon steal", STEAL_ICON_TARGET_TEXTS],
-  ] as const) {
-    expect(texts.missingTarget).toContain(command);
-  }
-  // /block disable 与 /unmute 的提示不能退化成 /block、/mute 的那份。
-  expect(UNBLOCK_TARGET_TEXTS.missingTarget).not.toBe(BLOCK_TARGET_TEXTS.missingTarget);
-  expect(UNMUTE_TARGET_TEXTS.missingTarget).not.toBe(MUTE_TARGET_TEXTS.missingTarget);
-  expect(STEAL_ICON_TARGET_TEXTS.missingTarget).not.toBe(COPY_TARGET_TEXTS.missingTarget);
-  expect(MUTE_TARGET_TEXTS.missingTarget).toContain("/mute 10m");
-  expect(UNMUTE_TARGET_TEXTS.selfTarget).toContain("/unmute");
-  expect(PERMISSION_COMMAND_TEXTS.target.missingTarget).toContain("@username");
-});
-
-test("开关命令文案表不可写入", () => {
+function assertToggleCommandTextsReadonly(): void {
   // @ts-expect-error ToggleCommandTexts.enabled 只读
-  expect(() => { AI_CHAT_TOGGLE_TEXTS.enabled = "篡改"; }).toBeDefined();
+  AI_CHAT_TOGGLE_TEXTS.enabled = "篡改";
   // @ts-expect-error ToggleCommandTexts.alreadyEnabled 只读
-  expect(() => { AD_DETECT_TOGGLE_TEXTS.alreadyEnabled = "篡改"; }).toBeDefined();
+  AD_DETECT_TOGGLE_TEXTS.alreadyEnabled = "篡改";
   // @ts-expect-error ToggleCommandTexts.alreadyDisabled 只读
-  expect(() => { FLOOD_CONTROL_TOGGLE_TEXTS.alreadyDisabled = "篡改"; }).toBeDefined();
+  FLOOD_CONTROL_TOGGLE_TEXTS.alreadyDisabled = "篡改";
   // @ts-expect-error ToggleCommandTexts.usage 只读
-  expect(() => { TRANSLATE_TOGGLE_TEXTS.usage = "篡改"; }).toBeDefined();
+  TRANSLATE_TOGGLE_TEXTS.usage = "篡改";
   // @ts-expect-error ToggleCommandTexts.rejection 只读
-  expect(() => { INIT_TOGGLE_TEXTS.rejection = (): string => "篡改"; }).toBeDefined();
-});
-
-test("开关命令文案表四种结局齐备且互不相同", () => {
-  for (const texts of [
-    AI_CHAT_TOGGLE_TEXTS,
-    AD_DETECT_TOGGLE_TEXTS,
-    FLOOD_CONTROL_TOGGLE_TEXTS,
-    TRANSLATE_TOGGLE_TEXTS,
-    INIT_TOGGLE_TEXTS,
-  ]) {
-    const outcomes: readonly string[] = [
-      texts.enabled,
-      texts.disabled,
-      texts.alreadyEnabled,
-      texts.alreadyDisabled,
-    ];
-    for (const outcome of outcomes) expect(outcome.length).toBeGreaterThan(0);
-    // 四句两两不同：同状态重复执行时不沿用刚改完那句（见 types/commands.ts 的 ToggleCommandTexts）。
-    expect(new Set(outcomes).size).toBe(4);
-    expect(texts.usage.length).toBeGreaterThan(0);
-    expect(texts.rejection("杂鱼").length).toBeGreaterThan(0);
-  }
-});
+  INIT_TOGGLE_TEXTS.rejection = (): string => "篡改";
+}
+void assertToggleCommandTextsReadonly;
 
 /**
  * 这张表是 `getChatState` 在「这个群还没有任何状态」时交出去的全进程共享对象。
  * 除了常量声明本身，访问器的返回类型也要锁住：`readonly` 不参与 TS 的可赋值性判定，
  * 返回类型写回可变的 `ChatState` 时，第二条断言会因「预期的错误没有发生」让 typecheck 报 TS2578。
  */
-test("默认群状态单例与它的只读访问器都不许被写", () => {
+function assertDefaultChatStateReadonly(): void {
   // @ts-expect-error Readonly<ChatState> 的字段只读
-  expect(() => { DEFAULT_CHAT_STATE.isInitEnabled = true; }).toBeDefined();
+  DEFAULT_CHAT_STATE.isInitEnabled = true;
   // @ts-expect-error getChatState 返回 Readonly<ChatState>，不得经它改状态
-  expect(() => { getChatState(-1).botPermissions = undefined; }).toBeDefined();
-  const assertBotPermissionsReadonly: () => void = (): void => {
-    const permissions = getChatState(-1).botPermissions;
-    if (permissions === undefined) return;
-    // @ts-expect-error 权限快照构造后逐位只读，只允许主线程整体替换 State 字段
-    permissions.canDeleteMessages = true;
-  };
-  expect(assertBotPermissionsReadonly).toBeFunction();
-  // 读取照常。
-  expect(DEFAULT_CHAT_STATE.isInitEnabled).toBeFalse();
-  expect(DEFAULT_CHAT_STATE.isFloodControlEnabled).toBeFalse();
-});
-
-test("默认群状态单例与新建状态同形状：形状不一致会让热路径的读取重新发散", () => {
-  // getChatState 在「有条目」和「没条目」之间交出这两个对象；键集合与顺序保持一致
-  // （见 libs/chatState.ts 的 createChatState）。
-  //
-  // 比对的是一份手写的字段清单，不是 createChatState() 自己：DEFAULT_CHAT_STATE 就等于 createChatState() 的返回值。
-  // `Record<keyof ChatState, true>` 让 ChatState 新增字段时这里编译不过；运行期再比一次键顺序。
-  const shape: Record<keyof ChatState, true> = {
-    quietUntil: true,
-    lockdown: true,
-    isAIChatEnabled: true,
-    isTranslationEnabled: true,
-    isAdDetectEnabled: true,
-    isFloodControlEnabled: true,
-    isAntiRaidEnabled: true,
-    isInitEnabled: true,
-    botPermissions: true,
-    title: true,
-    isProxySendEnabled: true,
-    translate: true,
-    deleteMessageTargets: true,
-  };
-  expect(Object.keys(createChatState())).toEqual(Object.keys(shape));
-  expect(Object.keys(DEFAULT_CHAT_STATE)).toEqual(Object.keys(shape));
-  // 恢复路径逐字段抄写，键顺序必须落回同一个隐藏类。
-  expect(Object.keys(adoptChatState(DEFAULT_CHAT_STATE))).toEqual(Object.keys(shape));
-  // 持久化字段闭集与规范形状逐键同序。
-  expect([...CHAT_STATE_KEYS]).toEqual(Object.keys(shape));
-});
-
-test("isEmptyChatState 必须认得全部 13 个字段：漏掉一个就会把有状态的群当成空条目回收", () => {
-  const values: Readonly<Record<keyof ChatState, unknown>> = {
-    quietUntil: 1,
-    lockdown: { phase: "applying", intentId: 1, originalPermissions: {}, announced: false, expiresAt: 1 },
-    isAIChatEnabled: true,
-    isTranslationEnabled: true,
-    isAdDetectEnabled: true,
-    isFloodControlEnabled: true,
-    isAntiRaidEnabled: true,
-    isInitEnabled: true,
-    botPermissions: botPermissions(),
-    title: "群名",
-    isProxySendEnabled: true,
-    translate: [{ translatedUser: { id: 1 }, language: "ja" }],
-    deleteMessageTargets: [7],
-  };
-  expect(isEmptyChatState(createChatState())).toBe(true);
-  for (const [field, value] of Object.entries(values)) {
-    const state: ChatState = createChatState();
-    (state as unknown as Record<string, unknown>)[field] = value;
-    expect(isEmptyChatState(state)).toBe(false);
-  }
-});
-
-test("常量表内容本身仍可正常读取", () => {
-  expect(BOT_COMMANDS.length).toBeGreaterThan(0);
-  expect(LUCK_TIERS.reduce((sum: number, tier): number => sum + tier.weight, 0)).toBe(100);
-  expect(RANDOM_ECHO_MODES).toContain("nya");
-  expect(DEFAULT_WHITELIST_PERMISSIONS.isCanBypassFloodControl).toBe(true);
-  expect(DEFAULT_WHITELIST_PERMISSIONS.isCanControllFloodControlPermission).toBe(false);
-  expect(Object.keys(NON_WHITELIST_PERMISSIONS))
-    .toEqual(Object.keys(DEFAULT_WHITELIST_PERMISSIONS));
-  expect(Object.keys(TEMPORARY_AD_BYPASS_PERMISSIONS))
-    .toEqual(Object.keys(DEFAULT_WHITELIST_PERMISSIONS));
-  expect(TEMPORARY_AD_BYPASS_PERMISSIONS).toEqual({
-    ...NON_WHITELIST_PERMISSIONS,
-    isCanBypassAdDetection: true,
-  });
-  expect(NON_WHITELIST_PERMISSIONS.isCanBypassFloodControl).toBe(false);
-  expect(NON_WHITELIST_PERMISSIONS.isCanViewBotStatus).toBe(false);
-  expect(TEMPORARY_AD_BYPASS_PERMISSIONS.isCanBypassAdDetection).toBe(true);
-  expect(TEMPORARY_AD_BYPASS_PERMISSIONS.isCanBypassFloodControl).toBe(false);
-  expect(TEMPORARY_AD_BYPASS_PERMISSIONS.isCanViewBotStatus).toBe(false);
-  expect(SUPER_ADMIN_WHITELIST_PERMISSIONS.isCanBlock).toBe(true);
-  expect(SUPER_ADMIN_WHITELIST_PERMISSIONS.isCanControllFloodControlPermission).toBe(true);
-});
+  getChatState(-1).botPermissions = undefined;
+  const permissions = getChatState(-1).botPermissions;
+  if (permissions === undefined) return;
+  // @ts-expect-error 权限快照构造后逐位只读，只允许主线程整体替换 State 字段
+  permissions.canDeleteMessages = true;
+}
+void assertDefaultChatStateReadonly;
 
 function assertMentionFactsReadonly(): void {
   // @ts-expect-error 未提及任何人时共享的提及事实不可修改。
@@ -690,14 +551,12 @@ function assertJoinExemptionsReadonly(): void {
 }
 void assertJoinExemptionsReadonly;
 
-import { BOT_ATMOSPHERES } from "../../packages/consts/bot";
 function assertBotAtmospheresReadonly(): void {
   // @ts-expect-error 部署枚举到通知风格的映射不能由调用方改写。
   BOT_ATMOSPHERES.normal = "teasing";
 }
 void assertBotAtmospheresReadonly;
 
-import { DEFAULT_ASSET_CONFIG } from "../../packages/consts/ui/assets";
 function assertDefaultAssetConfigReadonly(): void {
   // @ts-expect-error 内置素材缺省快照也是 holder 初值，调用方不能改写。
   DEFAULT_ASSET_CONFIG.gagThumbnailUrl = "https://changed.example/g.png";
@@ -706,7 +565,6 @@ function assertDefaultAssetConfigReadonly(): void {
 }
 void assertDefaultAssetConfigReadonly;
 
-import { TOOL_DECLARATIONS, WEB_SEARCH_TOOL_DECLARATION } from "../../packages/consts/tools";
 function assertToolDeclarationsReadonly(): void {
   // @ts-expect-error 静态查询工具清单不能由调用方增删。
   TOOL_DECLARATIONS.push(TOOL_DECLARATIONS[0]!);
@@ -717,14 +575,6 @@ function assertToolDeclarationsReadonly(): void {
 }
 void assertToolDeclarationsReadonly;
 
-import {
-  WEB_DIGEST_JSON_SCHEMA,
-  WEB_DIGEST_LANGUAGES,
-  WEB_DIGEST_RESEARCH_URL_PATTERN,
-  WEB_DIGEST_RESEARCH_URL_TRAILING_PUNCTUATION_PATTERN,
-  WEB_DIGEST_SOURCE_LABELS,
-} from "../../packages/consts/webDigest";
-import { WEB_DIGEST_LANGUAGE_NAMES } from "../../packages/consts/aiChat/prompts/webDigest";
 function assertWebDigestConstantsReadonly(): void {
   // @ts-expect-error 组稿 JSON Schema 不可修改。
   WEB_DIGEST_JSON_SCHEMA.type = "array";
@@ -764,6 +614,12 @@ function assertAdDetectSchemaReadonly(): void {
   AD_DETECT_DECISIONS_FULL_PATH_PATTERN.lastIndex = 1;
   // @ts-expect-error Google Decisions 版本路径正则游标禁止调用方改写。
   AD_DETECT_DECISIONS_VERSION_PATH_PATTERN.lastIndex = 1;
+  // @ts-expect-error OpenAI Decisions 路径正则游标禁止调用方改写。
+  AD_DETECT_OPENAI_DECISIONS_PATH_PATTERN.lastIndex = 1;
+  // @ts-expect-error OpenAI Decisions 广告分类选项列表禁止调用方增删。
+  AD_DETECT_OPENAI_DECISION_CATEGORY_CHOICES.push({ value: "extra", description: "extra" });
+  // @ts-expect-error OpenAI Decisions 广告分类选项条目字段禁止调用方改写。
+  AD_DETECT_OPENAI_DECISION_CATEGORY_CHOICES[0]!.description = "changed";
   // @ts-expect-error ad_detect.json 顶层字段闭集不允许调用方增删。
   AD_DETECT_CONFIG_KEYS.push("extra");
   // @ts-expect-error punishment 字段闭集不允许调用方增删。
@@ -787,75 +643,6 @@ function assertStorageMigrationLineageReadonly(): void {
 }
 void assertStorageMigrationLineageReadonly;
 
-import {
-  MINI_APP_AD_BLACKLIST_KINDS,
-  MINI_APP_API_AUTH_POLICY,
-  MINI_APP_CHAT_TARGETS_MUTATION_ACTIONS,
-  MINI_APP_FEATURE_KEYS,
-  MINI_APP_GALLERY_DOWNLOAD_AUTH_POLICY,
-  MINI_APP_INIT_DATA_AUTH_POLICY,
-  MINI_APP_PICKER_SUBJECT_KINDS,
-  MINI_APP_PICKER_TARGET_LISTS,
-  MINI_APP_PROTECTED_ASSET_AUTH_POLICY,
-  MINI_APP_TRANSLATE_LANGUAGES,
-} from "../../packages/consts/miniApp";
-import { MINI_APP_AD_BLACKLIST_STICKERSET_INVALID_PATTERN } from "../../packages/consts/miniApp/features";
-import {
-  MINI_APP_DYNAMIC_CONFIG_FILES,
-  MINI_APP_SERVICE_RESTART_COMMAND,
-  MINI_APP_STATIC_CONFIG_FILES,
-} from "../../packages/consts/miniAppConfig";
-import {
-  MINI_APP_CONFIG_SAVE_AUTH_POLICY,
-  MINI_APP_GALLERY_FILE_AUTH_POLICY,
-  MINI_APP_GALLERY_UPLOAD_AUTH_POLICY,
-} from "../../packages/consts/miniAppCrypto";
-import {
-  MINI_APP_ACCESS_DENIED_ERROR_CODES,
-  MINI_APP_AD_BLACKLIST_KINDS as FRONTEND_MINI_APP_AD_BLACKLIST_KINDS,
-  MINI_APP_AD_BLACKLIST_MUTATION_CODES,
-  MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS,
-  MINI_APP_AD_BLACKLIST_PREVIEW_SKELETON_INDICES,
-  MINI_APP_BATCH_KICK_PRESET_HOURS,
-  MINI_APP_CHATS_PAGE_SIZE_OPTIONS,
-  MINI_APP_CHAT_TARGET_KINDS as FRONTEND_MINI_APP_CHAT_TARGET_KINDS,
-  MINI_APP_FEATURE_KEYS as FRONTEND_MINI_APP_FEATURE_KEYS,
-  MINI_APP_FLIP_BOUNDARY_CLASS_NAMES,
-  MINI_APP_FLIP_BOUNDARY_TAG_NAMES,
-  MINI_APP_FLIP_COLLAPSE_EASING_POINTS,
-  MINI_APP_FLIP_FADE_INNER_GRID_CLASS_NAMES,
-  MINI_APP_FLIP_TRIGGER_CLASS_NAMES,
-  MINI_APP_FOLLOW_SCROLL_ABORT_EVENTS,
-  MINI_APP_GALLERY_PAGE_SIZE_OPTIONS,
-  MINI_APP_IDENTITY_ADD_MODES,
-  MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS,
-  MINI_APP_LANGUAGES,
-  MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS,
-  MINI_APP_SESSION_REAUTH_ERROR_CODES,
-  MINI_APP_STATUS_SKELETON_CAPABILITY_INDICES,
-  MINI_APP_STATUS_SKELETON_MEMORY_INDICES,
-  MINI_APP_TAB_KEYS,
-  MINI_APP_TARGETS_SKELETON_ROW_INDICES,
-  MINI_APP_TELEGRAM_PACK_TG_LINK_PATTERN,
-  MINI_APP_TELEGRAM_PACK_WEB_LINK_PATTERN,
-  MINI_APP_THEME_MODES,
-  MINI_APP_TRANSLATE_LANGUAGES as FRONTEND_MINI_APP_TRANSLATE_LANGUAGES,
-  STICKER_PACK_NAME_PATTERN as FRONTEND_STICKER_PACK_NAME_PATTERN,
-} from "../../packages/mini-app-frontend/consts/miniApp";
-import { WHITELIST_PERMISSION_KEYS as FRONTEND_WHITELIST_PERMISSION_KEYS } from "../../packages/mini-app-frontend/consts/whitelist";
-import {
-  STATUS_QUAD_CHECK_BOX_HEIGHTS_PX,
-  STATUS_QUAD_CHECK_BOX_WIDTHS_PX,
-} from "../../packages/mini-app-frontend/consts/statusMosaic";
-import {
-  QR_ALIGNMENT_CENTERS_V4_TO_V8,
-  QR_L_DATA_CODEWORDS_PER_BLOCK,
-  QR_L_EC_CODEWORDS_PER_BLOCK,
-  QR_L_MAX_BYTES,
-  QR_L_NUM_BLOCKS,
-  QR_L_VERSIONS,
-  QR_PAD_BYTES,
-} from "../../packages/consts/miniAppTotp";
 function assertMiniAppConstantsReadonly(): void {
   // @ts-expect-error Mini App 功能开关键闭集禁止调用方增删。
   MINI_APP_FEATURE_KEYS.push("init");
@@ -974,7 +761,6 @@ function assertMiniAppConstantsReadonly(): void {
 }
 void assertMiniAppConstantsReadonly;
 
-import type { MiniAppBunRouteTable } from "../../packages/types/miniApp/server";
 /** `routes/` 各领域路由表片段是模块级共享常量，路径键与各路径下的 HTTP 方法表都不可改写。 */
 function assertMiniAppBunRouteTableReadonly(routes: MiniAppBunRouteTable): void {
   // @ts-expect-error 路由表片段禁止调用方增删或替换路径。
@@ -984,8 +770,6 @@ function assertMiniAppBunRouteTableReadonly(routes: MiniAppBunRouteTable): void 
 }
 void assertMiniAppBunRouteTableReadonly;
 
-import type { BotConfig } from "../../packages/types/config";
-import type { CronConfig, CronTask } from "../../packages/types/cron";
 function assertToolAndDeploymentConfigReadonly(
   botConfig: BotConfig,
   cronConfig: CronConfig,
@@ -1001,9 +785,158 @@ function assertToolAndDeploymentConfigReadonly(
   botConfig.miniApp = undefined;
   // @ts-expect-error BotMiniAppConfig 密码字段禁止调用方改写。
   botConfig.miniApp!.password = "mock";
-  // @ts-expect-error CronConfig 的 tasks 列表禁止调用方增删。
-  cronConfig.tasks.push(cronTask);
+  // @ts-expect-error CronConfig 定时任务列表禁止调用方增删。
+  cronConfig.push(cronTask);
   // @ts-expect-error CronTask 调度字段禁止调用方改写。
-  cronTask.schedule = "0 0 * * *";
+  cronTask.cron = "0 0 * * *";
 }
 void assertToolAndDeploymentConfigReadonly;
+
+/**
+ * help / query 两条回执在正文里嵌 JSON 代码块，pre 实体的 offset 就是前缀的 UTF-16 长度；
+ * 前缀以换行结尾，代码块从下一行开始。
+ */
+test("/permission 的代码块前缀以换行结尾", () => {
+  expect(PERMISSION_COMMAND_TEXTS.helpPrefix.endsWith("\n")).toBeTrue();
+  expect(PERMISSION_COMMAND_TEXTS.queryPrefix("目标").endsWith("\n")).toBeTrue();
+});
+
+test("/white 成员关系的四种结局互不相同", () => {
+  const outcomes: readonly string[] = [
+    WHITE_COMMAND_TEXTS.enabled("目标"),
+    WHITE_COMMAND_TEXTS.alreadyEnabled("目标"),
+    WHITE_COMMAND_TEXTS.disabled("目标"),
+    WHITE_COMMAND_TEXTS.alreadyDisabled("目标"),
+  ];
+  expect(new Set(outcomes).size).toBe(4);
+  for (const outcome of outcomes) expect(outcome).toContain("目标");
+});
+
+/**
+ * 逐张确认表情互动动作提示里使用的是各自命令名。
+ */
+test("目标解析文案念的是各自的命令名", () => {
+  for (const [command, texts] of [
+    ["/block", BLOCK_TARGET_TEXTS],
+    ["/block disable", UNBLOCK_TARGET_TEXTS],
+    ["/mute", MUTE_TARGET_TEXTS],
+    ["/unmute", UNMUTE_TARGET_TEXTS],
+    ["/copy", COPY_TARGET_TEXTS],
+    ["/copy reverse", REVERSE_COPY_TARGET_TEXTS],
+    ["/copy nya", NYA_COPY_TARGET_TEXTS],
+    ["/translate", TRANSLATE_TARGET_TEXTS],
+    ["/icon steal", STEAL_ICON_TARGET_TEXTS],
+  ] as const) {
+    expect(texts.missingTarget).toContain(command);
+  }
+  // /block disable 与 /unmute 的提示不能退化成 /block、/mute 的那份。
+  expect(UNBLOCK_TARGET_TEXTS.missingTarget).not.toBe(BLOCK_TARGET_TEXTS.missingTarget);
+  expect(UNMUTE_TARGET_TEXTS.missingTarget).not.toBe(MUTE_TARGET_TEXTS.missingTarget);
+  expect(STEAL_ICON_TARGET_TEXTS.missingTarget).not.toBe(COPY_TARGET_TEXTS.missingTarget);
+  expect(MUTE_TARGET_TEXTS.missingTarget).toContain("/mute 10m");
+  expect(UNMUTE_TARGET_TEXTS.selfTarget).toContain("/unmute");
+  expect(PERMISSION_COMMAND_TEXTS.target.missingTarget).toContain("@username");
+});
+
+test("开关命令文案表四种结局齐备且互不相同", () => {
+  for (const texts of [
+    AI_CHAT_TOGGLE_TEXTS,
+    AD_DETECT_TOGGLE_TEXTS,
+    FLOOD_CONTROL_TOGGLE_TEXTS,
+    TRANSLATE_TOGGLE_TEXTS,
+    INIT_TOGGLE_TEXTS,
+  ]) {
+    const outcomes: readonly string[] = [
+      texts.enabled,
+      texts.disabled,
+      texts.alreadyEnabled,
+      texts.alreadyDisabled,
+    ];
+    for (const outcome of outcomes) expect(outcome.length).toBeGreaterThan(0);
+    // 四句两两不同：同状态重复执行时不沿用刚改完那句（见 types/commands.ts 的 ToggleCommandTexts）。
+    expect(new Set(outcomes).size).toBe(4);
+    expect(texts.usage.length).toBeGreaterThan(0);
+    expect(texts.rejection("杂鱼").length).toBeGreaterThan(0);
+  }
+});
+
+test("默认群状态单例可正常读取", () => {
+  expect(DEFAULT_CHAT_STATE.isInitEnabled).toBeFalse();
+  expect(DEFAULT_CHAT_STATE.isFloodControlEnabled).toBeFalse();
+});
+
+test("默认群状态单例与新建状态同形状：形状不一致会让热路径的读取重新发散", () => {
+  // getChatState 在「有条目」和「没条目」之间交出这两个对象；键集合与顺序保持一致
+  // （见 libs/chatState.ts 的 createChatState）。
+  //
+  // 比对的是一份手写的字段清单，不是 createChatState() 自己：DEFAULT_CHAT_STATE 就等于 createChatState() 的返回值。
+  // `Record<keyof ChatState, true>` 让 ChatState 新增字段时这里编译不过；运行期再比一次键顺序。
+  const shape: Record<keyof ChatState, true> = {
+    quietUntil: true,
+    lockdown: true,
+    isAIChatEnabled: true,
+    isTranslationEnabled: true,
+    isAdDetectEnabled: true,
+    isFloodControlEnabled: true,
+    isAntiRaidEnabled: true,
+    isInitEnabled: true,
+    botPermissions: true,
+    title: true,
+    isProxySendEnabled: true,
+    translate: true,
+    deleteMessageTargets: true,
+  };
+  expect(Object.keys(createChatState())).toEqual(Object.keys(shape));
+  expect(Object.keys(DEFAULT_CHAT_STATE)).toEqual(Object.keys(shape));
+  // 恢复路径逐字段抄写，键顺序必须落回同一个隐藏类。
+  expect(Object.keys(adoptChatState(DEFAULT_CHAT_STATE))).toEqual(Object.keys(shape));
+  // 持久化字段闭集与规范形状逐键同序。
+  expect([...CHAT_STATE_KEYS]).toEqual(Object.keys(shape));
+});
+
+test("isEmptyChatState 必须认得全部 13 个字段：漏掉一个就会把有状态的群当成空条目回收", () => {
+  const values: Readonly<Record<keyof ChatState, unknown>> = {
+    quietUntil: 1,
+    lockdown: { phase: "applying", intentId: 1, originalPermissions: {}, announced: false, expiresAt: 1 },
+    isAIChatEnabled: true,
+    isTranslationEnabled: true,
+    isAdDetectEnabled: true,
+    isFloodControlEnabled: true,
+    isAntiRaidEnabled: true,
+    isInitEnabled: true,
+    botPermissions: botPermissions(),
+    title: "群名",
+    isProxySendEnabled: true,
+    translate: [{ translatedUser: { id: 1 }, language: "ja" }],
+    deleteMessageTargets: [7],
+  };
+  expect(isEmptyChatState(createChatState())).toBe(true);
+  for (const [field, value] of Object.entries(values)) {
+    const state: ChatState = createChatState();
+    (state as unknown as Record<string, unknown>)[field] = value;
+    expect(isEmptyChatState(state)).toBe(false);
+  }
+});
+
+test("常量表内容本身仍可正常读取", () => {
+  expect(BOT_COMMANDS.length).toBeGreaterThan(0);
+  expect(LUCK_TIERS.reduce((sum: number, tier): number => sum + tier.weight, 0)).toBe(100);
+  expect(RANDOM_ECHO_MODES).toContain("nya");
+  expect(DEFAULT_WHITELIST_PERMISSIONS.isCanBypassFloodControl).toBe(true);
+  expect(DEFAULT_WHITELIST_PERMISSIONS.isCanControllFloodControlPermission).toBe(false);
+  expect(Object.keys(NON_WHITELIST_PERMISSIONS))
+    .toEqual(Object.keys(DEFAULT_WHITELIST_PERMISSIONS));
+  expect(Object.keys(TEMPORARY_AD_BYPASS_PERMISSIONS))
+    .toEqual(Object.keys(DEFAULT_WHITELIST_PERMISSIONS));
+  expect(TEMPORARY_AD_BYPASS_PERMISSIONS).toEqual({
+    ...NON_WHITELIST_PERMISSIONS,
+    isCanBypassAdDetection: true,
+  });
+  expect(NON_WHITELIST_PERMISSIONS.isCanBypassFloodControl).toBe(false);
+  expect(NON_WHITELIST_PERMISSIONS.isCanViewBotStatus).toBe(false);
+  expect(TEMPORARY_AD_BYPASS_PERMISSIONS.isCanBypassAdDetection).toBe(true);
+  expect(TEMPORARY_AD_BYPASS_PERMISSIONS.isCanBypassFloodControl).toBe(false);
+  expect(TEMPORARY_AD_BYPASS_PERMISSIONS.isCanViewBotStatus).toBe(false);
+  expect(SUPER_ADMIN_WHITELIST_PERMISSIONS.isCanBlock).toBe(true);
+  expect(SUPER_ADMIN_WHITELIST_PERMISSIONS.isCanControllFloodControlPermission).toBe(true);
+});

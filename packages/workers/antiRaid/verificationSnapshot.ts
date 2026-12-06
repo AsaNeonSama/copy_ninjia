@@ -81,6 +81,7 @@ export function verificationSnapshot({
     joinedAt = source.joinedAt;
     expiresAt = source.expiresAt;
   }
+  const anchored: boolean = state.kind === "pending" && state.welcomeAnchorMessageId !== undefined;
   const base: PendingVerificationSnapshot = {
     chatId,
     userId,
@@ -94,12 +95,10 @@ export function verificationSnapshot({
     invitedBy: state.kind === "pending" ? state.invitedBy : undefined,
     reminderMessageId,
     replyReminderMessageId,
-    replyReminderRequested:
-      state.kind === "pending" ? state.replyReminderRequested : false,
+    replyReminderRequested: anchored,
     welcomeAnchorMessageId:
       state.kind === "pending" ? state.welcomeAnchorMessageId : undefined,
-    reminderSuperseded:
-      state.kind === "pending" ? state.reminderSuperseded : true,
+    reminderSuperseded: state.kind === "pending" ? anchored : true,
     joinedAt,
     expiresAt,
     phase: "pending",

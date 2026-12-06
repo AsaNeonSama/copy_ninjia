@@ -18,6 +18,7 @@ import {
   decryptMiniAppBinary as serverDecryptBinary,
   decryptMiniAppText as serverDecryptText,
   encryptMiniAppEnvelope as serverEncryptEnvelope,
+  encryptMiniAppEnvelopeBytes as serverEncryptEnvelopeBytes,
   importMiniAppAesGcmKey as serverImportKey,
   parseMiniAppEncryptedEnvelope as serverParseEnvelope,
   parseMiniAppEncryptedPayload as serverParsePayload,
@@ -468,10 +469,13 @@ describe("Mini App 前后端 libs/crypto 跨端互通与负例矩阵", () => {
     try {
       const serverEnvelope: Readonly<MiniAppEncryptedEnvelope> =
         await serverEncryptEnvelope(serverKey, plainText);
+      const serverBytesEnvelope: Readonly<MiniAppEncryptedEnvelope> =
+        await serverEncryptEnvelopeBytes(serverKey, plainBytes);
       const frontendEnvelope: Readonly<MiniAppEncryptedEnvelope> =
         await frontendEncryptEnvelope(clientKey, plainText);
       expect(serverEnvelope.iv).toBe(expectedIvBase64);
       expect(serverEnvelope.payload).toBe(expectedPayloadBase64);
+      expect(serverBytesEnvelope).toEqual(serverEnvelope);
       expect(frontendEnvelope).toEqual(serverEnvelope);
 
       const frontendBinaryFrame: Uint8Array<ArrayBuffer> =
@@ -514,6 +518,66 @@ describe("Mini App 前后端 libs/crypto 跨端互通与负例矩阵", () => {
           additionalData: wrongAad,
         })
       ).toBeNull();
+    } finally {
+      randomValuesSpy.mockRestore();
+    }
+  });
+
+  test("bytes 封包 encryptMiniAppEnvelopeBytes 支持非零偏移 subarray 与 SharedArrayBuffer 视图，并与字符串封包在同 IV/AAD 下逐字节一致", async (): Promise<void> => {
+    const clientKey: CryptoKey = await frontendImportKey(SESSION_KEY_HEX);
+    const serverKey: CryptoKey = await serverImportKey(SESSION_KEY_HEX);
+    const resAad: Uint8Array<ArrayBuffer> = frontendBuildEnvelopeAad("GET", "/api/status", "res");
+    const sampleJson: string = JSON.stringify({
+      ok: true,
+      label: "杂鱼♡bytes-封包-🚀",
+      nested: [0, true, null, "line1\nline2"],
+    });
+    const encoded: Uint8Array<ArrayBuffer> = new TextEncoder().encode(sampleJson);
+
+    // 1. 非零 byteOffset subarray 视图。
+    const padded: Uint8Array<ArrayBuffer> = new Uint8Array(encoded.byteLength + 7);
+    padded.fill(0xaa);
+    padded.set(encoded, 3);
+    const sliceView: Uint8Array<ArrayBuffer> = padded.subarray(3, 3 + encoded.byteLength);
+
+    // 2. SharedArrayBuffer 底层视图（经 toArrayBufferView 复制为 ArrayBuffer 后供 Web Crypto 加密）。
+    const sharedBuf: SharedArrayBuffer = new SharedArrayBuffer(encoded.byteLength + 2);
+    const sharedView: Uint8Array = new Uint8Array(sharedBuf, 1, encoded.byteLength);
+    sharedView.set(encoded);
+
+    for (const candidateBytes of [encoded, sliceView, sharedView, new TextEncoder().encode("{}")]) {
+      const expectedText: string = new TextDecoder().decode(candidateBytes);
+      const envelope: Readonly<MiniAppEncryptedEnvelope> =
+        await serverEncryptEnvelopeBytes(serverKey, candidateBytes, resAad);
+      expect(frontendIsEnvelope(envelope)).toBeTrue();
+      expect(serverParseEnvelope(JSON.parse(JSON.stringify(envelope)))).toEqual(envelope);
+      expect(await frontendDecryptPayload(clientKey, envelope, resAad)).toBe(expectedText);
+      expect(
+        await serverDecryptText({
+          cryptoKey: serverKey,
+          encrypted: envelope,
+          additionalData: resAad,
+        })
+      ).toBe(expectedText);
+    }
+
+    // 3. 固定 IV 与带 AAD 场景下，bytes 封包与 string 封包产物逐字节一致。
+    const fixedIv: Uint8Array<ArrayBuffer> = new Uint8Array(MINI_APP_AES_GCM_IV_BYTES);
+    fixedIv.fill(0x5a);
+    const randomValuesSpy = spyOn(crypto, "getRandomValues").mockImplementation(
+      <T extends ArrayBufferView | null>(target: T): T => {
+        if (target !== null) {
+          new Uint8Array(target.buffer, target.byteOffset, target.byteLength).set(fixedIv);
+        }
+        return target;
+      }
+    );
+    try {
+      const fromString: Readonly<MiniAppEncryptedEnvelope> =
+        await serverEncryptEnvelope(serverKey, sampleJson, resAad);
+      const fromBytes: Readonly<MiniAppEncryptedEnvelope> =
+        await serverEncryptEnvelopeBytes(serverKey, sliceView, resAad);
+      expect(fromBytes).toEqual(fromString);
     } finally {
       randomValuesSpy.mockRestore();
     }

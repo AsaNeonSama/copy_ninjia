@@ -31,7 +31,7 @@ export const lockdownEntries: Map<number, LockdownEntry> = new Map();
 export const lockdownRetriggerCooldowns: Map<number, number> = new Map();
 
 /**
- * chatId -> 私密模式加锁、恢复与纠偏 API 调用的按群串行 Promise 链。
+ * chatId -> 私密模式加锁与恢复 API 调用的按群串行 Promise 链。
  * 填充：lockdownApiRunner 排入任务时建链；清理：链排空后自动删键，Worker 停止时丢弃；重建：Worker 重启后从空表开始；容量：不超过受管群数。
  */
 export const lockdownApiChains: Map<number, Promise<void>> = new Map();

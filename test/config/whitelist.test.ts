@@ -256,6 +256,97 @@ describe("SQLite 白名单运行时视图", () => {
     }
   });
 
+  test("未在白名单的身份提供 meta 时，单项 true 仅开启该项、all 全开、单项 false 幂等不写库", () => {
+    seedMissing(20);
+    const createdSingle = setWhitelistPermission({
+      id: 20,
+      key: "isCanMute",
+      value: true,
+      meta: { firstName: "Solo", lastName: "User", username: "solo_user" },
+    });
+    expect(createdSingle.changed).toBeTrue();
+    for (const key of WHITELIST_PERMISSION_KEYS) {
+      expect(createdSingle.permissions[key]).toBe(key === "isCanMute");
+      expect(hasWhitelistPermission(20, key)).toBe(key === "isCanMute");
+    }
+    expect(whitelistField.peek(20)).toEqual({
+      permissions: { ...NON_WHITELIST_PERMISSIONS, isCanMute: true },
+      meta: { firstName: "Solo", lastName: "User", username: "solo_user" },
+    });
+    expect(diskMessages).toHaveLength(1);
+
+    seedMissing(21);
+    const noopFalse = setWhitelistPermission({
+      id: 21,
+      key: "isCanMute",
+      value: false,
+      meta: { firstName: "Noop", lastName: "", username: "" },
+    });
+    expect(noopFalse).toEqual({
+      changed: false,
+      permissions: NON_WHITELIST_PERMISSIONS,
+    });
+    expect(whitelistField.peek(21)).toBeNull();
+    expect(isWhitelisted(21)).toBeFalse();
+    expect(diskMessages).toHaveLength(1);
+
+    seedMissing(22);
+    const createdAll = enableAllWhitelistPermissions(22, {
+      firstName: "All",
+      lastName: "",
+      username: "all_user",
+    });
+    expect(createdAll.changed).toBeTrue();
+    for (const key of WHITELIST_PERMISSION_KEYS) {
+      expect(createdAll.permissions[key]).toBeTrue();
+    }
+    expect(whitelistField.peek(22)?.meta).toEqual({
+      firstName: "All",
+      lastName: "",
+      username: "all_user",
+    });
+    expect(diskMessages).toHaveLength(2);
+  });
+
+  test("未在白名单的身份省略 meta 时抛错，黑名单身份设 true/all 拒绝且设 false 幂等不写库", () => {
+    seedMissing(23);
+    expect(() => setWhitelistPermission({ id: 23, key: "isCanMute", value: true }))
+      .toThrow("does not exist");
+    expect(() => setWhitelistPermission({ id: 23, key: "isCanMute", value: false }))
+      .toThrow("does not exist");
+    expect(() => enableAllWhitelistPermissions(23))
+      .toThrow("does not exist");
+    expect(whitelistField.peek(23)).toBeNull();
+    expect(diskMessages).toEqual([]);
+
+    blocklistField.set(23, {
+      blockedAt: "2026/08/11 00:00:00",
+      meta: { firstName: "Blocked", lastName: "", username: "" },
+    });
+    expect(() => setWhitelistPermission({
+      id: 23,
+      key: "isCanMute",
+      value: true,
+      meta: { firstName: "Blocked", lastName: "", username: "" },
+    })).toThrow("both whitelist and blocklist");
+    expect(() => enableAllWhitelistPermissions(23, {
+      firstName: "Blocked",
+      lastName: "",
+      username: "",
+    })).toThrow("both whitelist and blocklist");
+    expect(setWhitelistPermission({
+      id: 23,
+      key: "isCanMute",
+      value: false,
+      meta: { firstName: "Blocked", lastName: "", username: "" },
+    })).toEqual({
+      changed: false,
+      permissions: NON_WHITELIST_PERMISSIONS,
+    });
+    expect(whitelistField.peek(23)).toBeNull();
+    expect(diskMessages).toEqual([]);
+  });
+
   test("新增缺 meta 或目标仍在黑名单时拒绝，不发布半份内存状态", () => {
     seedMissing(7);
     expect(() => setWhitelistMembership({ id: 7, enabled: true })).toThrow("metadata");

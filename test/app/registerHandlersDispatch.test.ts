@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { loggerStub } from "../helpers/loggerMock";
+import { CJK_ACTION_WORD_MAX_LENGTH } from "../../packages/consts/commands";
 import { QA_QUERY_PAGE_CALLBACK_PREFIX } from "../../packages/consts/qa";
 import { markSelfSent } from "../../packages/infra/selfSentTracker";
 import type { Bot, Context } from "grammy";
@@ -174,7 +175,7 @@ mock.module("../../packages/users/messageOrigin", () => ({
 
 const { Bot: RealBot } = await import("grammy");
 const { registerHandlers } = await import("../../packages/app/registerHandlers");
-const { wedMemberStates, resetWedMemberStates } = await import("../../packages/cache/main/wedMembers");
+const { wedMemberFlushState, wedMemberStates, resetWedMemberStates } = await import("../../packages/cache/main/wedMembers");
 const { getOrCreateChatState } = await import("../../packages/infra/chatStateStorage");
 
 const BOT_ID: number = 4242;
@@ -457,6 +458,8 @@ describe("registerHandlers 分发", () => {
   test("中文动作命令外闸：正文或图注以 / 开头才进 hears，频道帖同样覆盖，ctx.match 为正则结果", async () => {
     expect(await dispatch(groupMessage(`/贴贴@${BOT_USERNAME} 你`))).toContain("handleCjkActionCommand");
     expect(cjkMatches).toEqual([[`/贴贴@${BOT_USERNAME} `, "贴贴", BOT_USERNAME]]);
+    expect(await dispatch(groupMessage(`/摸摸头@${BOT_USERNAME} 你`))).toContain("handleCjkActionCommand");
+    expect(cjkMatches).toEqual([[`/摸摸头@${BOT_USERNAME} `, "摸摸头", BOT_USERNAME]]);
     nextUpdateId += 1;
     expect(await dispatch({
       update_id: nextUpdateId,
@@ -467,7 +470,7 @@ describe("registerHandlers 分发", () => {
       update_id: nextUpdateId,
       channel_post: { message_id: nextUpdateId, date: 1, chat: CHANNEL, text: "/摸 大家" },
     })).toEqual(["handleQaMessageIngress", "handleCjkActionCommand", "handleIncomingMessageMiddleware"]);
-    for (const text of ["咬", " /咬", "/咬人人", "／咬"]) {
+    for (const text of ["咬", " /咬", `/${"咬".repeat(CJK_ACTION_WORD_MAX_LENGTH + 1)}`, "／咬"]) {
       expect(await dispatch(groupMessage(text))).not.toContain("handleCjkActionCommand");
     }
     expect(cjkMatches).toHaveLength(0);
@@ -574,11 +577,11 @@ describe("registerHandlers 分发", () => {
     expect(await dispatch({ update_id: ++nextUpdateId, ...departure })).toEqual([]);
     expect(state.members).toBe(members);
     expect(members.size).toBe(0);
-    expect(state.revision).toBe(2);
+    expect(wedMemberFlushState.changes).toBe(2);
     expect(state.dirty).toBeTrue();
     expect(await dispatch(groupMessage("停用期间的发言"))).toEqual([]);
     expect(await dispatch({ update_id: ++nextUpdateId, ...departure })).toEqual([]);
-    expect(state.revision).toBe(2);
+    expect(wedMemberFlushState.changes).toBe(2);
     expect(members.size).toBe(0);
     resetWedMemberStates();
     expect(await dispatch({ update_id: ++nextUpdateId, ...departure })).toEqual([]);

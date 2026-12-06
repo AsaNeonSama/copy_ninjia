@@ -168,7 +168,7 @@ Bot は `config/dynamic/` ディレクトリを常時監視しています。デ
 | `text` | **中核必須** | メインの対話応答生成、ツール呼び出しの制御 | `summary`、`media` と同時に存在する必要あり |
 | `summary` | **中核必須** | 長期対話記憶の圧縮、ステッカーパックの自然言語要約 | 必須 |
 | `media` | **中核必須** | 画像理解、ステッカー画像説明、音声認識文字起こし | 必須（マルチモーダル対応モデル） |
-| `ad_detect` | 任意能力 | マルチモーダル・テキスト広告メッセージの分類（テキスト・画像・ステッカー・カスタム絵文字を検査。`provider: "google"` は任意の `use_decision` で Google Decisions API に対応）。連投ミュートは独立した投稿数ルールで判定 | 欠落時は広告検出のみ停止し、連投制御には影響しない |
+| `ad_detect` | 任意能力 | マルチモーダル・テキスト広告メッセージの分類（テキスト・画像・ステッカー・カスタム絵文字を検査。`provider: "google"` と `provider: "openai"` は任意の `use_decision` で各 Decisions API に対応）。連投ミュートは独立した投稿数ルールで判定 | 欠落時は広告検出のみ停止し、連投制御には影響しない |
 | `image` | 任意能力 | AI 画像生成ツールの登録（Grok Imagine、Imagen 等） | 欠落時は画像生成ツールが無効化 |
 | `tts` | 任意能力 | AI 音声返答、`/send` 音声代理送信、cron 定時音声合成 | 欠落時は音声ツール無効化。`cron` に `send_voice` がある場合は必須 |
 | `web_search` | 任意能力 | 独立した Web 検索ツール（専用モデルによる内蔵検索） | 欠落時は `text` モデル内蔵の検索にフォールバック |
@@ -271,7 +271,7 @@ Bot は `config/dynamic/` ディレクトリを常時監視しています。デ
 
 | フィールド名 | 型 | 必須/任意 | 制約および値の範囲 | 説明 |
 | --- | --- | --- | --- | --- |
-| `use_decision` | `boolean` | 任意 | `true` または `false`、既定 `false`（**`provider: "google"` のみ許可**。`openai`・`anthropic` および他能力では設定不可） | `true` の場合、`@google/genai` の `client.decisions.create` で Google Decisions API（例：`gemini-decision-1`）を呼び出し、単一リクエストで複数質問を評価します（広告しきい値 `AD_DETECT_DECISION_AD_THRESHOLD`、パック帰属しきい値 `AD_DETECT_DECISION_PACK_THRESHOLD`）。`base_url` はゲートウェイルート、`/<apiVersion>` プレフィックス、または完全な `/<apiVersion>/decisions` URL のいずれにも対応し、省略時は `GEMINI_API_BASE_URL` と `GEMINI_API_VERSION` を使用します |
+| `use_decision` | `boolean` | 任意 | `true` または `false`、既定 `false`（**`provider: "google"` または `"openai"` のみ許可**。`anthropic` および他能力では設定不可） | `true` の場合、各プロバイダの Decisions API を単一リクエストで呼び出し複数質問を評価します（広告しきい値 `AD_DETECT_DECISION_AD_THRESHOLD`、パック帰属しきい値 `AD_DETECT_DECISION_PACK_THRESHOLD`）。`google` は `@google/genai` の `client.decisions.create`（例：`gemini-decision-1`）を使用し、`base_url` はゲートウェイルート・`/<apiVersion>` プレフィックス・完全な `/<apiVersion>/decisions` URL に対応（省略時は `GEMINI_API_BASE_URL` と `GEMINI_API_VERSION`）。`openai` は `openai` SDK の `client.decisions.create`（例：`gpt-6-luna`）を使用し、`base_url` はルート／バージョンプレフィックス（例：`https://api.openai.com/v1`）または完全な `/decisions` URL に対応（省略時は `OPENAI_API_BASE_URL`）、静的ルールとサンプルを先頭の `developer` メッセージに配置して明示的プロンプトキャッシュを有効化します |
 
 ---
 

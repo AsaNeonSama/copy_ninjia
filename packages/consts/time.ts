@@ -16,18 +16,6 @@ export const HOUR_MS: number = 60 * MINUTE_MS;
  */
 export const DAY_MS: number = 24 * HOUR_MS;
 
-/**
- * 规范日期键 YYYY-MM-DD 的字面形态；公历有效性由 libs/time.ts 的 isCanonicalDateKey
- * 往返校验。所属模块：时间。
- */
-export const DATE_KEY_PATTERN: Readonly<RegExp> = /^\d{4}-\d{2}-\d{2}$/;
-
-/**
- * 配置时区本地时间串 YYYY/MM/DD HH:mm:ss 的字面形态（libs/time.ts 的 formatLocalTime 产出）；
- * 身份记录的 blockedAt 与 AI 逐字记忆的 at 共用。所属模块：时间。
- */
-export const LOCAL_TIMESTAMP_PATTERN: Readonly<RegExp> = /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}$/;
-
 /** Bun/JSC Date 与 Temporal 接受的最大 epoch 毫秒；持久化时间列与按日判定共用。所属模块：时间。 */
 export const MAX_EPOCH_MILLISECONDS: number = 8_640_000_000_000_000;
 

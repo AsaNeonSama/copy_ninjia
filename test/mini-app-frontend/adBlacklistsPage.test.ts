@@ -17,7 +17,6 @@ import { ConfirmModal } from "../../packages/mini-app-frontend/components/Confir
 import {
   MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE,
   MINI_APP_AD_BLACKLIST_KINDS,
-  MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE,
   MINI_APP_AD_BLACKLIST_MUTATION_CODES,
   MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS,
   MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH,
@@ -61,11 +60,13 @@ import {
   collectNodeText,
   findButtonByText,
   findElements,
+  getReactPropHandler,
   hasClass,
   installMiniDom,
 } from "../helpers/miniAppDom";
 import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
 import {
+  jsonRes,
   seedTestMiniAppSession,
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
@@ -84,10 +85,6 @@ const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
 function route(key: string, handler: RouteHandler): void {
   routes.set(key, handler);
-}
-
-function jsonRes(payload: unknown, status: number = 200): Response {
-  return Response.json(payload, { status });
 }
 
 function mockListRes(
@@ -140,25 +137,6 @@ function mockMutationRes(
     } satisfies MiniAppAdBlacklistMutationResponse,
     status
   );
-}
-
-function getReactPropHandler(
-  node: MiniDomNode,
-  propName: string
-): ((event: Record<string, unknown>) => void) | undefined {
-  const record: Record<string, unknown> = node as unknown as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (key.startsWith("__reactProps$")) {
-      const propsObj: Record<string, unknown> | undefined = record[key] as
-        | Record<string, unknown>
-        | undefined;
-      const handler: unknown = propsObj?.[propName];
-      if (typeof handler === "function") {
-        return handler as (event: Record<string, unknown>) => void;
-      }
-    }
-  }
-  return undefined;
 }
 
 async function flushIo(): Promise<void> {
@@ -266,7 +244,6 @@ describe("内容黑名单导航顺序、外链生成与 API 客户端", () => {
     expect(configsIdx).toBe(adBlacklistsIdx + 1);
     expect(MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE).toBe(MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE);
     expect(MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS).toEqual(MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS);
-    expect(MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE).toBe(Math.max(...MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS));
     expect(zh.tabs.adBlacklists).toBe("内容黑名单");
     expect(zh.adBlacklists.searchPlaceholder).toBe("快说，杂鱼");
     expect(zh.adBlacklists.addInputPlaceholder).toBe("写清楚，杂鱼");
@@ -320,18 +297,19 @@ describe("内容黑名单导航顺序、外链生成与 API 客户端", () => {
       return jsonRes(response);
     });
 
+    const maxPageSize: number = Math.max(...MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS);
     const overlongQuery: string = `  ${"a".repeat(MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH + 20)}  `;
     const listResult: MiniAppAdBlacklistsResponse = await fetchMiniAppAdBlacklists({
       kind: "emoji",
       page: 2,
-      pageSize: MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE,
+      pageSize: maxPageSize,
       query: overlongQuery,
     });
     expect(listResult.kind).toBe("emoji");
     expect(seenUrl!.searchParams.get("kind")).toBe("emoji");
     expect(seenUrl!.searchParams.get("page")).toBe("2");
     expect(seenUrl!.searchParams.get("pageSize")).toBe(
-      String(MINI_APP_AD_BLACKLIST_MAX_PAGE_SIZE)
+      String(maxPageSize)
     );
     expect(seenUrl!.searchParams.get("query")).toBe("a".repeat(MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH));
 

@@ -109,11 +109,13 @@ function prepareBlocklistSweep(
 }
 
 /**
- * 补扫批次投递失败时作废当前 claim、记录诊断并推进退避。
+ * 补扫批次投递失败或未被投出时作废仍由其占用的 claim、记录诊断并推进退避。
  *
- * @param sweeps 本轮已建立 claim 但投递失败的补扫批次列表。
+ * @param sweeps 本轮已建立 claim 但投递失败或未被投出的补扫批次列表。
+ * @returns 实际释放 claim 并推进退避的补扫批次条数。
  */
-function abandonPreparedSweeps(sweeps: readonly PreparedBlocklistSweep[]): void {
+function abandonPreparedSweeps(sweeps: readonly PreparedBlocklistSweep[]): number {
+  let abandonedCount: number = 0;
   for (const sweep of sweeps) {
     if (
       blocklistSweepState.get(sweep.chatId)?.removalId ===
@@ -130,12 +132,14 @@ function abandonPreparedSweeps(sweeps: readonly PreparedBlocklistSweep[]): void 
         sweep.failedSweeps,
         sweep.now
       );
+      abandonedCount++;
     }
   }
+  return abandonedCount;
 }
 
 /**
- * 将已准备好的补扫批次统一交给执行回调投递；投递失败或未投出任何任务时回退 claim 并推进退避。
+ * 将已准备好的补扫批次统一交给执行回调投递；投递失败或部分/全部批次未投出时回退对应 claim 并推进退避。
  *
  * @param sweeps 待投递给 Anti-Raid Worker 的补扫批次列表。
  */
@@ -143,9 +147,9 @@ async function deliverPreparedSweeps(
   sweeps: readonly PreparedBlocklistSweep[]
 ): Promise<void> {
   if (sweeps.length === 0) return;
-  let deliveredCount: number;
+  let deliveredRemovalIds: ReadonlySet<number>;
   try {
-    deliveredCount = await blockedMemberRemoverHolder.current(
+    deliveredRemovalIds = await blockedMemberRemoverHolder.current(
       sweeps.map((sweep: PreparedBlocklistSweep): RemoveBlockedMembersParams =>
         sweep.params
       )
@@ -154,11 +158,16 @@ async function deliverPreparedSweeps(
     abandonPreparedSweeps(sweeps);
     throw error;
   }
-  if (deliveredCount > 0) return;
-  abandonPreparedSweeps(sweeps);
+  const undeliveredSweeps: PreparedBlocklistSweep[] = sweeps.filter(
+    (sweep: PreparedBlocklistSweep): boolean =>
+      !deliveredRemovalIds.has(sweep.params.removalId)
+  );
+  if (undeliveredSweeps.length === 0) return;
+  const abandonedCount: number = abandonPreparedSweeps(undeliveredSweeps);
+  if (abandonedCount === 0) return;
   logger.error(
-    "Blocklist sweep delivery posted nothing; batches stay in durable outbox and sweeps were rescheduled.",
-    { chatCount: sweeps.length }
+    "Blocklist sweep delivery withheld batches; undelivered batches stay in durable outbox and sweeps were rescheduled.",
+    { chatCount: sweeps.length, undeliveredChatCount: abandonedCount }
   );
 }
 

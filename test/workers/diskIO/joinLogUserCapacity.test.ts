@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { TEST_DATA_ROOT } from "../../preloadEnv";
@@ -20,9 +20,18 @@ mock.module("../../../packages/consts/diskIO/joinLog", () => ({
 
 const { inspectJoinLogFiles } = await import("../../../packages/workers/diskIO/joinLogRecovery");
 const { serializeJoinLogSnapshotEntry } = await import("../../../packages/workers/diskIO/joinLogRecords");
+const { getJoinLogFileCache } = await import("../../../packages/workers/diskIO/joinLogWrites");
+const { AppendOnlyFileFormatError } = await import("../../../packages/workers/diskIO/appendOnlyDayFile");
+const { resetJoinLogCache } = await import("../../../packages/cache/workers/diskIO/joinLog");
 const { getDateKey, getDayStartTimestamp } = await import("../../../packages/libs/time");
 
+afterEach((): void => {
+  resetJoinLogCache();
+  rmSync(joinLogDir, { recursive: true, force: true });
+});
+
 afterAll((): void => {
+  resetJoinLogCache();
   rmSync(testRoot, { recursive: true, force: true });
 });
 
@@ -44,4 +53,26 @@ test("同一用户重复入群按最新一条计，独立用户数越过上限�
   const rejected: string = await write([1, 2, 3]);
   await expect(inspectJoinLogFiles(today)).rejects.toThrow("at most 2 distinct users per chat day");
   expect(await Bun.file(path).text()).toBe(rejected);
+});
+
+test("接管文件时先于容量错误报出追加格式错误，空对象文件按 empty=true 接管", async () => {
+  const baseAt: number = getDayStartTimestamp(Date.now());
+  const today: string = getDateKey(baseAt);
+  const path: string = join(joinLogDir, `-1001.${today}.json`);
+  mkdirSync(joinLogDir, { recursive: true });
+
+  await Bun.write(path, "{}");
+  const emptyCache = await getJoinLogFileCache(-1001, today);
+  expect(emptyCache.state.empty).toBeTrue();
+  expect(emptyCache.latestByUser.size).toBe(0);
+
+  resetJoinLogCache();
+  // 非空单行 JSON（不以 `\n}` 结尾）同时超过容量上限：必须先报格式错误，再轮到容量检查。
+  const nonCanonicalOverCapacity: string = JSON.stringify({
+    [`${baseAt + 1}:1`]: { userId: 1, joinedAt: baseAt + 1 },
+    [`${baseAt + 2}:2`]: { userId: 2, joinedAt: baseAt + 2 },
+    [`${baseAt + 3}:3`]: { userId: 3, joinedAt: baseAt + 3 },
+  });
+  await Bun.write(path, nonCanonicalOverCapacity);
+  await expect(getJoinLogFileCache(-1001, today)).rejects.toThrow(AppendOnlyFileFormatError);
 });

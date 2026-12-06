@@ -2,7 +2,7 @@
  * 私密模式解释器的两颗 timer 接线：恢复到期 timer 与共用的重试 timer。
  *
  * 状态机本身由 test/states/lockdown.test.ts 覆盖，这里覆盖 lockdownRuntime.ts 的
- * `restoreTimerFired` / `restoreRetryFired` / `reapplyRetryFired` 三个回调体：
+ * `restoreTimerFired` / `restoreRetryFired` 两个回调体：
  * 句柄归零、派发的事件、重试 timer 的排定；以及恢复成功后按恢复原因选用的解锁公告。
  */
 
@@ -183,7 +183,6 @@ describe("私密模式 timer 接线", (): void => {
     jest.advanceTimersByTime(RESTORE_RETRY_MS);
     await drainLockdownApiChain();
     // 第二次尝试发生：重试 timer 排上并投回 restoreRetryFired。
-    // scheduleRestoreRetry 与 scheduleReapplyRetry 共用 scheduleLockdownRetry。
     expect(restoreCalls).toEqual([CHAT_ID, CHAT_ID]);
     // 第二次成功：状态机收摊，条目连同两颗 timer 一起消失。
     expect(lockdownEntries.has(CHAT_ID)).toBeFalse();

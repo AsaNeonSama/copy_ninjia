@@ -33,9 +33,11 @@ export interface PendingState {
   invitedBy: number | undefined;
   reminderMessageId: number | undefined;
   replyReminderMessageId: number | undefined;
-  replyReminderRequested: boolean;
+  /**
+   * 成员首次发言后登记的回复锚点消息 ID；非 undefined 时等价于已请求回复式提醒且原始提醒已被取代
+   * （落盘快照中的 `replyReminderRequested` 与 `reminderSuperseded` 由 `verificationSnapshot.ts` 据此派生）。
+   */
   welcomeAnchorMessageId: number | undefined;
-  reminderSuperseded: boolean;
   /** 创建记录的入群时刻，也是刷群窗口中待精确撤销的时间戳。 */
   joinedAt: number;
   /** 验证结束的绝对毫秒时刻；恢复时据此重建剩余时间。 */

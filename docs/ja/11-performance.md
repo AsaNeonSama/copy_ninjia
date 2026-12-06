@@ -19,7 +19,7 @@
 
 <!-- performance-benchmark:start -->
 
-**直近の全量ベンチマーク** · Bun 1.4.5 · 3 ラウンドの平均 · 2026-11-27T15:00:34Z · プロセス起動からローカル復元完了まで 381.3 ms · グループメッセージ 1 件を基本ディスパッチする 106.0 ns · ai_chat：返信 1 ターンを生成・送信する（通信と擬人的な間を除く） 178.7 µs / 4,647 回/s · 広告検出：グループメッセージ 1 件を判定・処置する（通信を除く） 1.84 ms / 511 回/s
+**直近の全量ベンチマーク** · Bun 1.4.5 · 3 ラウンドの平均 · 2026-12-06T08:54:43Z · プロセス起動からローカル復元完了まで 354.9 ms · グループメッセージ 1 件を基本ディスパッチする 108.3 ns · ai_chat：返信 1 ターンを生成・送信する（通信と擬人的な間を除く） 184.1 µs / 4,195 回/s · 広告検出：グループメッセージ 1 件を判定・処置する（通信を除く） 1.75 ms / 538 回/s
 
 ## 実行環境
 
@@ -31,7 +31,7 @@
 | メモリ | 7.76 GiB |
 | ラウンド数 | 3 |
 | モックデータルート | `performance/` |
-| 計測日時 | 2026-11-27T15:00:34Z |
+| 計測日時 | 2026-12-06T08:54:43Z |
 
 ## 総スループットと総 I/O（1 ラウンドあたり）
 
@@ -40,12 +40,12 @@
 | 指標 | 計測値 |
 | --- | --- |
 | 計測オペレーション数 | 394,548,253 |
-| プロセス読み込み | 184.22 MiB |
-| プロセス書き込み | 186.61 MiB |
-| ブロックデバイス読み込み | 0 B |
-| ブロックデバイス書き込み | 235.68 MiB |
-| 読み込みシステムコール | 50,170 |
-| 書き込みシステムコール | 275,485 |
+| プロセス読み込み | 184.28 MiB |
+| プロセス書き込み | 185.48 MiB |
+| ブロックデバイス読み込み | 2.67 KiB |
+| ブロックデバイス書き込み | 235.67 MiB |
+| 読み込みシステムコール | 50,049 |
+| 書き込みシステムコール | 128,326 |
 | モックルート使用量 | 15.11 MiB |
 | モックルートファイル数 | 144 |
 
@@ -55,17 +55,17 @@
 
 | 段階 | 所要時間 | 変動 |
 | --- | --- | --- |
-| 本番モジュールを読み込む<br><code>module-graph</code> | 126.4 ms | ±11.8% |
-| データルートの単一インスタンスロックを取得する<br><code>instance-lock</code> | 12.54 ms | ±10.6% |
-| 中断された原子的書き込みの一時ファイルを削除し、設定ディレクトリ構成を検査する<br><code>orphan-cleanup</code> | 1.47 ms | ±5.9% |
-| 実行時状態を読み込み厳密に解析する<br><code>state-load</code> | 1.38 ms | ±2.2% |
-| デプロイ設定と AI ペルソナを検証する<br><code>deployment-inputs</code> | 5.74 ms | ±9.7% |
-| Disk I/O Worker を生成する<br><code>disk-io-init</code> | 650.9 µs | ±6.5% |
-| SQLite とスナップショットからデータを復元する<br><code>persisted-load</code> | 215.1 ms | ±0.4% |
-| メインスレッドのホットキャッシュを満たす<br><code>hydrate</code> | 4.74 ms | ±1.0% |
-| プロセス起動からローカル復元完了まで<br><code>ready-total</code> | 381.3 ms | ±4.3% |
+| 本番モジュールを読み込む<br><code>module-graph</code> | 120.2 ms | ±2.5% |
+| データルートの単一インスタンスロックを取得する<br><code>instance-lock</code> | 12.46 ms | ±9.9% |
+| 中断された原子的書き込みの一時ファイルを削除し、設定ディレクトリ構成を検査する<br><code>orphan-cleanup</code> | 1.50 ms | ±3.1% |
+| 実行時状態を読み込み厳密に解析する<br><code>state-load</code> | 1.32 ms | ±3.3% |
+| デプロイ設定と AI ペルソナを検証する<br><code>deployment-inputs</code> | 5.57 ms | ±4.4% |
+| Disk I/O Worker を生成する<br><code>disk-io-init</code> | 651.5 µs | ±5.4% |
+| SQLite とスナップショットからデータを復元する<br><code>persisted-load</code> | 195.2 ms | ±1.8% |
+| メインスレッドのホットキャッシュを満たす<br><code>hydrate</code> | 4.81 ms | ±2.7% |
+| プロセス起動からローカル復元完了まで<br><code>ready-total</code> | 354.9 ms | ±1.7% |
 
-> このラウンドの復元：ホワイトリスト 8,192 件 · ブロックリスト 8,192 件 · チャット状態 25 件 · チャット Q&A 375 件 · AI メモリスナップショット 25 件、プロセスのピーク RSS 126.17 MiB。
+> このラウンドの復元：ホワイトリスト 8,192 件 · ブロックリスト 8,192 件 · チャット状態 25 件 · チャット Q&A 375 件 · AI メモリスナップショット 25 件、プロセスのピーク RSS 124.19 MiB。
 
 ## ホットパス · 本番関数
 
@@ -73,36 +73,36 @@
 
 | シナリオ | 典型的な 1 回の時間 | 毎秒呼び出し数 | ピーク RSS | GC 後の残存 | 変動 |
 | --- | --- | --- | --- | --- | --- |
-| グループメッセージ 1 件を基本ディスパッチする<br><code>incoming-message-spine</code> | 106.0 ns | 9,496,678 回/s | 103.66 MiB | 15.36 KiB | ±8.2% |
-| 直接呼びかけられたメディア 1 件のトリガー文脈と記録ペイロードを構築する<br><code>ai-media-direct-trigger</code> | 69.5 ns | 14,396,262 回/s | 104.70 MiB | 22.94 KiB | ±0.9% |
-| username のない送信者を解決する<br><code>sender-no-username</code> | 1.1 ns | 904,915,277 回/s | 92.74 MiB | 27.71 KiB | ±0.2% |
-| username が変わらない送信者を解決する<br><code>sender-stable-username</code> | 13.3 ns | 75,447,292 回/s | 92.20 MiB | 28.53 KiB | ±4.0% |
-| 同一 chat で user と channel 名義が交互に発言する際の送信者解決<br><code>sender-mixed-identity</code> | 31.4 ns | 31,878,858 回/s | 93.81 MiB | 29.14 KiB | ±0.4% |
-| Bot 自身からの空メッセージを拒否する<br><code>self-sent-empty</code> | 0.8 ns | 1,202,653,366 回/s | 90.89 MiB | 28.54 KiB | ±1.3% |
-| Bot が直前に送信している状態で、群メッセージが自身の折り返しかを判定する<br><code>self-sent-active</code> | 45.1 ns | 22,241,642 回/s | 92.74 MiB | 28.76 KiB | ±5.5% |
-| 現在のチャット状態を直接読む<br><code>chat-state-read</code> | 4.0 ns | 250,142,327 回/s | 90.84 MiB | 28.39 KiB | ±1.5% |
-| 状態 Map から 1 チャットを検索する<br><code>chat-state-map-read</code> | 9.4 ns | 106,887,081 回/s | 92.01 MiB | 27.90 KiB | ±1.0% |
-| AI 活動スライディングウィンドウを更新する<br><code>ai-activity-window</code> | 32.6 ns | 30,824,345 回/s | 95.59 MiB | 28.73 KiB | ±7.4% |
-| AI 活動 LRU の未登録項目を作成する<br><code>ai-activity-lru-miss</code> | 1.076 µs | 930,188 回/s | 116.34 MiB | 24.14 KiB | ±3.2% |
-| ローカルの ID 権限を検索する<br><code>identity-permission-read</code> | 39.7 ns | 25,226,973 回/s | 97.54 MiB | 28.72 KiB | ±2.0% |
-| 一時 allowlist の日内 qualified 定常状態と付与境界を進める<br><code>temporary-whitelist-activity</code> | 39.3 ns | 25,441,287 回/s | 100.85 MiB | 28.01 KiB | ±1.2% |
-| 既存の連投制御ウィンドウを検索する<br><code>flood-window-hit</code> | 43.8 ns | 22,928,771 回/s | 94.72 MiB | 28.51 KiB | ±5.6% |
-| 連投制御ウィンドウを追加・削除する<br><code>flood-window-growth</code> | 183.9 ns | 5,445,052 回/s | 103.02 MiB | 20.65 KiB | ±3.4% |
-| 定常状態の連投制御ウィンドウを更新する<br><code>flood-window-steady</code> | 201.8 ns | 4,957,290 回/s | 144.46 MiB | 23.01 KiB | ±1.9% |
-| 広告検出の空メタデータ高速経路<br><code>ad-empty-metadata</code> | 4.8 ns | 209,275,521 回/s | 92.74 MiB | 27.07 KiB | ±5.6% |
-| 広告候補の Worker ペイロードを複製する<br><code>ad-wire-clone</code> | 2.847 µs | 351,348 回/s | 101.15 MiB | 23.81 KiB | ±1.7% |
-| 満杯の広告検出キューを拒否する<br><code>ad-capacity-reject</code> | 20.2 ns | 49,451,896 回/s | 102.35 MiB | 26.27 KiB | ±0.5% |
-| AI コンテキストメッセージ 1 件を構築する<br><code>buffered-message-build</code> | 222.7 ns | 4,492,435 回/s | 101.08 MiB | 22.63 KiB | ±1.7% |
-| AI チャット文脈をプロンプトに描画する<br><code>transcript-render</code> | 33.44 µs | 29,913 回/s | 112.95 MiB | 23.98 KiB | ±1.2% |
-| 返信参照を抽出する<br><code>reply-reference</code> | 27.2 ns | 37,562,889 回/s | 102.47 MiB | 23.59 KiB | ±15.6% |
-| Telegram entity から @メンションを抽出する<br><code>mention-facts</code> | 39.8 ns | 25,105,779 回/s | 113.17 MiB | 29.79 KiB | ±0.7% |
-| entity のないメンション高速経路<br><code>mention-facts-plain</code> | 4.0 ns | 247,328,657 回/s | 91.90 MiB | 27.24 KiB | ±2.3% |
-| gag 発言カウンターを更新する<br><code>gag-speak-counter</code> | 35.6 ns | 28,106,710 回/s | 99.05 MiB | 25.36 KiB | ±2.7% |
-| 運勢送信レシートを引き受ける<br><code>luck-receipt-fast-path</code> | 15.5 ns | 64,417,191 回/s | 91.86 MiB | 27.95 KiB | ±1.2% |
-| パーセントから運勢ランクを検索する<br><code>luck-tier-table</code> | 14.6 ns | 68,298,469 回/s | 91.53 MiB | 26.71 KiB | ±0.8% |
-| 秘匿不要のログテキストを検査する<br><code>redact-clean-log</code> | 75.7 ns | 13,240,523 回/s | 91.19 MiB | 28.00 KiB | ±5.0% |
-| Mini App バックエンド：二層認証を検証し管理対象グループ状態一覧を集計する<br><code>mini-app-status-route</code> | 7.222 µs | 138,567 回/s | 104.46 MiB | 25.81 KiB | ±2.6% |
-| Mini App フロントエンド：ステータス比較・指標整形・FLIP/スプリング補間を計算する<br><code>mini-app-frontend-render</code> | 544.1 ns | 1,838,359 回/s | 112.10 MiB | 34.85 KiB | ±1.3% |
+| グループメッセージ 1 件を基本ディスパッチする<br><code>incoming-message-spine</code> | 108.3 ns | 9,269,297 回/s | 99.48 MiB | 13.10 KiB | ±5.8% |
+| 直接呼びかけられたメディア 1 件のトリガー文脈と記録ペイロードを構築する<br><code>ai-media-direct-trigger</code> | 81.5 ns | 12,369,562 回/s | 102.67 MiB | 22.48 KiB | ±8.8% |
+| username のない送信者を解決する<br><code>sender-no-username</code> | 1.1 ns | 869,724,253 回/s | 91.87 MiB | 27.61 KiB | ±1.0% |
+| username が変わらない送信者を解決する<br><code>sender-stable-username</code> | 13.1 ns | 76,645,889 回/s | 91.61 MiB | 28.87 KiB | ±3.5% |
+| 同一 chat で user と channel 名義が交互に発言する際の送信者解決<br><code>sender-mixed-identity</code> | 31.0 ns | 32,288,621 回/s | 92.35 MiB | 29.22 KiB | ±2.4% |
+| Bot 自身からの空メッセージを拒否する<br><code>self-sent-empty</code> | 0.9 ns | 1,089,759,080 回/s | 89.37 MiB | 28.46 KiB | ±16.0% |
+| Bot が直前に送信している状態で、群メッセージが自身の折り返しかを判定する<br><code>self-sent-active</code> | 44.0 ns | 22,925,397 回/s | 91.24 MiB | 28.50 KiB | ±8.8% |
+| 現在のチャット状態を直接読む<br><code>chat-state-read</code> | 4.0 ns | 247,303,340 回/s | 90.68 MiB | 27.87 KiB | ±2.7% |
+| 状態 Map から 1 チャットを検索する<br><code>chat-state-map-read</code> | 9.5 ns | 105,847,248 回/s | 90.79 MiB | 28.58 KiB | ±1.9% |
+| AI 活動スライディングウィンドウを更新する<br><code>ai-activity-window</code> | 33.7 ns | 29,709,843 回/s | 94.54 MiB | 28.56 KiB | ±5.0% |
+| AI 活動 LRU の未登録項目を作成する<br><code>ai-activity-lru-miss</code> | 1.094 µs | 914,816 回/s | 116.71 MiB | 24.23 KiB | ±2.7% |
+| ローカルの ID 権限を検索する<br><code>identity-permission-read</code> | 38.3 ns | 26,102,667 回/s | 96.72 MiB | 27.91 KiB | ±0.8% |
+| 一時 allowlist の日内 qualified 定常状態と付与境界を進める<br><code>temporary-whitelist-activity</code> | 39.8 ns | 25,175,001 回/s | 100.62 MiB | 28.97 KiB | ±4.8% |
+| 既存の連投制御ウィンドウを検索する<br><code>flood-window-hit</code> | 45.9 ns | 21,778,971 回/s | 93.17 MiB | 28.21 KiB | ±1.7% |
+| 連投制御ウィンドウを追加・削除する<br><code>flood-window-growth</code> | 185.4 ns | 5,398,345 回/s | 102.67 MiB | 22.07 KiB | ±3.0% |
+| 定常状態の連投制御ウィンドウを更新する<br><code>flood-window-steady</code> | 208.7 ns | 4,793,322 回/s | 141.19 MiB | 22.54 KiB | ±1.3% |
+| 広告検出の空メタデータ高速経路<br><code>ad-empty-metadata</code> | 4.3 ns | 230,586,113 回/s | 91.14 MiB | 26.98 KiB | ±2.1% |
+| 広告候補の Worker ペイロードを複製する<br><code>ad-wire-clone</code> | 2.820 µs | 354,677 回/s | 100.51 MiB | 23.85 KiB | ±0.6% |
+| 満杯の広告検出キューを拒否する<br><code>ad-capacity-reject</code> | 20.1 ns | 49,703,570 回/s | 102.26 MiB | 24.77 KiB | ±1.4% |
+| AI コンテキストメッセージ 1 件を構築する<br><code>buffered-message-build</code> | 221.8 ns | 4,509,264 回/s | 100.57 MiB | 23.25 KiB | ±1.1% |
+| AI チャット文脈をプロンプトに描画する<br><code>transcript-render</code> | 33.69 µs | 29,688 回/s | 112.61 MiB | 23.86 KiB | ±0.9% |
+| 返信参照を抽出する<br><code>reply-reference</code> | 24.4 ns | 41,030,653 回/s | 102.07 MiB | 24.37 KiB | ±4.2% |
+| Telegram entity から @メンションを抽出する<br><code>mention-facts</code> | 38.6 ns | 25,941,876 回/s | 112.62 MiB | 29.59 KiB | ±1.2% |
+| entity のないメンション高速経路<br><code>mention-facts-plain</code> | 4.0 ns | 253,354,833 回/s | 90.93 MiB | 26.94 KiB | ±3.3% |
+| gag 発言カウンターを更新する<br><code>gag-speak-counter</code> | 35.8 ns | 27,967,226 回/s | 98.83 MiB | 23.66 KiB | ±3.3% |
+| 運勢送信レシートを引き受ける<br><code>luck-receipt-fast-path</code> | 16.0 ns | 62,622,039 回/s | 91.12 MiB | 28.51 KiB | ±0.9% |
+| パーセントから運勢ランクを検索する<br><code>luck-tier-table</code> | 14.5 ns | 69,046,258 回/s | 90.60 MiB | 27.43 KiB | ±1.6% |
+| 秘匿不要のログテキストを検査する<br><code>redact-clean-log</code> | 75.9 ns | 13,181,213 回/s | 90.19 MiB | 27.48 KiB | ±2.7% |
+| Mini App バックエンド：二層認証を検証し管理対象グループ状態一覧を集計する<br><code>mini-app-status-route</code> | 6.982 µs | 143,222 回/s | 103.63 MiB | 26.01 KiB | ±0.4% |
+| Mini App フロントエンド：ステータス比較・指標整形・FLIP/スプリング補間を計算する<br><code>mini-app-frontend-render</code> | 539.7 ns | 1,853,212 回/s | 110.53 MiB | 35.27 KiB | ±1.2% |
 
 ## 完全処理 · コマンドと永続化アクション
 
@@ -110,22 +110,22 @@
 
 | 本番アクション | 完全処理能力 | 平均 1 回時間 | 典型的な時間 (p50) | 低速時の時間 (p95) | 最も遅い 1 回 | 業務レコード処理能力 | ブロックデバイス書き込み | 変動 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 参加ログ 1 件を追記して永続化 ACK を受け取る<br><code>join-log-append</code> | 783 回/s | 1.28 ms | 1.19 ms | 1.79 ms | 9.07 ms | 783 レコード/s | 3.91 MiB | ±2.3% |
-| ID ポリシー 128 件を書き込み永続化 ACK を受け取る<br><code>identity-policy-write</code> | 327 回/s | 3.06 ms | 2.85 ms | 4.93 ms | 12.78 ms | 41,805 レコード/s | 21.42 MiB | ±1.5% |
-| 一時 allowlist 活動 1 件を記録して SQLite の正確な ACK を受け取る<br><code>temporary-whitelist-write</code> | 635 回/s | 1.58 ms | 1.47 ms | 2.13 ms | 7.66 ms | 635 レコード/s | 3.15 MiB | ±3.0% |
-| チャット状態 1 件を書き込み SQLite 永続化 ACK を受け取る<br><code>chat-state-write</code> | 635 回/s | 1.57 ms | 1.37 ms | 2.45 ms | 9.24 ms | 635 レコード/s | 3.13 MiB | ±0.8% |
-| チャット Q&A 1 件を書き込み SQLite 永続化 ACK を受け取る<br><code>chat-qa-write</code> | 641 回/s | 1.56 ms | 1.42 ms | 2.14 ms | 7.11 ms | 641 レコード/s | 3.13 MiB | ±3.7% |
-| AI メモリスナップショット 1 件を書き直し永続化 ACK を受け取る<br><code>ai-memory-snapshot</code> | 365 回/s | 2.74 ms | 2.56 ms | 3.88 ms | 11.03 ms | 365 レコード/s | 5.55 MiB | ±3.8% |
-| 診断ログ 1 件を追記して永続化 ACK を受け取る<br><code>diagnostic-log</code> | 773 回/s | 1.30 ms | 1.21 ms | 1.71 ms | 16.92 ms | 773 レコード/s | 4.11 MiB | ±6.7% |
-| 広告検出：グループメッセージ 1 件を判定・処置する（通信を除く）<br><code>ad-detect-command</code> | 511 回/s | 1.96 ms | 1.84 ms | 2.48 ms | 7.02 ms | 511 レコード/s | 1.82 MiB | ±4.4% |
-| ai_chat：返信 1 ターンを生成・送信する（通信と擬人的な間を除く）<br><code>ai-reply-command</code> | 4,647 回/s | 212.6 µs | 178.7 µs | 386.3 µs | 575.1 µs | 4,647 レコード/s | 0 B | ±1.8% |
-| cron send_voice：音声 1 件を合成・エンコードして送信する（通信を除く）<br><code>cron-send-voice</code> | 8 回/s | 119.2 ms | 119.0 ms | 123.6 ms | 124.9 ms | 8 レコード/s | 0 B | ±0.7% |
-| cron.json のタスク 1 件を途中変更：ホットリロードと再スケジュール（上限規模のタスク表）<br><code>cron-config-reload</code> | 9 回/s | 112.2 ms | 111.8 ms | 117.2 ms | 119.6 ms | 9 レコード/s | 7.31 MiB | ±0.1% |
-| Mini App API リクエスト：同期認証パイプライン・グループ詳細集計・参加ログ 24h クエリ（GET /api/chats/detail?e=...）<br><code>mini-app-api-request</code> | 2,954 回/s | 337.9 µs | 292.4 µs | 443.6 µs | 4.31 ms | 2,954 レコード/s | 1.33 KiB | ±3.2% |
-| Mini App 未認可拒否ページ：診断情報構築と reject.html 属性注入（serveMiniAppRejectHtml）<br><code>mini-app-reject-page</code> | 23,095 回/s | 43.08 µs | 27.81 µs | 76.77 µs | 869.0 µs | 23,095 レコード/s | 0 B | ±3.3% |
-| Mini App 単一ページゲート許可：Cookie HMAC-SHA256 検証とロック検査（evaluateMiniAppPageGateRequest）<br><code>mini-app-page-gate-allow</code> | 245,152 回/s | 3.915 µs | 3.186 µs | 7.515 µs | 51.67 µs | 245,152 レコード/s | 28.00 KiB | ±0.7% |
-| Mini App ECDH ログインネゴシエーション：事前確認 Ed25519 署名付き一時 X25519 公開鍵・HKDF 鍵導出と暗号化ログインによる 45 分 AES PSK 発行（GET /api/auth/precheck → POST /api/auth/login）<br><code>mini-app-auth-login</code> | 1,407 回/s | 709.4 µs | 665.8 µs | 868.6 µs | 6.46 ms | 1,407 レコード/s | 364.00 KiB | ±0.2% |
-| Mini App 保護ギャラリー画像：二層セッション・暗号化クエリ ?e= 検証とキャッシュ応答読込（GET /api/gallery/file?e=...）<br><code>mini-app-gallery-asset</code> | 5,048 回/s | 197.3 µs | 169.5 µs | 270.9 µs | 3.51 ms | 5,048 レコード/s | 0 B | ±1.3% |
+| 参加ログ 1 件を追記して永続化 ACK を受け取る<br><code>join-log-append</code> | 943 回/s | 1.06 ms | 952.0 µs | 1.52 ms | 10.11 ms | 943 レコード/s | 3.91 MiB | ±5.9% |
+| ID ポリシー 128 件を書き込み永続化 ACK を受け取る<br><code>identity-policy-write</code> | 330 回/s | 3.04 ms | 2.81 ms | 5.07 ms | 17.32 ms | 42,183 レコード/s | 21.42 MiB | ±4.7% |
+| 一時 allowlist 活動 1 件を記録して SQLite の正確な ACK を受け取る<br><code>temporary-whitelist-write</code> | 680 回/s | 1.47 ms | 1.38 ms | 2.00 ms | 7.00 ms | 680 レコード/s | 3.15 MiB | ±1.6% |
+| チャット状態 1 件を書き込み SQLite 永続化 ACK を受け取る<br><code>chat-state-write</code> | 646 回/s | 1.56 ms | 1.38 ms | 2.18 ms | 12.44 ms | 646 レコード/s | 3.13 MiB | ±7.7% |
+| チャット Q&A 1 件を書き込み SQLite 永続化 ACK を受け取る<br><code>chat-qa-write</code> | 614 回/s | 1.63 ms | 1.50 ms | 2.24 ms | 7.10 ms | 614 レコード/s | 3.13 MiB | ±1.9% |
+| AI メモリスナップショット 1 件を書き直し永続化 ACK を受け取る<br><code>ai-memory-snapshot</code> | 413 回/s | 2.42 ms | 2.24 ms | 3.48 ms | 14.09 ms | 413 レコード/s | 5.55 MiB | ±2.7% |
+| 診断ログ 1 件を追記して永続化 ACK を受け取る<br><code>diagnostic-log</code> | 794 回/s | 1.26 ms | 1.18 ms | 1.74 ms | 7.14 ms | 794 レコード/s | 4.11 MiB | ±4.0% |
+| 広告検出：グループメッセージ 1 件を判定・処置する（通信を除く）<br><code>ad-detect-command</code> | 538 回/s | 1.86 ms | 1.75 ms | 2.48 ms | 5.03 ms | 538 レコード/s | 1.82 MiB | ±3.4% |
+| ai_chat：返信 1 ターンを生成・送信する（通信と擬人的な間を除く）<br><code>ai-reply-command</code> | 4,195 回/s | 237.8 µs | 184.1 µs | 421.2 µs | 1.31 ms | 4,195 レコード/s | 0 B | ±8.5% |
+| cron send_voice：音声 1 件を合成・エンコードして送信する（通信を除く）<br><code>cron-send-voice</code> | 9 回/s | 116.8 ms | 116.3 ms | 121.8 ms | 123.0 ms | 9 レコード/s | 0 B | ±1.7% |
+| cron.json のタスク 1 件を途中変更：ホットリロードと再スケジュール（上限規模のタスク表）<br><code>cron-config-reload</code> | 114 回/s | 8.77 ms | 8.29 ms | 10.18 ms | 13.70 ms | 114 レコード/s | 7.31 MiB | ±2.6% |
+| Mini App API リクエスト：同期認証パイプライン・グループ詳細集計・参加ログ 24h クエリ（GET /api/chats/detail?e=...）<br><code>mini-app-api-request</code> | 2,855 回/s | 349.7 µs | 300.9 µs | 482.7 µs | 4.10 ms | 2,855 レコード/s | 0 B | ±3.9% |
+| Mini App 未認可拒否ページ：診断情報構築と reject.html 属性注入（serveMiniAppRejectHtml）<br><code>mini-app-reject-page</code> | 24,049 回/s | 41.32 µs | 27.37 µs | 71.01 µs | 798.8 µs | 24,049 レコード/s | 0 B | ±1.2% |
+| Mini App 単一ページゲート許可：Cookie HMAC-SHA256 検証とロック検査（evaluateMiniAppPageGateRequest）<br><code>mini-app-page-gate-allow</code> | 249,053 回/s | 3.852 µs | 3.184 µs | 7.668 µs | 32.97 µs | 249,053 レコード/s | 28.00 KiB | ±1.3% |
+| Mini App ECDH ログインネゴシエーション：事前確認 Ed25519 署名付き一時 X25519 公開鍵・HKDF 鍵導出と暗号化ログインによる 45 分 AES PSK 発行（GET /api/auth/precheck → POST /api/auth/login）<br><code>mini-app-auth-login</code> | 1,440 回/s | 693.3 µs | 662.0 µs | 839.4 µs | 4.22 ms | 1,440 レコード/s | 364.00 KiB | ±1.2% |
+| Mini App 保護ギャラリー画像：二層セッション・暗号化クエリ ?e= 検証とキャッシュ応答読込（GET /api/gallery/file?e=...）<br><code>mini-app-gallery-asset</code> | 5,229 回/s | 190.6 µs | 164.6 µs | 244.3 µs | 4.03 ms | 5,229 レコード/s | 0 B | ±2.0% |
 
 ## ストレージ · SQLite とメインスレッドキャッシュ
 
@@ -133,12 +133,12 @@
 
 | 操作 | 毎秒呼び出し数 | 平均バッチ時間 | ブロックデバイス書き込み | GC 後の残存 | 変動 |
 | --- | --- | --- | --- | --- | --- |
-| メインスレッドの ID LRU キャッシュを検索する<br><code>main-lru-read</code> | 41,174,407 回/s | 194.5 ns | 0 B | 9.14 KiB | ±2.9% |
-| ID を SQLite まで書き通し ACK を待つ<br><code>main-write-through-acked</code> | 41,564 回/s | 3.08 ms | 56.55 MiB | 23.27 KiB | ±1.4% |
-| SQLite クエリ（ウォーム接続を再利用）<br><code>storage-read-hot-connection</code> | 394,301 回/s | 20.30 µs | 5.31 MiB | 33.55 KiB | ±2.2% |
-| SQLite クエリ（バッチごとに新規接続）<br><code>storage-read-cold-connection</code> | 10,041 回/s | 796.8 µs | 34.02 MiB | 218.02 KiB | ±0.6% |
-| SQLite トランザクション書き込み（ウォーム接続を再利用）<br><code>storage-write-hot-connection</code> | 57,394 回/s | 2.23 ms | 73.18 MiB | 166.67 KiB | ±4.7% |
-| SQLite トランザクション書き込み（バッチごとに新規接続）<br><code>storage-write-cold-connection</code> | 16,916 回/s | 7.62 ms | 12.62 MiB | 417.94 KiB | ±7.9% |
+| メインスレッドの ID LRU キャッシュを検索する<br><code>main-lru-read</code> | 41,476,244 回/s | 193.1 ns | 0 B | 10.48 KiB | ±3.0% |
+| ID を SQLite まで書き通し ACK を待つ<br><code>main-write-through-acked</code> | 44,045 回/s | 2.91 ms | 56.55 MiB | 21.06 KiB | ±2.2% |
+| SQLite クエリ（ウォーム接続を再利用）<br><code>storage-read-hot-connection</code> | 396,744 回/s | 20.17 µs | 5.31 MiB | 29.58 KiB | ±1.6% |
+| SQLite クエリ（バッチごとに新規接続）<br><code>storage-read-cold-connection</code> | 9,892 回/s | 808.9 µs | 34.02 MiB | 234.48 KiB | ±1.5% |
+| SQLite トランザクション書き込み（ウォーム接続を再利用）<br><code>storage-write-hot-connection</code> | 58,979 回/s | 2.17 ms | 73.18 MiB | 165.06 KiB | ±2.5% |
+| SQLite トランザクション書き込み（バッチごとに新規接続）<br><code>storage-write-cold-connection</code> | 18,560 回/s | 6.93 ms | 12.62 MiB | 415.75 KiB | ±6.8% |
 
 ## コンテナとアルゴリズム
 
@@ -146,9 +146,9 @@
 
 | コンテナ | 典型的な 1 回の時間 | 毎秒呼び出し数 | ピーク RSS | GC 後の残存 | 変動 |
 | --- | --- | --- | --- | --- | --- |
-| 上限付き時刻スライディングウィンドウの記録と期限切れ削除<br><code>quota-timestamp-window</code> | 15.3 ns | 65,984,186 回/s | 101.90 MiB | 23.22 KiB | ±9.0% |
-| 有界 join ウィンドウの飽和記録と期限切れ削除<br><code>join-timestamp-window</code> | 30.9 ns | 32,915,532 回/s | 95.07 MiB | 28.34 KiB | ±13.2% |
-| AI 有界ローリングメモリの追加と削除<br><code>bounded-rolling-buffer</code> | 19.3 ns | 51,887,844 回/s | 102.68 MiB | 29.04 KiB | ±1.9% |
+| 上限付き時刻スライディングウィンドウの記録と期限切れ削除<br><code>quota-timestamp-window</code> | 16.7 ns | 59,916,478 回/s | 101.47 MiB | 23.26 KiB | ±1.8% |
+| 有界 join ウィンドウの飽和記録と期限切れ削除<br><code>join-timestamp-window</code> | 27.5 ns | 36,381,159 回/s | 93.22 MiB | 28.73 KiB | ±4.3% |
+| AI 有界ローリングメモリの追加と削除<br><code>bounded-rolling-buffer</code> | 15.4 ns | 65,672,383 回/s | 101.91 MiB | 28.93 KiB | ±11.0% |
 
 ## 参加ログ · 25 万件の容量線
 
@@ -156,8 +156,8 @@
 
 | 操作 | 所要時間 | GC 前の割り当て | GC 後の残存 | 変動 |
 | --- | --- | --- | --- | --- |
-| 参加ログ 25 万件のスナップショットを複製する<br><code>snapshot</code> | 91.94 ms | 2.96 MiB | 6.48 KiB | ±0.2% |
-| 参加ログ 25 万件を容量上限まで切り詰める<br><code>capacity</code> | 3.59 ms | 0 B | -5.27 KiB | ±2.9% |
+| 参加ログ 25 万件のスナップショットを複製する<br><code>snapshot</code> | 79.82 ms | 1.01 MiB | 5.05 KiB | ±0.5% |
+| 参加ログ 25 万件を容量上限まで切り詰める<br><code>capacity</code> | 3.67 ms | 0 B | -4.76 KiB | ±6.2% |
 
 > 再現方法：`bun run perf:full`。
 

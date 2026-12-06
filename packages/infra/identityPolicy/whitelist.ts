@@ -23,12 +23,17 @@ import type { TemporaryAdBypassActivity } from "../../types/states/temporaryAdBy
 
 /** /permission 持久化一项授权时的入参。 */
 export interface SetWhitelistPermissionParams {
-  /** 目标白名单身份 ID。 */
+  /** 目标身份 ID。 */
   id: number;
   /** 待修改的白名单权限项键名。 */
   key: WhitelistPermissionKey;
   /** 目标权限项的新布尔值。 */
   value: boolean;
+  /**
+   * 目标尚不在永久白名单时用于自动创建白名单条目的 Telegram 元数据；
+   * 省略时要求目标已存在于永久白名单中。
+   */
+  meta?: Readonly<TelegramIdentityMetadata>;
 }
 
 /** /permission 持久化的结果；changed=false 表示权限值在调用前已为目标值。 */
@@ -218,55 +223,93 @@ function publishWhitelistEntry(
 }
 
 /**
- * 已有白名单身份的权限修改骨架：查条目、判幂等、克隆、投递走同一条路径。
- * mutate 返回 null 表示无需变更，此时不产生任何数据库写入。
+ * 复制并收敛 Telegram 展示元数据为精确三键只读对象，确保满足存储编解码闭集约束。
  *
- * @param id 目标白名单身份 ID。
+ * @param meta 调用方提供的 Telegram 展示元数据。
+ * @returns 精确包含 `firstName`、`lastName`、`username` 的只读对象。
+ */
+function copyIdentityMetadata(
+  meta: Readonly<TelegramIdentityMetadata>
+): Readonly<TelegramIdentityMetadata> {
+  return {
+    firstName: meta.firstName,
+    lastName: meta.lastName,
+    username: meta.username,
+  };
+}
+
+/**
+ * 白名单权限修改骨架：查条目、判幂等、克隆、投递走同一条路径。
+ * - 目标已在永久白名单时，基于既有权限计算新值并保留既有 `meta`；
+ * - 目标尚不在永久白名单时，未提供 `meta` 直接抛出，提供 `meta` 则以全 `false` 的
+ *   `NON_WHITELIST_PERMISSIONS` 为基线计算新值；
+ * - `mutate` 返回 `null` 表示无需变更，不创建条目且不产生任何数据库写入。
+ *
+ * @param id 目标身份 ID。
  * @param mutate 根据当前权限计算新权限的纯变换函数；无需变更时返回 `null`。
+ * @param meta 目标尚不在永久白名单时用于自动创建条目的 Telegram 元数据。
  * @returns 包含是否变更标志与最新权限对象的修改结果。
  */
 function updateWhitelistPermissions(
   id: number,
-  mutate: (current: Readonly<WhitelistPermissions>) => Readonly<WhitelistPermissions> | null
+  mutate: (current: Readonly<WhitelistPermissions>) => Readonly<WhitelistPermissions> | null,
+  meta?: Readonly<TelegramIdentityMetadata>
 ): SetWhitelistPermissionResult {
   const existing: Readonly<WhitelistEntryData> | undefined = cachedWhitelistEntry(id);
-  if (existing === undefined) {
+  let current: Readonly<WhitelistPermissions>;
+  let entryMeta: Readonly<TelegramIdentityMetadata>;
+  if (existing !== undefined) {
+    current = existing.permissions;
+    entryMeta = existing.meta;
+  } else if (meta !== undefined) {
+    current = NON_WHITELIST_PERMISSIONS;
+    entryMeta = meta;
+  } else {
     throw new Error(`Whitelist identity ${id} does not exist`);
   }
-  const permissions: Readonly<WhitelistPermissions> | null = mutate(existing.permissions);
+  const permissions: Readonly<WhitelistPermissions> | null = mutate(current);
   if (permissions === null) {
-    return { changed: false, permissions: existing.permissions };
+    return { changed: false, permissions: current };
   }
-  publishWhitelistEntry(id, { permissions, meta: existing.meta });
+  const storedMeta: Readonly<TelegramIdentityMetadata> =
+    existing === undefined ? copyIdentityMetadata(entryMeta) : entryMeta;
+  publishWhitelistEntry(id, { permissions, meta: storedMeta });
   return { changed: true, permissions };
 }
 
 /**
- * 修改一项已有白名单权限；最终值先发布 LRU，再由 DiskIO Worker 批量提交。
+ * 修改一项白名单权限；最终值先发布 LRU，再由 DiskIO Worker 批量提交。
+ * 目标尚不在永久白名单且提供 `meta` 时，仅当 `value` 为 `true` 才以其余项全 `false`
+ * 的基线自动创建白名单条目；`value` 为 `false` 时幂等返回 `changed: false` 且不写库。
  *
- * @param params 包含目标身份 ID、权限键名与目标布尔值的入参。
+ * @param params 包含目标身份 ID、权限键名、目标布尔值与可选新建元数据的入参。
  * @returns 权限变更结果（含 `changed` 与更新后的 `permissions`）。
  */
 export function setWhitelistPermission({
   id,
   key,
   value,
+  meta,
 }: SetWhitelistPermissionParams): SetWhitelistPermissionResult {
   return updateWhitelistPermissions(
     id,
     (current: Readonly<WhitelistPermissions>): Readonly<WhitelistPermissions> | null =>
-      current[key] === value ? null : { ...current, [key]: value }
+      current[key] === value ? null : { ...current, [key]: value },
+    meta
   );
 }
 
 /**
- * 把已有白名单身份的全部权限设为 true；幂等命中不产生数据库写入。
+ * 把指定身份的全部白名单权限设为 `true`；幂等命中不产生数据库写入。
+ * 目标尚不在永久白名单且提供 `meta` 时，自动创建全 `true` 的永久白名单条目。
  *
- * @param id 目标白名单身份 ID。
+ * @param id 目标身份 ID。
+ * @param meta 目标尚不在永久白名单时用于自动创建条目的 Telegram 元数据。
  * @returns 权限变更结果（调用前全部已为 `true` 时 `changed` 为 `false`）。
  */
 export function enableAllWhitelistPermissions(
-  id: number
+  id: number,
+  meta?: Readonly<TelegramIdentityMetadata>
 ): SetWhitelistPermissionResult {
   return updateWhitelistPermissions(
     id,
@@ -279,7 +322,8 @@ export function enableAllWhitelistPermissions(
       const permissions: WhitelistPermissions = { ...current };
       for (const key of WHITELIST_PERMISSION_KEYS) permissions[key] = true;
       return permissions;
-    }
+    },
+    meta
   );
 }
 
@@ -311,12 +355,7 @@ export function setWhitelistMembership({
   const permissions: Readonly<WhitelistPermissions> = {
     ...DEFAULT_WHITELIST_PERMISSIONS,
   };
-  const storedMeta: Readonly<TelegramIdentityMetadata> = {
-    firstName: meta.firstName,
-    lastName: meta.lastName,
-    username: meta.username,
-  };
-  publishWhitelistEntry(id, { permissions, meta: storedMeta });
+  publishWhitelistEntry(id, { permissions, meta: copyIdentityMetadata(meta) });
   return { changed: true, permissions };
 }
 
@@ -334,16 +373,11 @@ export function promoteAdBypassWhitelistMembership(
   if (cachedWhitelistEntry(id) !== undefined) {
     return { changed: false, queued: true };
   }
-  const storedMeta: Readonly<TelegramIdentityMetadata> = {
-    firstName: meta.firstName,
-    lastName: meta.lastName,
-    username: meta.username,
-  };
   return {
     changed: true,
     queued: queueIdentityPolicyWrite("whitelist", id, {
       permissions: TEMPORARY_AD_BYPASS_PERMISSIONS,
-      meta: storedMeta,
+      meta: copyIdentityMetadata(meta),
     }),
   };
 }

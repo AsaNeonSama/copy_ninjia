@@ -44,8 +44,8 @@ export async function readRandomImageLibrary(directory: string): Promise<RandomI
 }
 
 /**
- * 从图库文件名缓存中均匀随机抽取一张不超过 `RANDOM_IMAGE_MAX_BYTES` 的图片并读取字节；
- * 抽中已消失的文件时同步从两边的缓存剔除，抽中超限文件时从本次剩余候选中剔除并继续抽取。
+ * 从图库文件名缓存中均匀随机抽取一张不超过 `RANDOM_IMAGE_MAX_BYTES` 的普通图片并读取字节（不跟随文件级符号链接）；
+ * 抽中已消失或非普通文件时同步从两边的缓存剔除，抽中超限文件时从本次剩余候选中剔除并继续抽取。
  * @param directory 专用图库目录的绝对路径。
  * @returns 抽取结果（成功读取图片字节，或目录缺失、为空、全部超限）。
  */
@@ -71,15 +71,18 @@ export async function pickRandomImage(directory: string): Promise<RandomImagePic
   ) {
     const path: string = join(directory, fileName);
     try {
-      if ((await Bun.file(path).stat()).size > RANDOM_IMAGE_MAX_BYTES) {
-        oversized = fileName;
-        candidates ??= [...cache.names];
-        const idx: number = candidates.indexOf(fileName);
-        if (idx !== -1) candidates.splice(idx, 1);
-        continue;
+      const stat: Stats = await lstat(path);
+      if (stat.isFile()) {
+        if (stat.size > RANDOM_IMAGE_MAX_BYTES) {
+          oversized = fileName;
+          candidates ??= [...cache.names];
+          const idx: number = candidates.indexOf(fileName);
+          if (idx !== -1) candidates.splice(idx, 1);
+          continue;
+        }
+        const mimeType: RandomImageMimeType = RANDOM_IMAGE_EXTENSIONS.get(extname(fileName).toLowerCase())!;
+        return { status: "ok", bytes: await Bun.file(path).bytes(), mimeType, fileName };
       }
-      const mimeType: RandomImageMimeType = RANDOM_IMAGE_EXTENSIONS.get(extname(fileName).toLowerCase())!;
-      return { status: "ok", bytes: await Bun.file(path).bytes(), mimeType, fileName };
     } catch (error: unknown) {
       if (!isVanishedImageError(error)) throw error;
     }

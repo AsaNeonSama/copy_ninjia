@@ -1,4 +1,5 @@
 import type { AtmosphereNotices } from "../../../types/atmosphereNotices";
+import { CJK_ACTION_WORD_MAX_LENGTH } from "../../commands";
 
 /** 普通风格通知表；显式 normal 或风格缺省且部署自定义人设时使用。 */
 export const NOTICE_TEXTS: Readonly<AtmosphereNotices> = {
@@ -76,7 +77,7 @@ export const NOTICE_TEXTS: Readonly<AtmosphereNotices> = {
   statusTelegram: "Telegram 出站：",
   statusTelegramActive: (active: number): string => `• 处理中 ${active}`,
   statusTelegramPending: (pending: number, capacity: number): string => `• 429 退避排队 ${pending}/${capacity}`,
-  actionUsage: "/x 是菜单中的用法说明。请将 x 换成任意 1~2 个中文字，例如 /咬、/贴贴；回复目标消息或加 @username 指定对象。",
+  actionUsage: `/x 是菜单中的用法说明。请将 x 换成任意 1~${CJK_ACTION_WORD_MAX_LENGTH} 个中文字，例如 /咬、/贴贴；回复目标消息或加 @username 指定对象。`,
   actionMissingTarget: (actionWord: string, command: string): string => `请指定要「${actionWord}」的对象：回复目标消息，或使用 /${command} @username。`,
   actionInvalidTarget: (rawArgument: string, actionWord: string): string => `${rawArgument} 不是完整合法的 Telegram 用户名，无法执行「${actionWord}」。`,
   actionUnknownTarget: (rawUsername: string, actionWord: string): string => `尚未记录 @${rawUsername}，请回复目标消息后执行「${actionWord}」。`,

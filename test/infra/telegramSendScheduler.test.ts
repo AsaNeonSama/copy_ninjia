@@ -415,6 +415,75 @@ describe("每聊天发送调度器", () => {
     await settleTestBatch(fill);
   });
 
+  test("全局轮转队首的多槽任务取消后，后继单槽任务立即重挂全局定时器，不必空等上一任务的整窗", async () => {
+    // 场景一：全局秒窗口仅剩 1 个空位，2 张相册被挡在全局轮转队首（需等整窗），其后排队单槽消息。
+    // 取消队首相册后，重挂全局定时器应立即在当前时刻放行后继单槽消息。
+    const fill: Promise<unknown>[] = Array.from(
+      { length: TELEGRAM_SEND_GLOBAL_LIMIT - 1 },
+      (_: unknown, index: number): Promise<unknown> => send(1_000 + index, `fill${index}`)
+    );
+    await flush();
+    expect(sent).toHaveLength(TELEGRAM_SEND_GLOBAL_LIMIT - 1);
+
+    const albumController: AbortController = new AbortController();
+    const album: readonly object[] = [{ type: "photo", media: "f1" }, { type: "photo", media: "f2" }];
+    const cancelledAlbum: Promise<unknown> = (
+      gate(
+        previous,
+        "sendMediaGroup",
+        { chat_id: 9_000, text: "album", media: album } as never,
+        albumController.signal as never
+      ) as Promise<unknown>
+    ).catch((error: unknown): unknown => error);
+    const afterAlbum: Promise<unknown> = send(9_000, "after-album");
+    await flush();
+    expect(textsOf(9_000)).toEqual([]);
+    expect(sendSchedulerState.globalTimer).not.toBeNull();
+
+    albumController.abort();
+    expect(await cancelledAlbum).toMatchObject({ name: "AbortError" });
+    // 重挂后的全局定时器延迟为 0ms（Bun 假时钟按 1ms 触发），不必等待 TELEGRAM_SEND_GLOBAL_WINDOW_MS。
+    await advance(0);
+    expect(textsOf(9_000)).toEqual(["after-album"]);
+    await settleTestBatch([...fill, afterAlbum]);
+    expect(sent.find((request: SentRequest): boolean => request.text === "after-album")!.at)
+      .toBeLessThan(TELEGRAM_SEND_GLOBAL_WINDOW_MS);
+
+    // 场景二：窗口交错占用（1 条在 t=0，其余在 t=half），相册需等至 t=window+half，后继单槽仅需等至 t=window。
+    await advance(TELEGRAM_SEND_GLOBAL_WINDOW_MS);
+    sent.length = 0;
+    startedAt = performance.now();
+    const half: number = TELEGRAM_SEND_GLOBAL_WINDOW_MS / 2;
+    await send(2_000, "early");
+    await advance(half);
+    const staggerFill: Promise<unknown>[] = Array.from(
+      { length: TELEGRAM_SEND_GLOBAL_LIMIT - 1 },
+      (_: unknown, index: number): Promise<unknown> => send(2_001 + index, `stagger${index}`)
+    );
+    const secondAlbumController: AbortController = new AbortController();
+    const cancelledSecondAlbum: Promise<unknown> = (
+      gate(
+        previous,
+        "sendMediaGroup",
+        { chat_id: 9_001, text: "album-2", media: album } as never,
+        secondAlbumController.signal as never
+      ) as Promise<unknown>
+    ).catch((error: unknown): unknown => error);
+    const singleNext: Promise<unknown> = send(9_001, "single-next");
+    await flush();
+    expect(textsOf(9_001)).toEqual([]);
+
+    secondAlbumController.abort();
+    expect(await cancelledSecondAlbum).toMatchObject({ name: "AbortError" });
+    await advance(half - 1);
+    expect(textsOf(9_001)).toEqual([]);
+    await advance(1);
+    await settleTestBatch([...staggerFill, singleNext]);
+    expect(textsOf(9_001)).toEqual(["single-next"]);
+    expect(sent.find((request: SentRequest): boolean => request.text === "single-next")!.at)
+      .toBe(TELEGRAM_SEND_GLOBAL_WINDOW_MS);
+  });
+
   test("排空等待覆盖等额度的排队请求，额度到点发出后才算排空", async () => {
     const requests: Promise<unknown>[] = Array.from({ length: TELEGRAM_SEND_CHAT_BURST + 1 }, (_: unknown, index: number): Promise<unknown> => send(42, `m${index}`));
     await flush();

@@ -166,7 +166,7 @@ function parseScenarioName(value: string | undefined): ScenarioName {
 }
 
 /**
- * 跑一轮并收敛成数字。同步场景就地返回；只有异步场景进入 Promise 调度。
+ * 供 JIT 稳定化轮使用：按需先执行 reset/prepare，再跑一轮并收敛成数字校验和。
  * @param scenario 待运行的热路径场景实例。
  * @param iterations 本轮迭代次数。
  * @returns 场景本轮返回的校验和。
@@ -338,12 +338,13 @@ async function runBenchmark(
     if (steadyProfile) endGcProfileWindow(gcStartedAt);
   }
 
-  /** 异步场景的采样驱动；编排壳的开销计入读数。 */
+  /** 异步场景的采样驱动；每样本 reset/prepare 由 beginSample 在计时窗外完成，编排壳开销计入读数。 */
   async function sampleScenarioAsync(): Promise<void> {
     const gcStartedAt: number = steadyProfile ? beginGcProfileWindow() : 0;
     for (let sample: number = 0; sample < SAMPLE_COUNT; sample += 1) {
       const startedAt: number = beginSample();
-      endSample(startedAt, await runOnce(scenario, sampleIterations));
+      const result: number | Promise<number> = scenario.run(sampleIterations);
+      endSample(startedAt, typeof result === "number" ? result : await result);
     }
     if (steadyProfile) endGcProfileWindow(gcStartedAt);
   }

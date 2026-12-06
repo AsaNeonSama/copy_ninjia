@@ -13,10 +13,13 @@ import {
   assertAdPackBlacklistPack,
 } from "../../database/codec/adPackBlacklist";
 import {
+  awaitCursorPageFlushBarrier,
   clampPageSize,
   clampRequestedPage,
+  compareStringsAscending,
   overlayCursorPage,
   totalPagesFor,
+  validateCursorPage,
 } from "../../libs/pagination";
 import type { OverlaidCursorPage } from "../../libs/pagination";
 import type {
@@ -61,75 +64,6 @@ export interface AdPackBlacklistPageSlice {
 }
 
 /**
- * 按 ASCII 字典序升序比较两个包名。
- *
- * @param left 左侧包名。
- * @param right 右侧包名。
- * @returns 升序比较结果（`-1`、`0` 或 `1`）。
- */
-function comparePackNamesAscending(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
-
-/**
- * 校验 Disk I/O 回传的广告包黑名单游标页满足固定大小、严格升序与续读游标契约。
- *
- * @param kind 目标黑名单种类。
- * @param page Disk I/O Worker 返回的包名游标页。
- * @param afterPack 本次分页读取传入的起始游标包名（首页为 `null`）。
- * @returns 校验通过的原游标页对象。
- */
-function validateAdPackBlacklistPage(
-  kind: AdPackBlacklistKind,
-  page: AdPackBlacklistPage,
-  afterPack: string | null
-): AdPackBlacklistPage {
-  if (page.packs.length > AD_PACK_BLACKLIST_PAGE_SIZE) {
-    throw new Error(
-      `Ad pack blacklist page exceeds ${AD_PACK_BLACKLIST_PAGE_SIZE} entries.`
-    );
-  }
-  let previous: string | null = afterPack;
-  for (const pack of page.packs) {
-    assertAdPackBlacklistPack(pack, adPackBlacklistRowSource(kind, pack));
-    if (previous !== null && pack <= previous) {
-      throw new Error("Ad pack blacklist page must be strictly ordered after its cursor.");
-    }
-    previous = pack;
-  }
-  const expectedCursor: string | null = page.packs.length === 0
-    ? afterPack
-    : page.packs[page.packs.length - 1]!;
-  if (page.nextCursor !== expectedCursor) {
-    throw new Error("Ad pack blacklist page returned an inconsistent next cursor.");
-  }
-  if (!page.done && page.packs.length !== AD_PACK_BLACKLIST_PAGE_SIZE) {
-    throw new Error("A non-final ad pack blacklist page must fill the fixed page size.");
-  }
-  return page;
-}
-
-/**
- * 统计指定种类中 revision 不晚于 `coveredRevision` 且仍未收到 durable ACK 的写入条数。
- *
- * @param kind 黑名单种类（`"sticker"` 或 `"emoji"`）。
- * @param coveredRevision 本次 flush 发起前捕获的写入 revision 上界。
- * @returns 仍未收到 ACK 的写入条数。
- */
-function countUnacknowledgedWritesThrough(
-  kind: AdPackBlacklistKind,
-  coveredRevision: number
-): number {
-  let count: number = 0;
-  for (const write of unacknowledgedAdPackBlacklistWrites[kind].values()) {
-    if (write.revision <= coveredRevision) count++;
-  }
-  return count;
-}
-
-/**
  * 按 `(kind, pack)` 稳定游标冷读一页 SQLite 广告包黑名单（不污染 768 LRU 热缓存）：
  * 读取前先 flush `"adPackBlacklist"` 领域并核验发出前已登记的 revision 全部已 ACK。
  *
@@ -146,18 +80,26 @@ async function readAdPackBlacklistSweepPage(
     assertAdPackBlacklistPack(afterPack, adPackBlacklistRowSource(kind, afterPack));
   }
   const coveredRevision: number = nextAdPackBlacklistRevision.current;
-  const outcome: DomainFlushOutcome = await diskIO.flushDiskIODomain("adPackBlacklist");
-  if (outcome.result !== "flushed") {
-    throw new Error(`Ad pack blacklist page flush for ${kind} ${outcome.result}.`);
-  }
-  const unacknowledged: number = countUnacknowledgedWritesThrough(kind, coveredRevision);
-  if (unacknowledged !== 0) {
-    throw new Error(
-      `Ad pack blacklist page flush for ${kind} left ${unacknowledged} unacknowledged write(s).`
-    );
-  }
+  await awaitCursorPageFlushBarrier({
+    pageLabel: "Ad pack blacklist page",
+    scopeLabel: kind,
+    coveredRevision,
+    flush: (): Promise<DomainFlushOutcome> => diskIO.flushDiskIODomain("adPackBlacklist"),
+    unacknowledgedWrites: unacknowledgedAdPackBlacklistWrites[kind],
+  });
   const page: AdPackBlacklistPage = await diskIO.readAdPackBlacklistPage(kind, afterPack);
-  return validateAdPackBlacklistPage(kind, page, afterPack);
+  validateCursorPage({
+    items: page.packs,
+    afterCursor: afterPack,
+    nextCursor: page.nextCursor,
+    done: page.done,
+    pageSize: AD_PACK_BLACKLIST_PAGE_SIZE,
+    pageLabel: "Ad pack blacklist page",
+    nonFinalPageLabel: "ad pack blacklist page",
+    assertKey: (pack: string): void => assertAdPackBlacklistPack(pack, adPackBlacklistRowSource(kind, pack)),
+    compare: compareStringsAscending,
+  });
+  return page;
 }
 
 /**
@@ -182,7 +124,7 @@ async function readOverlayAdPackBlacklistPage(
     done: sweep.done,
     pendingWrites,
     isDeleted: (change: UnacknowledgedAdPackBlacklistWrite): boolean => !change.blacklisted,
-    compare: comparePackNamesAscending,
+    compare: compareStringsAscending,
   });
   return {
     packs: overlaid.items,

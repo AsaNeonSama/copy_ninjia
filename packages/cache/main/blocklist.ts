@@ -108,7 +108,8 @@ export const blocklistSweepSchedulerState: BlocklistSweepSchedulerState = {
 };
 
 /** 未注册处置入口时的默认空实现。 */
-const noBlockedMemberRemover: BlockedMemberRemover = (): Promise<number> => Promise.resolve(0);
+const noBlockedMemberRemover: BlockedMemberRemover = (): Promise<ReadonlySet<number>> =>
+  Promise.resolve(new Set<number>());
 
 /**
  * 黑名单处置投递入口单槽位；启动时由 packages/antiRaid/blocklistGuard.ts 注入，

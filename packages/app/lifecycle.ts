@@ -148,10 +148,10 @@ export class ApplicationLifecycle {
     this.dependencies.initAvatarUpdates();
     this.dependencies.initChatTitleRefresh();
     this.dependencies.initTranslate();
+    this.flags.translateInitialized = true;
     this.dependencies.initGagRuntime();
     this.dependencies.initWedRuntime();
     this.dependencies.initDeferredCommandRuntime();
-    this.flags.translateInitialized = true;
 
     // 配置文件和持久化状态在启动边界按不可信部署输入严格校验（先持锁并清扫配置残留，再校验目录布局）。
     await this.dependencies.cleanupOrphanedTempFiles();

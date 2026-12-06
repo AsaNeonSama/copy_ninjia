@@ -255,7 +255,9 @@ export function decodeAiCacheDocument(path: string, parsed: unknown): AiCacheDoc
   let summary: AiCacheSummary | null = null;
   const rows: Map<string, AiCacheRow> = new Map();
   let index: number = 0;
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const key in parsed) {
+    if (!Object.hasOwn(parsed, key)) continue;
+    const value: unknown = parsed[key];
     if (key === AI_CACHE_SUMMARY_KEY) {
       if (index !== 0) invalid(path, `must put ${AI_CACHE_SUMMARY_KEY} first.`);
       summary = decodeSummary(path, value);

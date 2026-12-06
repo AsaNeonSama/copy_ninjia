@@ -76,15 +76,15 @@ export interface MiniAppIdentitiesStoreState {
    * 传 `silent = true` 时不置 `loadingList: true`，保留现有列表与展开抽屉原位更新。
    */
   readonly loadCurrentList: (silent?: boolean) => Promise<void>;
-  /** 切换子标签并收起权限抽屉与重复拦截横幅。 */
+  /** 切换子标签并收起权限抽屉与重复拦截横幅；若正处于原生选择器预备期则同步中止预备。 */
   readonly selectSubTab: (tab: MiniAppIdentitySubTabKey) => void;
   /** 更新搜索输入框。 */
   readonly setSearchInput: (value: string) => void;
   /** 防抖到期时提交搜索关键字；关键字变化时两张名单都回到第 1 页。 */
   readonly commitSearchQuery: (query: string) => void;
-  /** 清空搜索输入与已生效关键字（不重置页码）。 */
+  /** 清空搜索输入与已生效搜索关键字；存在已生效关键字时将两张名单页码重置到第 1 页。 */
   readonly clearSearch: () => void;
-  /** 展开或收起折叠式添加菜单。 */
+  /** 展开或收起折叠式添加菜单；收起时若正处于原生选择器预备期则同步中止预备。 */
   readonly toggleAddMenu: () => void;
   /** 选择添加方式：按 ID 时展开或收起内联表单，按联系人或频道时打开 Telegram 原生选择器。 */
   readonly selectAddMode: (mode: MiniAppIdentityAddMode) => void;
@@ -195,6 +195,9 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
       };
 
       const openPicker = async (subjectKind: MiniAppPickerSubjectKind): Promise<void> => {
+        if (get().busyAction) {
+          return;
+        }
         const webApp: NativePickerCapableWebApp | null = resolveNativePickerWebApp();
         if (webApp === null) {
           return;
@@ -205,6 +208,9 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         try {
           const prepared: Extract<PrepareMiniAppPickerResult, { readonly ok: true }> =
             await requestMiniAppPreparedPicker(list, subjectKind);
+          if (pickerController.captureEpoch() !== prepareEpoch) {
+            return;
+          }
           set({ addMenuOpen: false, idFormOpen: false });
           pickerController.launch({
             webApp,
@@ -215,6 +221,10 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
               handlePickerResult(outcome, list),
           });
         } catch (error: unknown) {
+          if (pickerController.captureEpoch() !== prepareEpoch) {
+            notifyMiniAppIfAuthError(error);
+            return;
+          }
           notify(errorMessage(error), undefined, error);
         } finally {
           set({ busyAction: false, preparingPickerMode: null });
@@ -341,7 +351,15 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         },
 
         selectSubTab: (tab: MiniAppIdentitySubTabKey): void => {
-          set({ subTab: tab, selectedEntryId: null, duplicateAlertText: null });
+          if (get().preparingPickerMode !== null) {
+            pickerController.cancel();
+          }
+          set({
+            subTab: tab,
+            selectedEntryId: null,
+            duplicateAlertText: null,
+            preparingPickerMode: null,
+          });
         },
 
         setSearchInput: (value: string): void => {
@@ -360,11 +378,27 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         },
 
         clearSearch: (): void => {
-          set({ searchInput: "", debouncedQuery: "" });
+          const current: MiniAppIdentitiesStoreState = get();
+          if (current.debouncedQuery.length > 0) {
+            set({
+              searchInput: "",
+              debouncedQuery: "",
+              whitelistPageNumber: 1,
+              blocklistPageNumber: 1,
+            });
+            return;
+          }
+          set({ searchInput: "" });
         },
 
         toggleAddMenu: (): void => {
-          set({ addMenuOpen: !get().addMenuOpen });
+          const nextOpen: boolean = !get().addMenuOpen;
+          if (!nextOpen && get().preparingPickerMode !== null) {
+            pickerController.cancel();
+            set({ addMenuOpen: false, preparingPickerMode: null });
+            return;
+          }
+          set({ addMenuOpen: nextOpen });
         },
 
         selectAddMode: (mode: MiniAppIdentityAddMode): void => {

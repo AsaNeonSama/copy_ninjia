@@ -216,7 +216,7 @@ config/
          - `daily_limit`（省略時は `TTS_DEFAULT_DAILY_LIMIT`）および `daily_reserve_quota`（省略時は `TTS_DEFAULT_DAILY_RESERVE_QUOTA`。`daily_limit` 未満である必要があります）：1 日あたりの合成回数クォータを AI 返信用と `/send`・cron 共用の予約枠に分割し、それぞれ独立して消費をカウントします。
     3. **検索および安全管理機能**：
        - `web_search`：ローカル Web 検索ツール機能。`max_calls_per_use`（正の整数。省略時は `WEB_SEARCH_DEFAULT_MAX_CALLS_PER_USE`）で 1 ターンあたりの最大呼び出し回数を制限できます。未設定時は `text` モデル内蔵のグラウンディング検索が使用されます。
-       - `ad_detect`：グループチャット内の発言に対するマルチモーダル・テキスト広告検出機能（テキスト・画像・ステッカー・カスタム絵文字を検査）。`provider: "google"` では任意の真偽値 `use_decision`（既定 `false`）で Google Decisions API に切り替え可能です。未設定時は広告検出が無効化されます。
+       - `ad_detect`：グループチャット内の発言に対するマルチモーダル・テキスト広告検出機能（テキスト・画像・ステッカー・カスタム絵文字を検査）。`provider: "google"` および `provider: "openai"` では任意の真偽値 `use_decision`（既定 `false`）でそれぞれの Google / OpenAI Decisions API に切り替え可能です。未設定時は広告検出が無効化されます。
     4. **各機能の共通フィールド**：
        - `provider`：`google` | `openai` | `anthropic`（`image` と `tts` は Google と OpenAI のみ対応）。
        - `api_key`：アクセスキー。サンプル内のプレースホルダー文字列は拒否されます。

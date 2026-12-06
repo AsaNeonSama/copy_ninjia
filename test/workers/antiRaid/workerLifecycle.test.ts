@@ -71,10 +71,15 @@ mock.module("../../../packages/workers/antiRaid/lockdownRuntime", () => ({
 mock.module("../../../packages/workers/antiRaid/adminCache", () => ({
   applyAdminChange(): void { calls.push("adminsChanged"); },
 }));
+const { trackAntiRaidTask } = await import("../../../packages/workers/antiRaid/taskTracker");
 mock.module("../../../packages/workers/antiRaid/blocklistEffects", () => ({
-  handleRemoveBlockedMembers(): Promise<void> {
+  handleRemoveBlockedMembers({
+    msg,
+  }: {
+    msg: Extract<AntiRaidWorkerMessage, { type: "removeBlockedMembers" }>;
+  }): Promise<void> {
     calls.push("removeBlockedMembers");
-    return removeBlockedMembersTask;
+    return trackAntiRaidTask({ task: removeBlockedMembersTask, blocklistChatId: msg.chatId });
   },
 }));
 mock.module("../../../packages/workers/antiRaid/adDetect/queue", () => ({
@@ -148,6 +153,7 @@ const injectedAdDetectConfig: AdDetectAgentConfig = {
   apiKey: "injected-ad-key",
   baseUrl: undefined,
   model: "injected-ad-model",
+  useDecision: false,
 };
 
 beforeEach(() => {

@@ -315,14 +315,16 @@ export function createGenerateImageExecutor(
               : await downloadReferenceImages(ctx, references);
             referenceUnavailable = referenceImages === null;
             if (referenceImages !== null && ctx.isActive()) {
-              modelRequestStarted = true;
               const provider: AiImageProvider | null = imageAiProvider();
-              image = provider === null ? null : await provider.generateImage({
-                prompt: parsed.prompt,
-                aspectRatio: parsed.aspectRatio,
-                referenceImages,
-                signal: ctx.signal,
-              });
+              if (provider !== null) {
+                modelRequestStarted = true;
+                image = await provider.generateImage({
+                  prompt: parsed.prompt,
+                  aspectRatio: parsed.aspectRatio,
+                  referenceImages,
+                  signal: ctx.signal,
+                });
+              }
             }
           } finally {
             chatAction.set("idle");

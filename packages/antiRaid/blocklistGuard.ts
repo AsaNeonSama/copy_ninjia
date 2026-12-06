@@ -23,8 +23,10 @@ import type { AntiRaidWorkerMessage } from "../types/antiRaid/protocol";
 import type { RemoveBlockedMembersParams } from "../types/blocklist";
 import type { DeleteMessageOutcome } from "../types/telegram";
 
-/** 向 Worker 持久化投递处置消息的函数签名。 */
-export type DurableAntiRaidPost = (messages: readonly AntiRaidWorkerMessage[]) => Promise<number>;
+/** 向 Worker 持久化投递处置消息并返回实际投出消息列表的函数签名。 */
+export type DurableAntiRaidPost = (
+  messages: readonly AntiRaidWorkerMessage[]
+) => Promise<readonly AntiRaidWorkerMessage[]>;
 
 /**
  * 拦截并删除已拉黑频道身份发出的群消息。返回 true 表示消息已由黑名单门禁接管，
@@ -174,16 +176,26 @@ export function claimBlockedJoiner({
 /**
  * 向 infra/blocklist 注册黑名单成员移除执行器。
  *
- * @param postDurably 向 Anti-Raid Worker 持久化投递消息批次的函数
+ * @param postDurably 向 Anti-Raid Worker 持久化投递消息批次并返回实际投出消息列表的函数
  */
 export function registerBlocklistRemoval(postDurably: DurableAntiRaidPost): void {
   registerBlockedMemberRemover(
-    (removals: readonly RemoveBlockedMembersParams[]): Promise<number> =>
-      postDurably(removals.map(
-        (params: RemoveBlockedMembersParams): AntiRaidWorkerMessage => ({
-          type: "removeBlockedMembers",
-          ...params,
-        })
-      ))
+    async (removals: readonly RemoveBlockedMembersParams[]): Promise<ReadonlySet<number>> => {
+      const postedMessages: readonly AntiRaidWorkerMessage[] = await postDurably(
+        removals.map(
+          (params: RemoveBlockedMembersParams): AntiRaidWorkerMessage => ({
+            type: "removeBlockedMembers",
+            ...params,
+          })
+        )
+      );
+      const deliveredIds: Set<number> = new Set<number>();
+      for (const message of postedMessages) {
+        if (message.type === "removeBlockedMembers") {
+          deliveredIds.add(message.removalId);
+        }
+      }
+      return deliveredIds;
+    }
   );
 }

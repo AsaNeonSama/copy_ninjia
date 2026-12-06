@@ -75,7 +75,7 @@ test("只有实际增删才标脏，重复发言和不存在的退群 ID 不创�
   expect(wedMemberFlushState.changes).toBe(1);
   expect(post).not.toHaveBeenCalled();
   jest.advanceTimersByTime(1);
-  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, revision: 1, entries: [5974478892, 1_000, 2, 2_000] });
+  expect(post).toHaveBeenCalledWith({ type: "wedMembers", chatId: -1001, entries: [5974478892, 1_000, 2, 2_000] });
   expect(wedMemberStates.get(-1001)!.dirty).toBeFalse();
   jest.advanceTimersByTime(FLUSH_INTERVAL_MS * 2);
   expect(post).toHaveBeenCalledTimes(1);
@@ -114,7 +114,7 @@ test("投递失败保留 dirty，下一次只重试最新滑窗，空滑窗也�
   expect(wedMemberStates.get(-1001)!.dirty).toBeTrue();
   removeWedMember(-1001, 1);
   jest.advanceTimersByTime(FLUSH_INTERVAL_MS);
-  expect(post).toHaveBeenLastCalledWith({ type: "wedMembers", chatId: -1001, revision: 2, entries: [] });
+  expect(post).toHaveBeenLastCalledWith({ type: "wedMembers", chatId: -1001, entries: [] });
   expect(wedMemberFlushState.timer).toBeNull();
 });
 
@@ -245,24 +245,24 @@ test("旧 purge 的领域 flush 迟到成功不能结算新一轮删除", async 
   expect(pendingWedMemberDeletes.size).toBe(0);
 });
 
-test("恢复镜像覆盖旧删除与高修订旧快照，但不覆盖之后新操作", () => {
+test("恢复镜像覆盖旧删除与旧快照，但不覆盖之后新操作", () => {
   const revisions = new DiskIORecoveryRevisions();
   const buffered = new LinkedQueue<DiskBusinessMessage>();
   const oldDelete: DiskBusinessMessage = { type: "deleteWedMembers", chatId: -1001, revision: 1 };
-  const oldWrite: DiskBusinessMessage = { type: "wedMembers", chatId: -1001, revision: 100, entries: [1, 0] };
-  const current: DiskBusinessMessage = { type: "wedMembers", chatId: -1001, revision: 0, entries: [2, 0] };
+  const oldWrite: DiskBusinessMessage = { type: "wedMembers", chatId: -1001, entries: [1, 0] };
+  const current: DiskBusinessMessage = { type: "wedMembers", chatId: -1001, entries: [2, 0] };
   buffered.push(oldWrite);
   buffered.push(oldDelete);
   revisions.record(current, buffered);
   expect(revisions.covers(oldDelete)).toBe(true);
   expect(revisions.covers(oldWrite)).toBe(true);
-  expect(revisions.covers({ type: "wedMembers", chatId: -1001, revision: 0, entries: [3, 0] })).toBe(false);
+  expect(revisions.covers({ type: "wedMembers", chatId: -1001, entries: [3, 0] })).toBe(false);
   const nextDelete: DiskBusinessMessage = { type: "deleteWedMembers", chatId: -1001, revision: 2 };
   expect(revisions.covers(nextDelete)).toBe(false);
   buffered.push(current);
   revisions.record(nextDelete, buffered);
   expect(revisions.covers(current)).toBe(true);
-  expect(revisions.covers({ type: "wedMembers", chatId: -1001, revision: 0, entries: [] })).toBe(false);
+  expect(revisions.covers({ type: "wedMembers", chatId: -1001, entries: [] })).toBe(false);
 });
 
 test("待删群与奖池合计有界，满额时同群仍能重开", async () => {

@@ -137,7 +137,8 @@ export function createChatTargetsMutations({
     kind: "delete" | "translate",
     targetId: number
   ): Promise<void> => {
-    if (get().selectedChatId === null || get().mutatingTargets) return;
+    const originChatId: number | null = get().selectedChatId;
+    if (originChatId === null || get().mutatingTargets) return;
     const targets: Readonly<MiniAppChatTargetsView> | null = get().chatTargets;
     const targetItem:
       | Readonly<MiniAppChatDeleteTargetItem | MiniAppChatTranslateTargetItem>
@@ -161,7 +162,7 @@ export function createChatTargetsMutations({
     if (!(await app.requestConfirm(confirmText, "danger"))) {
       return;
     }
-    if (get().selectedChatId === null || get().mutatingTargets) return;
+    if (get().selectedChatId !== originChatId || get().mutatingTargets) return;
     await executeTargetsMutation({
       action: kind === "delete" ? "removeDeleteTarget" : "removeTranslateTarget",
       id: targetId,
@@ -190,7 +191,8 @@ export function createChatTargetsMutations({
     },
 
     removeQaPair: async (q: string): Promise<void> => {
-      if (get().selectedChatId === null || get().mutatingTargets) return;
+      const originChatId: number | null = get().selectedChatId;
+      if (originChatId === null || get().mutatingTargets) return;
       const app: MiniAppUiStoreState = useMiniAppStore.getState();
       if (
         !(await app.requestConfirm(
@@ -200,7 +202,7 @@ export function createChatTargetsMutations({
       ) {
         return;
       }
-      if (get().selectedChatId === null || get().mutatingTargets) return;
+      if (get().selectedChatId !== originChatId || get().mutatingTargets) return;
       await executeTargetsMutation({
         action: "removeQa",
         q,

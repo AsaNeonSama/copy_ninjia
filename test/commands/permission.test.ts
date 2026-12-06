@@ -12,8 +12,9 @@ import { parseMarkdownV2 } from "../helpers/markdownV2";
 import type { ParsedMarkdownV2, ParsedMarkdownV2Entity } from "../helpers/markdownV2";
 import { expectTemplateRendered, longestTemplatePart } from "../helpers/templateText";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { formatTargetLabel } from "../../packages/users/userLabel";
 
-/** 本文件的默认通知风格（BOT_ATMOSPHERE 替身为 teasing）下 /permission 的文案表。 */
+/** preload 接管的默认通知风格（`botAtmosphereState` 为 teasing）下 /permission 的文案表。 */
 const TEASING_PERMISSION = ATMOSPHERE_TEXTS.teasing.PERMISSION_COMMAND_TEXTS;
 
 interface SentMessage {
@@ -32,6 +33,8 @@ function rendered(message: SentMessage | undefined): ParsedMarkdownV2 {
 }
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
+const clearIdentityAdDetection = mock((_id: number): boolean => true);
+const isUserBlocked = mock((_id: number): boolean => false);
 const setWhitelistPermission = mock((): {
   changed: boolean;
   permissions: Record<string, boolean>;
@@ -102,7 +105,14 @@ const getWhitelistPermissionQueryView = mock(
 );
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing", SUPER_ADMIN_USER_ID: 1 }));
+  SUPER_ADMIN_USER_ID: 1,
+}));
+mock.module("../../packages/antiRaid", () => ({
+  clearIdentityAdDetection,
+}));
+mock.module("../../packages/infra/blocklist/membership", () => ({
+  isUserBlocked,
+}));
 mock.module("../../packages/infra/telegram", () => ({
   sendCommandMessage: sendMessage,
   replyCommandNotice: replyCommandNoticeVia(sendMessage),
@@ -183,6 +193,9 @@ beforeEach(() => {
   whitelistPermissionsById.clear();
   whitelistPermissionsById.set(100, permissions({ isCanMute: true }));
   sendMessage.mockClear();
+  clearIdentityAdDetection.mockClear();
+  isUserBlocked.mockClear();
+  isUserBlocked.mockImplementation((): boolean => false);
   getWhitelistPermissionQueryView.mockClear();
   enableAllWhitelistPermissions.mockReset();
   setWhitelistPermission.mockReset();
@@ -509,19 +522,29 @@ describe("/permission", () => {
     expect(setWhitelistPermission).not.toHaveBeenCalled();
   });
 
-  test("all 只修改已有白名单身份，并准确回复幂等结果", async () => {
+  test("all 对未在白名单的身份自动新建全开条目并清理广告检测，对已有白名单身份准确回复幂等结果", async () => {
     await handlePermissionCommand(context(1, "200 all"));
-    expect(enableAllWhitelistPermissions).not.toHaveBeenCalled();
+    expect(enableAllWhitelistPermissions).toHaveBeenLastCalledWith(200, {
+      firstName: "",
+      lastName: "",
+      username: "",
+    });
+    expect(clearIdentityAdDetection).toHaveBeenCalledTimes(1);
+    expect(clearIdentityAdDetection).toHaveBeenLastCalledWith(200);
+    expect(confirmWhitelistEntryPersisted).toHaveBeenLastCalledWith(200, false);
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      text: expect.stringContaining("/white"),
+      text: expect.stringContaining(longestTemplatePart(TEASING_PERMISSION.allCreated)),
     }));
 
     sendMessage.mockClear();
+    clearIdentityAdDetection.mockClear();
     enableAllWhitelistPermissions.mockImplementationOnce(() => ({
       changed: false,
       permissions: {},
     }));
     await handlePermissionCommand(context(1, "100 all"));
+    expect(enableAllWhitelistPermissions).toHaveBeenLastCalledWith(100);
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
       text: expect.stringContaining(longestTemplatePart(TEASING_PERMISSION.allAlreadyEnabled)),
     }));
@@ -542,7 +565,7 @@ describe("/permission", () => {
     }));
   });
 
-  test("修改路径的目标名单预热失败时拒绝执行，不误报「目标不在白名单」也不写入", async () => {
+  test("修改路径的目标名单预热失败时拒绝执行，不误改也不写入", async () => {
     prefetchIdentityPolicies.mockResolvedValue(false);
 
     await handlePermissionCommand(context(1, "100 isCanMute true"));
@@ -605,7 +628,7 @@ describe("/permission", () => {
     expect(setWhitelistPermission).not.toHaveBeenCalled();
   });
 
-  test("超级管理员可按用户 ID 修改已有条目的单项权限", async () => {
+  test("超级管理员可按用户 ID 修改已有条目的单项权限，且不重复触发广告状态清理", async () => {
     await handlePermissionCommand(context(1, "100 isCanMute true"));
 
     expect(setWhitelistPermission).toHaveBeenCalledWith({
@@ -613,6 +636,7 @@ describe("/permission", () => {
       key: "isCanMute",
       value: true,
     });
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenLastCalledWith({
       chatId: -1001,
       text: expect.stringContaining("isCanMute 已设为 true"),
@@ -666,21 +690,172 @@ describe("/permission", () => {
     });
   });
 
-  test("命令不能顺手新增白名单成员，错误参数也不会触发写入", async () => {
+  test("未在白名单的身份仅授予单项 true 时自动带 meta 新建条目并清理广告检测", async () => {
+    await handlePermissionCommand(context(
+      1,
+      "isCanMute true",
+      {
+        message_id: 9,
+        chat: { id: -1001, type: "supergroup", title: "Test Group" },
+        date: 1,
+        from: { id: 200, is_bot: false, first_name: "Bob", username: "bob" },
+      }
+    ));
+
+    expect(setWhitelistPermission).toHaveBeenCalledWith({
+      id: 200,
+      key: "isCanMute",
+      value: true,
+      meta: { firstName: "Bob", lastName: "", username: "bob" },
+    });
+    expect(clearIdentityAdDetection).toHaveBeenCalledTimes(1);
+    expect(clearIdentityAdDetection).toHaveBeenLastCalledWith(200);
+    expect(confirmWhitelistEntryPersisted).toHaveBeenLastCalledWith(200, false);
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: TEASING_PERMISSION.permissionSet({
+        targetLabel: formatTargetLabel({ id: 200, first_name: "Bob", username: "bob" }, ATMOSPHERE_TEXTS.teasing),
+        key: "isCanMute",
+        value: true,
+        changed: true,
+        created: true,
+      }),
+      replyToMessageId: 10,
+    });
+
+    const channelId: number = -1002233445566;
+    await handlePermissionCommand(context(
+      1,
+      "isCanClearContext true",
+      {
+        message_id: 11,
+        chat: { id: -1001, type: "supergroup", title: "Test Group" },
+        date: 1,
+        from: { id: 777, is_bot: false, first_name: "Service User" },
+        sender_chat: {
+          id: channelId,
+          type: "channel",
+          title: "New Channel",
+        },
+      }
+    ));
+    expect(setWhitelistPermission).toHaveBeenLastCalledWith({
+      id: channelId,
+      key: "isCanClearContext",
+      value: true,
+      meta: { firstName: "New Channel", lastName: "", username: "" },
+    });
+    expect(clearIdentityAdDetection).toHaveBeenCalledTimes(2);
+    expect(clearIdentityAdDetection).toHaveBeenLastCalledWith(channelId);
+  });
+
+  test("未在白名单的身份单项设 false 按幂等回执「原本就是 false」，不建条目也不写库", async () => {
+    await handlePermissionCommand(context(1, "200 isCanMute false"));
+    expect(setWhitelistPermission).not.toHaveBeenCalled();
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
+    expect(confirmWhitelistEntryPersisted).toHaveBeenLastCalledWith(200, true);
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: TEASING_PERMISSION.permissionSet({
+        targetLabel: formatTargetLabel({ id: 200 }, ATMOSPHERE_TEXTS.teasing),
+        key: "isCanMute",
+        value: false,
+        changed: false,
+        created: false,
+      }),
+      replyToMessageId: 10,
+    });
+
+    // 目标在黑名单中时设 false 同样不写白名单，直接幂等回执。
+    isUserBlocked.mockImplementation((id: number): boolean => id === 201);
+    await handlePermissionCommand(context(1, "201 isCanMute false"));
+    expect(setWhitelistPermission).not.toHaveBeenCalled();
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: TEASING_PERMISSION.permissionSet({
+        targetLabel: formatTargetLabel({ id: 201 }, ATMOSPHERE_TEXTS.teasing),
+        key: "isCanMute",
+        value: false,
+        changed: false,
+        created: false,
+      }),
+      replyToMessageId: 10,
+    });
+  });
+
+  test("黑名单身份设单项 true 或 all 时拦截拒绝，必须先 /block disable", async () => {
+    isUserBlocked.mockImplementation(
+      (id: number): boolean => id === 200 || id === -1002233445566
+    );
+
     await handlePermissionCommand(context(1, "200 isCanMute true"));
     expect(setWhitelistPermission).not.toHaveBeenCalled();
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
-      text: expect.stringContaining("/white"),
+      text: TEASING_PERMISSION.blocked(formatTargetLabel({ id: 200 }, ATMOSPHERE_TEXTS.teasing)),
     }));
 
-    sendMessage.mockClear();
+    await handlePermissionCommand(context(1, "200 all"));
+    expect(enableAllWhitelistPermissions).not.toHaveBeenCalled();
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: TEASING_PERMISSION.blocked(formatTargetLabel({ id: 200 }, ATMOSPHERE_TEXTS.teasing)),
+    }));
+
+    await handlePermissionCommand(context(1, "-1002233445566 isCanMute true"));
+    expect(setWhitelistPermission).not.toHaveBeenCalled();
+    expect(clearIdentityAdDetection).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: TEASING_PERMISSION.blocked(
+        formatTargetLabel({ id: -1002233445566, isChannel: true }, ATMOSPHERE_TEXTS.teasing)
+      ),
+    }));
+  });
+
+  test("普通通知风格下新建单项权限、all 自动新建与黑名单拦截文案一致", async () => {
+    botAtmosphereState.current = "plain";
+    const plainTexts = ATMOSPHERE_TEXTS.plain.PERMISSION_COMMAND_TEXTS;
+
+    await handlePermissionCommand(context(1, "200 isCanMute true"));
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: plainTexts.permissionSet({
+        targetLabel: formatTargetLabel({ id: 200 }, ATMOSPHERE_TEXTS.plain),
+        key: "isCanMute",
+        value: true,
+        changed: true,
+        created: true,
+      }),
+      replyToMessageId: 10,
+    });
+
+    await handlePermissionCommand(context(1, "201 all"));
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: plainTexts.allCreated(formatTargetLabel({ id: 201 }, ATMOSPHERE_TEXTS.plain)),
+      replyToMessageId: 10,
+    });
+
+    isUserBlocked.mockImplementation((id: number): boolean => id === 202);
+    await handlePermissionCommand(context(1, "202 isCanMute true"));
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: plainTexts.blocked(formatTargetLabel({ id: 202 }, ATMOSPHERE_TEXTS.plain)),
+      replyToMessageId: 10,
+    });
+  });
+
+  test("错误参数不会触发写入", async () => {
     await handlePermissionCommand(context(1, "100 isCanMute yes"));
+    expect(setWhitelistPermission).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
       text: expect.stringContaining("true|false"),
     }));
 
     sendMessage.mockClear();
     await handlePermissionCommand(context(1, "100"));
+    expect(setWhitelistPermission).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({
       text: TEASING_PERMISSION.usage,
     }));

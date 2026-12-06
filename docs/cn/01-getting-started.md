@@ -214,7 +214,7 @@ config/
        - `tts`：语音合成能力。必须指定 `voice` 音色。可选配置 `bot_language`（台词语言）以及每日合成额度预算。
     3. **检索与风控能力**：
        - `web_search`：联网检索工具。未单独配置时，将回退使用 `text` 模型的服务商内建搜索能力。
-       - `ad_detect`：进群消息的多模态与文本广告自动识别模型（支持文本、图片、贴纸与自定义表情）；`provider: "google"` 可额外配置可选布尔值 `use_decision`（缺省 `false`）以使用 Google Decisions API。未配置时广告检测不可用。
+       - `ad_detect`：进群消息的多模态与文本广告自动识别模型（支持文本、图片、贴纸与自定义表情）；`provider: "google"` 与 `provider: "openai"` 可额外配置可选布尔值 `use_decision`（缺省 `false`）以分别使用 Google / OpenAI Decisions API。未配置时广告检测不可用。
     4. **通用配置项**：
        - `provider`：模型供应商，支持 `AGENT_PROVIDERS`（`google`、`openai`、`anthropic`；生图与语音仅支持前两者）。
        - `api_key`：访问密钥；占位字符串会被校验拦截。

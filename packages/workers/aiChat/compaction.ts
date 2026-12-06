@@ -74,7 +74,7 @@ function finishCompactionTask(chatId: number): void {
 }
 
 /** `rotateCompaction` 执行单轮中期记忆摘要晋升与压缩的参数。 */
-export interface RotateCompactionParams {
+interface RotateCompactionParams {
   /** 群聊 ID。 */
   chatId: number;
   /** 本轮待压缩的镜像消息批次。 */

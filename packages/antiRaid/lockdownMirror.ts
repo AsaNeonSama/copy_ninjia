@@ -45,7 +45,7 @@ export function lockdownFingerprint(record: LockdownRecord): PersistedLockdownFi
 }
 
 /**
- * 比较 phase、intentId 与 announced 是否已落盘；ACTIVE/RECONCILING 的截止时刻
+ * 比较 phase、intentId 与 announced 是否已落盘；ACTIVE 的截止时刻
  * 在激活时确定，后续入群不刷新。APPLYING/RESTORING 发布时使用当前时间，
  * 因此 expiresAt 不参与恢复语义指纹，见 types/antiRaid/internal.ts。
  *

@@ -3,7 +3,7 @@
  *
  * `blockedMemberRemoverHolder` 由 packages/antiRaid/blocklistGuard.ts 在启动时反向注册。
  * 注册之前（进程刚起、Anti-Raid 还没接管）以及测试隔离下，holder 里是 cache/main/blocklist.ts 的显式 no-op，
- * 它结算成「投出 0 条」而不抛错：outbox 据此保留任务等待重投，补扫调用点不把「还没人接管」记成「补扫失败」。
+ * 它结算成空集合而不抛错：outbox 据此保留任务等待重投，补扫调用点据此释放占位并推进退避。
  *
  * 本文件只 import 纯常量模块（cache/main/blocklist.ts 没有任何运行时依赖），不装 harness，也不注册任何 remover。
  */
@@ -16,8 +16,8 @@ const REMOVALS: readonly RemoveBlockedMembersParams[] = [
   { removalId: 1, chatId: -1001, userIds: [7], probeMembership: true },
 ];
 
-test("没有 owner 注册时，默认处置执行者报 0 条且不抛错", async () => {
-  await expect(blockedMemberRemoverHolder.current(REMOVALS)).resolves.toBe(0);
+test("没有 owner 注册时，默认处置执行者返回空集合且不抛错", async () => {
+  await expect(blockedMemberRemoverHolder.current(REMOVALS)).resolves.toEqual(new Set<number>());
   // 空批次同样走这条兜底。
-  await expect(blockedMemberRemoverHolder.current([])).resolves.toBe(0);
+  await expect(blockedMemberRemoverHolder.current([])).resolves.toEqual(new Set<number>());
 });

@@ -17,7 +17,10 @@ import {
   adDetectGoogleClientHolder,
   adDetectGoogleDecisionClientHolder,
 } from "../../../packages/cache/workers/antiRaid/google";
-import { adDetectOpenAiClientHolder } from "../../../packages/cache/workers/antiRaid/openai";
+import {
+  adDetectOpenAiClientHolder,
+  adDetectOpenAiDecisionClientHolder,
+} from "../../../packages/cache/workers/antiRaid/openai";
 import {
   adDetectAgentConfigCache,
   defaultAdDetectConfigCache,
@@ -42,6 +45,7 @@ const reloadedAdDetect: AdDetectAgentConfig = {
   apiKey: "reloaded-ad-key",
   baseUrl: "https://ad.example/v1",
   model: "reloaded-ad-model",
+  useDecision: false,
 };
 
 const OLD_PROMPTS: AdDetectPrompts = {
@@ -55,6 +59,7 @@ function seedDerivedState(): void {
   adDetectGoogleClientHolder.current = {} as GoogleGenAI;
   adDetectGoogleDecisionClientHolder.current = { key: "old", client: {} as GoogleGenAI };
   adDetectOpenAiClientHolder.current = {} as OpenAI;
+  adDetectOpenAiDecisionClientHolder.current = { key: "old", client: {} as OpenAI };
   adDetectAnthropicClientHolder.current = {} as NonNullable<typeof adDetectAnthropicClientHolder.current>;
   adDetectPrompts.current = OLD_PROMPTS;
   adDetectVisionSupport.current = "unsupported";
@@ -66,6 +71,7 @@ afterEach((): void => {
   adDetectGoogleClientHolder.current = null;
   adDetectGoogleDecisionClientHolder.current = null;
   adDetectOpenAiClientHolder.current = null;
+  adDetectOpenAiDecisionClientHolder.current = null;
   adDetectAnthropicClientHolder.current = null;
   adDetectPrompts.current = null;
   adDetectVisionSupport.current = "unknown";
@@ -100,6 +106,7 @@ describe("Anti-Raid Worker 接管广告检测配置", () => {
     expect(adDetectGoogleClientHolder.current).toBeNull();
     expect(adDetectGoogleDecisionClientHolder.current).toBeNull();
     expect(adDetectOpenAiClientHolder.current).toBeNull();
+    expect(adDetectOpenAiDecisionClientHolder.current).toBeNull();
     expect(adDetectAnthropicClientHolder.current).toBeNull();
     expect(adDetectPrompts.current).toBeNull();
     expect(adDetectVisionSupport.current).toBe("unknown");
@@ -160,6 +167,7 @@ describe("Anti-Raid Worker 接管广告检测配置", () => {
     const googleClient: GoogleGenAI | null = adDetectGoogleClientHolder.current;
     const googleDecisionClient = adDetectGoogleDecisionClientHolder.current;
     const openAiClient: OpenAI | null = adDetectOpenAiClientHolder.current;
+    const openAiDecisionClient = adDetectOpenAiDecisionClientHolder.current;
     const anthropicClient: typeof adDetectAnthropicClientHolder.current = adDetectAnthropicClientHolder.current;
 
     adoptAdPackBlacklistSyncMessage({
@@ -172,6 +180,7 @@ describe("Anti-Raid Worker 接管广告检测配置", () => {
     expect(adDetectGoogleClientHolder.current).toBe(googleClient);
     expect(adDetectGoogleDecisionClientHolder.current).toBe(googleDecisionClient);
     expect(adDetectOpenAiClientHolder.current).toBe(openAiClient);
+    expect(adDetectOpenAiDecisionClientHolder.current).toBe(openAiDecisionClient);
     expect(adDetectAnthropicClientHolder.current).toBe(anthropicClient);
     expect(adDetectPrompts.current).toBe(OLD_PROMPTS);
     expect(adDetectVisionSupport.current).toBe("unsupported");

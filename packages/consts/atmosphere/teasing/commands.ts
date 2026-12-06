@@ -5,6 +5,7 @@ import type {
   AdDetectBlacklistTexts,
 } from "../../../types/atmosphere";
 import type { CommandTargetMessages, ToggleCommandTexts } from "../../../types/commands";
+import { CJK_ACTION_WORD_MAX_LENGTH } from "../../commands";
 import { CHAT_QA_MAX_PER_CHAT } from "../../qa";
 import { STATE_MANAGED_CHAT_LIMIT } from "../../storage";
 import { TRANSLATE_CHAT_USER_LIMIT } from "../../translate";
@@ -18,7 +19,7 @@ export const BOT_COMMANDS: readonly Readonly<BotCommand>[] = [
   { command: "h_image", description: "让本天才从图库里随手抽一张图甩给你们看；回复带图的消息发 add 往图库里收图，需要 isCanAddHImage，杂鱼♡" },
   { command: "info", description: "查 TA 的名称、用户名、id 和头像；回复 TA、写 @username 或 id 都行，频道和 bot 也能查，杂鱼♡" },
   // Telegram 菜单只接受英文命令名；/x 展示中文动作的用法并终止分派，不进入消息兜底。
-  { command: "x", description: "把 x 换成任意 1~2 个中文字直接发，如 /咬、/贴贴；回复 TA 或加 @username 指定目标，笨蛋♡" },
+  { command: "x", description: `把 x 换成任意 1~${CJK_ACTION_WORD_MAX_LENGTH} 个中文字直接发，如 /咬、/贴贴；回复 TA 或加 @username 指定目标，笨蛋♡` },
   { command: "block", description: "末尾写 enable 把目标写进永久黑名单并在所有托管群封禁、之后再进群也秒踢（需 isCanBlock），写 disable 移出黑名单并解除封禁（需 isCanUnBlock）；支持回复、@username 或用户 id，disable 还认频道负数 id，杂鱼别乱碰♡" },
   { command: "ai_chat", description: "用 enable/disable 开关本群 AI 闲聊，只有获授权者配使唤本天才，杂鱼别乱按♡" },
   { command: "clear_context", description: "把本天才在这个群攒下的 AI 上下文记忆全忘光，内存里的和存档里的一起清，之后从零重新记；不带参数，需要 isCanClearContext，杂鱼别乱按♡" },

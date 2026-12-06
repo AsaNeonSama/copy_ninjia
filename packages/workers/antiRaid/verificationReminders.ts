@@ -219,7 +219,7 @@ function sendReminderMessage({
   const entry: VerificationEntry | undefined = verificationEntries.get(key);
   if (entry?.state.kind !== "pending" || entry.state !== expectedState) return;
   const captured: PendingState = entry.state;
-  if (reminderKind === "original" && captured.reminderSuperseded) return;
+  if (reminderKind === "original" && captured.welcomeAnchorMessageId !== undefined) return;
   if (
     reminderKind === "original"
       ? captured.reminderMessageId !== undefined
@@ -361,7 +361,7 @@ export function ensurePendingReminder({
     state.reminderMessageId !== undefined ||
     state.replyReminderMessageId !== undefined
   ) return;
-  if (state.replyReminderRequested && state.welcomeAnchorMessageId !== undefined) {
+  if (state.welcomeAnchorMessageId !== undefined) {
     sendReplyReminder({
       chatId,
       userId,

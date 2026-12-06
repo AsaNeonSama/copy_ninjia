@@ -49,6 +49,7 @@ import {
 } from "../helpers/miniAppDom";
 import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
 import {
+  jsonRes,
   seedTestMiniAppSession,
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
@@ -67,10 +68,6 @@ const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
 function route(key: string, handler: RouteHandler): void {
   routes.set(key, handler);
-}
-
-function jsonRes(payload: unknown, status: number = 200): Response {
-  return Response.json(payload, { status });
 }
 
 function isDisabledNode(node: MiniDomNode | null): boolean {

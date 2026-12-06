@@ -89,7 +89,7 @@ export async function openAppendOnlyFile(
     }
     state.size = atomicWriteTextSync(path, JSON.stringify(parsed, null, DAY_FILE_JSON_INDENT), mode);
   } else {
-    state.size = statSync(path).size;
+    state.size = (await Bun.file(path).stat()).size;
   }
   state.empty = false;
   return state;
@@ -313,8 +313,7 @@ export async function appendToAppendOnlyFile({
 }: AppendToAppendOnlyFileParams): Promise<void> {
   if (state.empty) {
     const content: string = `{\n${chunk}\n}`;
-    atomicWriteTextSync(path, content, mode);
-    state.size = Buffer.byteLength(content);
+    state.size = atomicWriteTextSync(path, content, mode);
     state.empty = false;
     return;
   }

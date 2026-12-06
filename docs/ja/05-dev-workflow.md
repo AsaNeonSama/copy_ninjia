@@ -96,6 +96,7 @@
     - いずれかのテストで `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce` を積んだモックは、ライフサイクルフック（`beforeEach` / `afterEach` / `beforeAll` / `afterAll` および推移的に呼ばれるテスト補助関数）内で `mockClear()` ではなく `mockReset()` を呼んで既定実装を再設定する必要があります（`scripts/conventions/testMockReset.ts`）。
     - `test/` 配下のファイルトップレベル、`describe` 直下、`beforeAll` / `beforeEach`（推移的な補助関数を含む）で作った `spyOn` は、包含スコープのクリーンアップフックで復元する必要があります（トップレベル・`beforeAll` は `afterAll` または同一トップレベル同期位置、`beforeEach` は `afterEach` または `afterAll`、同一セットアップフック内での即時復元も可）。
     - 復元には `mockRestore()`、`mock.restore()`、`jest.restoreAllMocks()` を使用し、監視対象自体が共有モックの場合は実装消去を防ぐため後ろ 2 つのみ許可されます（`scripts/conventions/testSpyRestore.ts`）。両検査とも TypeScript 型チェッカーで宣言シンボルを解決し、テスト途中の履歴消去用 `mockClear()` は対象外とします。
+  - **`mock.module` のエクスポートキー**（`scripts/conventions/mockModuleExports.ts`）：`test/` 配下で静的指定子を持つ `mock.module` ファクトリのオブジェクトリテラルでは、明示キーごとに対象モジュール（ローカルファイル、サードパーティパッケージ、`node:*` / `bun:*` 組み込み）の実行時値エクスポートである必要があります。CommonJS の `export =` で宣言されたモジュールは `default` も許可します。存在しないキー、型のみのエクスポート、解決できない対象モジュールを報告し、スプレッド要素・動的指定子・オブジェクトリテラル以外のファクトリは検査しません。
 
 ---
 
@@ -125,7 +126,7 @@
 
 ### このドキュメント版の実測値
 
-`bun run test:coverage`：**7674 tests / 667 files / 595279 `expect()` calls**。全ソースコードの**関数カバレッジは 98.00%、行カバレッジは 97.97%**です。3 言語の各プロジェクト README の Coverage badge は行カバレッジを表示します。
+`bun run test:coverage`：**7807 tests / 680 files / 597097 `expect()` calls**。全ソースコードの**関数カバレッジは 98.20%、行カバレッジは 98.26%**です。3 言語の各プロジェクト README の Coverage badge は行カバレッジを表示します。
 
 ---
 

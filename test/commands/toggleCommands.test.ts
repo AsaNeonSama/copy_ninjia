@@ -31,7 +31,6 @@ const { chatIsSupergroupById } = await import("../../packages/cache/main/antiRai
 const delegatedPermissions: Map<number, Set<string>> = new Map<number, Set<string>>();
 
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 100,
 }));
 // 超级管理员由身份直接持有全部白名单权限（见 packages/infra/identityPolicy/whitelist.ts 的

@@ -237,7 +237,7 @@ function runSingleProcessParent(mockRoot: string): BenchmarkReport {
  * 执行身份数据库读写基准脚本（支持 `--child`、`--single-process-child`、`--single-process` 与多进程对比入口）。
  * @param argv 不包含可执行路径的命令行参数列表，默认读取 `Bun.argv.slice(2)`。
  */
-export async function main(
+async function main(
   argv: readonly string[] = Bun.argv.slice(2)
 ): Promise<void> {
   const mode: string | undefined = argv[0];

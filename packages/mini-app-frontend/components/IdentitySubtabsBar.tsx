@@ -10,6 +10,8 @@ export interface IdentitySubtabsBarProps {
   readonly subTab: MiniAppIdentitySubTabKey;
   /** 名单当前是否正在加载。 */
   readonly loadingList: boolean;
+  /** 是否有名单写操作或选择器准备在进行。 */
+  readonly busyAction: boolean;
   /** 当前语言的翻译字典。 */
   readonly t: Readonly<MiniAppTranslations>;
   /** 切换子标签页的回调。 */
@@ -27,6 +29,7 @@ export interface IdentitySubtabsBarProps {
 function IdentitySubtabsBarView({
   subTab,
   loadingList,
+  busyAction,
   t,
   onSelectSubTab,
   onRefresh,
@@ -37,7 +40,11 @@ function IdentitySubtabsBarView({
         <button
           type="button"
           className={`subtab-btn ${subTab === "whitelist" ? "active" : ""}`}
+          disabled={busyAction}
           onClick={(): void => {
+            if (busyAction) {
+              return;
+            }
             onSelectSubTab("whitelist");
           }}
         >
@@ -47,7 +54,11 @@ function IdentitySubtabsBarView({
         <button
           type="button"
           className={`subtab-btn danger-tab ${subTab === "blocklist" ? "active" : ""}`}
+          disabled={busyAction}
           onClick={(): void => {
+            if (busyAction) {
+              return;
+            }
             onSelectSubTab("blocklist");
           }}
         >
@@ -57,7 +68,7 @@ function IdentitySubtabsBarView({
       <button
         type="button"
         className="btn icon-btn"
-        disabled={loadingList}
+        disabled={loadingList || busyAction}
         onClick={onRefresh}
       >
         <RefreshSvgIcon size={14} className={loadingList ? "spin-icon" : ""} />

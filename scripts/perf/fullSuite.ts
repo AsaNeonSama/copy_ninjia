@@ -293,7 +293,7 @@ export async function writeSuiteDocuments(
  * 父进程与子进程共用的 CLI 入口；模块导入不执行基准。
  * @param argv 剥离可执行文件与脚本路径后的命令行参数列表。
  */
-export async function main(argv: readonly string[]): Promise<void> {
+async function main(argv: readonly string[]): Promise<void> {
   if (argv[0] === "--child") {
     await runChild(argv[1], argv[2]);
     return;

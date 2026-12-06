@@ -48,6 +48,7 @@ import type {
 import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types/miniAppI18n";
 import {
   createInMemoryIdbFactory,
+  jsonRes,
   seedTestMiniAppSession,
   TEST_RUNTIME_SIGNING_KEY_PAIR,
   wrapEncryptedTestFetch,
@@ -149,16 +150,6 @@ function normalizeHeaders(rawHeaders: RequestInit["headers"]): Record<string, st
  */
 function registerRoute(key: string, handler: MockRouteHandler): void {
   mockRoutes.set(key, handler);
-}
-
-/**
- * 构造测试用 JSON `Response`。
- * @param payload 响应体载荷。
- * @param status HTTP 状态码。
- * @returns JSON `Response`。
- */
-function jsonRes(payload: unknown, status: number = 200): Response {
-  return Response.json(payload, { status });
 }
 
 /**

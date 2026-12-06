@@ -41,22 +41,25 @@ export const PERMISSION_COMMAND_TEXTS: Readonly<PermissionCommandTexts> = {
   helpSuffix: "\n查询自己：/permission query\n查询指定用户：/permission query <用户id|@username>\n" +
     "也可回复目标消息发送 /permission query\n\n" +
     "所有人均可使用 help 和 query；修改仅限超级管理员。\n" +
-    "修改已有白名单身份：/permission <用户id|频道id|@username> <权限键> <true|false>\n" +
+    "设置身份权限：/permission <用户id|频道id|@username> <权限键> <true|false>（未在白名单且设为 true 时自动加入白名单，其余权限为 false）\n" +
     "回复目标时可省略身份：/permission <权限键> <true|false>\n" +
-    "开启全部权限：/permission <用户id|频道id|@username> all\n" +
+    "开启全部权限：/permission <用户id|频道id|@username> all（未在白名单时自动加入白名单并全部开启）\n" +
     "回复目标时可省略身份：/permission all",
   queryPrefix: (targetLabel: string): string => `${targetLabel} 的权限：true 表示已授权，false 表示未授权。\n`,
   mutationRejection: (actorLabel: string): string => `${actorLabel} 可以使用 help 和 query 查看权限；修改权限仅限超级管理员。`,
   superAdminTarget: "超级管理员由身份授予全部权限，不受白名单逐项授权控制。",
   currentChatTarget: "不能为当前群身份授权：Telegram 无法提供其背后匿名管理员的个人身份。",
-  targetNotWhitelisted: (targetLabel: string): string => `${targetLabel} 尚未加入白名单，请先使用 /white 添加。`,
+  blocked: (targetLabel: string): string => `${targetLabel} 仍在黑名单中，请先使用 /block disable 解除。`,
   mutationFailed: "权限未能保存，请管理员检查数据库目录的写入权限和磁盘。",
+  allCreated: (targetLabel: string): string => `已将 ${targetLabel} 加入白名单并开启全部权限。`,
   allEnabled: (targetLabel: string): string => `${targetLabel} 的全部权限已开启。`,
   allAlreadyEnabled: (targetLabel: string): string => `${targetLabel} 的权限原本就已全部开启。`,
-  permissionSet: ({ targetLabel, key, value, changed }: PermissionSetReplyParams): string =>
-    `${targetLabel} 的 ${key} ${changed ? "已设为" : "原本就是"} ${String(value)}。`,
+  permissionSet: ({ targetLabel, key, value, changed, created }: PermissionSetReplyParams): string =>
+    created
+      ? `已将 ${targetLabel} 加入白名单，并将 ${key} 设为 ${String(value)}（其余权限为 false）。`
+      : `${targetLabel} 的 ${key} ${changed ? "已设为" : "原本就是"} ${String(value)}。`,
   target: {
-    missingTarget: "请回复白名单身份，或在 /permission 后指定 @username、用户 id 或频道 id。",
+    missingTarget: "请回复用户或频道消息，或在 /permission 后指定 @username、用户 id 或频道 id。",
     invalidUsername: (argument: string): string => `${argument} 不是完整合法的 Telegram 用户名或用户/频道 id。`,
     unknownUsername: (username: string): string => `尚未记录 @${username}，请让目标先发言、回复目标消息或直接提供 id。`,
     conflictingTarget: (argument: string): string => `回复对象与 ${argument} 不一致，请只保留一个目标。`,

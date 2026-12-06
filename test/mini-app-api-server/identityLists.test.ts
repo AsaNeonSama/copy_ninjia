@@ -381,4 +381,77 @@ describe("Mini App 名单读取与 Bot 合并身份缓存隔离", () => {
       miniAppTestJoinLogState.onFlushDiskIODomain = undefined;
     }
   });
+
+  test("afterId 游标分页遇整块被未 ACK 删除盖住且 done=false 时跨块继续拉取，并维持 nextAfterId 与 total 一致", async () => {
+    const baseId: number = 300_000;
+    const deletedCount: number = BLOCKLIST_SWEEP_PAGE_SIZE * 2;
+    const survivorCount: number = 4;
+    const totalRows: number = deletedCount + survivorCount;
+    const pendingDeleteIds: number[] = [];
+    for (let offset: number = 1; offset <= totalRows; offset += 1) {
+      const id: number = baseId + offset;
+      whitelistRows.set(id, JSON.stringify({
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: {
+          firstName: offset <= deletedCount ? `CursorDeleted${offset}` : `CursorSurvivor${offset - deletedCount}`,
+          lastName: "",
+          username: "",
+        },
+      }));
+      if (offset <= deletedCount) pendingDeleteIds.push(id);
+    }
+    await prefetchIdentityPolicies(pendingDeleteIds);
+
+    let flushIndex: number = 0;
+    miniAppTestJoinLogState.onFlushDiskIODomain = (): void => {
+      const pageStart: number = flushIndex * BLOCKLIST_SWEEP_PAGE_SIZE;
+      const pageEnd: number = pageStart + BLOCKLIST_SWEEP_PAGE_SIZE;
+      flushIndex += 1;
+      for (const id of pendingDeleteIds.slice(pageStart, pageEnd)) {
+        queueIdentityPolicyWrite("whitelist", id, null);
+      }
+      if (flushIndex >= 2) {
+        miniAppTestJoinLogState.onFlushDiskIODomain = undefined;
+      }
+    };
+    readIdentityIdPageMock.mockClear();
+
+    try {
+      const firstSurvivorId: number = baseId + deletedCount + 1;
+      const secondSurvivorId: number = baseId + deletedCount + 2;
+      const thirdSurvivorId: number = baseId + deletedCount + 3;
+      const fourthSurvivorId: number = baseId + deletedCount + 4;
+
+      const firstPage = await listWhitelistEntries({
+        afterId: baseId,
+        limit: 2,
+      });
+      expect(firstPage.items.map((item) => item.id)).toEqual([
+        firstSurvivorId,
+        secondSurvivorId,
+      ]);
+      expect(firstPage.nextAfterId).toBe(secondSurvivorId);
+      expect(firstPage.total).toBeGreaterThanOrEqual(survivorCount);
+      const cursors: readonly (number | null)[] = readIdentityIdPageMock.mock.calls.map(
+        (call): number | null => call[1]
+      );
+      expect(cursors).toEqual([
+        baseId,
+        baseId + BLOCKLIST_SWEEP_PAGE_SIZE,
+        baseId + BLOCKLIST_SWEEP_PAGE_SIZE * 2,
+      ]);
+
+      const secondPage = await listWhitelistEntries({
+        afterId: secondSurvivorId,
+        limit: 2,
+      });
+      expect(secondPage.items.map((item) => item.id)).toEqual([
+        thirdSurvivorId,
+        fourthSurvivorId,
+      ]);
+      expect(secondPage.nextAfterId).toBeNull();
+    } finally {
+      miniAppTestJoinLogState.onFlushDiskIODomain = undefined;
+    }
+  });
 });

@@ -15,11 +15,15 @@ import {
   getAgentDeploymentConfig,
 } from "../../../packages/config/agent";
 import { openAiClientCache } from "../../../packages/cache/workers/aiChat/openai";
-import { adDetectOpenAiClientHolder } from "../../../packages/cache/workers/antiRaid/openai";
+import {
+  adDetectOpenAiClientHolder,
+  adDetectOpenAiDecisionClientHolder,
+} from "../../../packages/cache/workers/antiRaid/openai";
 import { OPENAI_API_BASE_URL, OPENAI_SDK_LOG_LEVEL } from "../../../packages/consts/aiChat/openai";
 import { getOpenAiClient, requestOpenAiResult } from "../../../packages/workers/aiChat/openai/client";
 import { requestOpenAiAdDetectJson } from "../../../packages/workers/antiRaid/adDetect/ai/openai";
-import type { AdDetectProviderResult } from "../../../packages/types/antiRaid/adDetect";
+import { classifyWithOpenAiDecision } from "../../../packages/workers/antiRaid/adDetect/ai/openaiDecision";
+import type { AdDetectProviderResult, AdVerdict } from "../../../packages/types/antiRaid/adDetect";
 import type {
   AdDetectAgentConfig,
   AgentDeploymentConfig,
@@ -50,6 +54,25 @@ function openAiCapability(apiKey: string, baseUrl: string | undefined): OpenAiAg
 globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> => {
   const request: Request = input instanceof Request ? new Request(input, init) : new Request(String(input), init);
   captured.push({ url: request.url, headers: request.headers });
+  if (request.url.endsWith("/decisions")) {
+    return new Response(
+      JSON.stringify({
+        model: "gpt-6-luna",
+        answers: [
+          { type: "predicate", name: "ad", probability: 0.1 },
+          { type: "choice", name: "category", choice: "not_ad", confidence: 0.9, probabilities: [{ value: "not_ad", probability: 0.9 }] },
+        ],
+        usage: {
+          input_tokens: 120,
+          input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 },
+          output_tokens: 0,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 120,
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }
   if (request.url.endsWith("/chat/completions")) {
     return new Response(
       JSON.stringify({
@@ -82,12 +105,14 @@ afterAll(() => {
   adoptAdDetectAgentConfig(PRELOADED_AD_DETECT);
   openAiClientCache.current = null;
   adDetectOpenAiClientHolder.current = null;
+  adDetectOpenAiDecisionClientHolder.current = null;
 });
 
 beforeEach(() => {
   captured.length = 0;
   openAiClientCache.current = null;
   adDetectOpenAiClientHolder.current = null;
+  adDetectOpenAiDecisionClientHolder.current = null;
 });
 
 describe("openai provider 官方默认端点、自定义端点与环境变量隔离", () => {
@@ -113,7 +138,7 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
         summary: openAiCapability("openai-summary-key", undefined),
         media: openAiCapability("openai-media-key", undefined),
       });
-      adoptAdDetectAgentConfig(openAiCapability("openai-ad-key", undefined));
+      adoptAdDetectAgentConfig({ ...openAiCapability("openai-ad-key", undefined), useDecision: false });
 
       const replyResult = await requestOpenAiResult({
         capability: "text",
@@ -133,10 +158,19 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
         maxOutputTokens: 64,
         errorLabel: "OpenAI ad_detect default baseURL test",
       });
+      adoptAdDetectAgentConfig({ ...openAiCapability("openai-decision-key", undefined), useDecision: true });
+      const decisionResult: AdVerdict | null = await classifyWithOpenAiDecision({
+        model: "gpt-6-luna",
+        instructions: "inst",
+        fact: "fact",
+        userContent: "1. hi",
+        errorLabel: "OpenAI ad_detect decision default baseURL test",
+      });
 
       expect(replyResult.ok).toBe(true);
       expect(adResult).toEqual({ status: "ok", body: "{\"ad\":false,\"reason\":\"ok\"}" });
-      expect(captured).toHaveLength(2);
+      expect(decisionResult).toEqual({ isAd: false, reason: "decision(0.10): not_ad" });
+      expect(captured).toHaveLength(3);
       expect(captured[0]!.url).toBe(`${OPENAI_API_BASE_URL}/responses`);
       expect(captured[0]!.headers.get("authorization")).toBe("Bearer openai-text-key");
       expect(captured[0]!.headers.get("openai-organization")).toBeNull();
@@ -145,8 +179,13 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
       expect(captured[1]!.headers.get("authorization")).toBe("Bearer openai-ad-key");
       expect(captured[1]!.headers.get("openai-organization")).toBeNull();
       expect(captured[1]!.headers.get("openai-project")).toBeNull();
+      expect(captured[2]!.url).toBe(`${OPENAI_API_BASE_URL}/decisions`);
+      expect(captured[2]!.headers.get("authorization")).toBe("Bearer openai-decision-key");
+      expect(captured[2]!.headers.get("openai-organization")).toBeNull();
+      expect(captured[2]!.headers.get("openai-project")).toBeNull();
       expect(getOpenAiClient("text").logLevel).toBe(OPENAI_SDK_LOG_LEVEL);
       expect(adDetectOpenAiClientHolder.current?.logLevel).toBe(OPENAI_SDK_LOG_LEVEL);
+      expect(adDetectOpenAiDecisionClientHolder.current?.client.logLevel).toBe(OPENAI_SDK_LOG_LEVEL);
     });
   });
 
@@ -162,7 +201,7 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
         summary: openAiCapability("openai-summary-key", GATEWAY),
         media: openAiCapability("openai-media-key", GATEWAY),
       });
-      adoptAdDetectAgentConfig(openAiCapability("openai-ad-gw-key", GATEWAY));
+      adoptAdDetectAgentConfig({ ...openAiCapability("openai-ad-gw-key", GATEWAY), useDecision: false });
 
       await requestOpenAiResult({
         capability: "text",
@@ -182,14 +221,29 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
         maxOutputTokens: 64,
         errorLabel: "OpenAI ad_detect custom baseURL test",
       });
+      adoptAdDetectAgentConfig({
+        ...openAiCapability("openai-decision-gw-key", `${GATEWAY}/decisions`),
+        useDecision: true,
+      });
+      await classifyWithOpenAiDecision({
+        model: "gpt-6-luna",
+        instructions: "inst",
+        fact: "fact",
+        userContent: "1. hi",
+        errorLabel: "OpenAI ad_detect decision custom baseURL test",
+      });
 
-      expect(captured).toHaveLength(2);
+      expect(captured).toHaveLength(3);
       expect(captured[0]!.url).toBe(`${GATEWAY}/responses`);
       expect(captured[0]!.headers.get("openai-organization")).toBeNull();
       expect(captured[0]!.headers.get("openai-project")).toBeNull();
       expect(captured[1]!.url).toBe(`${GATEWAY}/chat/completions`);
       expect(captured[1]!.headers.get("openai-organization")).toBeNull();
       expect(captured[1]!.headers.get("openai-project")).toBeNull();
+      expect(captured[2]!.url).toBe(`${GATEWAY}/decisions`);
+      expect(captured[2]!.headers.get("authorization")).toBe("Bearer openai-decision-gw-key");
+      expect(captured[2]!.headers.get("openai-organization")).toBeNull();
+      expect(captured[2]!.headers.get("openai-project")).toBeNull();
     });
   });
 });

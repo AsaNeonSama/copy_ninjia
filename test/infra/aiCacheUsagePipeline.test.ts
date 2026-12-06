@@ -6,7 +6,10 @@ import { loggerStub } from "../helpers/loggerMock";
 import { geminiResponse } from "../helpers/geminiResponse";
 import { geminiClientCache } from "../../packages/cache/workers/aiChat/gemini";
 import { openAiClientCache } from "../../packages/cache/workers/aiChat/openai";
-import { adDetectOpenAiClientHolder } from "../../packages/cache/workers/antiRaid/openai";
+import {
+  adDetectOpenAiClientHolder,
+  adDetectOpenAiDecisionClientHolder,
+} from "../../packages/cache/workers/antiRaid/openai";
 import {
   adDetectGoogleClientHolder,
   adDetectGoogleDecisionClientHolder,
@@ -14,6 +17,7 @@ import {
 import { diskIORuntime } from "../../packages/cache/main/diskIO";
 import { resetAiCacheState } from "../../packages/cache/workers/diskIO/aiCache";
 import { GEMINI_API_BASE_URL, GEMINI_API_VERSION } from "../../packages/consts/aiChat/gemini";
+import { OPENAI_API_BASE_URL } from "../../packages/consts/aiChat/openai";
 import { AI_CACHE_FILE_PATH, AI_CACHE_MEMORY_DIR } from "../../packages/consts/paths";
 import { TEST_DATA_ROOT } from "../preloadEnv";
 import { getAgentDeploymentConfig, getAdDetectAgentConfig, adoptAgentDeploymentConfig, adoptAdDetectAgentConfig } from "../../packages/config/agent";
@@ -23,6 +27,7 @@ import { relayAiCacheUsage } from "../../packages/infra/aiCacheUsageRelay";
 import { acceptDiskIODiagnosticBatch, resetDiskIODiagnosticChannel } from "../../packages/infra/diskIO/diagnosticChannel";
 import { handleAntiRaidWorkerEvent } from "../../packages/antiRaid/workerBridge/events";
 import { requestOpenAiAdDetectJson } from "../../packages/workers/antiRaid/adDetect/ai/openai";
+import { classifyWithOpenAiDecision } from "../../packages/workers/antiRaid/adDetect/ai/openaiDecision";
 import { requestGoogleAdDetectJson } from "../../packages/workers/antiRaid/adDetect/ai/google";
 import { classifyWithGoogleDecision } from "../../packages/workers/antiRaid/adDetect/ai/googleDecision";
 import { requestGeminiResult } from "../../packages/workers/aiChat/gemini/client";
@@ -50,6 +55,7 @@ afterEach(() => {
   geminiClientCache.current = null;
   openAiClientCache.current = null;
   adDetectOpenAiClientHolder.current = null;
+  adDetectOpenAiDecisionClientHolder.current = null;
   adDetectGoogleClientHolder.current = null;
   adDetectGoogleDecisionClientHolder.current = null;
   adoptAgentDeploymentConfig(initialAgent);
@@ -104,6 +110,22 @@ test("六种能力的真实响应适配经 Worker 转发和诊断 ACK 落盘，t
     images: { generate: async () => ({ data: [], usage: { input_tokens: 20, output_tokens: 30 } }) },
     audio: { transcriptions: { create: async () => ({ text: "ok", usage: { type: "tokens", input_tokens: 6, output_tokens: 7 } }) } },
     chat: { completions: { create: completion } },
+    decisions: {
+      create: async () => ({
+        model: "gpt-6-luna",
+        answers: [
+          { type: "predicate", name: "ad", probability: 0.15 },
+          { type: "choice", name: "category", choice: "not_ad", confidence: 0.9, probabilities: [{ value: "not_ad", probability: 0.9 }] },
+        ],
+        usage: {
+          input_tokens: 60,
+          input_tokens_details: { cached_tokens: 30, cache_write_tokens: 10 },
+          output_tokens: 0,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 60,
+        },
+      }),
+    },
   } as unknown as OpenAI;
   try {
     adoptAgentDeploymentConfig({ text: google, summary: google, media: google, image: { ...google, imageProtocol: undefined, maxReferenceImages: 1 },
@@ -125,11 +147,23 @@ test("六种能力的真实响应适配经 Worker 转发和诊断 ACK 落盘，t
     expect(await generateOpenAiImage({ prompt: "fixture", aspectRatio: "1:1", referenceImages: [] })).toBeNull();
     expect(await transcribeOpenAiVoice({ prompt: "fixture", clip: { bytes: new TextEncoder().encode("OggS"), mime: "audio/ogg" }, normalize: (text: string): string => text, errorLabel: "fixture" })).toEqual({ ok: true, text: "ok" });
     const adRequest = { model: "ad-fixture", instructions: "json", fact: "fixture fact", systemPrompt: "json\nfixture fact", userContent: "fixture", temperature: 0, maxOutputTokens: 100, errorLabel: "fixture" };
-    adoptAdDetectAgentConfig(openai);
+    adoptAdDetectAgentConfig({ ...openai, useDecision: false });
     adDetectOpenAiClientHolder.current = fakeOpenAi;
     completion.mockResolvedValueOnce({ choices: [{ message: { content: "" } }], usage: { prompt_tokens: 50, completion_tokens: 5 } });
     expect(await requestOpenAiAdDetectJson(adRequest)).toEqual({ status: "ok", body: "{}" });
     expect(completion).toHaveBeenCalledTimes(2);
+    adoptAdDetectAgentConfig({ ...openai, useDecision: true });
+    adDetectOpenAiDecisionClientHolder.current = {
+      key: `${openai.apiKey}\0${OPENAI_API_BASE_URL}`,
+      client: fakeOpenAi,
+    };
+    expect(await classifyWithOpenAiDecision({
+      model: "gpt-6-luna",
+      instructions: "rules",
+      fact: "fixture fact",
+      userContent: "fixture",
+      errorLabel: "fixture",
+    })).toEqual({ isAd: false, reason: "decision(0.15): not_ad" });
     adoptAdDetectAgentConfig({ ...google, useDecision: false });
     adDetectGoogleClientHolder.current = fakeGoogle;
     expect(await requestGoogleAdDetectJson(adRequest)).toEqual({ status: "ok", body: "ok" });
@@ -152,15 +186,15 @@ test("六种能力的真实响应适配经 Worker 转发和诊断 ACK 落盘，t
       readonly outputTokens: number;
       readonly searchCalls?: number;
     }[];
-    expect(rows).toHaveLength(11);
+    expect(rows).toHaveLength(12);
     expect(rows.find((row) => row.capability === "text")).toMatchObject({ inputTokens: 10, outputTokens: 5, searchCalls: 2 });
-    expect(rows.filter((row) => row.capability === "ad_detect")).toHaveLength(4);
+    expect(rows.filter((row) => row.capability === "ad_detect")).toHaveLength(5);
     expect(new Set(rows.map((row) => row.capability))).toEqual(new Set(["text", "summary", "media", "image", "tts", "ad_detect"]));
-    expect(rows.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(220);
+    expect(rows.reduce((sum, row) => sum + row.inputTokens, 0)).toBe(280);
     expect(rows.reduce((sum, row) => sum + row.outputTokens, 0)).toBe(81);
 
     // 供应商成功但没有 usage 时仍交付正文，同时提供可区分的缺计量诊断。
-    adoptAdDetectAgentConfig(openai);
+    adoptAdDetectAgentConfig({ ...openai, useDecision: false });
     completion.mockResolvedValueOnce({ choices: [{ message: { content: "{}" } }] } as any);
     expect(await requestOpenAiAdDetectJson(adRequest)).toEqual({ status: "ok", body: "{}" });
     expect(warning.mock.calls).toContainEqual([
@@ -178,8 +212,15 @@ test("六种能力的真实响应适配经 Worker 转发和诊断 ACK 落盘，t
     await summarizeAiCache("2026-09-27");
     const document = await Bun.file(AI_CACHE_FILE_PATH).json();
     expect(Object.keys(document)).toEqual(["summary"]);
-    expect(document.summary).toMatchObject({ day: "2026-09-26", requests: 12, inputTokens: 270, outputTokens: 86, searchCalls: 2 });
+    expect(document.summary).toMatchObject({ day: "2026-09-26", requests: 13, inputTokens: 330, outputTokens: 86, searchCalls: 2 });
     expect(document.summary.byModel["ad_detect/openai/ad-fixture"].requests).toBe(3);
+    expect(document.summary.byModel["ad_detect/openai/gpt-6-luna"]).toMatchObject({
+      requests: 1,
+      inputTokens: 60,
+      cachedInputTokens: 30,
+      cacheWriteInputTokens: 10,
+      outputTokens: 0,
+    });
     expect(document.summary.byModel["ad_detect/google/ad-decision"]).toMatchObject({
       requests: 1,
       inputTokens: 40,

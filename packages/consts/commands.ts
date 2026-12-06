@@ -73,11 +73,18 @@ export const CHAT_ID_ARG_PATTERN: Readonly<RegExp> = /^-[1-9]\d*$/;
 export const INVALID_USERNAME_ECHO_MAX_CHARS: number = TELEGRAM_USERNAME_MAX_LENGTH * 2;
 
 /**
- * 中文动作命令（`/咬`、`/贴贴` 等）的匹配规则，见 commands/cjkAction.ts。
- * 捕获组 1 是 CJK 表意文字动作词，捕获组 2 是可选的 `@BotUsername` 定向后缀，命令词后须紧跟空白或行尾。
+ * 中文动作命令动作词允许的最大汉字数。
+ * 所属模块：consts/commands.ts（CJK_ACTION_COMMAND_PATTERN）与 consts/atmosphere。
  */
-export const CJK_ACTION_COMMAND_PATTERN: Readonly<RegExp> =
-  /^\/([\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{1,2})(?:@([A-Za-z0-9_]+))?(?:\s|$)/;
+export const CJK_ACTION_WORD_MAX_LENGTH: number = 3;
+
+/**
+ * 中文动作命令（`/咬`、`/贴贴` 等）的匹配规则，见 commands/cjkAction.ts。
+ * 捕获组 1 是 1~CJK_ACTION_WORD_MAX_LENGTH 个 CJK 表意文字动作词，捕获组 2 是可选的 `@BotUsername` 定向后缀，命令词后须紧跟空白或行尾。
+ */
+export const CJK_ACTION_COMMAND_PATTERN: Readonly<RegExp> = new RegExp(
+  `^\\/([\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF]{1,${CJK_ACTION_WORD_MAX_LENGTH}})(?:@([A-Za-z0-9_]+))?(?:\\s|$)`
+);
 
 /**
  * 「/」的 UTF-16 码元。app/updatePreamble.ts 用它给中文动作命令的 hears 子链做

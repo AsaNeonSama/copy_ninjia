@@ -121,6 +121,29 @@ export interface AdDetectJsonRequestParams {
 }
 
 /**
+ * 广告检测向支持 Decisions API 的提供商（Google / OpenAI）发送的中立多问题判定请求。
+ * 传输实现将规则与示例、入群事实、待判定正文、视觉附件与候选包映射到各自 SDK 的 `decisions.create`。
+ */
+export interface AdDetectDecisionParams {
+  /** 模型名来自 `config/dynamic/agent.json` 的 `agent.ad_detect.model`。 */
+  readonly model: string;
+  /** 判定规则与部署示例段（不含生成式 JSON 格式要求）。 */
+  readonly instructions: string;
+  /** 本次的系统事实一行（入群验证状态）。 */
+  readonly fact: string;
+  /** 待判定的群聊消息串正文（可为空串，表示纯视觉消息）。 */
+  readonly userContent: string;
+  /** 可选的多模态视觉附件列表。 */
+  readonly attachments?: readonly AdDetectMediaAttachment[];
+  /** 本轮消息束中出现、需独立归因的贴纸包 short name 候选列表。 */
+  readonly stickerPackCandidates?: readonly string[];
+  /** 本轮消息束中出现、需独立归因的自定义表情包 short name 候选列表。 */
+  readonly emojiPackCandidates?: readonly string[];
+  /** 出现在错误日志里的调用名（英文）。 */
+  readonly errorLabel: string;
+}
+
+/**
  * 按当前广告检测配置（`config/dynamic/ad_detect.json`）中的示例拼好的判定提示词（见 `cache/workers/antiRaid/adDetect.ts`）。
  * 各系统提示词共用同一份 instructions 前缀；系统提示词 = instructions + 换行 + 对应的系统事实。
  */

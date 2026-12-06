@@ -34,11 +34,13 @@ import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types
 import {
   collectNodeText,
   findElements,
+  getReactPropHandler,
   hasClass,
   installMiniDom,
 } from "../helpers/miniAppDom";
 import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
 import {
+  jsonRes,
   seedTestMiniAppSession,
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
@@ -55,10 +57,6 @@ const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
 function route(key: string, handler: RouteHandler): void {
   routes.set(key, handler);
-}
-
-function jsonRes(payload: unknown, status: number = 200): Response {
-  return Response.json(payload, { status });
 }
 
 function mockListRes(
@@ -102,24 +100,6 @@ function mockMutationRes(
 
 function findByClass(root: MiniDomNode, className: string): MiniDomNode {
   return findElements(root, (node): boolean => hasClass(node, className))[0]!;
-}
-
-function getReactPropHandler(
-  node: MiniDomNode,
-  propName: string
-): ((event: Record<string, unknown>) => void) | undefined {
-  const record: Record<string, unknown> = node as unknown as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (!key.startsWith("__reactProps$")) continue;
-    const propsObj: Record<string, unknown> | undefined = record[key] as
-      | Record<string, unknown>
-      | undefined;
-    const handler: unknown = propsObj?.[propName];
-    if (typeof handler === "function") {
-      return handler as (event: Record<string, unknown>) => void;
-    }
-  }
-  return undefined;
 }
 
 function submitAdd(input: MiniDomNode, form: MiniDomNode, value: string): void {

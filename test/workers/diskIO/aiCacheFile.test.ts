@@ -21,6 +21,7 @@ import {
 import { AI_CACHE_FILE_PATH, AI_CACHE_MEMORY_DIR, TMP_FILE_SUFFIX } from "../../../packages/consts/paths";
 import { getTimeZone } from "../../../packages/config/time";
 import { formatLogTimestamp } from "../../../packages/libs/time";
+import { decodeAiCacheDocument } from "../../../packages/workers/diskIO/aiCacheDocument";
 import {
   adoptAiCacheFile,
   flushAiCacheBuffer,
@@ -602,5 +603,29 @@ describe("diskIO/aiCacheFile 严格解码", () => {
     await Bun.write(AI_CACHE_FILE_PATH, content);
     await expect(inspectAiCacheFile()).rejects.toThrow(message);
     expect(await Bun.file(AI_CACHE_FILE_PATH).text()).toBe(content);
+  });
+
+  test("decodeAiCacheDocument 仅遍历自有属性、拦截自有 __proto__ 并忽略原型链可枚举键", () => {
+    const inheritedProto: Record<string, unknown> = {
+      inheritedInvalidKey: { bad: true },
+    };
+    const withProto: Record<string, unknown> = Object.assign(
+      Object.create(inheritedProto) as Record<string, unknown>,
+      { [AI_CACHE_SUMMARY_KEY]: SUMMARY, [ROW_KEY]: ROW }
+    );
+    const decoded = decodeAiCacheDocument("fixture.json", withProto);
+    expect(decoded.summary).toEqual(SUMMARY);
+    expect([...decoded.rows.keys()]).toEqual([ROW_KEY]);
+    expect(decoded.rows.get(ROW_KEY)).toEqual(ROW);
+
+    const ownProtoFirst: unknown = JSON.parse(`{"__proto__":${JSON.stringify(ROW)}}`);
+    expect(() => decodeAiCacheDocument("fixture.json", ownProtoFirst))
+      .toThrow("entry[0] key must be");
+
+    const ownProtoSecond: unknown = JSON.parse(
+      `{${JSON.stringify(ROW_KEY)}:${JSON.stringify(ROW)},"__proto__":${JSON.stringify(ROW)}}`
+    );
+    expect(() => decodeAiCacheDocument("fixture.json", ownProtoSecond))
+      .toThrow("entry[1] key must be");
   });
 });

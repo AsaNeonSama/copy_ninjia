@@ -82,7 +82,6 @@ mock.module("../../packages/infra/logger", () => ({
   }),
 }));
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing",
   SUPER_ADMIN_USER_ID: 1,
   getBotConfig: (): BotConfig => ({
     timeZone: getTimeZone(),
@@ -256,9 +255,9 @@ beforeEach((): void => {
   postDiskIODiagnostic.mockClear();
   blockedMemberRemoverHolder.current = async (
     removals: readonly RemoveBlockedMembersParams[]
-  ): Promise<number> => {
+  ): Promise<ReadonlySet<number>> => {
     dispatchedRemovals.push([...removals]);
-    return removals.length;
+    return new Set(removals.map((params: RemoveBlockedMembersParams): number => params.removalId));
   };
   adDetectDedupReleaserHolder.current = (chatId: number, senderId: number): void => {
     releasedDedupKeys.push({ chatId, senderId });

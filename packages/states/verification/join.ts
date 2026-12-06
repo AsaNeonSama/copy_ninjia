@@ -73,12 +73,14 @@ export function joinCreatesNewRecord(
 type JoinableState = Exclude<VerificationState, VerificationExpelState>;
 
 /**
- * 处理豁免成立的入群：保留已有豁免占位或已完成的踢人；将未发出的秒踢替换为豁免占位并撤回
- * 已计入的入群计数；对已开的验证窗口撤销计数并删提醒；关联频道评论入群另发欢迎消息。
+ * 处理豁免成立的入群：保留已有豁免占位、已发出请求的秒踢或宽限期内已完成的踢人；对宽限期外
+ * 重新入群的已踢占位与尚未发出请求的秒踢新建豁免占位（未开始执行效果的旧秒踢删除旧公告，
+ * 不撤回上一轮入群计数）；对同一次入群的未发出秒踢替换为豁免占位并按需撤回已计入的入群计数；
+ * 对已开的验证窗口撤销计数并删提醒；豁免成立且来自关联频道评论区活动时另发欢迎消息。
  * @param state 当前成员的可入群改写状态，未记录时为 undefined。
  * @param event 入群事件载荷。
  * @param viaChannelComment 豁免是否来自关联频道评论区活动。
- * @returns 豁免后的状态转移结果及相应清理、撤回计数或欢迎副作用。
+ * @returns 豁免后的状态转移结果及相应清理、撤回计数、诊断或欢迎副作用。
  */
 function joinExempt(
   state: JoinableState | undefined,
@@ -86,28 +88,29 @@ function joinExempt(
   viaChannelComment: boolean
 ): VerificationTransition {
   if (state?.kind === "exempt") return { next: state, effects: NO_VERIFICATION_EFFECTS };
-  if (state?.kind === "kickPending") {
-    if (state.executionStarted === true) {
-      return {
-        next: state,
-        effects: [{ kind: "logUncancelableKickExemption", label: event.label }],
-      };
-    }
+  if (state?.kind === "kickPending" && state.executionStarted === true) {
     return {
-      next: exemptOf(event.label, event.isBot),
-      effects: state.countedJoinAt === undefined
-        ? NO_VERIFICATION_EFFECTS
-        : [{ kind: "retractJoinCount", joinedAt: state.countedJoinAt }],
+      next: state,
+      effects: [{ kind: "logUncancelableKickExemption", label: event.label }],
     };
   }
-  if (state?.kind === "kicked") {
+  const rejoin: boolean = isKickRejoin(state, event);
+  if (state?.kind === "kicked" && !rejoin) {
     return {
       next: state,
       effects: [{ kind: "logUncancelableKickExemption", label: event.label }],
     };
   }
   const effects: VerificationEffect[] = [];
-  if (state !== undefined) {
+  if (state?.kind === "kickPending") {
+    if (rejoin) {
+      if (!state.effectStarted && state.announcementMessageId !== undefined) {
+        effects.push({ kind: "deleteMessage", messageId: state.announcementMessageId });
+      }
+    } else if (state.countedJoinAt !== undefined) {
+      effects.push({ kind: "retractJoinCount", joinedAt: state.countedJoinAt });
+    }
+  } else if (state?.kind === "pending") {
     effects.push(remindersOf(state));
     effects.push({ kind: "retractJoinCount", joinedAt: state.joinedAt });
   }
@@ -119,7 +122,10 @@ function joinExempt(
       anchorMessageId: event.recentComment.messageId,
     });
   }
-  return { next: exemptOf(event.label, event.isBot), effects };
+  return {
+    next: exemptOf(event.label, event.isBot),
+    effects: effects.length === 0 ? NO_VERIFICATION_EFFECTS : effects,
+  };
 }
 
 /**
@@ -208,9 +214,7 @@ function joinCreate(event: JoinEvent, inviterId: number | undefined): Verificati
     invitedBy: inviterId,
     reminderMessageId: undefined,
     replyReminderMessageId: undefined,
-    replyReminderRequested: false,
     welcomeAnchorMessageId: undefined,
-    reminderSuperseded: false,
     joinedAt: event.now,
     expiresAt: event.now + VERIFICATION_TIMEOUT_MS,
   };

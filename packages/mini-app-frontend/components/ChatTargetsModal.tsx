@@ -40,7 +40,10 @@ import type {
   MeasurableBodyElement,
   ScrollableModalBodyElement,
 } from "./animations/TabHeightSizer";
-import { useDelayedUnmount } from "./animations/useDelayedUnmount";
+import {
+  useClosingSnapshot,
+  useDelayedUnmount,
+} from "./animations/useDelayedUnmount";
 import type { DelayedUnmountState } from "./animations/useDelayedUnmount";
 import {
   ChatTargetsMemberAddForm,
@@ -313,11 +316,7 @@ function useRetainedPanelSlice<T>(
   isClosing: boolean
 ): T {
   const liveSlice: T = useStore(store, useShallow(selector));
-  const lastActiveSliceRef: React.RefObject<T> = useRef<T>(liveSlice);
-  if (!isClosing) {
-    lastActiveSliceRef.current = liveSlice;
-  }
-  return isClosing ? lastActiveSliceRef.current : liveSlice;
+  return useClosingSnapshot(liveSlice, !isClosing);
 }
 
 /** 连接态子面板共用的仓库与退场状态属性。 */
@@ -607,10 +606,15 @@ function ChatTargetsModalDialog({
                   type="button"
                   role="tab"
                   aria-selected={isActive}
+                  disabled={panelState.mutatingTargets}
                   tabIndex={isClosing ? -1 : undefined}
                   className={`chat-targets-tab ${isActive ? "active" : ""}`}
                   onClick={(): void => {
-                    if (isClosing || kind === activeTargetsModal) {
+                    if (
+                      isClosing ||
+                      panelState.mutatingTargets ||
+                      kind === activeTargetsModal
+                    ) {
                       return;
                     }
                     const currentHeight: number =
@@ -771,14 +775,12 @@ export function ChatTargetsModal({
   const prevHadTargetsRef: React.RefObject<boolean> = useRef<boolean>(
     chatTargets !== null
   );
-  const lastActiveShellRef: React.RefObject<ChatTargetsModalShellSlice> =
-    useRef<ChatTargetsModalShellSlice>(liveShellSlice);
-
   const isModalActive: boolean =
     activeTargetsModal !== null && chatDetail !== null;
-  if (isModalActive) {
-    lastActiveShellRef.current = liveShellSlice;
-  }
+  const snapshotShell: ChatTargetsModalShellSlice = useClosingSnapshot(
+    liveShellSlice,
+    isModalActive
+  );
 
   const {
     displayValue: displayModalKind,
@@ -787,9 +789,6 @@ export function ChatTargetsModal({
     isModalActive ? activeTargetsModal : null,
     MINI_APP_TARGETS_MODAL_CLOSE_MS
   );
-  const snapshotShell: ChatTargetsModalShellSlice = isModalActive
-    ? liveShellSlice
-    : lastActiveShellRef.current;
   const displayChatDetail: MiniAppChatDetail | null = snapshotShell.chatDetail;
   const displayChatTargets: MiniAppChatTargetsView | null =
     snapshotShell.chatTargets;

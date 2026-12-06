@@ -324,7 +324,7 @@ async function mutateWhitelistEntryPermissions({
 }
 
 /**
- * 修改白名单成员的单项细粒度权限（与 `/permission <target> <key> <value>` 同源）。
+ * 修改已有白名单成员的单项细粒度权限（不在永久白名单中时返回 `WHITELIST_NOT_FOUND`，不自动创建白名单条目）。
  * @param params 目标白名单身份 ID、权限键与目标布尔值。
  * @returns 权限变更结果。
  */
@@ -345,7 +345,7 @@ export async function setWhitelistEntryPermission({
 }
 
 /**
- * 一键开启指定白名单成员的全部十八项权限（与 `/permission <target> all` 同源）。
+ * 一键开启指定已有白名单成员的全部十八项权限（不在永久白名单中时返回 `WHITELIST_NOT_FOUND`，不自动创建白名单条目）。
  * @param id 目标白名单身份 ID。
  * @returns 权限变更结果。
  */

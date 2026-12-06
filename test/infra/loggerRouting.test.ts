@@ -365,6 +365,7 @@ describe("logger persistence routing boundary", () => {
       apiKey: normalizedSecrets[2],
       baseUrl: "https://api.deepseek.com",
       model: "ad",
+      useDecision: false,
     };
     const consoleError = spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -418,6 +419,7 @@ describe("logger persistence routing boundary", () => {
       apiKey: "adopted-ad-key",
       baseUrl: "https://api.deepseek.com",
       model: "ad",
+      useDecision: false,
     });
     const consoleError = spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -680,6 +682,7 @@ describe("logger persistence routing boundary", () => {
       apiKey: ",",
       baseUrl: "https://api.deepseek.com",
       model: "ad",
+      useDecision: false,
     };
     const consoleError = spyOn(console, "error").mockImplementation(() => {});
     try {

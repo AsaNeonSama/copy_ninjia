@@ -39,7 +39,7 @@ import { sleepUnlessAborted } from "../../libs/sleep";
 type RemovalOutcome = "removed" | "absent" | "failed" | "forbidden" | "targetIsAdmin" | "participantInvalid";
 
 /** 处置单个黑名单目标所需的参数。 */
-export interface RemoveOneParams {
+interface RemoveOneParams {
   /** 群组 ID。 */
   chatId: number;
   /** 目标用户或频道身份 ID（负值为频道身份）。 */

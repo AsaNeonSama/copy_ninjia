@@ -19,6 +19,9 @@ const requestAnthropicAdDetectJson = mock(
 const classifyWithGoogleDecision = mock(
   async (_params: unknown): Promise<AdVerdict | null> => ({ isAd: true, reason: "decision(0.95): promo_contact" })
 );
+const classifyWithOpenAiDecision = mock(
+  async (_params: unknown): Promise<AdVerdict | null> => ({ isAd: true, reason: "decision(0.91): scam_gambling" })
+);
 
 mock.module("../../../packages/config/agent", () => ({
   getAdDetectAgentConfig: () => ({ provider }),
@@ -27,6 +30,7 @@ mock.module("../../../packages/workers/antiRaid/adDetect/ai/google", () => ({ re
 mock.module("../../../packages/workers/antiRaid/adDetect/ai/openai", () => ({ requestOpenAiAdDetectJson }));
 mock.module("../../../packages/workers/antiRaid/adDetect/ai/anthropic", () => ({ requestAnthropicAdDetectJson }));
 mock.module("../../../packages/workers/antiRaid/adDetect/ai/googleDecision", () => ({ classifyWithGoogleDecision }));
+mock.module("../../../packages/workers/antiRaid/adDetect/ai/openaiDecision", () => ({ classifyWithOpenAiDecision }));
 
 const {
   requestAdDetectDecision,
@@ -50,6 +54,7 @@ beforeEach((): void => {
   requestOpenAiAdDetectJson.mockClear();
   requestAnthropicAdDetectJson.mockClear();
   classifyWithGoogleDecision.mockClear();
+  classifyWithOpenAiDecision.mockClear();
 });
 
 describe("广告检测 provider 分派", () => {
@@ -76,7 +81,7 @@ describe("广告检测 provider 分派", () => {
     expect(requestGoogleAdDetectJson).not.toHaveBeenCalled();
   });
 
-  test("requestAdDetectDecision 原样转发给 Google Decisions 传输", async () => {
+  test("requestAdDetectDecision 按 provider 分派给 Google 或 OpenAI Decisions 传输，Anthropic 直接拒绝", async () => {
     const decisionParams = {
       model: "gemini-decision",
       instructions: "rules",
@@ -89,5 +94,20 @@ describe("广告检测 provider 分派", () => {
       reason: "decision(0.95): promo_contact",
     });
     expect(classifyWithGoogleDecision).toHaveBeenCalledWith(decisionParams);
+    expect(classifyWithOpenAiDecision).not.toHaveBeenCalled();
+
+    provider = "openai";
+    const openAiDecisionParams = { ...decisionParams, model: "gpt-6-luna" };
+    await expect(requestAdDetectDecision(openAiDecisionParams)).resolves.toEqual({
+      isAd: true,
+      reason: "decision(0.91): scam_gambling",
+    });
+    expect(classifyWithOpenAiDecision).toHaveBeenCalledWith(openAiDecisionParams);
+    expect(classifyWithGoogleDecision).toHaveBeenCalledTimes(1);
+
+    provider = "anthropic";
+    expect(() => requestAdDetectDecision(decisionParams)).toThrow(
+      'Agent capability "ad_detect" provider "anthropic" does not support Decisions API.'
+    );
   });
 });

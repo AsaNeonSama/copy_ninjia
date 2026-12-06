@@ -2,7 +2,7 @@
  * 身份策略 LRU 的每消息热读场景。
  *
  * 每条群消息要在三张身份缓存上读两次：`canBypassFloodControl`
- * （antiRaid/floodControl.ts 的 buildFloodCandidate）与 `readAdCandidateSenderStatus`
+ * （antiRaid/floodControl.ts 的 buildFloodCandidate）与 `readEffectiveWhitelistOrBlocked`
  * （antiRaid/adCandidate.ts 的 buildAdCandidate，单次缓存查找合并广告检测豁免与黑名单查询）。
  *
  * 场景覆盖 `libs/lruCache.ts` 的侵入式双向链表命中路径：命中只重连节点指针，
@@ -17,10 +17,9 @@ import { identityPolicyCache } from "../../../packages/cache/main/identityStorag
 import { IDENTITY_READ_CACHE_MAX_ENTRIES } from "../../../packages/consts/identityStorage";
 import { DEFAULT_WHITELIST_PERMISSIONS } from "../../../packages/consts/whitelist";
 import { SUPER_ADMIN_USER_ID } from "../../../packages/config/bot";
-import {
-  canBypassFloodControl,
-  readAdCandidateSenderStatus,
-} from "../../../packages/antiRaid/memberFacts";
+import { canBypassFloodControl } from "../../../packages/antiRaid/memberFacts";
+import { readEffectiveWhitelistOrBlocked } from
+  "../../../packages/infra/identityPolicy/whitelist";
 import { LruCache } from "../../../packages/libs/lruCache";
 import { prototypeProbes } from "./jitTiers";
 import type { Scenario } from "./types";
@@ -118,7 +117,7 @@ export function createIdentityPermissionReadScenario(): Scenario {
         // 与 buildFloodCandidate + buildAdCandidate 在一条群消息上的读法一致。
         if (canBypassFloodControl(id)) checksum += 1;
         const status: WhitelistOrBlocklistStatus =
-          readAdCandidateSenderStatus(id);
+          readEffectiveWhitelistOrBlocked(id);
         if (status !== "none") checksum += 1;
       }
       return checksum;
@@ -128,7 +127,7 @@ export function createIdentityPermissionReadScenario(): Scenario {
     },
     probes: {
       canBypassFloodControl,
-      readAdCandidateSenderStatus,
+      readEffectiveWhitelistOrBlocked,
       ...prototypeProbes("LruCache", LruCache.prototype, ["get"]),
     },
   };

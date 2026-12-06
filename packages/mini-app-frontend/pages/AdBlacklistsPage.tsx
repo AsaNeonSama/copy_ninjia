@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useState } from "react";
+import { Fragment, memo, useCallback, useEffect } from "react";
 import type React from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -8,6 +8,7 @@ import {
   InlineNoticeCollapse,
 } from "../components/animations/CollapseGrid";
 import { useClosingSnapshot } from "../components/animations/useDelayedUnmount";
+import { DebouncedSearchInput } from "../components/DebouncedSearchInput";
 import { PaginationBar } from "../components/PaginationBar";
 import { ListSkeletonRows } from "../components/skeletons/ListSkeletonRows";
 import { LoadingBox } from "../components/skeletons/LoadingBox";
@@ -16,7 +17,6 @@ import {
   MINI_APP_AD_BLACKLIST_KINDS,
   MINI_APP_AD_BLACKLIST_PAGE_SIZE_OPTIONS,
   MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH,
-  MINI_APP_SEARCH_DEBOUNCE_MS,
 } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
@@ -30,7 +30,6 @@ import {
   EyeSvgIcon,
   PlusSvgIcon,
   RefreshSvgIcon,
-  SearchSvgIcon,
   TrashSvgIcon,
 } from "../resource";
 import {
@@ -130,24 +129,6 @@ function AdBlacklistsControlsCardView({
     store,
     useShallow(selectAdBlacklistsControlsCardSlice)
   );
-  const [isComposing, setIsComposing]: [
-    boolean,
-    React.Dispatch<React.SetStateAction<boolean>>
-  ] = useState<boolean>(false);
-
-  useEffect((): (() => void) | undefined => {
-    if (isComposing) {
-      return undefined;
-    }
-    const trimmed: string = searchInput.trim();
-    const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
-      commitSearchQuery(trimmed);
-    }, MINI_APP_SEARCH_DEBOUNCE_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [commitSearchQuery, isComposing, searchInput]);
-
   const handleAddSubmit: (event: React.SyntheticEvent<HTMLFormElement>) => void =
     useCallback(
       (event: React.SyntheticEvent<HTMLFormElement>): void => {
@@ -169,56 +150,15 @@ function AdBlacklistsControlsCardView({
   return (
     <div className="card">
       <div className="search-and-add-bar">
-        <div className="search-input-wrap">
-          <SearchSvgIcon size={16} className="search-input-icon" />
-          <input
-            type="text"
-            inputMode="text"
-            lang=""
-            maxLength={MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH}
-            className="search-input"
-            value={searchInput}
-            onCompositionStart={(): void => {
-              setIsComposing(true);
-            }}
-            onCompositionEnd={(
-              event: React.CompositionEvent<HTMLInputElement>
-            ): void => {
-              setIsComposing(false);
-              setSearchInput(readEventTargetValue(event));
-            }}
-            onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
-              setSearchInput(readEventTargetValue(event));
-            }}
-            onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>): void => {
-              if (event.key === "Enter" && !isComposing) {
-                event.preventDefault();
-                commitSearchQuery(searchInput.trim());
-              }
-            }}
-            placeholder={t.adBlacklists.searchPlaceholder}
-          />
-          {searchInput.length > 0
-            ? (
-              <button
-                type="button"
-                className="search-clear-btn"
-                aria-label={t.adBlacklists.searchClearAria}
-                onMouseDown={(
-                  event: React.MouseEvent<HTMLButtonElement>
-                ): void => {
-                  event.preventDefault();
-                }}
-                onClick={(): void => {
-                  setIsComposing(false);
-                  clearSearch();
-                }}
-              >
-                <CloseSvgIcon size={14} />
-              </button>
-            )
-            : null}
-        </div>
+        <DebouncedSearchInput
+          value={searchInput}
+          placeholder={t.adBlacklists.searchPlaceholder}
+          clearAriaLabel={t.adBlacklists.searchClearAria}
+          maxLength={MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH}
+          onChange={setSearchInput}
+          onCommit={commitSearchQuery}
+          onClear={clearSearch}
+        />
 
         <button
           type="button"

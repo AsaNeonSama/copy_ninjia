@@ -57,7 +57,10 @@ export interface MiniAppChatsStoreState {
   readonly chatTargets: MiniAppChatTargetsView | null;
   /** 是否正在拉取目标管理清单。 */
   readonly loadingTargets: boolean;
-  /** 是否正在提交问答对、追着删目标或追着翻目标的增删请求。 */
+  /**
+   * 是否正在提交问答对、追着删目标或追着翻目标的增删请求，或正在预备 Telegram 原生选择器；
+   * 作为目标写操作的互斥标记，只由发起方在结束时清除，切群、关闭详情与关闭弹窗均不重置。
+   */
   readonly mutatingTargets: boolean;
   /** 正在预备 Telegram 原生选择器的模式键（`"users"` 或 `"channel"`；未预备时为 `null`）。 */
   readonly preparingPickerMode: MiniAppPickerSubjectKind | null;
@@ -95,11 +98,11 @@ export interface MiniAppChatsStoreState {
   readonly loadChatList: () => Promise<void>;
   /** 拉取指定群详情；只采纳最后一次发起的请求结果。 */
   readonly loadDetail: (chatId: number) => Promise<void>;
-  /** 打开指定群的详情视图并加载详情。 */
+  /** 打开指定群的详情视图并加载详情；处于原生选择器预备期时同步中止预备。 */
   readonly selectChat: (chatId: number) => void;
-  /** 关闭详情回到列表并重新加载群列表。 */
+  /** 关闭详情回到列表并重新加载群列表；处于原生选择器预备期时同步中止预备。 */
   readonly closeDetail: () => void;
-  /** 进入当前群的热发言记录视图。 */
+  /** 进入当前群的热发言记录视图；处于原生选择器预备期时同步中止预备。 */
   readonly openMessages: () => void;
   /** 从热发言记录返回详情视图并重新加载详情。 */
   readonly closeMessages: () => void;
@@ -109,11 +112,11 @@ export interface MiniAppChatsStoreState {
   readonly toggleTargetsMenu: () => void;
   /** 关闭「目标与问答」下拉菜单。 */
   readonly closeTargetsMenu: () => void;
-  /** 打开指定类别的目标管理弹窗；当前群已持有缓存清单时静默校验更新，未缓存时进入加载骨架态。 */
+  /** 打开指定类别的目标管理弹窗；当前群已持有缓存清单时静默校验更新，未缓存时进入加载骨架态；处于原生选择器预备期时同步中止预备。 */
   readonly openTargetsModal: (kind: MiniAppChatTargetKind) => void;
-  /** 在已打开的目标管理弹窗内切换类别标签并收起问答编辑器及目标添加菜单。 */
+  /** 在已打开的目标管理弹窗内切换类别标签并收起问答编辑器及目标添加菜单；处于原生选择器预备期时同步中止预备。 */
   readonly switchTargetsModalTab: (kind: MiniAppChatTargetKind) => void;
-  /** 关闭目标管理弹窗。 */
+  /** 关闭目标管理弹窗；处于原生选择器预备期时同步中止预备。 */
   readonly closeTargetsModal: () => void;
   /** 拉取当前群的目标管理清单；传 `silent = true` 时保留现有列表静默刷新，不置 `loadingTargets`。 */
   readonly loadChatTargets: (silent?: boolean) => Promise<void>;
@@ -123,7 +126,7 @@ export interface MiniAppChatsStoreState {
   readonly closeQaEditor: () => void;
   /** 校验当前目标面板前置条件（缺权限或未开翻译时发出警告提示），展开三选一添加面板并收起翻译语言菜单。 */
   readonly openTargetAddMenu: () => void;
-  /** 收起删发言目标或翻译目标的三选一添加面板与内联表单。 */
+  /** 收起删发言目标或翻译目标的三选一添加面板与内联表单；处于原生选择器预备期时同步中止预备。 */
   readonly closeTargetAddMenu: () => void;
   /** 选择删发言目标或翻译目标添加方式：按 ID 时展开/收起内联表单，按联系人或频道时唤起 Telegram 原生选择器。 */
   readonly selectTargetAddMode: (mode: MiniAppIdentityAddMode) => void;
@@ -204,7 +207,6 @@ export function createChatsStore(): MiniAppChatsStore {
           | "activeTargetsModal"
           | "chatTargets"
           | "loadingTargets"
-          | "mutatingTargets"
           | "preparingPickerMode"
           | "qaEditorOpen"
           | "targetAddMenuOpen"
@@ -216,12 +218,17 @@ export function createChatsStore(): MiniAppChatsStore {
         activeTargetsModal: null,
         chatTargets: null,
         loadingTargets: false,
-        mutatingTargets: false,
         preparingPickerMode: null,
         qaEditorOpen: false,
         targetAddMenuOpen: false,
         targetIdFormOpen: false,
         translateLangMenuOpen: false,
+      };
+
+      const cancelPreparingPickerIfActive = (): void => {
+        if (get().preparingPickerMode !== null) {
+          pickerController.cancel();
+        }
       };
 
       const applyChatPagination = (
@@ -255,6 +262,7 @@ export function createChatsStore(): MiniAppChatsStore {
       ): void => {
         detailReqSeq += 1;
         targetsReqSeq += 1;
+        cancelPreparingPickerIfActive();
         set({
           selectedChatId: null,
           chatDetail: null,
@@ -287,6 +295,7 @@ export function createChatsStore(): MiniAppChatsStore {
         batchKickHours: MINI_APP_BATCH_KICK_DEFAULT_HOURS,
         loadingWindowJoined: false,
         batchKickSubmitting: false,
+        mutatingTargets: false,
         ...CLOSED_TARGETS_PANEL_RESET,
         qaQuestionInput: "",
         qaAnswerInput: "",
@@ -351,6 +360,7 @@ export function createChatsStore(): MiniAppChatsStore {
         selectChat: (chatId: number): void => {
           mutationBundle.cancelWindowJoinedRefresh();
           targetsReqSeq += 1;
+          cancelPreparingPickerIfActive();
           set({
             selectedChatId: chatId,
             viewingMessages: false,
@@ -372,6 +382,7 @@ export function createChatsStore(): MiniAppChatsStore {
           mutationBundle.cancelWindowJoinedRefresh();
           detailReqSeq += 1;
           targetsReqSeq += 1;
+          cancelPreparingPickerIfActive();
           set({
             selectedChatId: null,
             chatDetail: null,
@@ -385,6 +396,7 @@ export function createChatsStore(): MiniAppChatsStore {
 
         openMessages: (): void => {
           mutationBundle.cancelWindowJoinedRefresh();
+          cancelPreparingPickerIfActive();
           set({
             viewingMessages: true,
             loadingWindowJoined: false,
@@ -420,6 +432,7 @@ export function createChatsStore(): MiniAppChatsStore {
           },
           currentTargetsReqSeq: (): number => targetsReqSeq,
           pickerController,
+          cancelPreparingPickerIfActive,
         }),
 
         ...mutationBundle.actions,

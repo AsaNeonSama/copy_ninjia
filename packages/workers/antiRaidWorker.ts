@@ -81,7 +81,6 @@ import {
   drainAntiRaidTasks,
   quiesceAntiRaidDispatch,
   resetAntiRaidTaskTracker,
-  trackAntiRaidTask,
 } from "./antiRaid/taskTracker";
 import {
   resetWorkerDuplex,
@@ -159,12 +158,9 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
       applyAdminChange(msg.chatId, msg.userId, msg.isInviterExempt);
       break;
     case "removeBlockedMembers":
-      void trackAntiRaidTask({
-        task: handleRemoveBlockedMembers({
-          msg,
-          publish: (event: BlockedMembersRemovedEvent): void => self.postMessage(event),
-        }),
-        blocklistChatId: msg.chatId,
+      void handleRemoveBlockedMembers({
+        msg,
+        publish: (event: BlockedMembersRemovedEvent): void => self.postMessage(event),
       });
       break;
     case "adCandidate":

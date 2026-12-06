@@ -23,9 +23,7 @@ export function verificationSnapshotScenario(clone: boolean): Scenario {
         trackedMessageTimes: Array.from({ length: size }, (_: unknown, index: number): number => BENCHMARK_EPOCH_MS + index),
         invitedBy: undefined,
         reminderMessageId: undefined, replyReminderMessageId: undefined,
-        replyReminderRequested: false,
         welcomeAnchorMessageId: undefined,
-        reminderSuperseded: false,
         joinedAt: BENCHMARK_EPOCH_MS, expiresAt: BENCHMARK_EPOCH_MS + VERIFICATION_TIMEOUT_MS,
       };
       return { chatId: BENCHMARK_CHAT_ID, userId: BENCHMARK_SENDER_ID, state, revision: 1 };

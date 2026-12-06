@@ -37,7 +37,7 @@ export const WHITELIST_PERMISSION_HELP_JSON: string =
 const PERMISSION_USAGE_TEXT: string =
   `哈？连这种命令都要本天才手把手教吗，杂鱼♡ ` +
   `设置权限用 /permission <用户id|频道id|@username> <权限键> <true|false>；` +
-  `回复白名单身份时可以省略目标，只写 /permission <权限键> <true|false>；` +
+  `回复目标消息时可以省略身份，只写 /permission <权限键> <true|false>；` +
   `想把全部权限打开就用 /permission <用户id|频道id|@username> all，回复目标时只写 /permission all；` +
   `查询自己用 /permission query，查询别人用 /permission query <用户id|@username>，或回复 TA 的消息发送 /permission query；` +
   `连权限说明都记不住就用 /permission help，笨蛋♡`;
@@ -57,11 +57,11 @@ export const PERMISSION_COMMAND_TEXTS: Readonly<PermissionCommandTexts> = {
     "也可以回复目标消息发送：/permission query",
     "",
     "help 和 query 所有杂鱼都能用；以下修改操作仅限超级管理员，杂鱼看懂就好，别伸手乱碰哦♡",
-    "给已有白名单身份设置权限：",
+    "给用户或频道身份设置权限（不在白名单里设为 true 时会自动加入白名单，其余权限为 false）：",
     "/permission <用户id|频道id|@username> <权限键> <true|false>",
     "回复目标时可省略身份：/permission <权限键> <true|false>",
     "",
-    "懒得一项项开，就把已有白名单身份的全部权限设为 true：",
+    "懒得一项项开，就把全部权限设为 true（不在白名单里也会自动加入白名单）：",
     "/permission <用户id|频道id|@username> all",
     "回复目标时可省略身份：/permission all",
   ].join("\n"),
@@ -74,10 +74,12 @@ export const PERMISSION_COMMAND_TEXTS: Readonly<PermissionCommandTexts> = {
   currentChatTarget:
     `笨蛋，这是本群自己的身份呀——匿名管理员拿它当皮套时，Telegram 也不会告诉本天才皮套底下是谁；` +
     `给它发权限等于把本天才交给随便哪个匿名管理员，本天才才不干♡`,
-  targetNotWhitelisted: (targetLabel: string): string =>
-    `${targetLabel} 还不在白名单里；先用 /white 把 TA 加进去再改权限呀，笨蛋♡`,
+  blocked: (targetLabel: string): string =>
+    `笨蛋，${targetLabel} 还在黑名单里；先用 /block disable 解除，再改权限呀♡`,
   mutationFailed:
     `啧，本天才没能把这条权限写进硬盘——杂鱼管理员快去看看 database/ 的写权限和磁盘♡`,
+  allCreated: (targetLabel: string): string =>
+    `哼，已把 ${targetLabel} 加进白名单，权限也被本天才全部打开啦，可别拿去乱来哦♡`,
   allEnabled: (targetLabel: string): string =>
     `哼，${targetLabel} 的权限已经被本天才全部打开啦，可别拿去乱来哦♡`,
   allAlreadyEnabled: (targetLabel: string): string =>
@@ -87,10 +89,13 @@ export const PERMISSION_COMMAND_TEXTS: Readonly<PermissionCommandTexts> = {
     key,
     value,
     changed,
+    created,
   }: PermissionSetReplyParams): string =>
-    `哼，${targetLabel} 的 ${key} ${changed ? "已设为" : "原本就是"} ${String(value)} 啦♡`,
+    created
+      ? `哼，已把 ${targetLabel} 加进白名单，并把 ${key} 设为 ${String(value)}（其余权限为 false）啦♡`
+      : `哼，${targetLabel} 的 ${key} ${changed ? "已设为" : "原本就是"} ${String(value)} 啦♡`,
   target: {
-    missingTarget: `笨蛋，要回复一个白名单身份，或者把 @username、用户 id、频道 id 写在 /permission 后面呀，本天才可不会替你猜目标♡`,
+    missingTarget: `笨蛋，要回复一条用户或频道消息，或者把 @username、用户 id、频道 id 写在 /permission 后面呀，本天才可不会替你猜目标♡`,
     invalidUsername: (rawArgument: string): string =>
       `笨蛋，${rawArgument} 既不是完整合法的 Telegram 用户名，也不是用户/频道 id♡`,
     unknownUsername: (rawUsername: string): string =>

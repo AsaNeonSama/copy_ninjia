@@ -12,7 +12,7 @@ import type {
   JoinLogRecord,
 } from "../../types/diskIO/storage";
 import { invalidInput } from "../../libs/inputValidation";
-import { hasExactKeys, isPlainRecord } from "../../libs/record";
+import { isPlainRecord } from "../../libs/record";
 import { shiftDateKey } from "../../libs/time";
 
 /** 条目一级缩进，宽度与 DAY_FILE_JSON_INDENT 一致。 */
@@ -26,9 +26,20 @@ const FIELD_INDENT: string = " ".repeat(DAY_FILE_JSON_INDENT * 2);
  * @returns 仅包含正安全整数 `userId` 与 `joinedAt` 时返回 true，否则返回 false。
  */
 function isJoinLogRecord(value: unknown): value is JoinLogRecord {
-  return isPlainRecord(value) &&
-    hasExactKeys(value, ["userId", "joinedAt"]) &&
-    Number.isSafeInteger(value.userId) &&
+  if (!isPlainRecord(value)) return false;
+  const keys: string[] = Object.keys(value);
+  if (keys.length !== 2) return false;
+  const first: string | undefined = keys[0];
+  const second: string | undefined = keys[1];
+  if (
+    !(
+      (first === "userId" && second === "joinedAt") ||
+      (first === "joinedAt" && second === "userId")
+    )
+  ) {
+    return false;
+  }
+  return Number.isSafeInteger(value.userId) &&
     (value.userId as number) > 0 &&
     Number.isSafeInteger(value.joinedAt) &&
     (value.joinedAt as number) > 0;
@@ -158,12 +169,7 @@ export function newestBufferedJoinLogRecords(
 export function serializeJoinLogSnapshotEntry(
   record: JoinLogRecord
 ): string {
-  return (
-    `${ENTRY_INDENT}"${record.joinedAt}:${record.userId}": {\n` +
-    `${FIELD_INDENT}"userId": ${record.userId},\n` +
-    `${FIELD_INDENT}"joinedAt": ${record.joinedAt}\n` +
-    `${ENTRY_INDENT}}`
-  );
+  return `${ENTRY_INDENT}"${record.joinedAt}:${record.userId}": {\n${FIELD_INDENT}"userId": ${record.userId},\n${FIELD_INDENT}"joinedAt": ${record.joinedAt}\n${ENTRY_INDENT}}`;
 }
 
 /**
@@ -240,30 +246,32 @@ export function* joinLogSnapshotChunks(
     yield "{}";
     return;
   }
-  let chunk: string = "{\n";
+  const parts: string[] = ["{\n"];
   let chunkBytes: number = JOIN_LOG_SNAPSHOT_BRACE_BYTES;
-  let index: number = 0;
+  let first: boolean = true;
   for (const record of latestByUser.values()) {
-    const prefix: string = index === 0 ? "" : ",\n";
-    const fragment: string =
-      prefix + serializeJoinLogSnapshotEntry(record);
-    const fragmentBytes: number =
-      (index === 0 ? 0 : JOIN_LOG_ENTRY_SEPARATOR_BYTES) +
-      joinLogSnapshotEntryBytes(record);
+    const entry: string = serializeJoinLogSnapshotEntry(record);
+    const fragmentBytes: number = first
+      ? entry.length
+      : JOIN_LOG_ENTRY_SEPARATOR_BYTES + entry.length;
     if (
       chunkBytes > 0 &&
       chunkBytes + fragmentBytes > JOIN_LOG_SNAPSHOT_CHUNK_BYTES
     ) {
-      yield chunk;
-      chunk = fragment;
+      yield parts.join("");
+      parts.length = 0;
+      if (!first) parts.push(",\n");
+      parts.push(entry);
       chunkBytes = fragmentBytes;
     } else {
-      chunk += fragment;
+      if (!first) parts.push(",\n");
+      parts.push(entry);
       chunkBytes += fragmentBytes;
     }
-    index += 1;
+    first = false;
   }
-  yield `${chunk}\n}`;
+  parts.push("\n}");
+  yield parts.join("");
 }
 
 /**

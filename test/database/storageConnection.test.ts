@@ -3,18 +3,20 @@
  * 1. 缺库时拒绝打开，不顺手创建空库。
  * 2. 写连接额外核对文件与父目录（经软链接指向的库文件被拒，普通连接照常打开并可写入）。
  * 3. 只读连接能读既有库，写入由 SQLite 拒绝。
- * 4. `enableStorageDatabaseWal` 将 journal 模式写进库文件，按回读 PRAGMA 判定。
+ * 4. `bootstrapStorageDatabase` 建库写入初始元数据并将 journal 模式写进库文件，按回读 PRAGMA 判定。
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getTimeZone } from "../../packages/config/time";
 import {
   closeStorageDatabase,
-  enableStorageDatabaseWal,
   openStorageDatabase,
 } from "../../packages/database/interact/connection";
+import { bootstrapStorageDatabase } from
+  "../../packages/database/interact/initialization";
 import { createStorageDatabase } from
   "../../packages/database/interact/migration";
 import type { StorageDatabase } from "../../packages/types/storageDatabase";
@@ -79,11 +81,9 @@ describe("共享存储数据库连接", () => {
     closeStorageDatabase(openStorageDatabase({ path: linked }));
   });
 
-  test("enableStorageDatabaseWal 打开 WAL 并归还连接", () => {
+  test("bootstrapStorageDatabase 建库并打开 WAL 后归还连接", () => {
     const path: string = join(tempRoot(), "storage.sqlite");
-    createStorageDatabase(path);
-
-    enableStorageDatabaseWal(path);
+    bootstrapStorageDatabase(path, getTimeZone());
 
     const database: StorageDatabase = openStorageDatabase({ path });
     try {

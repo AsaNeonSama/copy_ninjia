@@ -15,7 +15,10 @@ import { beforeEach, expect, mock } from "bun:test";
 import { unacknowledgedRemovalBytes, unacknowledgedRemovalWrites } from "../../packages/cache/main/identityStorage";
 import { unwrittenRemovalDiagnostics } from "../../packages/cache/main/blocklist";
 import { loggerStub } from "./loggerMock";
-import type { BlockedMemberRemover } from "../../packages/types/blocklist";
+import type {
+  BlockedMemberRemover,
+  RemoveBlockedMembersParams,
+} from "../../packages/types/blocklist";
 import { BLOCKLIST_SWEEP_PAGE_SIZE } from "../../packages/consts/identityStorage";
 import {
   blockedIdentityTestView as blockedUserIds,
@@ -40,13 +43,17 @@ async function getChatMemberStub(): Promise<{ status: string }> {
 }
 export const getChatMember = mock(getChatMemberStub);
 export const persistChatState = mock(async (): Promise<void> => {});
-/** 默认整批投出去：返回值等于这一批的条数。 */
-async function removeWholeBatch(...args: unknown[]): Promise<number> {
-  return (args[0] as readonly unknown[]).length;
+/** 默认整批投出去：返回这批全部任务的 removalId 集合。 */
+async function removeWholeBatch(
+  removals: readonly RemoveBlockedMembersParams[]
+): Promise<ReadonlySet<number>> {
+  return new Set(
+    removals.map((params: RemoveBlockedMembersParams): number => params.removalId)
+  );
 }
 /**
- * 处置的执行 owner 替身，返回值是真正投出去的条数（`BlockedMemberRemover`，
- * 见 docs/cn/04-invariants.md 黑名单补扫小节）。默认整批投出去，零投递由个别
+ * 处置的执行 owner 替身，返回值是实际投出去的 `removalId` 集合（`BlockedMemberRemover`，
+ * 见 docs/cn/04-invariants.md 黑名单补扫小节）。默认整批投出去，零投递或部分投递由个别
  * 用例单独 mock。
  */
 export const remover = mock(removeWholeBatch);
@@ -84,9 +91,6 @@ mock.module("../../packages/infra/logger", () => ({
 }));
 mock.module("../../packages/infra/telegram/mainClient", () => ({
   bot: { botInfo: { id: 99 }, api: { getChatMember } },
-}));
-mock.module("../../packages/aiChat/workerBridge", () => ({
-  syncAiChatPersona: (_chatId: number): void => {},
 }));
 mock.module("../../packages/infra/diskIO", () => (diskIOStub({
   postDiskIO,
@@ -247,7 +251,7 @@ export function installBlocklistSweepHooks(injected: BlocklistSweepDeps): void {
     getChatMember.mockImplementation(getChatMemberStub);
     persistChatState.mockReset();
     persistChatState.mockResolvedValue(undefined);
-    injected.registerBlockedMemberRemover(remover as unknown as BlockedMemberRemover);
+    injected.registerBlockedMemberRemover(remover);
     blocklistIdPageSource.current = async (): Promise<readonly number[]> =>
       readBlockedIdentityTestIds();
   });

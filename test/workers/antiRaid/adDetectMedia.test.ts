@@ -186,6 +186,7 @@ beforeEach((): void => {
     apiKey: "test-key",
     baseUrl: "https://ad.example/v1",
     model: "test-vision-model",
+    useDecision: false,
   };
   classifyCalls.length = 0;
   warnLogs.length = 0;
@@ -434,13 +435,14 @@ describe("广告检测多模态媒体解析与包归因", () => {
     expect(pendingAdBundle(-1001, 8)?.checkedSeq).toBe(1);
   });
 
-  test("adDetectVisionSupport 为 unsupported 时：非决策模型跳过下载（纯媒体不调 AI），Google 决策模型仍正常下载", async () => {
+  test("adDetectVisionSupport 为 unsupported 时：非决策模型跳过下载（纯媒体不调 AI），Google 与 OpenAI 决策模型仍正常下载", async () => {
     adDetectVisionSupport.current = "unsupported";
     adDetectAgentConfigCache.current = {
       provider: "openai",
       apiKey: "key",
       baseUrl: "https://ad.example/v1",
       model: "text-only-model",
+      useDecision: false,
     };
 
     // 纯图片消息在 unsupported 态直接跳过下载与分类。
@@ -489,6 +491,26 @@ describe("广告检测多模态媒体解析与包归因", () => {
     expect(downloadTelegramFileFromMain).toHaveBeenCalledTimes(1);
     expect(classifyCalls).toHaveLength(2);
     expect(classifyCalls[1]?.attachments).toHaveLength(1);
+
+    // OpenAI + useDecision=true 同样不受 unsupported 门控阻断，仍正常下载图片并送检。
+    adDetectAgentConfigCache.current = {
+      provider: "openai",
+      apiKey: "openai-key",
+      baseUrl: undefined,
+      model: "gpt-6-luna",
+      useDecision: true,
+    };
+    enqueueAdCandidate(candidate({
+      senderId: 10,
+      messageId: 4,
+      text: "",
+      imageFileId: "photo-openai-decision",
+      imageFileUniqueId: "u-openai-decision",
+    }), 1_300);
+    await runAdDetectBatch(1_300);
+    expect(downloadTelegramFileFromMain).toHaveBeenCalledTimes(2);
+    expect(classifyCalls).toHaveLength(3);
+    expect(classifyCalls[2]?.attachments).toHaveLength(1);
   });
 
   test("纯转发广告图片与贴纸走 referencedOnly，警告期内升级处置也不透传任何包归因", async () => {

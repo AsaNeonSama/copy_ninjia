@@ -250,7 +250,7 @@ export const miniAppGalleryDownloadTickets: FifoMap<
 /**
  * 最近一次已成功签发会话所消费的 TOTP 步进窗记录句柄（防止同一步进窗内的 6 位动态码被二次重放）。
  * - 填充：`POST /api/auth/login` 在 TOTP 校验通过且 `issueMiniAppAuthSession` 签发会话后写入 `{ secret, counter }`
- *   （`409` 会话槽位满额拒绝时不写入，避免误伤有效动态码）。
+ *   （会话槽位满额时照常签发并淘汰最早端会话，同时写入已消费步进以防止同一步进窗内二次重放）。
  * - 清理：删除验证器、重设新验证器密钥（`enableMiniAppTotpFromPending`）、`resetMiniAppTotpMemoryCache` 或 `stopMiniAppServer` 时置回 `null`。
  * - 容量与重建：恒为单个只读 `{ secret, counter }` 对象；与 Worker 崩溃无关，进程重启后从 `null` 开始。
  */

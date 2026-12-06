@@ -343,7 +343,7 @@ describe("verifyMiniAppInitData", () => {
     expect(forbiddenCalls).toBe(0);
   });
 
-  test("缺失 initData、重复参数或格式损坏时返回明确拒绝原因", () => {
+  test("缺失 initData、缺 hash、重复参数或格式损坏时返回明确拒绝原因", () => {
     expect(
       verifyMiniAppInitData({
         initData: "",
@@ -354,6 +354,54 @@ describe("verifyMiniAppInitData", () => {
     ).toEqual({
       ok: false,
       reason: "missing_init_data",
+    });
+
+    expect(
+      verifyMiniAppInitData({
+        initData: "auth_date=1700000000&user=%7B%7D",
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toEqual({
+      ok: false,
+      reason: "missing_hash",
+    });
+
+    expect(
+      verifyMiniAppInitData({
+        initData: "auth_date=1700000000&xhash=abc",
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toEqual({
+      ok: false,
+      reason: "missing_hash",
+    });
+
+    expect(
+      verifyMiniAppInitData({
+        initData: `user=%7B%7D&hash=${"a".repeat(64)}`,
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toEqual({
+      ok: false,
+      reason: "malformed_init_data",
+    });
+
+    expect(
+      verifyMiniAppInitData({
+        initData: "broken_init_data",
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toEqual({
+      ok: false,
+      reason: "malformed_init_data",
     });
 
     expect(

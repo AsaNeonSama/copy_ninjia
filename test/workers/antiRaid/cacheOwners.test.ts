@@ -879,29 +879,4 @@ describe("Lockdown write-ahead runtime", () => {
       event.type === "unlock" && event.chatId === chatId
     )).toBeFalse();
   });
-
-  test("重建 RECONCILING 时纠偏失败保留状态并安排重试", async () => {
-    const chatId = -1006;
-    currentPermissions = { can_invite_users: true, can_send_messages: true };
-    setChatPermissions.mockRejectedValueOnce(new Error("temporary failure"));
-
-    lockdownRuntime.adoptLockdowns([{
-      chatId,
-      phase: "reconciling",
-      intentId: 11,
-      originalPermissions: { can_invite_users: true, can_send_messages: true },
-      announced: true,
-      announcementMessageId: 7001,
-      remainingMs: 60_000,
-      persisted: true,
-    }]);
-    await Bun.sleep(0);
-
-    expect(lockdownEntries.get(chatId)?.state.kind).toBe("reconciling");
-    expect(lockdownEntries.get(chatId)?.restoreTimer).toBeDefined();
-    expect(lockdownEntries.get(chatId)?.retryTimer).toBeDefined();
-    expect(lockdownEvents.some((event) =>
-      event.type === "lockdown" && event.phase === "active"
-    )).toBeFalse();
-  });
 });

@@ -96,6 +96,7 @@
     - Any mock that queues `mockReturnValueOnce`, `mockResolvedValueOnce`, `mockRejectedValueOnce`, or `mockImplementationOnce` in a test must call `mockReset()` and reinstall its default implementation inside its lifecycle reset hook (`beforeEach`, `afterEach`, `beforeAll`, `afterAll`, or helpers they call transitively), because `mockClear()` leaves queued `Once` handlers intact (`scripts/conventions/testMockReset.ts`).
     - Any `spyOn` created at file top level, directly inside `describe`, or inside `beforeAll` / `beforeEach` (including transitive `test/` helpers) must be restored in a covering cleanup hook (`afterAll` for top-level and `beforeAll` spies, or same-scope synchronous top-level cleanup; `afterEach` or `afterAll` for `beforeEach` spies; or within the same setup hook).
     - Valid restore calls are `mockRestore()`, `mock.restore()`, or `jest.restoreAllMocks()`; when spying on a shared mock itself, only the latter two are allowed because `mockRestore()` wipes its implementation (`scripts/conventions/testSpyRestore.ts`). Both checks resolve symbols via the TypeScript type checker and ignore mid-test `mockClear()` calls that only reset call history.
+  - **`mock.module` export keys** (`scripts/conventions/mockModuleExports.ts`): every explicit key in a `mock.module` factory object literal with a static specifier under `test/` must be a runtime value export of the target module (local file, third-party package, or `node:*` / `bun:*` built-in); modules declared with CommonJS `export =` also accept `default`. Dead keys, type-only exports, and unresolvable target modules are reported; spread entries, dynamic specifiers, and non-literal factories are skipped.
 
 ---
 
@@ -125,7 +126,7 @@ All dependency installations enforce the release cooling period configured by `i
 
 ### Measurements for This Documentation Version
 
-`bun run test:coverage`: **7674 tests / 667 files / 595279 `expect()` calls**; full-source **function coverage 98.00% / line coverage 97.97%**. The Coverage badge in each project README displays line coverage.
+`bun run test:coverage`: **7807 tests / 680 files / 597097 `expect()` calls**; full-source **function coverage 98.20% / line coverage 98.26%**. The Coverage badge in each project README displays line coverage.
 
 ---
 

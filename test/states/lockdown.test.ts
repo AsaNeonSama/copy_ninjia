@@ -93,19 +93,6 @@ describe("触发与占位", () => {
     expect(effects).toEqual([{ kind: "prefetchAdmins", onlyIfCold: true }]);
   });
 
-  test("RECONCILING 中再次超阈值 → 同样不重排倒计时", () => {
-    const state: LockdownState = {
-      kind: "reconciling",
-      originalPermissions: PERMS,
-      intentId: 1,
-      reapplyAfterPersist: false,
-      ...ANNOUNCED,
-    };
-    const { next, effects } = transitionLockdown(state, { type: "thresholdExceeded", joinCount: 90 });
-    expect(next).toBe(state);
-    expect(effects).toEqual([{ kind: "prefetchAdmins", onlyIfCold: true }]);
-  });
-
   test("RESTORING 期间再次超阈值保留恢复意图，不重排倒计时", () => {
     const { next, effects } = transitionLockdown(RESTORING, { type: "thresholdExceeded", joinCount: 50 });
     expect(next).toBe(RESTORING);
@@ -354,34 +341,6 @@ describe("落盘失败一律 fail-safe 打开", () => {
     ]);
   });
 
-  test("RECONCILING 落不了盘 → 同样立刻恢复", () => {
-    const state: LockdownState = {
-      kind: "reconciling",
-      originalPermissions: PERMS,
-      intentId: 1,
-      reapplyAfterPersist: true,
-      ...ANNOUNCED,
-    };
-    const { next, effects } = transitionLockdown(state, {
-      type: "persistFailed",
-      phase: "reconciling",
-      intentId: 1,
-    });
-    expect(next).toEqual({
-      kind: "restoring",
-      originalPermissions: PERMS,
-      intentId: 1,
-      restoreAfterPersist: false,
-      restoreReason: "lifted",
-      ...ANNOUNCED,
-    });
-    expect(effects).toEqual([
-      { kind: "persistState" },
-      { kind: "beginRestore", originalPermissions: PERMS },
-      suppression("persistFailed"),
-    ]);
-  });
-
   test("等落盘回执才恢复的 RESTORING → 回执永远不会来了，直接恢复", () => {
     const waiting: LockdownState = { ...RESTORING, restoreAfterPersist: true };
     const { next, effects } = transitionLockdown(waiting, {
@@ -526,58 +485,13 @@ describe("到期恢复", () => {
     expect(effects).toEqual([{ kind: "scheduleRestoreRetry", delayMs: RESTORE_RETRY_MS }]);
   });
 
-  test("ACTIVE 收到恢复成功回执时先持久化 RECONCILING", () => {
+  test("ACTIVE 收到迟到的恢复回执（成功或失败）均保持幂等空操作", () => {
     const state: LockdownState = ACTIVE;
-    const { next, effects } = transitionLockdown(state, { type: "restoreResult", ok: true });
-    expect(next).toEqual({
-      kind: "reconciling",
-      originalPermissions: PERMS,
-      intentId: 1,
-      reapplyAfterPersist: true,
-      ...ANNOUNCED,
-    });
-    expect(effects).toEqual([{ kind: "persistState" }]);
-    const persisted = transitionLockdown(next, {
-      type: "statePersisted",
-      phase: "reconciling",
-      intentId: 1,
-    });
-    expect(persisted.effects).toEqual([{ kind: "beginReapply" }]);
-    expect(transitionLockdown(persisted.next, {
-      type: "statePersisted",
-      phase: "reconciling",
-      intentId: 1,
-    }).effects).toEqual([]);
-  });
-
-  test("RECONCILING 纠偏失败退避重试，成功后才回到 ACTIVE", () => {
-    const state: LockdownState = {
-      kind: "reconciling",
-      originalPermissions: PERMS,
-      intentId: 1,
-      reapplyAfterPersist: false,
-      ...ANNOUNCED,
-    };
-    const failed = transitionLockdown(state, { type: "reapplyResult", ok: false });
-    expect(failed.next).toBe(state);
-    expect(failed.effects).toEqual([{
-      kind: "scheduleReapplyRetry",
-      delayMs: RESTORE_RETRY_MS,
-    }]);
-    expect(transitionLockdown(state, { type: "reapplyRetryFired" }).effects).toEqual([
-      { kind: "beginReapply" },
-    ]);
-
-    const succeeded = transitionLockdown(state, { type: "reapplyResult", ok: true });
-    expect(succeeded.next).toEqual(ACTIVE);
-    expect(succeeded.effects).toEqual([{ kind: "persistState" }]);
-  });
-
-  test("ACTIVE 收到迟到的恢复失败回执时保持当前意图", () => {
-    const state: LockdownState = ACTIVE;
-    const { next, effects } = transitionLockdown(state, { type: "restoreResult", ok: false });
-    expect(next).toBe(state);
-    expect(effects).toEqual([]);
+    for (const ok of [true, false]) {
+      const { next, effects } = transitionLockdown(state, { type: "restoreResult", ok });
+      expect(next).toBe(state);
+      expect(effects).toEqual([]);
+    }
   });
 });
 
@@ -741,7 +655,7 @@ describe("adopt 接管", () => {
     }).effects.map((effect) => effect.kind)).toEqual(["beginRestore"]);
   });
 
-  test("restoreAfterPersist 或 reapplyAfterPersist 为 true 时，迟到的重试定时器不发出副作用", () => {
+  test("restoreAfterPersist 为 true 时，迟到的重试定时器不发出副作用", () => {
     const waitingRestore: LockdownState = {
       kind: "restoring",
       originalPermissions: PERMS,
@@ -753,16 +667,5 @@ describe("adopt 接管", () => {
     const restoreRetry = transitionLockdown(waitingRestore, { type: "restoreRetryFired" });
     expect(restoreRetry.next).toBe(waitingRestore);
     expect(restoreRetry.effects).toEqual([]);
-
-    const waitingReapply: LockdownState = {
-      kind: "reconciling",
-      originalPermissions: PERMS,
-      intentId: 9,
-      reapplyAfterPersist: true,
-      ...ANNOUNCED,
-    };
-    const reapplyRetry = transitionLockdown(waitingReapply, { type: "reapplyRetryFired" });
-    expect(reapplyRetry.next).toBe(waitingReapply);
-    expect(reapplyRetry.effects).toEqual([]);
   });
 });

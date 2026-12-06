@@ -78,11 +78,38 @@ describe("白名单行的严格解码", () => {
     });
   }
 
-  test("完整合法行通过并保留全部权限位", () => {
-    const decoded = decodeWhitelistEntryData(whitelistJson(), SOURCE);
+  test("完整合法行通过并保留全部权限位，且返回对象键序恒与 WHITELIST_PERMISSION_KEYS 一致", () => {
+    const reversedPermissions: Record<string, boolean> = {};
+    for (const key of [...WHITELIST_PERMISSION_KEYS].reverse()) {
+      reversedPermissions[key] = true;
+    }
+    const decoded = decodeWhitelistEntryData(
+      JSON.stringify({ permissions: reversedPermissions, meta: VALID_META }),
+      SOURCE
+    );
     expect(decoded.meta.username).toBe("ada");
+    expect(Object.keys(decoded.permissions)).toEqual([...WHITELIST_PERMISSION_KEYS]);
     for (const key of WHITELIST_PERMISSION_KEYS) {
       expect(decoded.permissions[key as WhitelistPermissionKey]).toBeTrue();
+    }
+  });
+
+  test("多个权限字段非法时按 WHITELIST_PERMISSION_KEYS 顺序精确报出第一个失败字段", () => {
+    for (let index: number = 0; index < WHITELIST_PERMISSION_KEYS.length - 1; index += 1) {
+      const earlierKey: WhitelistPermissionKey = WHITELIST_PERMISSION_KEYS[index]!;
+      const laterKey: WhitelistPermissionKey = WHITELIST_PERMISSION_KEYS[index + 1]!;
+      // 刻意按倒序构造 JSON，确保报错顺序取决于规范键序而非输入对象键序。
+      const permissions: Record<string, unknown> = {};
+      for (const key of [...WHITELIST_PERMISSION_KEYS].reverse()) {
+        permissions[key] = key === earlierKey || key === laterKey ? "not-bool" : true;
+      }
+      expectRejected(
+        (): unknown => decodeWhitelistEntryData(
+          JSON.stringify({ permissions, meta: VALID_META }),
+          SOURCE
+        ),
+        `${SOURCE}: $.permissions.${earlierKey} must be a boolean.`
+      );
     }
   });
 

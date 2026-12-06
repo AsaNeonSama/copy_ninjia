@@ -10,6 +10,7 @@
 import OpenAI from "openai";
 import { finishDetailsJson } from "../../../../aiProviders/finishDetails";
 import { isExplicitUnsupportedMediaError, numericErrorStatus } from "../../../../aiProviders/mediaSupportError";
+import { createOpenAiClient } from "../../../../aiProviders/openai/sdkClient";
 import { adDetectStopping } from "../../../../cache/workers/antiRaid/adDetect";
 import { adDetectOpenAiClientHolder } from "../../../../cache/workers/antiRaid/openai";
 import { logger } from "../../../../infra/logger";
@@ -22,7 +23,6 @@ import {
 } from "../../../../consts/antiRaid/adDetect/limits";
 import { formatAdDetectAttachmentLabel } from "../../../../consts/antiRaid/adDetect/prompts";
 import { requestAdDetectJsonWithRetry } from "./emptyBodyRetry";
-import { OPENAI_API_BASE_URL, OPENAI_SDK_LOG_LEVEL } from "../../../../consts/aiChat/openai";
 import type { AdDetectAgentConfig } from "../../../../types/config";
 import type {
   AdDetectJsonRequestParams,
@@ -31,7 +31,7 @@ import type {
 } from "../../../../types/antiRaid/adDetect";
 
 /**
- * 取得线程内唯一 OpenAI 兼容广告检测客户端。
+ * 取得线程内唯一 OpenAI 兼容广告检测客户端（构造见 createOpenAiClient）。
  * @returns OpenAI 兼容客户端实例。
  */
 function getAdDetectOpenAiClient(): OpenAI {
@@ -39,14 +39,10 @@ function getAdDetectOpenAiClient(): OpenAI {
   if (config.provider !== "openai") {
     throw new Error('Agent capability "ad_detect" is not configured for the OpenAI provider.');
   }
-  adDetectOpenAiClientHolder.current ??= new OpenAI({
+  adDetectOpenAiClientHolder.current ??= createOpenAiClient({
     apiKey: config.apiKey,
-    baseURL: config.baseUrl ?? OPENAI_API_BASE_URL,
-    organization: null,
-    project: null,
-    webhookSecret: null,
-    logLevel: OPENAI_SDK_LOG_LEVEL,
-    timeout: AD_DETECT_OPENAI_REQUEST_TIMEOUT_MS,
+    baseUrl: config.baseUrl,
+    timeoutMs: AD_DETECT_OPENAI_REQUEST_TIMEOUT_MS,
     maxRetries: AD_DETECT_OPENAI_REQUEST_MAX_RETRIES,
   });
   return adDetectOpenAiClientHolder.current;

@@ -51,7 +51,7 @@
   - **代表文件**：`workerBridge.ts`、`hydration.ts`、`messageIngress.ts`、`abuseMark.ts`、`botImages.ts`、`voiceSynthesis.ts`、`webDigest.ts`、`memoryMirror.ts`、`stickerMirror.ts`、`workerJob.ts`、`availability.ts`、`selfRecord.ts`、`stickerDescribe.ts`；`index.ts` 仅提供统一的薄接口导出。
 - **`packages/aiProviders/`**
   - **职责**：AI 闲聊 Worker 与 Anti-Raid 广告检测 Worker 双 Worker 共享的模型供应商 SDK 构造、拒答回退日志、媒体不支持错误分类与响应解析辅助（不持有任何线程独占缓存，也不反向依赖具体 Worker 或主线程代理）。
-  - **代表文件**：`finishDetails.ts`、`mediaSupportError.ts`、`anthropic/`（`response.ts`、`sdkClient.ts`）、`gemini/`（`response.ts`）。
+  - **代表文件**：`finishDetails.ts`、`mediaSupportError.ts`、`anthropic/`（`response.ts`、`sdkClient.ts`）、`gemini/`（`response.ts`、`sdkClient.ts`）、`openai/`（`sdkClient.ts`）。
 - **`packages/antiRaid/`**
   - **职责**：Anti-Raid（防冲群与风控）在主线程侧的代理组件，包括 Worker 监督、数据持久化同步、进群消息流转、广告候选排队送检、广告贴纸/表情包自动拉黑至 SQLite `ad_pack_blacklists` 持久化，以及黑名单处置与成员验证调度。
   - **代表文件**：`workerBridge/`（`controller.ts`、`events.ts`、`observers.ts`、`replay.ts`）、`durableDelivery.ts`、`updateIngress.ts`、`adCandidate.ts`、`adDetect.ts`、`adBlacklistPersistence.ts`、`adPunishment.ts`；`index.ts` 仅提供统一的薄接口导出。
@@ -87,7 +87,7 @@
   - **代表文件**：`rollingMemory.ts`、`replyPipeline.ts`、`replyRound.ts`、`replyModel.ts`、`provider.ts`、`providerFacades.ts`、`providerLanes.ts`、`capabilityClient.ts`、`gemini/`、`openai/`、`anthropic/`、`ai/`（`tools/replyToolset/`、`tools/webSearch.ts`、`webDigest.ts`、`mediaInputSupport.ts`、`utils/`、`stickers/`、`voiceSynthesis.ts`、`ttsUsage.ts`）。
 - **`packages/workers/antiRaid/adDetect/`**
   - **职责**：广告检测处理流水线，包括排队批处理、消息串拼接、多模态媒体下载与预算控制、模型判定、仅引用类广告警告升级与违规处置。
-  - **代表文件**：`queue.ts`、`queueState.ts`、`verdict.ts`、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`、`ai/`（含 `google.ts`、`googleDecision.ts`、`openai.ts`、`anthropic.ts`、`provider.ts`、`emptyBodyRetry.ts`）。
+  - **代表文件**：`queue.ts`、`queueState.ts`、`verdict.ts`、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`、`ai/`（含 `google.ts`、`googleDecision.ts`、`openai.ts`、`openaiDecision.ts`、`decisionShared.ts`、`anthropic.ts`、`provider.ts`、`emptyBodyRetry.ts`）。
 - **`packages/infra/`**
   - **职责**：主线程唯一的 Telegram 客户端连接与出站闸门、受管群权限与运行时拆除编排、群状态热读缓存与持久化门面、Worker 双工通信宿主、系统日志输出、主线程 I/O 代理与专用图库文件管理。
   - **代表文件与目录**：
@@ -98,7 +98,7 @@
     - `botAdmin.ts`、`chatTeardown.ts`、`chatTeardownRegistry.ts`、`chatFeatureSwitch.ts`、`chatStateStorage.ts`
     - `logger.ts` 与 `logger/`（`forwarding.ts`、`redaction.ts`、`serialization.ts`）
     - `supervisedWorker.ts`、`workerSupervisor.ts`
-    - `aiCacheUsage.ts`
+    - `aiCacheUsage.ts` 与 `aiCacheUsage/`（`core.ts`、`openai.ts`、`xai.ts`、`anthropic.ts`、`gemini.ts`）
     - `imageGallery.ts` 与 `imageGallery/`（`cache.ts`、`inspection.ts`、`operations.ts`）、`mediaGroups.ts`
     - `telegram/fileDownload.ts`、`telegram/commandPhotos.ts`、`commandExecutor.ts`
 - **`packages/infra/identityPolicy/`**

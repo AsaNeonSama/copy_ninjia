@@ -18,10 +18,10 @@ mock.module("../../packages/infra/logger", () => ({
 mock.module("../../packages/infra/blocklist/membership", () => ({
   isUserBlocked: (userId: number): boolean => blockedIds.has(userId),
 }));
-let registeredRemover: ((removals: readonly RemoveBlockedMembersParams[]) => Promise<number>) | undefined;
+let registeredRemover: ((removals: readonly RemoveBlockedMembersParams[]) => Promise<ReadonlySet<number>>) | undefined;
 mock.module("../../packages/infra/blocklist/outbox", () => ({
   registerBlockedMemberRemover: (
-    remover: (removals: readonly RemoveBlockedMembersParams[]) => Promise<number>
+    remover: (removals: readonly RemoveBlockedMembersParams[]) => Promise<ReadonlySet<number>>
   ): void => { registeredRemover = remover; },
   trackBlockedRemoval: (
     params: Omit<RemoveBlockedMembersParams, "removalId">
@@ -269,13 +269,30 @@ describe("入群计数去重表的上界与处置注册", () => {
     expect(recentBlockedJoinCounts.has(verificationKey(-1001, 42))).toBeTrue();
   });
 
-  test("注册的处置投递把每批封禁包成 removeBlockedMembers 交给 durable 边界", async () => {
-    const postDurably = mock(async (messages: readonly AntiRaidWorkerMessage[]): Promise<number> => messages.length);
+  test("注册的处置投递把每批封禁包成 removeBlockedMembers 交给 durable 边界并返回实际投出的 removalId 集合", async () => {
+    const postDurably = mock(
+      async (messages: readonly AntiRaidWorkerMessage[]): Promise<readonly AntiRaidWorkerMessage[]> =>
+        messages
+    );
     registerBlocklistRemoval(postDurably);
-    const removal: RemoveBlockedMembersParams = { chatId: -1001, userIds: [42], probeMembership: false, removalId: 3 };
+    const first: RemoveBlockedMembersParams = { chatId: -1001, userIds: [42], probeMembership: false, removalId: 3 };
+    const second: RemoveBlockedMembersParams = { chatId: -1002, userIds: [42], probeMembership: true, removalId: 4 };
 
-    await expect(registeredRemover!([removal])).resolves.toBe(1);
+    await expect(registeredRemover!([first, second])).resolves.toEqual(new Set<number>([3, 4]));
+    expect(postDurably).toHaveBeenCalledWith([
+      { type: "removeBlockedMembers", ...first },
+      { type: "removeBlockedMembers", ...second },
+    ]);
 
-    expect(postDurably).toHaveBeenCalledWith([{ type: "removeBlockedMembers", ...removal }]);
+    // 混合返回（仅投出部分 removeBlockedMembers 或夹带非处置消息）时只收集实际投出的 removalId。
+    postDurably.mockResolvedValueOnce([
+      { type: "removeBlockedMembers", ...first },
+      joinMessage(-1002, 42),
+    ]);
+    await expect(registeredRemover!([first, second])).resolves.toEqual(new Set<number>([3]));
+
+    // 整批被扣留返回空数组时结算为空集合。
+    postDurably.mockResolvedValueOnce([]);
+    await expect(registeredRemover!([first])).resolves.toEqual(new Set<number>());
   });
 });

@@ -76,7 +76,8 @@ mock.module("../../packages/infra/telegram/outboundLifecycle", () => ({
   initTelegramOutbound,
 }));
 mock.module("../../packages/config/bot", () => ({
-  BOT_ATMOSPHERE: "teasing", BOT_TOKEN: "token:secret" }));
+  BOT_TOKEN: "token:secret",
+}));
 mock.module("../../packages/infra/logger", () => ({
   logger: loggerStub({ error: loggerError }),
 }));

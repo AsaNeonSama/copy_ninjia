@@ -135,7 +135,7 @@
 | `/qa query`<br>`/qa query <问题文本>` | 群成员 | 列出本群所有的自定义问答或精确查询某一条；带交互翻页按钮（看板长期保留，未查到的提示按 `COMMAND_MESSAGE_AUTO_DELETE_MS` 自删） |
 | `/qa remove <问题文本>` | `isCanControllQaPermission` | 删除本群中指定的自定义问答条目 |
 | `/permission query`<br>`/permission help` | 用户/频道身份 | 查询自身、回复对象或指定目标的完整权限列表，或以 JSON 列出权限说明（看板长期保留） |
-| `/permission …` | `SUPER_ADMIN_USER_ID` | 修改已在白名单中的用户/频道单项权限；支持传入 `all` 一键开启全部权限 |
+| `/permission …` | `SUPER_ADMIN_USER_ID` | 修改用户/频道单项权限或传入 `all` 一键开启全部权限；目标尚不在永久白名单且未拉黑时，单项设 `true` 自动创建「仅该项 `true`、其余全 `false`」的永久白名单条目，`all` 自动创建全开条目，单项设 `false` 幂等返回不写库 |
 | `/white … enable\|disable` | 新增：`isCanWhiteOther`<br>删除：`SUPER_ADMIN_USER_ID` | 添加或移出白名单身份；授权人委托添加时仅赋予基础默认权限，自定义权限分配需超级管理员操作 |
 | `/bot_status` | `isCanViewBotStatus` | 查看服务器运行指标、模型就绪状态、Telegram 429 队列深度、AI 上下文容量、生效 gag 数量、当前翻译人数及本群各项开关 |
 | `/init enable\|disable` | `SUPER_ADMIN_USER_ID` | 开启或关闭当前群组的机器人业务接管总开关 |
@@ -182,9 +182,9 @@
 - 动作成功执行的消息将长期保留；若目标缺失、参数错误或用户点击了菜单中的 `/x` 占位说明项，提示消息将在 `COMMAND_MESSAGE_AUTO_DELETE_MS` 后自动清理。
 
 > [!TIP]
-> **中文动作命令无需预先注册**，系统支持任意匹配 `CJK_ACTION_COMMAND_PATTERN` 的动作组合（如 `/咬`、`/抱`、`/摸摸`）。由于 Telegram 原生菜单仅支持 ASCII 字符：
+> **中文动作命令无需预先注册**，系统支持任意匹配 `CJK_ACTION_COMMAND_PATTERN` 的动作组合（如 `/咬`、`/抱`、`/摸摸`、`/摸摸头`）。由于 Telegram 原生菜单仅支持 ASCII 字符：
 > - 中文动作命令不会出现在官方输入候选菜单中；菜单中使用 `/x` 作为语法占位说明项，点击会收到使用示例。
-> - 超出 `CJK_ACTION_COMMAND_PATTERN` 长度上限的输入（如 `/咬咬咬`）不会被识别为动作命令，将作为常规群聊消息处理。
+> - 超出 `CJK_ACTION_COMMAND_PATTERN` 长度上限（`CJK_ACTION_WORD_MAX_LENGTH` 字）的输入（如 `/咬咬咬咬`）不会被识别为动作命令，将作为常规群聊消息处理。
 > - 系统配备了全局滑动窗口限流：在 `CJK_ACTION_RATE_LIMIT_WINDOW_MS` 窗口内，全实例最多处理 `CJK_ACTION_RATE_LIMIT_MAX_CALLS_PER_WINDOW` 次动作命令，超出配额的请求将静默丢弃。
 
 #### 4. 群问答：`/qa` 全生命周期
@@ -235,7 +235,7 @@
 
 #### 8. 广告检测与防冲群
 - **`/ad_detect`（智能广告拦截）**：
-  - **三级串行判定**：同一发送者短时间内的连发消息先聚合为消息串，检测队列每隔 `AD_DETECT_QUEUE_TICK_MS` 抽取一批，依次按「贴纸包黑名单快路径（Worker 持有计数镜像，非零时经双工桥向主线程 768 条共享 LRU 缓存 / SQLite `ad_pack_blacklists` 核对）→ 自定义表情包黑名单（Worker 持有计数镜像，非零时经主线程统一 Telegram 出站查询并通过同一主线程 768 LRU / SQLite 核对）→ AI 多模态与文本广告识别模型（`agent.ad_detect` 与 `samples`）」判定。AI 阶段同步审查发送者自身发出的正文、图片、图片文档、贴纸与自定义表情（单串最多附带 `AD_DETECT_MAX_IMAGES_PER_BUNDLE` 张图像，支持在 `provider: "google"` 下通过 `use_decision: true` 使用 Google Decisions API；不支持视觉输入的生成式模型会自动退化为纯文本判定）。纯网络代理节点链接（如 `vless://`、`vmess://`、`trojan://`、`ss://`）不附带招募或营销导流文案时，不判为广告。
+  - **三级串行判定**：同一发送者短时间内的连发消息先聚合为消息串，检测队列每隔 `AD_DETECT_QUEUE_TICK_MS` 抽取一批，依次按「贴纸包黑名单快路径（Worker 持有计数镜像，非零时经双工桥向主线程 768 条共享 LRU 缓存 / SQLite `ad_pack_blacklists` 核对）→ 自定义表情包黑名单（Worker 持有计数镜像，非零时经主线程统一 Telegram 出站查询并通过同一主线程 768 LRU / SQLite 核对）→ AI 多模态与文本广告识别模型（`agent.ad_detect` 与 `samples`）」判定。AI 阶段同步审查发送者自身发出的正文、图片、图片文档、贴纸与自定义表情（单串最多附带 `AD_DETECT_MAX_IMAGES_PER_BUNDLE` 张图像，支持在 `provider: "google"` 与 `provider: "openai"` 下通过 `use_decision: true` 使用 Google / OpenAI Decisions API；不支持视觉输入的生成式模型会自动退化为纯文本判定）。纯网络代理节点链接（如 `vless://`、`vmess://`、`trojan://`、`ss://`）不附带招募或营销导流文案时，不判为广告。
   - **违规处置、自动拉黑与播报**：任一环节命中后立即撤回涉事消息，并按 `ad_detect.json` 的 `punishment` 执行处罚（`mute` 在本群限时或永久禁言；`kick` 移出本群，按配置只踢不封、仅本群封禁，或写入永久黑名单并在全部受管群封禁；频道身份在全局封禁以外的设置下只撤回消息），同时在群内播发含命中理由与处罚结果的公告（按 `COMMAND_MESSAGE_AUTO_DELETE_MS` 自删）。当直接广告命中由 AI 归因到贴纸包或自定义表情包时（排除 `stickers.json` 自用贴纸包，且不包含仅引用/转发他人的 `referencedOnly` 警告），系统会自动写入主线程 768 条共享 LRU 缓存与计数（不设条数硬上限）、同步最新计数至 Anti-Raid Worker，并经 `"adPackBlacklist"` 落盘领域刷新至 SQLite `ad_pack_blacklists`（刷盘未确认时记警告日志并在内存中保留待 Disk I/O 重放；运行期不会改写 `config/dynamic/ad_detect.json`）。
   - **全局广告包黑名单子命令**：`/ad_detect <sticker|emoji> <list [页码]|add [包名...]|remove [包名...]>` 与按群开关 `/ad_detect enable|disable` 解耦，统一校验 `isCanControllAdDetectPermission`（超级管理员恒持有），且直接读写 SQLite `ad_pack_blacklists`、不检查 `ad_detect.json` 或 `agent.ad_detect` 就绪度。所有回执经 `replyCommandNotice` 发送（群内按 `COMMAND_MESSAGE_AUTO_DELETE_MS` 自动删除，并落在触发消息所在的论坛话题）；所有增删均记录 `operation` 审计日志（`[TelegramCommand] /ad_detect blacklist`）：
     - `list [页码]`：经 SQLite 游标冷读（不污染主线程 768 LRU 热缓存）按 ASCII 升序每页展示 20 条并显示当前总条数；页码须为无前导零的安全正整数。

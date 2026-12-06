@@ -8,7 +8,7 @@ import {
   ANTI_RAID_PER_MINUTE_LIMIT,
   JOIN_WINDOW_MS,
 } from "../../packages/consts/antiRaid/lockdown";
-import { VERIFICATION_TIMEOUT_MS } from "../../packages/consts/antiRaid/verification";
+import { KICKED_REJOIN_GRACE_MS, VERIFICATION_TIMEOUT_MS } from "../../packages/consts/antiRaid/verification";
 import {
   effectKinds,
   joinEvent,
@@ -17,10 +17,8 @@ import {
   pendingState,
 } from "../helpers/verificationStateFixtures";
 
-/** 已要求过回复式提醒的 pending：三个字段同真并带锚点（唯一写入点见 states/verification/pending.ts）。 */
+/** 已要求过回复式提醒的 pending：登记回复锚点即等价于已请求回复式提醒且取代原提醒（见 states/verification/pending.ts）。 */
 const REPLY_REMINDER_REQUESTED: Partial<PendingState> = {
-  replyReminderRequested: true,
-  reminderSuperseded: true,
   welcomeAnchorMessageId: 40,
 };
 
@@ -219,7 +217,7 @@ describe("join：重复投递（chat_member 与服务消息各到一次）", () 
 
   test("豁免入群在踢人请求发出前到达 → 失效旧动作并撤销刷群计数", () => {
     const state = kickPendingState({ requestedAt: 12_345, countedJoinAt: 12_345 });
-    const { next, effects } = transitionVerification(state, joinEvent({ identityExempt: true }));
+    const { next, effects } = transitionVerification(state, joinEvent({ identityExempt: true, now: 12_345 }));
     expect(next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
     expect(effects).toEqual([{ kind: "retractJoinCount", joinedAt: 12_345 }]);
   });
@@ -227,7 +225,7 @@ describe("join：重复投递（chat_member 与服务消息各到一次）", () 
   test("重进补踢建出的占位没计过数 → 晚到的豁免一格都不撤", () => {
     // 这一路 joinCreatesNewRecord 为 false（状态已存在），调用方没有 recordJoin：晚到的豁免不撤销任何计数。
     const state = kickPendingState({ requestedAt: 12_345 });
-    const { next, effects } = transitionVerification(state, joinEvent({ identityExempt: true }));
+    const { next, effects } = transitionVerification(state, joinEvent({ identityExempt: true, now: 12_345 }));
     expect(next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
     expect(effects).toEqual([]);
   });
@@ -239,11 +237,251 @@ describe("join：重复投递（chat_member 与服务消息各到一次）", () 
     expect(effects).toEqual([{ kind: "logUncancelableKickExemption", label: "杂鱼A" }]);
   });
 
-  test("豁免入群撞上已有 KICKED 占位 → 保持占位不动，只留一条日志方便人工纠正", () => {
-    const state = kickedState();
-    const { next, effects } = transitionVerification(state, joinEvent({ identityExempt: true }));
+  test("评论区豁免入群在踢人请求发出前撞上 KICK_PENDING → 转 EXEMPT、按需撤计数并补发欢迎语，不删入群公告", () => {
+    const counted = kickPendingState({
+      requestedAt: 12_345,
+      countedJoinAt: 12_345,
+      announcementMessageId: 10,
+    });
+    const countedResult = transitionVerification(
+      counted,
+      joinEvent({ recentComment: { messageId: 55 }, now: 12_345 })
+    );
+    expect(countedResult.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(countedResult.effects).toEqual([
+      { kind: "retractJoinCount", joinedAt: 12_345 },
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 55 },
+    ]);
+
+    const uncountedEffectStarted = kickPendingState({
+      requestedAt: 12_345,
+      countedJoinAt: undefined,
+      announcementMessageId: 10,
+      effectStarted: true,
+      executionStarted: false,
+    });
+    const uncountedResult = transitionVerification(
+      uncountedEffectStarted,
+      joinEvent({ isBot: true, label: "杂鱼Bot", recentComment: { messageId: 56 }, now: 12_345 })
+    );
+    expect(uncountedResult.next).toEqual({ kind: "exempt", label: "杂鱼Bot", isBot: true });
+    expect(uncountedResult.effects).toEqual([
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼Bot", anchorMessageId: 56 },
+    ]);
+  });
+
+  test("评论区豁免入群在踢人请求已发出后撞上 KICK_PENDING → 保持占位并记录不可撤销诊断，不发欢迎语", () => {
+    const state = kickPendingState({
+      requestedAt: 12_345,
+      countedJoinAt: 12_345,
+      executionStarted: true,
+    });
+    const { next, effects } = transitionVerification(
+      state,
+      joinEvent({ recentComment: { messageId: 55 }, now: 12_345 })
+    );
     expect(next).toBe(state);
     expect(effects).toEqual([{ kind: "logUncancelableKickExemption", label: "杂鱼A" }]);
+  });
+
+  test("身份豁免与评论区线索同时命中 KICK_PENDING → 仅按身份豁免处理，不发评论区欢迎语", () => {
+    const state = kickPendingState({ requestedAt: 12_345, countedJoinAt: 12_345 });
+    const { next, effects } = transitionVerification(
+      state,
+      joinEvent({ identityExempt: true, recentComment: { messageId: 55 }, now: 12_345 })
+    );
+    expect(next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(effects).toEqual([{ kind: "retractJoinCount", joinedAt: 12_345 }]);
+  });
+
+  test("豁免入群撞上宽限期内 KICKED 占位（含边界）→ 保持占位不动，只留诊断不发欢迎语", () => {
+    const state = kickedState({ kickedAt: 10_000 });
+    const atBoundary = transitionVerification(
+      state,
+      joinEvent({ identityExempt: true, now: 10_000 + KICKED_REJOIN_GRACE_MS })
+    );
+    expect(atBoundary.next).toBe(state);
+    expect(atBoundary.effects).toEqual([{ kind: "logUncancelableKickExemption", label: "杂鱼A" }]);
+
+    const commentAtBoundary = transitionVerification(
+      state,
+      joinEvent({ recentComment: { messageId: 55 }, now: 10_000 + KICKED_REJOIN_GRACE_MS })
+    );
+    expect(commentAtBoundary.next).toBe(state);
+    expect(commentAtBoundary.effects).toEqual([{ kind: "logUncancelableKickExemption", label: "杂鱼A" }]);
+  });
+
+  test("KICKED 占位超出宽限期或墙钟回拨后遇豁免重新入群 → 转为新 EXEMPT，评论区豁免补发欢迎语且不记误踢诊断", () => {
+    const state = kickedState({ kickedAt: 10_000 });
+    const identityRejoin = transitionVerification(
+      state,
+      joinEvent({ identityExempt: true, now: 10_000 + KICKED_REJOIN_GRACE_MS + 1 })
+    );
+    expect(identityRejoin.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(identityRejoin.effects).toEqual([]);
+
+    const commentRejoin = transitionVerification(
+      state,
+      joinEvent({
+        label: "杂鱼Bot",
+        isBot: true,
+        recentComment: { messageId: 55 },
+        now: 10_000 + KICKED_REJOIN_GRACE_MS + 1,
+      })
+    );
+    expect(commentRejoin.next).toEqual({ kind: "exempt", label: "杂鱼Bot", isBot: true });
+    expect(commentRejoin.effects).toEqual([
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼Bot", anchorMessageId: 55 },
+    ]);
+
+    const rollbackRejoin = transitionVerification(
+      state,
+      joinEvent({ identityExempt: true, now: 9_999 })
+    );
+    expect(rollbackRejoin.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(rollbackRejoin.effects).toEqual([]);
+  });
+
+  test("KICK_PENDING 未发踢人请求且超出宽限期遇豁免重新入群 → 转 EXEMPT、不撤旧计数，按 effectStarted 清理旧公告并按需欢迎", () => {
+    const fresh = kickPendingState({
+      requestedAt: 10_000,
+      countedJoinAt: 10_000,
+      announcementMessageId: 10,
+      effectStarted: false,
+      executionStarted: false,
+    });
+    const identityRejoin = transitionVerification(
+      fresh,
+      joinEvent({
+        identityExempt: true,
+        announcementMessageId: 99,
+        now: 10_000 + KICKED_REJOIN_GRACE_MS + 1,
+      })
+    );
+    expect(identityRejoin.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(identityRejoin.effects).toEqual([{ kind: "deleteMessage", messageId: 10 }]);
+
+    const commentRejoin = transitionVerification(
+      fresh,
+      joinEvent({
+        recentComment: { messageId: 55 },
+        announcementMessageId: undefined,
+        now: 10_000 + KICKED_REJOIN_GRACE_MS + 1,
+      })
+    );
+    expect(commentRejoin.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(commentRejoin.effects).toEqual([
+      { kind: "deleteMessage", messageId: 10 },
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 55 },
+    ]);
+
+    const effectStarted = kickPendingState({
+      requestedAt: 10_000,
+      countedJoinAt: 10_000,
+      announcementMessageId: 10,
+      effectStarted: true,
+      executionStarted: false,
+    });
+    expect(
+      transitionVerification(
+        effectStarted,
+        joinEvent({ identityExempt: true, announcementMessageId: 99, now: 10_000 + KICKED_REJOIN_GRACE_MS + 1 })
+      )
+    ).toEqual({
+      next: { kind: "exempt", label: "杂鱼A", isBot: false },
+      effects: [],
+    });
+    expect(
+      transitionVerification(
+        effectStarted,
+        joinEvent({ recentComment: { messageId: 56 }, now: 10_000 + KICKED_REJOIN_GRACE_MS + 1 })
+      )
+    ).toEqual({
+      next: { kind: "exempt", label: "杂鱼A", isBot: false },
+      effects: [{ kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 56 }],
+    });
+
+    const noAnnouncement = kickPendingState({
+      requestedAt: 10_000,
+      countedJoinAt: 10_000,
+      announcementMessageId: undefined,
+      effectStarted: false,
+      executionStarted: false,
+    });
+    expect(
+      transitionVerification(
+        noAnnouncement,
+        joinEvent({ identityExempt: true, now: 10_000 + KICKED_REJOIN_GRACE_MS + 1 })
+      )
+    ).toEqual({
+      next: { kind: "exempt", label: "杂鱼A", isBot: false },
+      effects: [],
+    });
+  });
+
+  test("KICK_PENDING 在宽限期边界内或携带同号入群公告遇豁免 → 仍按同一次入群撤回计数且不删旧公告", () => {
+    const state = kickPendingState({
+      requestedAt: 10_000,
+      countedJoinAt: 10_000,
+      announcementMessageId: 10,
+      effectStarted: false,
+      executionStarted: false,
+    });
+    const atBoundary = transitionVerification(
+      state,
+      joinEvent({
+        identityExempt: true,
+        announcementMessageId: 99,
+        now: 10_000 + KICKED_REJOIN_GRACE_MS,
+      })
+    );
+    expect(atBoundary.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(atBoundary.effects).toEqual([{ kind: "retractJoinCount", joinedAt: 10_000 }]);
+
+    const sameAnnouncement = transitionVerification(
+      state,
+      joinEvent({
+        recentComment: { messageId: 57 },
+        announcementMessageId: 10,
+        now: 10_000 + KICKED_REJOIN_GRACE_MS + 1,
+      })
+    );
+    expect(sameAnnouncement.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(sameAnnouncement.effects).toEqual([
+      { kind: "retractJoinCount", joinedAt: 10_000 },
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 57 },
+    ]);
+  });
+
+  test("KICK_PENDING 已发出踢人请求后即使超出宽限期遇豁免重新入群 → 维持原占位并记不可撤销诊断", () => {
+    const state = kickPendingState({
+      requestedAt: 10_000,
+      countedJoinAt: 10_000,
+      announcementMessageId: 10,
+      effectStarted: true,
+      executionStarted: true,
+    });
+    const identityRejoin = transitionVerification(
+      state,
+      joinEvent({
+        identityExempt: true,
+        announcementMessageId: 99,
+        now: 10_000 + KICKED_REJOIN_GRACE_MS + 1,
+      })
+    );
+    expect(identityRejoin.next).toBe(state);
+    expect(identityRejoin.effects).toEqual([{ kind: "logUncancelableKickExemption", label: "杂鱼A" }]);
+
+    const commentRejoin = transitionVerification(
+      state,
+      joinEvent({
+        recentComment: { messageId: 58 },
+        announcementMessageId: 99,
+        now: 10_000 + KICKED_REJOIN_GRACE_MS + 1,
+      })
+    );
+    expect(commentRejoin.next).toBe(state);
+    expect(commentRejoin.effects).toEqual([{ kind: "logUncancelableKickExemption", label: "杂鱼A" }]);
   });
 
   test("豁免入群撞上已有 EXEMPT 占位 → 保持占位不动，无需额外日志（本就已经豁免，没有被误踢）", () => {
@@ -281,7 +519,6 @@ describe("trackedMessage", () => {
     expect("messageIds" in state).toBeFalse();
     expect(state.trackedMessageTimes).toEqual([1_000]);
     expect(state.reminderMessageId).toBeUndefined();
-    expect(state.reminderSuperseded).toBe(true);
     expect(state.welcomeAnchorMessageId).toBe(40);
     // 补发提醒排在删旧提醒之前：解释器会 await deleteMessage，等待期间状态可能被其它投递替换。
     expect(effects).toEqual([
@@ -459,5 +696,180 @@ describe("trackedMessage", () => {
     const { next, effects } = transitionVerification(state, { type: "trackedMessage", messageId: 43, inCommentThread: false, now: 1_000 });
     expect(next).toBe(state);
     expect(effects).toEqual([]);
+  });
+
+  test("KICK_PENDING 收到评论区发言：未发出踢人请求时转 EXEMPT、按需撤计数并发欢迎语，不删入群公告", () => {
+    const counted = kickPendingState({
+      label: "杂鱼A",
+      isBot: false,
+      requestedAt: 9_000,
+      countedJoinAt: 9_000,
+      announcementMessageId: 10,
+      effectStarted: false,
+      executionStarted: false,
+    });
+    const countedResult = transitionVerification(counted, {
+      type: "trackedMessage",
+      messageId: 70,
+      inCommentThread: true,
+      now: 9_500,
+    });
+    expect(countedResult.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(countedResult.effects).toEqual([
+      { kind: "retractJoinCount", joinedAt: 9_000 },
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 70 },
+    ]);
+
+    const uncounted = kickPendingState({
+      label: "杂鱼Bot",
+      isBot: true,
+      requestedAt: 9_000,
+      countedJoinAt: undefined,
+      announcementMessageId: 11,
+      effectStarted: true,
+      executionStarted: false,
+    });
+    const uncountedResult = transitionVerification(uncounted, {
+      type: "trackedMessage",
+      messageId: 71,
+      inCommentThread: true,
+      now: 9_500,
+    });
+    expect(uncountedResult.next).toEqual({ kind: "exempt", label: "杂鱼Bot", isBot: true });
+    expect(uncountedResult.effects).toEqual([
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼Bot", anchorMessageId: 71 },
+    ]);
+  });
+
+  test("KICK_PENDING 收到评论区发言：已发出踢人请求时保持状态并记不可撤销诊断；普通发言始终无副作用", () => {
+    const started = kickPendingState({
+      label: "杂鱼A",
+      requestedAt: 9_000,
+      countedJoinAt: 9_000,
+      announcementMessageId: 10,
+      effectStarted: true,
+      executionStarted: true,
+    });
+    const commentResult = transitionVerification(started, {
+      type: "trackedMessage",
+      messageId: 72,
+      inCommentThread: true,
+      now: 9_500,
+    });
+    expect(commentResult.next).toBe(started);
+    expect(commentResult.effects).toEqual([
+      { kind: "logUncancelableKickExemption", label: "杂鱼A" },
+    ]);
+
+    for (const executionStarted of [false, true]) {
+      const state = kickPendingState({
+        requestedAt: 9_000,
+        countedJoinAt: 9_000,
+        announcementMessageId: 10,
+        executionStarted,
+      });
+      const normalResult = transitionVerification(state, {
+        type: "trackedMessage",
+        messageId: 73,
+        inCommentThread: false,
+        now: 9_500,
+      });
+      expect(normalResult.next).toBe(state);
+      expect(normalResult.effects).toEqual([]);
+    }
+  });
+
+  test("冷缓存确认对 KICK_PENDING 不要求 allowFloodTerminalExemption，按 executionStarted 分流", () => {
+    for (const allowFloodTerminalExemption of [false, true]) {
+      const counted = kickPendingState({
+        label: "杂鱼A",
+        isBot: false,
+        requestedAt: 8_000,
+        countedJoinAt: 8_000,
+        announcementMessageId: 10,
+      });
+      const countedResult = transitionVerification(counted, {
+        type: "confirmedThreadComment",
+        messageId: 80,
+        allowFloodTerminalExemption,
+      });
+      expect(countedResult.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+      expect(countedResult.effects).toEqual([
+        { kind: "retractJoinCount", joinedAt: 8_000 },
+        { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 80 },
+      ]);
+
+      const uncounted = kickPendingState({
+        label: "杂鱼B",
+        isBot: true,
+        requestedAt: 8_000,
+        countedJoinAt: undefined,
+        effectStarted: true,
+        executionStarted: false,
+      });
+      const uncountedResult = transitionVerification(uncounted, {
+        type: "confirmedThreadComment",
+        messageId: 81,
+        allowFloodTerminalExemption,
+      });
+      expect(uncountedResult.next).toEqual({ kind: "exempt", label: "杂鱼B", isBot: true });
+      expect(uncountedResult.effects).toEqual([
+        { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼B", anchorMessageId: 81 },
+      ]);
+
+      const started = kickPendingState({
+        label: "杂鱼C",
+        requestedAt: 8_000,
+        countedJoinAt: 8_000,
+        effectStarted: true,
+        executionStarted: true,
+      });
+      const startedResult = transitionVerification(started, {
+        type: "confirmedThreadComment",
+        messageId: 82,
+        allowFloodTerminalExemption,
+      });
+      expect(startedResult.next).toBe(started);
+      expect(startedResult.effects).toEqual([
+        { kind: "logUncancelableKickExemption", label: "杂鱼C" },
+      ]);
+    }
+  });
+
+  test("KICK_PENDING 经 kickRequestSent 锁门后评论区确认记诊断，kickRequestFailed 复位后恢复可豁免", () => {
+    const state = kickPendingState({
+      label: "杂鱼A",
+      requestedAt: 12_345,
+      countedJoinAt: 12_345,
+      announcementMessageId: 10,
+    });
+    transitionVerification(state, { type: "terminalPersisted" });
+    transitionVerification(state, { type: "kickRequestSent", attemptState: state });
+    expect(state.executionStarted).toBeTrue();
+
+    const blocked = transitionVerification(state, {
+      type: "confirmedThreadComment",
+      messageId: 90,
+      allowFloodTerminalExemption: false,
+    });
+    expect(blocked.next).toBe(state);
+    expect(blocked.effects).toEqual([
+      { kind: "logUncancelableKickExemption", label: "杂鱼A" },
+    ]);
+
+    transitionVerification(state, { type: "kickRequestFailed", attemptState: state });
+    expect(state.executionStarted).toBeFalse();
+    expect(state.effectStarted).toBeTrue();
+
+    const exempted = transitionVerification(state, {
+      type: "confirmedThreadComment",
+      messageId: 90,
+      allowFloodTerminalExemption: false,
+    });
+    expect(exempted.next).toEqual({ kind: "exempt", label: "杂鱼A", isBot: false });
+    expect(exempted.effects).toEqual([
+      { kind: "retractJoinCount", joinedAt: 12_345 },
+      { kind: "sendWelcome", variant: "channelComment", targetLabel: "杂鱼A", anchorMessageId: 90 },
+    ]);
   });
 });

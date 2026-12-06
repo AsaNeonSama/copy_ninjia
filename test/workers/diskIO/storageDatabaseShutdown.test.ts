@@ -7,7 +7,6 @@ import { IDENTITY_WRITE_FLUSH_INTERVAL_MS } from "../../../packages/consts/ident
 import { STORAGE_WRITE_MAX_FAILURES } from "../../../packages/consts/diskIO/business";
 import {
   closeStorageDatabase,
-  enableStorageDatabaseWal,
   openStorageDatabase,
 } from "../../../packages/database/interact/connection";
 import {
@@ -21,6 +20,7 @@ import { flushStorageDatabase } from "../../../packages/workers/diskIO/storageDa
 import { handleIdentityPolicyWrite } from "../../../packages/workers/diskIO/storageDatabase/identityPolicy";
 import { closeStorageDatabaseForShutdown } from "../../../packages/workers/diskIO/storageDatabase/shutdown";
 import { clearStorageBusinessTables } from "../../../scripts/fixtures/storageDatabase";
+import { enableStorageDatabaseWal } from "../../helpers/storageDatabase";
 import {
   hydrateStorageDatabase,
   whitelistWrite,

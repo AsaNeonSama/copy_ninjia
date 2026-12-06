@@ -35,6 +35,7 @@ import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types
 import {
   collectNodeText,
   findElements,
+  getReactPropHandler,
   hasClass,
   installMiniDom,
 } from "../helpers/miniAppDom";
@@ -60,29 +61,6 @@ function buildStaticItems(): readonly Readonly<MiniAppConfigFileItem>[] {
       exists: true,
     })
   );
-}
-
-/** 从 React 纤维属性桶中提取绑定的合成事件处理器。 */
-function getReactPropHandler(
-  node: MiniDomNode,
-  propName: string
-): ((event: Record<string, unknown>) => void) | undefined {
-  const record: Record<string, unknown> = node as unknown as Record<
-    string,
-    unknown
-  >;
-  for (const key of Object.keys(record)) {
-    if (key.startsWith("__reactProps$")) {
-      const propsObj: Record<string, unknown> | undefined = record[key] as
-        | Record<string, unknown>
-        | undefined;
-      const handler: unknown = propsObj?.[propName];
-      if (typeof handler === "function") {
-        return handler as (event: Record<string, unknown>) => void;
-      }
-    }
-  }
-  return undefined;
 }
 
 afterEach((): void => {

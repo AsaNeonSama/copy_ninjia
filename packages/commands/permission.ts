@@ -3,14 +3,25 @@ import { chatAtmosphere } from "../infra/atmosphere";
 import type { CommandContext, Context } from "grammy";
 import type { CachedUser } from "../types/chatState";
 import type {
+  TelegramIdentityMetadata,
   WhitelistPermissionKey,
   WhitelistPermissions,
 } from "../types/identityPolicy";
 import type { SetWhitelistPermissionResult } from "../infra/identityPolicy/whitelist";
 import { explicitReplyTo, forumTopicThreadId } from "../libs/forumTopic";
 import { commandArgumentTokens } from "./arguments";
-import { WHITELIST_PERMISSION_ALL_COMMAND, WHITELIST_PERMISSION_HELP_COMMAND, WHITELIST_PERMISSION_JSON_INDENT, WHITELIST_PERMISSION_JSON_LANGUAGE, WHITELIST_PERMISSION_KEY_BY_LOWERCASE, WHITELIST_PERMISSION_KEYS, WHITELIST_PERMISSION_QUERY_COMMAND } from "../consts/whitelist";
-
+import {
+  NON_WHITELIST_PERMISSIONS,
+  WHITELIST_PERMISSION_ALL_COMMAND,
+  WHITELIST_PERMISSION_HELP_COMMAND,
+  WHITELIST_PERMISSION_JSON_INDENT,
+  WHITELIST_PERMISSION_JSON_LANGUAGE,
+  WHITELIST_PERMISSION_KEY_BY_LOWERCASE,
+  WHITELIST_PERMISSION_KEYS,
+  WHITELIST_PERMISSION_QUERY_COMMAND,
+} from "../consts/whitelist";
+import { clearIdentityAdDetection } from "../antiRaid";
+import { isUserBlocked } from "../infra/blocklist/membership";
 import {
   enableAllWhitelistPermissions,
   getWhitelistPermissionQueryView,
@@ -24,6 +35,7 @@ import { escapeMarkdownV2, markdownV2Pre } from "../libs/telegramMarkdown";
 
 import {
   confirmIdentityPolicyPersisted,
+  identityMetadataFromCachedUser,
   isIdentityPolicyCached,
   prefetchIdentityPolicies,
 } from "../infra/identityStorage";
@@ -184,9 +196,23 @@ type PermissionMutation =
   | { readonly kind: "all" }
   | { readonly kind: "set"; readonly key: WhitelistPermissionKey; readonly value: boolean };
 
+/** 权限修改临界区内的判定与写入结果。 */
+type PermissionMutationOutcome =
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "blocked" }
+  | {
+    readonly kind: "updated";
+    readonly created: boolean;
+    readonly result: SetWhitelistPermissionResult;
+  };
+
 /**
- * 超级管理员修改已在白名单里的身份：`/permission [目标] all` 全部开启，
+ * 超级管理员修改用户或频道权限：`/permission [目标] all` 全部开启，
  * `/permission [目标] <权限名> <true|false>` 设置单项。
+ * 目标尚不在永久白名单时：
+ * - 单项设为 `false` 幂等返回「原本就是 false」，不创建白名单条目也不写库；
+ * - 单项设为 `true` 或执行 `all` 时，先拦截黑名单目标，再自动以其余权限全 `false`
+ *   （或全 `true`）写入永久白名单并通知 Worker 清理广告检测状态。
  * @param ctx grammY 命令上下文。
  * @param tokens 已分词的命令参数列表。
  */
@@ -225,7 +251,7 @@ async function handlePermissionMutation(
     rawArgument: targetArgument,
     acceptUserId: true,
     acceptChatId: true,
-    // 「目标不在白名单」判定与逐项权限写入都读目标的名单结论。
+    // 黑名单互斥判定、白名单存在性判定与逐项权限写入都读目标的名单结论。
     requireIdentityPolicies: true,
     // 与 /block、/block disable、/white 同一道闸：目标解析得到当前群自己的 identity
     // （匿名管理员皮套）时，发送 currentChatTargetText 并返回 undefined（见
@@ -241,60 +267,82 @@ async function handlePermissionMutation(
     return;
   }
 
-  let result: SetWhitelistPermissionResult;
+  let outcome: PermissionMutationOutcome;
   try {
-    const outcome:
-      | { readonly kind: "unavailable" }
-      | { readonly kind: "notWhitelisted" }
-      | { readonly kind: "updated"; readonly result: SetWhitelistPermissionResult } =
-        await runProtectedIdentityMutation(
-          async (): Promise<
-            | { readonly kind: "unavailable" }
-            | { readonly kind: "notWhitelisted" }
-            | { readonly kind: "updated"; readonly result: SetWhitelistPermissionResult }
-          > => {
-            if (!isIdentityPolicyCached(target.id) && !await prefetchIdentityPolicies([target.id])) {
-              return { kind: "unavailable" };
-            }
-            if (!isWhitelisted(target.id)) {
-              return { kind: "notWhitelisted" };
-            }
+    outcome = await runProtectedIdentityMutation(
+      async (): Promise<PermissionMutationOutcome> => {
+        if (!isIdentityPolicyCached(target.id) && !await prefetchIdentityPolicies([target.id])) {
+          return { kind: "unavailable" };
+        }
+        const wasWhitelisted: boolean = isWhitelisted(target.id);
+        if (!wasWhitelisted) {
+          if (mutation.kind === "set" && !mutation.value) {
             return {
               kind: "updated",
-              result: mutation.kind === "all"
-                ? enableAllWhitelistPermissions(target.id)
-                : setWhitelistPermission({ id: target.id, key: mutation.key, value: mutation.value }),
+              created: false,
+              result: { changed: false, permissions: NON_WHITELIST_PERMISSIONS },
             };
           }
-        );
-    if (outcome.kind === "unavailable") {
-      await replyCommandNotice(ctx, chatAtmosphere().IDENTITY_POLICY_UNAVAILABLE_TEXT);
-      return;
+          if (isUserBlocked(target.id)) {
+            return { kind: "blocked" };
+          }
+          const meta: TelegramIdentityMetadata = identityMetadataFromCachedUser(target);
+          return {
+            kind: "updated",
+            created: true,
+            result: mutation.kind === "all"
+              ? enableAllWhitelistPermissions(target.id, meta)
+              : setWhitelistPermission({
+                id: target.id,
+                key: mutation.key,
+                value: mutation.value,
+                meta,
+              }),
+          };
+        }
+        return {
+          kind: "updated",
+          created: false,
+          result: mutation.kind === "all"
+            ? enableAllWhitelistPermissions(target.id)
+            : setWhitelistPermission({ id: target.id, key: mutation.key, value: mutation.value }),
+        };
+      }
+    );
+    if (outcome.kind === "updated") {
+      if (outcome.created) clearIdentityAdDetection(target.id);
+      await confirmIdentityPolicyPersisted("whitelist", target.id, !outcome.result.changed);
     }
-    if (outcome.kind === "notWhitelisted") {
-      const atmosphere: AtmosphereTexts = chatAtmosphere();
-      await replyCommandNotice(ctx, atmosphere.PERMISSION_COMMAND_TEXTS.targetNotWhitelisted(formatTargetLabel(target, atmosphere)));
-      return;
-    }
-    result = outcome.result;
-    await confirmIdentityPolicyPersisted("whitelist", target.id, !result.changed);
   } catch (error: unknown) {
     await reportWhitelistMutationFailure(ctx, target.id, error);
     return;
   }
+  if (outcome.kind === "unavailable") {
+    await replyCommandNotice(ctx, chatAtmosphere().IDENTITY_POLICY_UNAVAILABLE_TEXT);
+    return;
+  }
+  if (outcome.kind === "blocked") {
+    const atmosphere: AtmosphereTexts = chatAtmosphere();
+    await replyCommandNotice(ctx, atmosphere.PERMISSION_COMMAND_TEXTS.blocked(formatTargetLabel(target, atmosphere)));
+    return;
+  }
+  const result: SetWhitelistPermissionResult = outcome.result;
   const atmosphere: AtmosphereTexts = chatAtmosphere();
   const targetLabel: string = formatTargetLabel(target, atmosphere);
   let replyText: string;
   if (mutation.kind === "all") {
-    replyText = result.changed
-      ? atmosphere.PERMISSION_COMMAND_TEXTS.allEnabled(targetLabel)
-      : atmosphere.PERMISSION_COMMAND_TEXTS.allAlreadyEnabled(targetLabel);
+    replyText = outcome.created
+      ? atmosphere.PERMISSION_COMMAND_TEXTS.allCreated(targetLabel)
+      : result.changed
+        ? atmosphere.PERMISSION_COMMAND_TEXTS.allEnabled(targetLabel)
+        : atmosphere.PERMISSION_COMMAND_TEXTS.allAlreadyEnabled(targetLabel);
   } else {
     replyText = atmosphere.PERMISSION_COMMAND_TEXTS.permissionSet({
       targetLabel,
       key: mutation.key,
       value: mutation.value,
       changed: result.changed,
+      created: outcome.created,
     });
   }
   await replyCommandNotice(ctx, replyText);
@@ -303,7 +351,9 @@ async function handlePermissionMutation(
 /**
  * 处理 `/permission` 指令：
  * - **公开只读子命令**：任意身份均可执行 `help` 查看权限说明，或执行 `query [目标]` 查询自身/指定身份的权限看板。
- * - **超管修改分支**：仅超级管理员可修改已存在于白名单中的身份权限（新增或移除白名单成员由 `/white` 负责）。
+ * - **超管修改分支**：仅超级管理员可修改权限；对尚不在永久白名单且未拉黑的身份授予单项 `true` 或 `all` 时
+ *   自动建立永久白名单条目（单项 `true` 其余项全 `false`，`all` 全部为 `true`），设为 `false` 时幂等返回不写库；
+ *   默认权限加入与移除白名单仍由 `/white` 负责。
  * - **超管双重角色**：超级管理员作为发起人是唯一有权修改权限的身份；作为目标则一律被拒（其权限由身份直接赋予且恒为全开，
  *   不写入 SQLite 白名单表，见 `infra/identityPolicy/whitelist.ts` 的 `getEffectiveWhitelistPermissions`）。
  *

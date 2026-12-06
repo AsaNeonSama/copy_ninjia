@@ -20,6 +20,7 @@ import {
   hasDisallowedSecFetchSite,
   hasDisallowedSubresourceFetchMetadata,
   isAllowedRequestOriginUrl,
+  verifySameOriginRequestHeaders,
 } from "../middleware/headerGuard";
 import {
   hasMiniAppInitDataHeader,
@@ -336,37 +337,9 @@ export function authorizeMiniAppBundleAssetRequest(
       error: "DIRECT_NAVIGATION_FORBIDDEN",
     });
   }
-  const originHeader: string | null = headers.get("origin");
-  if (
-    originHeader !== null &&
-    originHeader.trim().length > 0 &&
-    !isAllowedRequestOriginUrl(originHeader, request, ctx.url)
-  ) {
-    return clearMiniAppPageGateCookieIfPresent(
-      accessErrorResponse(request, {
-        status: 403,
-        code: "CROSS_SITE_FORBIDDEN",
-        reason: "forbidden_user",
-        error: "CROSS_SITE_FORBIDDEN",
-      }),
-      request
-    );
-  }
-  const refererHeader: string | null = headers.get("referer");
-  if (
-    refererHeader !== null &&
-    refererHeader.trim().length > 0 &&
-    !isAllowedRequestOriginUrl(refererHeader, request, ctx.url)
-  ) {
-    return clearMiniAppPageGateCookieIfPresent(
-      accessErrorResponse(request, {
-        status: 403,
-        code: "CROSS_SITE_FORBIDDEN",
-        reason: "forbidden_user",
-        error: "CROSS_SITE_FORBIDDEN",
-      }),
-      request
-    );
+  const crossSiteResponse: Response | null = verifySameOriginRequestHeaders(ctx);
+  if (crossSiteResponse !== null) {
+    return clearMiniAppPageGateCookieIfPresent(crossSiteResponse, request);
   }
 
   const credential: MiniAppPageGateCredentialResult =

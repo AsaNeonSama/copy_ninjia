@@ -99,10 +99,12 @@ export function verifyMiniAppInitData({
   if (
     trimmedInitData.length > MINI_APP_MAX_INIT_DATA_LENGTH ||
     MINI_APP_CONTROL_CHARS_PATTERN.test(trimmedInitData) ||
-    !trimmedInitData.includes("hash=") ||
     !trimmedInitData.includes("auth_date=")
   ) {
     return { ok: false, reason: "malformed_init_data" };
+  }
+  if (!trimmedInitData.includes("hash=")) {
+    return { ok: false, reason: "missing_hash" };
   }
   const params: URLSearchParams = new URLSearchParams(trimmedInitData);
   const seenKeys: Set<string> = new Set<string>();
@@ -127,7 +129,10 @@ export function verifyMiniAppInitData({
     dataCheckLines.push(`${key}=${value}`);
   }
 
-  if (hashHex === undefined || !MINI_APP_SHA256_HEX_PATTERN.test(hashHex)) {
+  if (hashHex === undefined) {
+    return { ok: false, reason: "missing_hash" };
+  }
+  if (!MINI_APP_SHA256_HEX_PATTERN.test(hashHex)) {
     return { ok: false, reason: "malformed_init_data" };
   }
   if (authDateRaw === undefined || !MINI_APP_POSITIVE_INTEGER_PATTERN.test(authDateRaw)) {

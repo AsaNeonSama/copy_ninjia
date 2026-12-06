@@ -1,11 +1,11 @@
 import {
-  DATE_KEY_PATTERN,
   DAY_MS,
   FORMAT_MAX_TIMESTAMP_MS,
   FORMAT_MIN_TIMESTAMP_MS,
   MAX_EPOCH_MILLISECONDS,
 } from "../consts/time";
 import { getTimeZone, getTimeZoneState } from "../config/time";
+import { daysInGregorianMonth } from "./gregorianCalendar";
 import type { CurrentTimeResult, TimeZoneState } from "../types/time";
 
 /**
@@ -23,14 +23,38 @@ export function formatMinSec(ms: number): string {
 }
 
 /**
- * 严格判断 YYYY-MM-DD 是否为可往返的公历日期，拒绝被 Date 静默进位的非法公历日。
+ * 严格判断 YYYY-MM-DD 是否为合法的公历日期，拒绝非法月份、非 ASCII 数字与不存在的公历日。
  * @param value 待校验的日期字符串。
  * @returns 符合规范 YYYY-MM-DD 公历日期时返回 `true`。
  */
 export function isCanonicalDateKey(value: string): boolean {
-  if (!DATE_KEY_PATTERN.test(value)) return false;
-  const parsed: Date = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  if (value.length !== 10 || value.charCodeAt(4) !== 0x2d /* "-" */ || value.charCodeAt(7) !== 0x2d /* "-" */) {
+    return false;
+  }
+  const y0: number = value.charCodeAt(0) - 48;
+  const y1: number = value.charCodeAt(1) - 48;
+  const y2: number = value.charCodeAt(2) - 48;
+  const y3: number = value.charCodeAt(3) - 48;
+  const m0: number = value.charCodeAt(5) - 48;
+  const m1: number = value.charCodeAt(6) - 48;
+  const d0: number = value.charCodeAt(8) - 48;
+  const d1: number = value.charCodeAt(9) - 48;
+  if (
+    (y0 >>> 0) > 9 ||
+    (y1 >>> 0) > 9 ||
+    (y2 >>> 0) > 9 ||
+    (y3 >>> 0) > 9 ||
+    (m0 >>> 0) > 9 ||
+    (m1 >>> 0) > 9 ||
+    (d0 >>> 0) > 9 ||
+    (d1 >>> 0) > 9
+  ) {
+    return false;
+  }
+  const year: number = y0 * 1_000 + y1 * 100 + y2 * 10 + y3;
+  const month: number = m0 * 10 + m1;
+  const day: number = d0 * 10 + d1;
+  return month >= 1 && month <= 12 && day >= 1 && day <= daysInGregorianMonth(year, month);
 }
 
 /**

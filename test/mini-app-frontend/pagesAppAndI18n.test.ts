@@ -44,6 +44,7 @@ import {
   collectNodeText,
   findButtonByText,
   findElements,
+  getReactPropHandler,
   hasClass,
   installMiniDom,
 } from "../helpers/miniAppDom";
@@ -59,25 +60,6 @@ const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
 function route(key: string, handler: RouteHandler): void {
   routes.set(key, handler);
-}
-
-function getReactPropHandler(
-  node: MiniDomNode,
-  propName: string
-): ((event: Record<string, unknown>) => void) | undefined {
-  const record: Record<string, unknown> = node as unknown as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (key.startsWith("__reactProps$")) {
-      const propsObj: Record<string, unknown> | undefined = record[key] as
-        | Record<string, unknown>
-        | undefined;
-      const handler: unknown = propsObj?.[propName];
-      if (typeof handler === "function") {
-        return handler as (event: Record<string, unknown>) => void;
-      }
-    }
-  }
-  return undefined;
 }
 
 function sampleChatSummary(chatId: number = -1001, title: string = "受管群A"): Readonly<MiniAppChatSummary> {

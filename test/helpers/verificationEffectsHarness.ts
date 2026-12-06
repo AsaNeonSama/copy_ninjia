@@ -115,11 +115,6 @@ mock.module("../../packages/infra/telegram", () => ({
   deleteMessageAfter(params: { messageId: number; delayMs: number }): void {
     autoDeleted.push({ messageId: params.messageId, delayMs: params.delayMs });
   },
-  kickChatMember: async (params: { userId: number; isSupergroup?: boolean }): Promise<boolean> => {
-    kickedUserIds.push(params.userId);
-    kickChatKinds.push(params.isSupergroup);
-    return testState.kickSucceeds;
-  },
   kickChatMemberWithOutcome: async (
     params: { userId: number; isSupergroup?: boolean }
   ): Promise<"kicked" | "absent" | "forbidden" | "failed"> => {
@@ -201,9 +196,7 @@ export function pendingState(): VerificationState {
     invitedBy: INVITER_ID,
     reminderMessageId: undefined,
     replyReminderMessageId: undefined,
-    replyReminderRequested: false,
     welcomeAnchorMessageId: undefined,
-    reminderSuperseded: false,
     joinedAt: 1_000,
     expiresAt: 1_000 + 90_000,
   };

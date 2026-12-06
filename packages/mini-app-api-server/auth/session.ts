@@ -4,7 +4,6 @@
 
 export { commitMiniAppSessionAccess } from "./sessionCommit";
 export type {
-  CommitMiniAppSessionAccessOptions,
   CommitMiniAppSessionAccessResult,
   CommittedMiniAppSessionState,
 } from "./sessionCommit";

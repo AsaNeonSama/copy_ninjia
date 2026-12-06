@@ -168,7 +168,7 @@ done
 | `text` | **核心必备** | 主群聊回复生成、工具调用调度 | 必须与 `summary`、`media` 同时存在 |
 | `summary` | **核心必备** | 压缩长期对话记忆、生成贴纸包自然语言摘要 | 必须存在 |
 | `media` | **核心必备** | 图像理解、贴纸图像描述、语音消息识别转写 | 必须存在（多模态能力） |
-| `ad_detect` | 可选能力 | 多模态与文本广告消息判定分类器（支持文本、图片、贴纸与自定义表情；`provider: "google"` 支持可选 `use_decision` 调用 Google Decisions API）；刷屏禁言由独立的计数规则处理 | 缺省时广告检测停摆，不影响刷屏禁言 |
+| `ad_detect` | 可选能力 | 多模态与文本广告消息判定分类器（支持文本、图片、贴纸与自定义表情；`provider: "google"` 与 `provider: "openai"` 支持可选 `use_decision` 调用各自 Decisions API）；刷屏禁言由独立的计数规则处理 | 缺省时广告检测停摆，不影响刷屏禁言 |
 | `image` | 可选能力 | 注册 AI 生图工具（如 Grok Imagine、Imagen） | 缺省时 AI 对话不挂载生图工具 |
 | `tts` | 可选能力 | AI 语音回复、`/send` 代发语音与 cron 定时语音合成 | 缺省时 AI 语音工具关闭；`cron` 包含 `send_voice` 时强依赖此项 |
 | `web_search` | 可选能力 | 独立联网搜索工具（由专属模型执行内建检索） | 缺省时使用 `text` 模型自带的内建搜索 |
@@ -271,7 +271,7 @@ done
 
 | 键名 | 类型 | 必填/可选 | 约束与取值范围 | 说明 |
 | --- | --- | --- | --- | --- |
-| `use_decision` | `boolean` | 可选 | `true` 或 `false`，缺省 `false`（**仅 `provider: "google"` 允许**；`openai`、`anthropic` 与其他能力禁止配置） | 为 `true` 时经 `@google/genai` 的 `client.decisions.create` 调用 Google Decisions API（如 `gemini-decision-1`）执行单次多问题评分（广告阈值 `AD_DETECT_DECISION_AD_THRESHOLD`、包归因阈值 `AD_DETECT_DECISION_PACK_THRESHOLD`）；此时 `base_url` 支持填写网关根地址、`/<apiVersion>` 前缀或完整 `/<apiVersion>/decisions` 端点，缺省使用 `GEMINI_API_BASE_URL` 与 `GEMINI_API_VERSION` |
+| `use_decision` | `boolean` | 可选 | `true` 或 `false`，缺省 `false`（**仅 `provider: "google"` 或 `"openai"` 允许**；`anthropic` 与其他能力禁止配置） | 为 `true` 时调用对应供应商的 Decisions API（单次多问题评分，广告阈值 `AD_DETECT_DECISION_AD_THRESHOLD`、包归因阈值 `AD_DETECT_DECISION_PACK_THRESHOLD`）：`google` 经 `@google/genai` 的 `client.decisions.create`（如 `gemini-decision-1`），`base_url` 支持填写网关根地址、`/<apiVersion>` 前缀或完整 `/<apiVersion>/decisions` 端点，缺省使用 `GEMINI_API_BASE_URL` 与 `GEMINI_API_VERSION`；`openai` 经 `openai` SDK 的 `client.decisions.create`（如 `gpt-6-luna`），`base_url` 支持填写根/版本前缀（如 `https://api.openai.com/v1`）或完整 `/decisions` 端点，缺省使用 `OPENAI_API_BASE_URL`，静态规则与示例置于首条 `developer` 消息并启用显式提示词缓存 |
 
 ---
 

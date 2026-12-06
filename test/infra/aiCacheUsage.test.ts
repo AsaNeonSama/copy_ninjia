@@ -10,6 +10,9 @@ import {
   reportGeminiUsage,
   reportGeminiDecisionUsage,
   reportGeminiInteractionUsage,
+  reportOpenAiChatUsage,
+  reportOpenAiDecisionUsage,
+  reportOpenAiResponsesUsage,
   reportXAiUsage,
 } from "../../packages/infra/aiCacheUsage";
 import type { AiCacheUsage } from "../../packages/types/aiCache";
@@ -145,6 +148,70 @@ test("Decisions 省略输出 token 时按 0 计入，未给缓存数保持未知
     expect(warning.mock.calls).toEqual([
       ["AI token usage unavailable.", { capability: "ad_detect", provider: "google", reason: "missing" }],
       ["AI token usage unavailable.", { capability: "ad_detect", provider: "google", reason: "invalid" }],
+    ]);
+  } finally {
+    warning.mockRestore();
+  }
+});
+
+test("OpenAI Decisions 上报输入、缓存命中、缓存写入与输出 token；省略输出按 0，缺失或非法分量不上报并诊断", () => {
+  install();
+  const warning = spyOn(logger, "warn").mockImplementation((): void => {});
+  try {
+    reportOpenAiDecisionUsage({
+      capability: "ad_detect",
+      model: "gpt-6-luna",
+      usage: {
+        input_tokens: 1_200,
+        input_tokens_details: { cached_tokens: 1_000, cache_write_tokens: 200 },
+        output_tokens: 0,
+        output_tokens_details: { reasoning_tokens: 0 },
+        total_tokens: 1_200,
+      },
+    });
+    reportOpenAiDecisionUsage({
+      capability: "ad_detect",
+      model: "gpt-6-luna",
+      usage: { input_tokens: 150 } as never,
+    });
+    reportOpenAiDecisionUsage({ capability: "ad_detect", model: "gpt-6-luna", usage: undefined });
+    for (const usage of [
+      null,
+      "invalid",
+      [],
+      { input_tokens: 100, input_tokens_details: null, output_tokens: 0 },
+      { input_tokens: 100, input_tokens_details: [], output_tokens: 0 },
+      { input_tokens: -1, output_tokens: 0 },
+      { input_tokens: 100, output_tokens: null },
+      { input_tokens: 100, output_tokens: -1 },
+      { input_tokens: 100, input_tokens_details: { cached_tokens: 80, cache_write_tokens: 30 }, output_tokens: 0 },
+    ]) {
+      expect(() => reportOpenAiDecisionUsage({ capability: "ad_detect", model: "gpt-6-luna", usage: usage as never })).not.toThrow();
+    }
+    expect(reported.map(({ timestamp: _timestamp, ...rest }: AiCacheUsage) => rest)).toEqual([
+      {
+        kind: "tokens",
+        capability: "ad_detect",
+        provider: "openai",
+        model: "gpt-6-luna",
+        inputTokens: 1_200,
+        cachedInputTokens: 1_000,
+        cacheWriteInputTokens: 200,
+        outputTokens: 0,
+      },
+      {
+        kind: "tokens",
+        capability: "ad_detect",
+        provider: "openai",
+        model: "gpt-6-luna",
+        inputTokens: 150,
+        cachedInputTokens: null,
+        outputTokens: 0,
+      },
+    ]);
+    expect(warning.mock.calls).toEqual([
+      ["AI token usage unavailable.", { capability: "ad_detect", provider: "openai", reason: "missing" }],
+      ["AI token usage unavailable.", { capability: "ad_detect", provider: "openai", reason: "invalid" }],
     ]);
   } finally {
     warning.mockRestore();
@@ -329,6 +396,353 @@ describe("只给费用的计量与 xAI 用量口径", () => {
         ["AI token usage unavailable.", { capability: "text", provider: "openai", reason: "missing" }],
         ["AI token usage unavailable.", { capability: "summary", provider: "openai", reason: "invalid" }],
       ]);
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  test("xAI 的 input_tokens_details 为 null 时按未提供处理且不读取 prompt_cache_hit_tokens，畸形 details 判 invalid", () => {
+    install();
+    const warning = spyOn(logger, "warn").mockImplementation((): void => {});
+    try {
+      reportXAiUsage({
+        capability: "image",
+        model: "x",
+        usage: { input_tokens: 12, output_tokens: 4, input_tokens_details: null, prompt_cache_hit_tokens: 5 },
+      });
+      reportXAiUsage({
+        capability: "image",
+        model: "x",
+        usage: { input_tokens: 12, output_tokens: 4, input_tokens_details: null },
+      });
+      expect(reported.map(({ timestamp: _timestamp, ...rest }: AiCacheUsage) => rest)).toEqual([
+        { kind: "tokens", capability: "image", provider: "openai", model: "x", inputTokens: 12, cachedInputTokens: null, outputTokens: 4 },
+        { kind: "tokens", capability: "image", provider: "openai", model: "x", inputTokens: 12, cachedInputTokens: null, outputTokens: 4 },
+      ]);
+      expect(warning).not.toHaveBeenCalled();
+
+      for (const badDetails of [[], 123, "invalid", true]) {
+        install();
+        reported.length = 0;
+        warning.mockClear();
+        expect(() => reportXAiUsage({
+          capability: "image",
+          model: "x",
+          usage: { input_tokens: 12, output_tokens: 4, input_tokens_details: badDetails },
+        })).not.toThrow();
+        expect(reported).toEqual([]);
+        expect(warning.mock.calls).toEqual([
+          ["AI token usage unavailable.", { capability: "image", provider: "openai", reason: "invalid" }],
+        ]);
+      }
+    } finally {
+      warning.mockRestore();
+    }
+  });
+});
+
+describe("OpenAI Chat 与 Responses 适配器校验", () => {
+  test("OpenAI Chat 正常上报与 prompt_tokens_details 为 null 时的 prompt_cache_hit_tokens 回退", () => {
+    install();
+    const warning = spyOn(logger, "warn").mockImplementation((): void => {});
+    try {
+      reportOpenAiChatUsage({
+        capability: "ad_detect",
+        model: "gpt-chat",
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 20,
+          total_tokens: 120,
+          prompt_tokens_details: { cached_tokens: 40, cache_write_tokens: 10 },
+        } as never,
+      });
+      reportOpenAiChatUsage({
+        capability: "ad_detect",
+        model: "gpt-chat",
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 20,
+          total_tokens: 120,
+          prompt_tokens_details: null,
+          prompt_cache_hit_tokens: 35,
+        } as never,
+      });
+      reportOpenAiChatUsage({
+        capability: "ad_detect",
+        model: "gpt-chat",
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 20,
+          total_tokens: 120,
+          prompt_tokens_details: null,
+        } as never,
+      });
+      expect(reported.map(({ timestamp: _timestamp, ...rest }: AiCacheUsage) => rest)).toEqual([
+        {
+          kind: "tokens",
+          capability: "ad_detect",
+          provider: "openai",
+          model: "gpt-chat",
+          inputTokens: 100,
+          cachedInputTokens: 40,
+          cacheWriteInputTokens: 10,
+          outputTokens: 20,
+        },
+        {
+          kind: "tokens",
+          capability: "ad_detect",
+          provider: "openai",
+          model: "gpt-chat",
+          inputTokens: 100,
+          cachedInputTokens: 35,
+          outputTokens: 20,
+        },
+        {
+          kind: "tokens",
+          capability: "ad_detect",
+          provider: "openai",
+          model: "gpt-chat",
+          inputTokens: 100,
+          cachedInputTokens: null,
+          outputTokens: 20,
+        },
+      ]);
+      expect(warning).not.toHaveBeenCalled();
+
+      for (const badDetails of [[], 123, "invalid", true]) {
+        install();
+        reported.length = 0;
+        warning.mockClear();
+        expect(() => reportOpenAiChatUsage({
+          capability: "ad_detect",
+          model: "gpt-chat",
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 20,
+            total_tokens: 120,
+            prompt_tokens_details: badDetails,
+          } as never,
+        })).not.toThrow();
+        expect(reported).toEqual([]);
+        expect(warning.mock.calls).toEqual([
+          ["AI token usage unavailable.", { capability: "ad_detect", provider: "openai", reason: "invalid" }],
+        ]);
+      }
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  test("OpenAI Responses 正常上报与 input_tokens_details 为 null 时的 prompt_cache_hit_tokens 回退", () => {
+    install();
+    const warning = spyOn(logger, "warn").mockImplementation((): void => {});
+    try {
+      reportOpenAiResponsesUsage({
+        capability: "text",
+        model: "gpt-resp",
+        usage: {
+          input_tokens: 200,
+          output_tokens: 50,
+          total_tokens: 250,
+          input_tokens_details: { cached_tokens: 120, cache_write_tokens: 30 },
+          output_tokens_details: { reasoning_tokens: 0 },
+        } as never,
+        searchCalls: 2,
+      });
+      reportOpenAiResponsesUsage({
+        capability: "text",
+        model: "gpt-resp",
+        usage: {
+          input_tokens: 200,
+          output_tokens: 50,
+          total_tokens: 250,
+          input_tokens_details: null,
+          prompt_cache_hit_tokens: 90,
+          output_tokens_details: { reasoning_tokens: 0 },
+        } as never,
+        searchCalls: 0,
+      });
+      reportOpenAiResponsesUsage({
+        capability: "text",
+        model: "gpt-resp",
+        usage: {
+          input_tokens: 200,
+          output_tokens: 50,
+          total_tokens: 250,
+          input_tokens_details: null,
+          output_tokens_details: { reasoning_tokens: 0 },
+        } as never,
+        searchCalls: 0,
+      });
+      expect(reported.map(({ timestamp: _timestamp, ...rest }: AiCacheUsage) => rest)).toEqual([
+        {
+          kind: "tokens",
+          capability: "text",
+          provider: "openai",
+          model: "gpt-resp",
+          inputTokens: 200,
+          cachedInputTokens: 120,
+          cacheWriteInputTokens: 30,
+          outputTokens: 50,
+          searchCalls: 2,
+        },
+        {
+          kind: "tokens",
+          capability: "text",
+          provider: "openai",
+          model: "gpt-resp",
+          inputTokens: 200,
+          cachedInputTokens: 90,
+          outputTokens: 50,
+        },
+        {
+          kind: "tokens",
+          capability: "text",
+          provider: "openai",
+          model: "gpt-resp",
+          inputTokens: 200,
+          cachedInputTokens: null,
+          outputTokens: 50,
+        },
+      ]);
+      expect(warning).not.toHaveBeenCalled();
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  test("OpenAI Responses 在 usage 缺省、畸形 usage 或畸形 input_tokens_details 时保留 searchCalls 上报并诊断", () => {
+    const warning = spyOn(logger, "warn").mockImplementation((): void => {});
+    try {
+      install();
+      reported.length = 0;
+      warning.mockClear();
+      reportOpenAiResponsesUsage({
+        capability: "web_search",
+        model: "gpt-resp",
+        usage: undefined,
+        searchCalls: 3,
+      });
+      expect(reported.map(({ timestamp: _timestamp, ...rest }: AiCacheUsage) => rest)).toEqual([
+        { kind: "search", capability: "web_search", provider: "openai", model: "gpt-resp", searchCalls: 3 },
+      ]);
+      expect(warning.mock.calls).toEqual([
+        ["AI token usage unavailable.", { capability: "web_search", provider: "openai", reason: "missing" }],
+      ]);
+
+      for (const badUsage of [
+        null,
+        [],
+        "invalid",
+        42,
+        { input_tokens: 100, output_tokens: 20, input_tokens_details: [] },
+        { input_tokens: 100, output_tokens: 20, input_tokens_details: 123 },
+        { input_tokens: 100, output_tokens: 20, input_tokens_details: "invalid" },
+      ]) {
+        install();
+        reported.length = 0;
+        warning.mockClear();
+        expect(() => reportOpenAiResponsesUsage({
+          capability: "web_search",
+          model: "gpt-resp",
+          usage: badUsage as never,
+          searchCalls: 2,
+        })).not.toThrow();
+        expect(reported.map(({ timestamp: _timestamp, ...rest }: AiCacheUsage) => rest)).toEqual([
+          { kind: "search", capability: "web_search", provider: "openai", model: "gpt-resp", searchCalls: 2 },
+        ]);
+        expect(warning.mock.calls).toEqual([
+          ["AI token usage unavailable.", { capability: "web_search", provider: "openai", reason: "invalid" }],
+        ]);
+      }
+    } finally {
+      warning.mockRestore();
+    }
+  });
+});
+
+describe("全供应商适配器的 usage 结构统一校验", () => {
+  const adapters = [
+    {
+      name: "OpenAI Responses",
+      provider: "openai",
+      run: (usage: unknown): void => {
+        reportOpenAiResponsesUsage({ capability: "text", model: "m", usage: usage as never, searchCalls: 0 });
+      },
+    },
+    {
+      name: "OpenAI Chat",
+      provider: "openai",
+      run: (usage: unknown): void => {
+        reportOpenAiChatUsage({ capability: "text", model: "m", usage: usage as never });
+      },
+    },
+    {
+      name: "OpenAI Decision",
+      provider: "openai",
+      run: (usage: unknown): void => {
+        reportOpenAiDecisionUsage({ capability: "text", model: "m", usage: usage as never });
+      },
+    },
+    {
+      name: "xAI",
+      provider: "openai",
+      run: (usage: unknown): void => {
+        reportXAiUsage({ capability: "text", model: "m", usage });
+      },
+    },
+    {
+      name: "Anthropic",
+      provider: "anthropic",
+      run: (usage: unknown): void => {
+        reportAnthropicUsage({ capability: "text", model: "m", usage: usage as never });
+      },
+    },
+    {
+      name: "Gemini",
+      provider: "google",
+      run: (usage: unknown): void => {
+        reportGeminiUsage({ capability: "text", model: "m", usage: usage as never });
+      },
+    },
+    {
+      name: "Gemini Interaction",
+      provider: "google",
+      run: (usage: unknown): void => {
+        reportGeminiInteractionUsage({ capability: "text", model: "m", usage: usage as never });
+      },
+    },
+    {
+      name: "Gemini Decision",
+      provider: "google",
+      run: (usage: unknown): void => {
+        reportGeminiDecisionUsage({ capability: "text", model: "m", usage: usage as never });
+      },
+    },
+  ] as const;
+
+  test.each(adapters)("$name - usage 为 undefined 记 missing，为 null/数组/原始值不抛且记 invalid", ({ provider, run }) => {
+    const warning = spyOn(logger, "warn").mockImplementation((): void => {});
+    try {
+      install();
+      reported.length = 0;
+      warning.mockClear();
+      expect(() => run(undefined)).not.toThrow();
+      expect(reported).toEqual([]);
+      expect(warning.mock.calls).toEqual([
+        ["AI token usage unavailable.", { capability: "text", provider, reason: "missing" }],
+      ]);
+
+      for (const malformed of [null, [], "invalid", 123, true]) {
+        install();
+        reported.length = 0;
+        warning.mockClear();
+        expect(() => run(malformed)).not.toThrow();
+        expect(reported).toEqual([]);
+        expect(warning.mock.calls).toEqual([
+          ["AI token usage unavailable.", { capability: "text", provider, reason: "invalid" }],
+        ]);
+      }
     } finally {
       warning.mockRestore();
     }

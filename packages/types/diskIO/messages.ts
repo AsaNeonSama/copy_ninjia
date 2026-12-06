@@ -114,7 +114,6 @@ export interface WedMembersDeleteDiskMessage {
 export interface WedMembersDiskMessage {
   readonly type: "wedMembers";
   readonly chatId: number;
-  readonly revision: number;
   /** 按进入顺序交替排列的 `[id0, enteredAt0, id1, enteredAt1, ...]`，由 DiskIO 写成 `{ id, enteredAt }` 数组。 */
   readonly entries: readonly number[];
 }

@@ -87,6 +87,7 @@
   - **测试替身复位**：两项门禁均通过 TypeScript checker 把替身解析到声明符号判定（用例中途仅清空调用记录的 `mockClear()` 不在判定范围内）：
     - **Once 队列复位（`scripts/conventions/testMockReset.ts`）**：同一替身只要在任何用例里排过 `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce`，复位钩子（`beforeEach` / `afterEach` / `beforeAll` / `afterAll` 及其传递调用的测试辅助函数）中就必须调用 `mockReset()` 再装回默认实现，不能只调 `mockClear()`（`mockClear()` 不清排队中的 Once）。
     - **`spyOn` 作用域还原（`scripts/conventions/testSpyRestore.ts`）**：`test/` 下文件顶层、`describe` 一级语句与 `beforeAll` / `beforeEach` 回调（含传递调用的 `test/` 辅助函数）中创建的 `spyOn`，必须在覆盖作用域的清理钩子中还原被监听对象（顶层与 `beforeAll` 创建的认 `afterAll`，顶层另认同作用域顶层同步位置；`beforeEach` 创建的认 `afterEach` 或 `afterAll`；同一准备钩子内即创建即还原同样放行）。还原写法为 `mockRestore()`、`mock.restore()` 或 `jest.restoreAllMocks()`；被监听目标本身已是共享 mock 时只能用后两者（`spyOn` 返回同一 mock，`mockRestore()` 会清空其实现）。
+  - **`mock.module` 导出键（`scripts/conventions/mockModuleExports.ts`）**：`test/` 下静态说明符的 `mock.module` 工厂对象字面量中，每个显式键都必须是目标模块（本地文件、第三方包或 `node:*` / `bun:*` 内建模块）的运行期值导出；以 CommonJS `export =` 声明的模块另接受 `default`。死键、纯类型导出与无法解析的目标模块报错；展开项、动态说明符与非对象字面量工厂不检查。
 
 ---
 
@@ -115,7 +116,7 @@
 
 ### 当前文档版本实测
 
-`bun run test:coverage`：**7674 tests / 667 files / 595279 次 `expect()`**；全源码**函数覆盖率 98.00% / 行覆盖率 97.97%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
+`bun run test:coverage`：**7807 tests / 680 files / 597097 次 `expect()`**；全源码**函数覆盖率 98.20% / 行覆盖率 98.26%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
 
 ---
 

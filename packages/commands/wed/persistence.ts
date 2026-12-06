@@ -23,7 +23,6 @@ export function getOrCreateWedMemberState(chatId: number): WedMemberState | unde
   state = {
     members: new FifoMap(WED_MEMBER_LIMIT),
     latestEnteredAt: 0,
-    revision: pending === undefined ? 0 : pending.revision + 1,
     dirty: pending !== undefined,
   };
   wedMemberStates.set(chatId, state);
@@ -48,7 +47,7 @@ export function hydrateWedMembers(snapshots: ReadonlyMap<number, ReadonlyMap<num
       members.set(id, enteredAt);
       latestEnteredAt = enteredAt;
     }
-    wedMemberStates.set(chatId, { members, latestEnteredAt, revision: 0, dirty: false });
+    wedMemberStates.set(chatId, { members, latestEnteredAt, dirty: false });
   }
 }
 
@@ -71,7 +70,6 @@ function scheduleWedMemberFlush(immediate: boolean): void {
  * @param state 有变更的群成员集合状态。
  */
 export function markWedMembersDirty(state: WedMemberState): void {
-  state.revision++;
   state.dirty = true;
   wedMemberFlushState.changes++;
   scheduleWedMemberFlush(wedMemberFlushState.changes >= FLUSH_MAX_ENTRIES);
@@ -88,7 +86,7 @@ function snapshotWedMembers(chatId: number, state: WedMemberState): WedMembersDi
   state.members.forEach((enteredAt: number, id: number): void => {
     entries.push(id, enteredAt);
   });
-  return { type: "wedMembers", chatId, revision: state.revision, entries };
+  return { type: "wedMembers", chatId, entries };
 }
 
 /**
@@ -118,7 +116,8 @@ export function flushWedMembers(): boolean {
  *
  * 若该群既无内存成员池也无待删记录则直接返回；投递或刷盘失败时保留 `pendingWedMemberDeletes`
  * 以便重复 teardown、定时刷盘或 Worker 重建重放继续完成删除。若期间该群重建成员池，
- * 新池会提升 `revision` 并接管旧待删记录，迟到的旧回执按 `revision` 比对忽略（见 docs/cn/04-invariants.md）。
+ * 新池会清除旧待删记录并立即安排空快照覆盖；后续若再次删除会从 `wedMemberDeleteCounter` 分配新的删除 `revision`，
+ * 迟到的旧删除回执按 `revision` 比对忽略（见 docs/cn/04-invariants.md）。
  * @param chatId 目标群 ID。
  */
 export async function purgeWedMembers(chatId: number): Promise<void> {

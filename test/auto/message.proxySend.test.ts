@@ -5,6 +5,7 @@ import type { MessageEntity } from "grammy/types";
 import type { AgentDeploymentConfig } from "../../packages/types/config";
 import type { VoiceSynthesisResult } from "../../packages/types/aiChat/voiceMessage";
 import type { TelegramSendResult } from "../../packages/types/telegram";
+import { createIncomingMessageMiddleware } from "../helpers/incomingMessageMiddleware";
 
 const copyMessageMock = mock(async (..._args: unknown[]): Promise<number | undefined> => 42);
 const sendMessageMock = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
@@ -34,7 +35,6 @@ mock.module("../../packages/infra/telegram", () => ({
   copyMessage: copyMessageMock,
   sendMessage: sendMessageMock,
   sendVoiceWithResult: sendVoiceWithResultMock,
-  bot: { api: {} },
   logApiError: () => {},
 }));
 
@@ -82,13 +82,11 @@ mock.module("../../packages/infra/selfSentTracker", () => ({
 
 const { handleIncomingMessageMiddleware: handleIncomingMessageWithState } = await import("../../packages/auto/message");
 const { getChatState } = await import("../../packages/infra/chatStateStorage");
-const { DEFAULT_CHAT_STATE } = await import("../../packages/libs/chatState");
 
-/** 与前置链一致：读一次本条消息所在群的状态快照，再交给自动流水线。 */
-function handleIncomingMessageMiddleware(ctx: any): Promise<void> | undefined {
-  const chatId: number | undefined = ctx.msg?.chat.id;
-  return handleIncomingMessageWithState(ctx, chatId === undefined ? DEFAULT_CHAT_STATE : getChatState(chatId));
-}
+const handleIncomingMessageMiddleware = createIncomingMessageMiddleware(
+  handleIncomingMessageWithState,
+  getChatState
+);
 const { SUPER_ADMIN_USER_ID } = await import("../../packages/config/bot");
 const { adoptAgentDeploymentConfig, getAgentDeploymentConfig } = await import("../../packages/config/agent");
 const { parseProxyTtsRequest } = await import("../../packages/auto/message/proxyTts");

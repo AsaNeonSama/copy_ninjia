@@ -1,9 +1,7 @@
 import { NO_LOCKDOWN_EFFECTS, RESTORE_RETRY_MS } from "../../consts/antiRaid/lockdown";
 import {
-  activeOf,
   announcementCleanupEffects,
   appendAnnouncementCleanup,
-  reconcilingOf,
   restoringOf,
 } from "./shared";
 import type { ChatPermissions } from "grammy/types";
@@ -24,7 +22,7 @@ export function handleRestoreTimerFired(
   state: LockdownState | undefined,
   event: Extract<LockdownMachineEvent, { type: "restoreTimerFired" }>
 ): LockdownTransition {
-  if (state?.kind !== "active" && state?.kind !== "reconciling") {
+  if (state?.kind !== "active") {
     return { next: state, effects: NO_LOCKDOWN_EFFECTS };
   }
   return {
@@ -52,18 +50,6 @@ export function handleRestoreRetryFired(state: LockdownState | undefined): Lockd
     next: state,
     effects: [{ kind: "beginRestore", originalPermissions: state.originalPermissions }],
   };
-}
-
-/**
- * 纠偏重试计时器到点：仍在等待本次意图落盘回执时无操作（落盘回执会发起纠偏），其余情况再发一次重新收紧。
- * @param state 当前群聊的私密模式状态，未激活时为 undefined。
- * @returns reconciling 且未在等落盘时附带 beginReapply 副作用的转移结果。
- */
-export function handleReapplyRetryFired(state: LockdownState | undefined): LockdownTransition {
-  if (state?.kind !== "reconciling" || state.reapplyAfterPersist) {
-    return { next: state, effects: NO_LOCKDOWN_EFFECTS };
-  }
-  return { next: state, effects: [{ kind: "beginReapply" }] };
 }
 
 /**
@@ -106,67 +92,26 @@ export function handleChatGone(state: LockdownState | undefined): LockdownTransi
 }
 
 /**
- * 恢复调用结果；迟到回执与新一轮的关系见 docs/cn/04-invariants.md。
+ * 恢复调用结果：仅在 `restoring` 阶段处理恢复成功收敛或排期重试，其余阶段（含 `active`）均为幂等空操作。
  * @param state 当前群聊的私密模式状态，未激活时为 undefined。
  * @param event 权限恢复调用结果事件。
- * @returns 恢复完成收敛、转入 reconciling 纠偏或排期重试的转移结果。
+ * @returns 恢复完成收敛、排期重试或空操作的转移结果。
  */
 export function handleRestoreResult(
   state: LockdownState | undefined,
   event: Extract<LockdownMachineEvent, { type: "restoreResult" }>
 ): LockdownTransition {
-  if (state === undefined || state.kind === "applying") return { next: state, effects: NO_LOCKDOWN_EFFECTS };
-  if (event.ok) {
-    if (state.kind === "active") {
-      // ACTIVE 收到恢复成功回执时，先持久化远端权限与当前意图的差异，
-      // 再重新收紧；RECONCILING 在 Worker 重建后仍可幂等接管。
-      return {
-        next: reconcilingOf({
-          originalPermissions: state.originalPermissions,
-          intentId: state.intentId,
-          reapplyAfterPersist: true,
-          announcement: state,
-        }),
-        effects: [{ kind: "persistState" }],
-      };
-    }
-    if (state.kind === "reconciling") return { next: state, effects: NO_LOCKDOWN_EFFECTS };
-    const effects: LockdownEffect[] = [{ kind: "reportUnlock" }];
-    appendAnnouncementCleanup(effects, state);
-    if (state.announced) {
-      effects.push({ kind: "announceUnlock", reason: state.restoreReason });
-    }
-    return {
-      next: undefined,
-      effects,
-    };
-  }
-  if (state.kind === "active" || state.kind === "reconciling") {
-    // 当前意图仍为锁定，迟到的失败回执不改变它的倒计时或纠偏阶段。
-    return { next: state, effects: NO_LOCKDOWN_EFFECTS };
-  }
-  return { next: state, effects: [{ kind: "scheduleRestoreRetry", delayMs: RESTORE_RETRY_MS }] };
-}
-
-/**
- * 纠偏调用结果：成功则回到 ACTIVE 并持久化状态，失败则按固定间隔 RESTORE_RETRY_MS 排期重试。
- * @param state 当前群聊的私密模式状态，未激活时为 undefined。
- * @param event 重新收紧权限调用结果事件。
- * @returns 回到 active 阶段或按固定间隔排期纠偏重试的转移结果。
- */
-export function handleReapplyResult(
-  state: LockdownState | undefined,
-  event: Extract<LockdownMachineEvent, { type: "reapplyResult" }>
-): LockdownTransition {
-  if (state?.kind !== "reconciling") return { next: state, effects: NO_LOCKDOWN_EFFECTS };
+  if (state?.kind !== "restoring") return { next: state, effects: NO_LOCKDOWN_EFFECTS };
   if (!event.ok) {
-    return {
-      next: state,
-      effects: [{ kind: "scheduleReapplyRetry", delayMs: RESTORE_RETRY_MS }],
-    };
+    return { next: state, effects: [{ kind: "scheduleRestoreRetry", delayMs: RESTORE_RETRY_MS }] };
+  }
+  const effects: LockdownEffect[] = [{ kind: "reportUnlock" }];
+  appendAnnouncementCleanup(effects, state);
+  if (state.announced) {
+    effects.push({ kind: "announceUnlock", reason: state.restoreReason });
   }
   return {
-    next: activeOf(state.originalPermissions, state.intentId, state),
-    effects: [{ kind: "persistState" }],
+    next: undefined,
+    effects,
   };
 }

@@ -3,7 +3,7 @@
  * - 汇总消息束内的普通图片/图片文件、贴纸与自定义表情视觉源；
  * - 复用 `./blacklistFastPath.ts` 的 `resolveCustomEmojiMetadata` 解析自定义表情元数据；
  * - 按 `fileUniqueId` 去重，先选未检条目再按新到旧回填已判上下文并限制至 `AD_DETECT_MAX_IMAGES_PER_BUNDLE` 张，
- *   使用 `Promise.allSettled` 并发拉取并经 `prepareVisionImage` 转为 JPEG/PNG；
+ *   使用 `Promise.allSettled` 并发经 `infra/telegram/visionImage.ts` 拉取并转为 JPEG/PNG；
  * - 按 `MEDIA_MAX_DOWNLOAD_BYTES` 强制单束累积字节预算（优先保留未检附件），按时间顺序产出整串（`combined`）
  *   与发送者本人直发（`direct`）两份切片，供引用归因免重复下载。
  */
@@ -15,9 +15,9 @@ import {
   AD_DETECT_MAX_IMAGES_PER_BUNDLE,
   EMPTY_RESOLVED_AD_BUNDLE_MEDIA,
 } from "../../../consts/antiRaid/adDetect/limits";
-import { prepareVisionImage } from "../../../infra/image";
 import { logger } from "../../../infra/logger";
-import { downloadTelegramFileFromMain } from "../../../infra/telegram/workerClient";
+import { fetchPreparedTelegramVisionImage } from "../../../infra/telegram/visionImage";
+import type { PreparedTelegramVisionImageResult } from "../../../infra/telegram/visionImage";
 import type {
   AdBundleMediaSlice,
   AdCandidateEntry,
@@ -28,7 +28,6 @@ import type {
   ResolvedAdBundleMedia,
 } from "../../../types/antiRaid/adDetect";
 import type { VisionImage } from "../../../types/media";
-import type { TelegramWorkerDownloadFileResult } from "../../../types/telegramWorker";
 import { resolveCustomEmojiMetadata } from "./blacklistFastPath";
 
 export type { AdBundleMediaSlice, ResolvedAdBundleMedia } from "../../../types/antiRaid/adDetect";
@@ -227,41 +226,38 @@ async function downloadAndPrepareMedia(
 ): Promise<VisionImage | null> {
   if (adDetectStopping.current) return null;
   try {
-    const download: TelegramWorkerDownloadFileResult = await downloadTelegramFileFromMain({
-      fileId: candidate.fileId,
-      purpose: "vision",
-    });
-    if (download.status !== "ok") {
-      if (!adDetectStopping.current) {
-        logger.warn("Ad detection skipped media attachment because Telegram download failed.", {
+    const result: PreparedTelegramVisionImageResult =
+      await fetchPreparedTelegramVisionImage({ fileId: candidate.fileId });
+    switch (result.status) {
+      case "ok":
+        return result.image;
+      case "downloadFailed":
+        if (!adDetectStopping.current) {
+          logger.warn("Ad detection skipped media attachment because Telegram download failed.", {
+            chatId: bundle.chatId,
+            senderId: bundle.senderId,
+            kind: candidate.kind,
+            status: result.downloadStatus,
+          });
+        }
+        return null;
+      case "unsupportedFormat":
+        logger.warn("Ad detection skipped media attachment with unsupported or unreadable image format.", {
           chatId: bundle.chatId,
           senderId: bundle.senderId,
           kind: candidate.kind,
-          status: download.status,
         });
-      }
-      return null;
+        return null;
+      case "tooLarge":
+        logger.warn("Ad detection skipped prepared vision image exceeding size limit.", {
+          chatId: bundle.chatId,
+          senderId: bundle.senderId,
+          kind: candidate.kind,
+          bytes: result.bytes,
+          maxBytes: result.maxBytes,
+        });
+        return null;
     }
-    const image: VisionImage | null = await prepareVisionImage(download.bytes);
-    if (image === null) {
-      logger.warn("Ad detection skipped media attachment with unsupported or unreadable image format.", {
-        chatId: bundle.chatId,
-        senderId: bundle.senderId,
-        kind: candidate.kind,
-      });
-      return null;
-    }
-    if (image.bytes.byteLength > MEDIA_MAX_DOWNLOAD_BYTES) {
-      logger.warn("Ad detection skipped prepared vision image exceeding size limit.", {
-        chatId: bundle.chatId,
-        senderId: bundle.senderId,
-        kind: candidate.kind,
-        bytes: image.bytes.byteLength,
-        maxBytes: MEDIA_MAX_DOWNLOAD_BYTES,
-      });
-      return null;
-    }
-    return image;
   } catch (error: unknown) {
     if (!adDetectStopping.current) {
       logger.warn(

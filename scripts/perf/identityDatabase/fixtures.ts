@@ -31,7 +31,7 @@ export const BLACK_DATA: string = encodeBlocklistEntryData(BLACK_ENTRY);
 
 /** 写基准只修改 whitelist，其他域共用同一个只读空变更集。 */
 export const EMPTY_STORAGE_CHANGES:
-ReadonlyMap<number, StorageDatabaseChange> =
+  ReadonlyMap<number, StorageDatabaseChange> =
   new Map<number, StorageDatabaseChange>();
 
 /**
@@ -39,5 +39,5 @@ ReadonlyMap<number, StorageDatabaseChange> =
  * 与 EMPTY_STORAGE_CHANGES 同理共享同一个实例，不在每次调用现造。
  */
 export const EMPTY_CHAT_QA_CHANGES:
-ReadonlyMap<number, ReadonlyMap<string, StorageDatabaseChange>> =
+  ReadonlyMap<number, ReadonlyMap<string, StorageDatabaseChange>> =
   new Map<number, ReadonlyMap<string, StorageDatabaseChange>>();

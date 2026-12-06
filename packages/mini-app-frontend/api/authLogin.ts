@@ -78,7 +78,7 @@ async function resolveFreshAuthHandshake(): Promise<Readonly<MiniAppAuthHandshak
  * 1. 取用预检阶段通过源站本次启动 Ed25519 公钥验签的单次临时 X25519 握手公钥（若已消费/过期则自动重新预检验签）；
  * 2. 客户端实时生成临时 X25519 密钥对并经 HKDF-SHA256 派生方向隔离的 `c2sKey` / `s2cKey`；
  * 3. 使用 `c2sKey` 与 AAD `POST /api/auth/login:request` 加密提交 `{ handshakeId, password }` 或 `{ handshakeId, totpCode }`（二者严格互斥）；
- * 4. 使用 `s2cKey` 与 AAD `POST /api/auth/login:response` 解封服务端加密响应（200 下发首把 45 分钟 `sessionToken` 与 256-bit `AES PSK`，403/409 抛出带状态码前缀的结构化错误）。
+ * 4. 使用 `s2cKey` 与 AAD `POST /api/auth/login:response` 解封服务端加密响应（200 下发首把 45 分钟 `sessionToken` 与 256-bit `AES PSK`——活跃会话满额时服务端自动淘汰最早端会话，403 抛出带状态码前缀的结构化错误）。
  *
  * @param credential 用户输入的 6 位 TOTP 验证码或访问密码
  * @param mode 当前登录校验模式（`"totp"` 或 `"password"`）

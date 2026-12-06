@@ -18,7 +18,7 @@ afterEach((): void => { verificationGeneration.current = 0; });
 test("pending 快照直接引用状态里的时间戳，投递时的结构化克隆与之独立，并可经当前落盘格式恢复", (): void => {
   const state: PendingState = {
     ...source, kind: "pending", trackedMessageTimes: [source.joinedAt],
-    invitedBy: 23, replyReminderRequested: true, welcomeAnchorMessageId: 14, reminderSuperseded: true,
+    invitedBy: 23, welcomeAnchorMessageId: 14,
   };
   const before: PendingState = structuredClone(state);
   const snapshot: VerificationSnapshot = verificationSnapshot({ chatId: -1001, userId: 42, state, revision: 7 });
@@ -27,6 +27,13 @@ test("pending 快照直接引用状态里的时间戳，投递时的结构化克
     phase: "pending", chatId: -1001, userId: 42, revision: 7,
     trackedMessageTimes: before.trackedMessageTimes, invitedBy: 23,
     welcomeAnchorMessageId: 14, replyReminderRequested: true, reminderSuperseded: true,
+  });
+  const unanchored: PendingState = { ...state, welcomeAnchorMessageId: undefined };
+  expect(verificationSnapshot({ chatId: -1001, userId: 42, state: unanchored, revision: 8 })).toMatchObject({
+    phase: "pending",
+    welcomeAnchorMessageId: undefined,
+    replyReminderRequested: false,
+    reminderSuperseded: false,
   });
   // 快照只交给随即的 postMessage：同步完成的结构化克隆才是跨线程载荷，之后状态再变也不影响它。
   expect(snapshot.trackedMessageTimes).toBe(state.trackedMessageTimes);

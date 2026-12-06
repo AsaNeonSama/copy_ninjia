@@ -32,7 +32,7 @@ export const chatStates = new Map<number, {
   isInitEnabled?: boolean;
   isAntiRaidEnabled?: boolean;
   lockdown?: {
-    phase?: "applying" | "active" | "reconciling" | "restoring";
+    phase?: "applying" | "active" | "restoring";
     intentId?: number;
     originalPermissions: Record<string, boolean | undefined>;
     announced: boolean;

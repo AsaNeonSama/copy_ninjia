@@ -10,10 +10,10 @@ import {
 } from "../miniAppCrypto";
 import { MINUTE_MS } from "../time";
 
-/** 十六进制 SHA-256 摘要字符串（固定 64 位十六进制字符）的匹配规则。不变量：不带全局标志 `g`，供持久化会话令牌格式校验无状态复用；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/libs/credentials.ts`、`packages/mini-app-frontend/api/authPrecheck.ts` 与 `packages/mini-app-frontend/api/request.ts`。 */
+/** 十六进制 SHA-256 摘要字符串（固定 64 位十六进制字符）的匹配规则。不变量：不带全局标志 `g`，供持久化会话令牌格式校验无状态复用；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/libs/credentials.ts`、`packages/mini-app-frontend/api/authPrecheck.ts` 与 `packages/mini-app-frontend/api/request.ts`。 */
 export const MINI_APP_SHA256_HEX_PATTERN: Readonly<RegExp> = /^[0-9a-f]{64}$/i;
 
-/** 十进制有符号整数文本（可带前导 `-`，仅含数字）的匹配规则。不变量：不带全局标志 `g`，拒绝 `0x1F`、`1e3`、小数等会被 `Number()` 宽松接受的写法；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/identitiesMutations.ts` 与 `packages/mini-app-frontend/store/chatTargetsMutations.ts`。 */
+/** 十进制有符号整数文本（可带前导 `-`，仅含数字）的匹配规则。不变量：不带全局标志 `g`，拒绝 `0x1F`、`1e3`、小数等会被 `Number()` 宽松接受的写法；取值与 `packages/consts/miniApp/http.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/store/identitiesMutations.ts` 与 `packages/mini-app-frontend/store/chatTargetsMutations.ts`。 */
 export const MINI_APP_SIGNED_INTEGER_PATTERN: Readonly<RegExp> = /^-?\d+$/u;
 
 /** Unicode 双向文本控制字符（LRM/RLM/ALM、LRE/RLE/PDF/LRO/RLO、LRI/RLI/FSI/PDI）的匹配规则，供昵称与用户名展示前剥离双向控制符。不变量：携带全局标志 `g`；取值与 `packages/consts/text.ts` 的 `BIDI_CONTROL_PATTERN` 一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/libs/formatters.ts`。 */
@@ -24,17 +24,17 @@ export const MINI_APP_BIDI_CONTROL_CHARS_PATTERN: Readonly<RegExp> =
 export const MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN: Readonly<RegExp> =
   /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 
-/** Mini App API 请求携带 Telegram WebApp `initData` 原始查询串的 HTTP 请求头名（小写）。不变量：所有 `/api/*` 鉴权统一读取该请求头；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
+/** Mini App API 请求携带 Telegram WebApp `initData` 原始查询串的 HTTP 请求头名（小写）。不变量：所有 `/api/*` 鉴权统一读取该请求头；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
 export const MINI_APP_INIT_DATA_HEADER: string = "x-telegram-init-data";
 
-/** Mini App 二次认证（密码或 TOTP 动态码）通过并完成临时密钥协商后签发的会话令牌 HTTP 请求头名（小写）。不变量：除 `/api/auth/precheck`、`/api/auth/login` 与 `/api/auth/logout` 外，所有业务 `/api/*` 接口均要求携带有效会话令牌；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts` 与 `packages/mini-app-frontend/api/authLogout.ts`。 */
+/** Mini App 二次认证（密码或 TOTP 动态码）通过并完成临时密钥协商后签发的会话令牌 HTTP 请求头名（小写）。不变量：除 `/api/auth/precheck`、`/api/auth/login` 与 `/api/auth/logout` 外，所有业务 `/api/*` 接口均要求携带有效会话令牌；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts` 与 `packages/mini-app-frontend/api/authLogout.ts`。 */
 export const MINI_APP_SESSION_HEADER: string = "x-mini-app-session";
 
-/** Mini App 会话令牌自动刷新时下发新到期毫秒时间戳的 HTTP 响应头名（小写）。不变量：取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
+/** Mini App 会话令牌自动刷新时下发新到期毫秒时间戳的 HTTP 响应头名（小写）。不变量：取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
 export const MINI_APP_SESSION_EXPIRES_AT_HEADER: string =
   "x-mini-app-session-expires-at";
 
-/** Mini App 二次认证会话的有效期毫秒数（45 分钟）。不变量：到期后必须重新提交登录凭据（密码或 TOTP 动态码）完成认证；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/libs/credentials.ts`、`packages/mini-app-frontend/api/authPrecheck.ts` 与 `packages/mini-app-frontend/api/request.ts`。 */
+/** Mini App 二次认证会话的有效期毫秒数（45 分钟）。不变量：到期后必须重新提交登录凭据（密码或 TOTP 动态码）完成认证；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/libs/credentials.ts`、`packages/mini-app-frontend/api/authPrecheck.ts` 与 `packages/mini-app-frontend/api/request.ts`。 */
 export const MINI_APP_SESSION_TTL_MS: number = 45 * MINUTE_MS;
 
 /** Mini App 在浏览器 `sessionStorage` 中持久化 45 分钟认证会话令牌与到期时间的存储键名（256-bit 不可导出 `CryptoKey` 另存于 IndexedDB，禁止在 Web Storage 中存放明文密钥）。不变量：仅持久化 `{ token, expiresAt }`，过期或主动锁定时连同 IndexedDB 密钥句柄一并清除。所属模块：`packages/mini-app-frontend/libs/credentials.ts`。 */
@@ -58,7 +58,7 @@ export const MINI_APP_SESSION_KEY_IDB_STORE: string = "session_keys";
 /** Mini App 当前活跃会话 `{ token, cryptoKey }` 配对记录在 IndexedDB 中对应的固定记录键名。不变量：固定单一主键，锁定、过期或重写时原位覆盖/删除。所属模块：`packages/mini-app-frontend/libs/sessionKeyStorage.ts`。 */
 export const MINI_APP_SESSION_KEY_IDB_RECORD_KEY: string = "active_session_key";
 
-/** `Authorization: tma <initData>` 请求头的认证方案前缀（小写含尾空格）。不变量：与 `X-Telegram-Init-Data` 互为备选传递方式；取值与 `packages/consts/miniApp.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
+/** `Authorization: tma <initData>` 请求头的认证方案前缀（小写含尾空格）。不变量：与 `X-Telegram-Init-Data` 互为备选传递方式；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
 export const MINI_APP_TMA_AUTH_PREFIX: string = "tma ";
 
 /**

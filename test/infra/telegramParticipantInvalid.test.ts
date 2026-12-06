@@ -11,7 +11,6 @@ const logApiError = mock((..._args: unknown[]): void => {});
 const telegramApi: Record<string, unknown> = {};
 
 mock.module("../../packages/infra/telegram/client", () => ({
-  bot: { api: telegramApi },
   telegramApi,
   logApiError,
 }));
