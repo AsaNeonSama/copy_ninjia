@@ -100,6 +100,7 @@ async function getTranslateParent(expectedGeneration: number): Promise<string> {
  * @returns 译文字符串；请求失败或译文为空时返回 null。
  */
 async function runTranslation(text: string, language: TranslateLanguage, expectedGeneration: number): Promise<string | null> {
+  const signal: AbortSignal = translateRuntime.controller.signal;
   try {
     const parent: string = await getTranslateParent(expectedGeneration);
     ensureTranslateGeneration(expectedGeneration);
@@ -115,9 +116,11 @@ async function runTranslation(text: string, language: TranslateLanguage, expecte
       model: language === "en" ? `${parent}/models/${TRANSLATE_REGIONAL_MODEL}` : undefined,
     }, { timeout: TRANSLATE_REQUEST_TIMEOUT_MS });
     const translated: string | null | undefined = response.translations?.[0]?.translatedText;
-    return translated ? translated : null;
+    return translated !== null && translated !== undefined && translated.trim().length > 0
+      ? translated
+      : null;
   } catch (error: unknown) {
-    logger.error("Error translating text:", error);
+    if (!signal.aborted) logger.error("Error translating text:", error);
     return null;
   }
 }

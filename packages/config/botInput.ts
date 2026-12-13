@@ -1,7 +1,7 @@
 /** 安装器与运行时共用的 Bot 配置解码；导入时不读盘、不填充线程缓存。 */
 
 import { DEFAULT_BOT_TIME_ZONE } from "../consts/bot";
-import { HTTPS_CONFIG_URL_POLICY } from "../consts/configUrl";
+import { MINI_APP_URL_POLICY } from "../consts/configUrl";
 import {
   MINI_APP_DEFAULT_HOST,
   MINI_APP_PASSWORD_AT_LEAST_SIX_DIGITS_PATTERN,
@@ -42,10 +42,14 @@ function parseBotMiniAppConfig(
     );
   }
   const parsedUrl: URL | null = typeof raw.url === "string"
-    ? parseConfigUrl(raw.url.trim(), HTTPS_CONFIG_URL_POLICY)
+    ? parseConfigUrl(raw.url.trim(), MINI_APP_URL_POLICY)
     : null;
   if (parsedUrl === null) {
-    return invalidInput(sourcePath, "$.mini_app.url", "an absolute https URL");
+    return invalidInput(
+      sourcePath,
+      "$.mini_app.url",
+      "an absolute https URL without credentials, query, or fragment"
+    );
   }
   if (
     typeof raw.port !== "number" ||

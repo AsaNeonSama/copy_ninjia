@@ -21,7 +21,7 @@ import {
 } from "../../infra/processStatus";
 import { getChatStateCache } from "../../infra/chatStateStorage";
 import { telegramOutboundStats } from "../../infra/telegram/outboundLifecycle";
-import { isTerminalVerificationPhase } from "../../states/verification/shared";
+import { isTerminalVerificationPhase } from "../../states/verificationPhase";
 import type { MoodOption } from "../../types/aiChat/mood";
 import type { BotProcessStatus } from "../../types/botStatus";
 import type {

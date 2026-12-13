@@ -15,7 +15,7 @@ import { registerChatTeardown } from "../../infra/chatTeardownRegistry";
 import { logger } from "../../infra/logger";
 import { runOutsideUpdateScope } from "../../infra/updateContext";
 import { isChatUnreachable } from "../../libs/chatTeardown";
-import { settleWithinBudget } from "../../libs/inflight";
+import { assertTimeoutMs, settleWithinBudget } from "../../libs/inflight";
 import { sendCommandMessage } from "../../infra/telegram";
 import type { FlushResult } from "../../types/lifecycle";
 import type { ChatTeardownReason } from "../../types/chatTeardown";
@@ -371,34 +371,6 @@ export async function failGagNotice(session: GagSession): Promise<void> {
 }
 
 /**
- * 开始提示 message id 的同步登记点，由发送层在拿到 id 的那一刻回调
- * （见 infra/telegram/actions/messages.ts 的 onSent）。
- *
- * 同步执行，早于调用方的任何 await：停机 abort 打断发送时，会话仍持有该 message id，
- * 由排空按 ending 路径删除。
- * @param session 当前 gag 会话。
- * @param noticeMessageId 已发出的公开状态提示消息 ID。
- */
-export function recordGagPublicNotice(
-  session: GagSession,
-  noticeMessageId: number
-): void {
-  session.publicNoticeMessageId = noticeMessageId;
-}
-
-/**
- * 用户专属或频道公开开始入口的同步登记点；语义同 recordGagPublicNotice。
- * @param session 当前 gag 会话。
- * @param speakNoticeMessageId 已发出的发言入口提示消息 ID。
- */
-export function recordGagSpeakNotice(
-  session: GagSession,
-  speakNoticeMessageId: number
-): void {
-  session.speakNoticeMessageId = speakNoticeMessageId;
-}
-
-/**
  * 开始提示发送成功后的唯一提交点：noticePending 置 false；会话已不是当前会话时删除
  * 已登记的提示；仍为 starting 则激活；已被 teardown 认领为 ending 则沿同一清理状态机
  * 重试清理。
@@ -473,25 +445,23 @@ async function settleGagRuntime(): Promise<FlushResult> {
 }
 
 /**
- * 在 Telegram 总闸关闭前，有界清理全部 gag 功能提示。
- * @param timeoutMs 最大等待毫秒数。
+ * 在 Telegram 总闸关闭前，有界清理全部 gag 功能提示；零预算仅静默新预约并取消刷新计时，不发起新清理请求。
+ * @param timeoutMs 最大等待毫秒数（非负有限数）。
  * @returns 排空完成、失败或超时结果。
  */
 export function drainGagRuntime(timeoutMs: number): Promise<FlushResult> {
+  assertTimeoutMs(timeoutMs, "Gag drain timeout");
   quiesceGagRuntime();
   if (gagSessionsByChat.size === 0 && gagBackgroundTasks.size === 0) {
     return Promise.resolve("flushed");
   }
+  if (timeoutMs <= 0) return Promise.resolve("timedOut");
   const task: Promise<FlushResult> = settleGagRuntime().catch(
     (error: unknown): FlushResult => {
       logger.error("Unexpected error while draining gag sessions:", error);
       return "failed";
     }
   );
-  if (timeoutMs <= 0) {
-    void task;
-    return Promise.resolve("timedOut");
-  }
   return settleWithinBudget([task], timeoutMs).then(
     (settled: boolean): Promise<FlushResult> | FlushResult => settled ? task : "timedOut"
   );

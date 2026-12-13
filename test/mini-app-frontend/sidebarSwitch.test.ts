@@ -51,6 +51,12 @@ import {
   seedTestMiniAppSession,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  drainImmediate,
+  flushFakeTimersUntil,
+  flushUntil,
+  resolveWithFakeTimers,
+} from "./helpers/fakeTimerFlush";
 
 /** 一条路由夹具：按请求返回响应。 */
 type RouteHandler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
@@ -67,23 +73,6 @@ function route(key: string, handler: RouteHandler): void {
 /** 构造 JSON 响应。 */
 function json(payload: unknown, status: number = 200): Response {
   return Response.json(payload, { status });
-}
-
-/** 排空当前微任务与 Web Crypto 异步加解密回调队列。 */
-async function drain(): Promise<void> {
-  for (let turn: number = 0; turn < 6; turn += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-}
-
-/** 推进假定时器并排空派生微任务。 */
-async function advance(ms: number): Promise<void> {
-  await drain();
-  jest.advanceTimersByTime(ms);
-  await drain();
 }
 
 beforeEach((): void => {
@@ -404,21 +393,21 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
 
     // 初始批次（epoch = 0）缩略图回执同样可正常合并落定。
     store.getState().markThumbLoaded("boot.png", 0);
-    await advance(MINI_APP_MIN_LOADING_MS);
+    await flushFakeTimersUntil((): boolean => store.getState().loadedImages["boot.png"] === true);
     expect(store.getState().loadedImages).toEqual({ "boot.png": true });
     expect(notifications).toBe(1);
     notifications = 0;
 
-    const firstLoad: Promise<void> = store.getState().loadGallery(1, 10);
+    const firstLoad: Promise<boolean> = store.getState().loadGallery(1, 10);
     expect(notifications).toBe(1);
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS - 1);
+    await flushUntil((): boolean => jest.getTimerCount() > 0);
+    jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS - 1);
+    await drainImmediate(8);
     expect(store.getState().loading).toBeTrue();
     expect(store.getState().galleryPage).toBeNull();
     expect(notifications).toBe(1);
 
-    await advance(1);
-    await firstLoad;
+    await resolveWithFakeTimers(firstLoad, 1);
     expect(store.getState().loading).toBeFalse();
     expect(store.getState().batchEpoch).toBe(1);
     expect(notifications).toBe(2);
@@ -429,11 +418,13 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
     store.getState().markThumbLoaded("1.png", 1);
     store.getState().markThumbLoaded("2.png", 1);
     store.getState().markThumbLoaded("3.png", 1);
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS - 1);
+    await flushUntil((): boolean => jest.getTimerCount() > 0);
+    jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS - 1);
+    await drainImmediate(8);
     expect(store.getState().loadedImages).toEqual({});
     expect(notifications).toBe(0);
-    await advance(1);
+    jest.advanceTimersByTime(1);
+    await flushUntil((): boolean => store.getState().loadedImages["3.png"] === true);
     expect(store.getState().loadedImages).toEqual({ "1.png": true, "2.png": true, "3.png": true });
     expect(notifications).toBe(1);
 
@@ -442,7 +433,7 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
     store.getState().markThumbLoaded("late-1.png", 1);
     store.getState().markThumbLoaded("late-2.png", 1);
     store.getState().markThumbLoaded("late-3.png", 1);
-    await drain();
+    await flushUntil((): boolean => store.getState().loadedImages["late-3.png"] === true);
     expect(notifications).toBe(1);
     expect(store.getState().loadedImages).toEqual({
       "1.png": true,
@@ -453,44 +444,44 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
       "late-3.png": true,
     });
     store.getState().markThumbLoaded("late-4.png", 1);
-    await drain();
+    await flushUntil((): boolean => store.getState().loadedImages["late-4.png"] === true);
     expect(notifications).toBe(2);
     expect(store.getState().loadedImages["late-4.png"]).toBeTrue();
 
     // 旧批次在途缩略图回执在开启新批次后被丢弃；并发 loadGallery 只采纳最后一次。
-    const staleLoad: Promise<void> = store.getState().loadGallery(1, 10);
-    await advance(20);
-    const freshLoad: Promise<void> = store.getState().loadGallery(2, 10);
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([staleLoad, freshLoad]);
+    const staleLoad: Promise<boolean> = store.getState().loadGallery(1, 10);
+    await flushUntil((): boolean => jest.getTimerCount() > 0);
+    jest.advanceTimersByTime(20);
+    const freshLoad: Promise<boolean> = store.getState().loadGallery(2, 10);
+    await resolveWithFakeTimers(Promise.allSettled([staleLoad, freshLoad]));
     expect(store.getState().page).toBe(2);
     expect(store.getState().batchEpoch).toBe(2);
 
     store.getState().markThumbLoaded("stale.png", 2);
     route("GET /api/gallery", (): Response => json({ page: 1, items: [], exists: true }));
-    const reload: Promise<void> = store.getState().loadGallery(1, 10);
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await reload;
+    const reload: Promise<boolean> = store.getState().loadGallery(1, 10);
+    await resolveWithFakeTimers(reload);
     expect(store.getState().batchEpoch).toBe(3);
     expect(store.getState().loadedImages).toEqual({});
 
     // 新批次刚落地先发起下一页加载、再登记当前批次缩略图：新批次先结算递增 epoch，旧批次回调命中跨批次丢弃。
-    const nextBatchLoad: Promise<void> = store.getState().loadGallery(2, 10);
+    const nextBatchLoad: Promise<boolean> = store.getState().loadGallery(2, 10);
     store.getState().markThumbLoaded("discarded.png", 3);
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await nextBatchLoad;
+    await resolveWithFakeTimers(nextBatchLoad);
     expect(store.getState().batchEpoch).toBe(4);
     expect(store.getState().loadedImages).toEqual({});
 
     // 错误分支同样等待最短骨架时长且可被新请求作废。
     route("GET /api/gallery", (): Response => json({ error: "gallery fail" }, 500));
-    const supersededErr: Promise<void> = store.getState().loadGallery(1, 10);
-    await advance(10);
-    const finalErr: Promise<void> = store.getState().loadGallery(1, 10);
-    await advance(MINI_APP_MIN_LOADING_MS - 1);
+    const supersededErr: Promise<boolean> = store.getState().loadGallery(1, 10);
+    await flushUntil((): boolean => jest.getTimerCount() > 0);
+    jest.advanceTimersByTime(10);
+    const finalErr: Promise<boolean> = store.getState().loadGallery(1, 10);
+    await flushUntil((): boolean => jest.getTimerCount() >= 2);
+    jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS - 1);
+    await drainImmediate(8);
     expect(store.getState().loading).toBeTrue();
-    await advance(1);
-    await Promise.allSettled([supersededErr, finalErr]);
+    await resolveWithFakeTimers(Promise.allSettled([supersededErr, finalErr]), 1);
     expect(store.getState().loading).toBeFalse();
     expect(useMiniAppStore.getState().toastText).toBe("gallery fail");
     unsubscribe();
@@ -508,39 +499,34 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
 
     const moodLoad: Promise<void> = statusStore.getState().loadMood();
     const firstStatus: Promise<void> = statusStore.getState().loadStatus(false);
-    await drain();
     await moodLoad;
+    await flushUntil((): boolean => jest.getTimerCount() > 0);
     // 抽屉收起与骨架展示期间情绪已先返回，但不提前触发中间态重渲染。
     expect(statusStore.getState().currentMood).toBeNull();
     expect(statusNotifications).toBe(0);
 
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await firstStatus;
+    await resolveWithFakeTimers(firstStatus);
     expect(statusStore.getState().status?.generatedAt).toBe(101);
     expect(statusStore.getState().currentMood).toBe("cozy");
     expect(statusStore.getState().loading).toBeFalse();
     expect(statusNotifications).toBe(1);
 
-    // 已有快照后发起手动刷新（置 skeletonLoadReqId）并被非最短等待轮询覆盖：结算后 skeletonLoadReqId 归零，后续独立 loadMood 立即写入。
+    // 已有快照后发起手动刷新（置 skeletonLoadReqId）期间后台轮询直接跳过，手动刷新结算后 skeletonLoadReqId 归零，后续独立 loadMood 立即写入。
     route("GET /api/status", (): Response => json({ generatedAt: 102 }));
     const manualRefresh: Promise<void> = statusStore.getState().loadStatus(true);
     const pollRefresh: Promise<void> = statusStore.getState().loadStatus(false);
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([manualRefresh, pollRefresh]);
+    await resolveWithFakeTimers(Promise.allSettled([manualRefresh, pollRefresh]));
     expect(statusStore.getState().status?.generatedAt).toBe(102);
     expect(statusStore.getState().refreshing).toBeFalse();
     route("GET /api/mood", (): Response => json({ ok: true, available: true, currentMood: "energetic" }));
     await statusStore.getState().loadMood();
     expect(statusStore.getState().currentMood).toBe("energetic");
 
-    // 错误结算分支同样无条件归零被覆盖的 skeletonLoadReqId。
+    // 错误结算分支同样无条件归零 skeletonLoadReqId。
     route("GET /api/status", (): Response => json({ error: "status err" }, 500));
     const manualRefreshErr: Promise<void> = statusStore.getState().loadStatus(true);
     const pollRefreshErr: Promise<void> = statusStore.getState().loadStatus(false);
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([manualRefreshErr, pollRefreshErr]);
+    await resolveWithFakeTimers(Promise.allSettled([manualRefreshErr, pollRefreshErr]));
     expect(statusStore.getState().refreshing).toBeFalse();
     route("GET /api/mood", (): Response => json({ ok: true, available: true, currentMood: "calm" }));
     await statusStore.getState().loadMood();
@@ -567,20 +553,28 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
     expect(statusStore.getState().currentMood).toBe("bright");
 
     let resolvePreSwitchMood: ((res: Response) => void) | undefined;
+    let switchResponded: boolean = false;
     route("GET /api/mood", (): Promise<Response> =>
       new Promise<Response>((resolve: (res: Response) => void): void => {
         resolvePreSwitchMood = resolve;
       }));
-    route("POST /api/mood/switch", (): Response =>
-      json({ ok: true, currentMood: "sparkling", message: "MOOD_SWITCHED" }));
+    route("POST /api/mood/switch", (): Response => {
+      switchResponded = true;
+      return json({ ok: true, currentMood: "sparkling", message: "MOOD_SWITCHED" });
+    });
+    const timersBeforeSwitch: number = jest.getTimerCount();
     const preSwitchMoodLoad: Promise<void> = statusStore.getState().loadMood();
     const switchingPromise: Promise<void> = statusStore.getState().switchMood();
-    await drain();
+    await flushUntil(
+      (): boolean =>
+        resolvePreSwitchMood !== undefined &&
+        switchResponded &&
+        jest.getTimerCount() > timersBeforeSwitch
+    );
     resolvePreSwitchMood?.(json({ ok: true, available: true, currentMood: "stale-before-switch" }));
     await preSwitchMoodLoad;
     expect(statusStore.getState().currentMood).toBe("bright");
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await switchingPromise;
+    await resolveWithFakeTimers(switchingPromise);
     expect(statusStore.getState().currentMood).toBe("sparkling");
     expect(statusStore.getState().switchingMood).toBeFalse();
     unsubStatus();
@@ -591,21 +585,17 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
       chatNotifications += 1;
     });
     route("GET /api/chats", (): Response => json({ items: [{ chatId: -1 }] }));
-    const staleChats: Promise<void> = chatsStore.getState().loadChatList();
-    const freshChats: Promise<void> = chatsStore.getState().loadChatList();
+    const staleChats: Promise<boolean> = chatsStore.getState().loadChatList();
+    const freshChats: Promise<boolean> = chatsStore.getState().loadChatList();
     chatNotifications = 0;
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([staleChats, freshChats]);
+    await resolveWithFakeTimers(Promise.allSettled([staleChats, freshChats]));
     expect(chatsStore.getState().loadingList).toBeFalse();
     expect(chatsStore.getState().chats).toHaveLength(1);
     expect(chatNotifications).toBe(1);
     route("GET /api/chats", (): Response => json({ error: "chats err" }, 500));
-    const staleChatsErr: Promise<void> = chatsStore.getState().loadChatList();
-    const freshChatsErr: Promise<void> = chatsStore.getState().loadChatList();
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([staleChatsErr, freshChatsErr]);
+    const staleChatsErr: Promise<boolean> = chatsStore.getState().loadChatList();
+    const freshChatsErr: Promise<boolean> = chatsStore.getState().loadChatList();
+    await resolveWithFakeTimers(Promise.allSettled([staleChatsErr, freshChatsErr]));
     expect(chatsStore.getState().loadingList).toBeFalse();
     unsubChats();
 
@@ -618,17 +608,13 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
     const staleTotp: Promise<void> = totpStore.getState().loadTotpStatus();
     const freshTotp: Promise<void> = totpStore.getState().loadTotpStatus();
     totpNotifications = 0;
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([staleTotp, freshTotp]);
+    await resolveWithFakeTimers(Promise.allSettled([staleTotp, freshTotp]));
     expect(totpStore.getState().loadingStatus).toBeFalse();
     expect(totpNotifications).toBe(1);
     route("GET /api/totp", (): Response => json({ error: "totp err" }, 500));
     const staleTotpErr: Promise<void> = totpStore.getState().loadTotpStatus();
     const freshTotpErr: Promise<void> = totpStore.getState().loadTotpStatus();
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await Promise.allSettled([staleTotpErr, freshTotpErr]);
+    await resolveWithFakeTimers(Promise.allSettled([staleTotpErr, freshTotpErr]));
     expect(totpStore.getState().loadingStatus).toBeFalse();
     unsubTotp();
 
@@ -648,9 +634,7 @@ describe("侧边栏收起后置切页、顶层同级隔离、transitionend 即�
     useMiniAppStore.setState({ gateState: "unlocked", toastText: "" });
     route("GET /api/status", (): Response => json({ code: "PASSWORD_LOCKED", error: "locked" }, 403));
     const pollLockPromise: Promise<void> = statusStore.getState().loadStatus(false);
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await pollLockPromise;
+    await resolveWithFakeTimers(pollLockPromise);
     expect(useMiniAppStore.getState().gateState).toBe("checking");
 
     seedTestMiniAppSession("d".repeat(64), Date.now() + 600_000);

@@ -136,13 +136,19 @@ type ParsedAdBlacklistMutationBody =
 /**
  * 读取并严格校验 `POST /api/ad-blacklists` 的 JSON 请求体（精确键集 `{ kind, pack, enabled }`、字段类型及 `STICKER_PACK_NAME_PATTERN`）。
  *
- * @param request 已解封外层加密信封的 HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns 校验通过的规范化请求对象，或附带错误码的 `400` 响应体。
  */
 async function parseAdBlacklistMutationBody(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Readonly<ParsedAdBlacklistMutationBody>> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   const fallbackKind: MiniAppAdBlacklistKind =
     body !== null &&
     typeof body.kind === "string" &&
@@ -223,14 +229,16 @@ export async function handleGetAdBlacklistsRoute(url: URL): Promise<Response> {
 /**
  * 处理 `POST /api/ad-blacklists`：新增或移除单条广告贴纸包/自定义表情包黑名单并记录审计日志。
  *
- * @param request 已解封外层加密信封的 HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应（`200` 成功/幂等、`400` 参数或包名非法、`409` 自用包、`503` 持久化不可用）。
  */
 export async function handlePostAdBlacklistsRoute(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Response> {
   const parsed: Readonly<ParsedAdBlacklistMutationBody> =
-    await parseAdBlacklistMutationBody(request);
+    await parseAdBlacklistMutationBody(request, decryptedBodyText);
   if (!parsed.ok) {
     return jsonResponse(parsed.response, 400);
   }

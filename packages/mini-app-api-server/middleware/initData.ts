@@ -4,13 +4,13 @@ import {
   MINI_APP_INIT_DATA_HEADER,
   MINI_APP_SESSION_MAX_LIFETIME_MS,
   MINI_APP_SESSION_TTL_MS,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/auth";
 import {
   deriveMiniAppInitDataSecretKey,
   verifyMiniAppInitData,
 } from "../../libs/miniAppAuth";
 import type { MiniAppAuthResult } from "../../types/miniApp/auth";
-import { hasActiveMiniAppAuthSession } from "../auth/session";
+import { hasActiveMiniAppAuthSession } from "../auth/sessionLookup";
 import { getSuperAdminPasswordLockoutRemainingMinutes } from "../auth/lockout";
 import { extractSessionToken } from "../libs/request";
 import { accessErrorResponse } from "../libs/response";

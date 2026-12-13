@@ -8,7 +8,7 @@ import {
   MINI_APP_PASSWORD_LOCKOUT_MS,
   MINI_APP_PASSWORD_MAX_ATTEMPTS,
   MINI_APP_SESSION_TTL_MS,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/auth";
 import {
   MINI_APP_INVALID_HANDSHAKE_CODE,
   MINI_APP_LOGIN_REQUEST_AAD,
@@ -26,9 +26,7 @@ import { hasExactKeys, hasOnlyKeys, isPlainRecord } from "../../libs/record";
 import { formatLocalTime } from "../../libs/time";
 import type { BotMiniAppConfig } from "../../types/config";
 import type {
-  MiniAppAuthHandshakeOffer,
   MiniAppAuthHandshakeRecord,
-  MiniAppAuthPrecheckResponse,
   MiniAppAuthSession,
   MiniAppConsumedTotpStep,
   MiniAppLoginSuccessResponse,
@@ -42,32 +40,32 @@ import type { MiniAppTotpRecord } from "../../types/miniAppTotp";
 import {
   acquireMiniAppAuthHandshake,
   consumeMiniAppAuthHandshake,
-  issueMiniAppAuthHandshake,
   releaseMiniAppAuthHandshakeInFlight,
 } from "../auth/handshake";
 import {
   attachClearMiniAppPageGateCookie,
   attachMiniAppPageGateCookie,
 } from "../auth/pageGate";
-import {
-  checkSuperAdminPasswordLockout,
-} from "../auth/lockout";
+import { checkSuperAdminPasswordLockout } from "../auth/lockout";
 import {
   clearAllMiniAppAuthSessions,
   clearPendingMiniAppSessionKey,
-  findActiveMiniAppAuthSession,
   issueMiniAppAuthSession,
   revokeMiniAppAuthSession,
-} from "../auth/session";
+} from "../auth/sessionLifecycle";
 import { loadMiniAppTotpRecord } from "../auth/totpStorage";
 import {
-  decryptMiniAppText,
+  decryptPrevalidatedMiniAppText,
   encryptMiniAppEnvelope,
   parseMiniAppEncryptedPayload,
 } from "../libs/crypto";
 import { deriveMiniAppHandshakeKeys } from "../libs/handshakeCrypto";
 import type { DerivedMiniAppHandshakeKeys } from "../libs/handshakeCrypto";
-import { extractSessionToken, readJsonObjectBody, resolveSafeClientIp } from "../libs/request";
+import {
+  extractSessionToken,
+  readJsonObjectBody,
+  resolveSafeClientIp,
+} from "../libs/request";
 import {
   accessErrorResponse,
   encryptJsonResponseEnvelope,
@@ -155,58 +153,6 @@ function parseDecryptedLoginCredentials(
 }
 
 /**
- * 处理 `GET /api/auth/precheck`：在前置鉴权策略完成超级管理员 `initData` 签名与锁定期核验后，
- * 返回会话 TTL、TOTP 启用状态及当前二次认证会话是否有效，并签发最新单页门禁 Cookie；
- * 尚未解锁活跃会话时，立即生成一对临时 X25519 密钥并用本次启动内存 Ed25519 私钥签名随响应下发（用完即焚）。
- * 预检对已解锁会话仅只读核验而不轮换令牌或签发新会话密钥。
- * @param request 可选 HTTP 请求对象（用于核验客户端持久化的会话令牌及附加 `Set-Cookie`）。
- * @returns JSON 响应。
- */
-export async function handleGetAuthPrecheckRoute(request?: Request): Promise<Response> {
-  const totpRecord: Readonly<MiniAppTotpRecord> | null = await loadMiniAppTotpRecord();
-  const totpEnabled: boolean = totpRecord !== null;
-  const nowMs: number = Date.now();
-  const sessionToken: string = request !== undefined ? extractSessionToken(request) : "";
-  const activeSession: Readonly<MiniAppAuthSession> | null =
-    findActiveMiniAppAuthSession(sessionToken, nowMs);
-
-  let handshake: Readonly<MiniAppAuthHandshakeOffer> | undefined;
-  if (activeSession === null) {
-    const activeConfig: Readonly<BotMiniAppConfig> | undefined =
-      miniAppActiveConfigHolder.current ?? getBotMiniAppConfig();
-    if (activeConfig === undefined) {
-      return jsonResponse(
-        {
-          ok: false,
-          code: "MINI_APP_NOT_CONFIGURED",
-          error: "MINI_APP_NOT_CONFIGURED",
-        },
-        503
-      );
-    }
-    handshake = await issueMiniAppAuthHandshake(nowMs);
-  }
-
-  const payload: MiniAppAuthPrecheckResponse = {
-    ok: true,
-    ttlMs: MINI_APP_SESSION_TTL_MS,
-    totpEnabled,
-    authMode: totpEnabled ? "totp" : "password",
-    ...(activeSession !== null
-      ? {
-        sessionValid: true,
-        sessionExpiresAt: activeSession.expiresAt,
-      }
-      : { handshake }),
-  };
-  const response: Response = jsonResponse(payload);
-  if (request !== undefined) {
-    attachMiniAppPageGateCookie(response, request, nowMs);
-  }
-  return response;
-}
-
-/**
  * 处理 `POST /api/auth/login`：在前置鉴权策略完成超级管理员 `initData` 签名与锁定期核验后，
  * 结合预检签发的临时 X25519 私钥与请求携带的客户端临时公钥执行 ECDH + HKDF-SHA256 协商出方向隔离的 `c2sKey` / `s2cKey`，
  * 解密登录凭据后校验 6 位 Google Authenticator 动态码或 `mini_app.password`（并在裁决瞬间核销该临时握手，用完即焚）；
@@ -256,7 +202,7 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
       return invalidHandshakeResponse("invalidClientPublicKey");
     }
 
-    const decryptedText: string | null = await decryptMiniAppText({
+    const decryptedText: string | null = await decryptPrevalidatedMiniAppText({
       cryptoKey: derivedKeys.c2sKey,
       encrypted: encryptedPayload,
       additionalData: LOGIN_REQUEST_AAD_BYTES,

@@ -1,6 +1,6 @@
 import { memo } from "react";
 import type React from "react";
-import { MINI_APP_IDENTITY_ADD_MODES } from "../consts/miniApp";
+import { MINI_APP_IDENTITY_ADD_MODES } from "../consts/miniApp/ui";
 import {
   ChannelSvgIcon,
   HashtagSvgIcon,

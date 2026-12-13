@@ -63,8 +63,8 @@ export const PRODUCTION_NODE_IMPORTS: Readonly<
   },
   "packages/database/interact/migration.ts": {
     "node:fs": {
-      symbols: ["lstatSync"],
-      purpose: "cold database creation precondition: any existing entry, including a dangling symbolic link, blocks creation",
+      symbols: ["lstatSync", "rmSync"],
+      purpose: "cold database creation precondition (blocking existing entries including dangling symlinks) and partial database/sidecar cleanup on mid-way failure",
     },
   },
   "packages/infra/imageGallery/cache.ts": {
@@ -239,14 +239,6 @@ export const PRODUCTION_BUFFER_GLOBALS: Readonly<Record<string, BufferGlobalAllo
   "packages/workers/diskIO/joinLogWrites.ts": {
     methods: ["byteLength"],
     purpose: "join-log byte-capacity accounting",
-  },
-  "packages/workers/diskIO/aiCacheFile.ts": {
-    methods: ["byteLength"],
-    purpose: "AI cache statistics serialized byte accounting",
-  },
-  "packages/workers/diskIO/verificationRecovery.ts": {
-    methods: ["byteLength"],
-    purpose: "verification journal byte accounting",
   },
   "packages/workers/diskIO/verificationWrites.ts": {
     methods: ["byteLength"],

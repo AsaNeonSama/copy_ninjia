@@ -48,10 +48,10 @@ const { MINI_APP_TOTP_FILE_PATH, MINI_APP_TOTP_MEMORY_DIR } = await import(
   "../../packages/consts/paths"
 );
 const { generateMiniAppTotpCodeAt } = await import("../../packages/libs/miniAppTotp");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   commitMiniAppSessionAccess,
   lookupMiniAppSessionState,
@@ -68,7 +68,10 @@ const { parseStrictSingleQueryParam } = await import(
 const { deriveMiniAppPublicUrlParts } = await import(
   "../../packages/mini-app-api-server/libs/routePath"
 );
-const { isAllowedRequestOriginUrl } = await import(
+const {
+  extractVerifiedMiniAppHeaderInitData,
+  isAllowedRequestOriginUrl,
+} = await import(
   "../../packages/mini-app-api-server/middleware/headerGuard"
 );
 const { unsealRotatedSessionKey: frontendUnsealRotatedSessionKey } = await import(
@@ -542,6 +545,46 @@ describe("Mini App 完整 Origin 协议校验与严格单查询参数解析", ()
       isAllowedRequestOriginUrl("http://miniapp.example.com", nonLoopbackReq)
     ).toBeFalse();
 
+    // ASCII "null" 大小写变体与空白串均须直接拒绝，且不误判非 ASCII 码位。
+    for (const nullOrigin of ["", "   ", "null", "NULL", "Null", " nUlL "]) {
+      expect(isAllowedRequestOriginUrl(nullOrigin, loopbackHttpReq)).toBeFalse();
+    }
+
+    // extractVerifiedMiniAppHeaderInitData：ASCII "tma " 前缀不区分大小写，且严拒 NUL/Tab/缺空格/非 tma 方案。
+    const validRawInitData: string = "auth_date=1700000000&hash=deadbeef";
+    for (const rawAuth of [
+      `tma ${validRawInitData}`,
+      `TMA ${validRawInitData}`,
+      `  TmA   ${validRawInitData}  `,
+    ]) {
+      expect(
+        extractVerifiedMiniAppHeaderInitData(new Headers({ Authorization: rawAuth }))
+      ).toBe(validRawInitData);
+    }
+    expect(
+      extractVerifiedMiniAppHeaderInitData(new Headers({ Authorization: "   " }))
+    ).toBeNull();
+    for (const badAuth of [
+      "tma",
+      "tma   ",
+      `tma\t${validRawInitData}`,
+      `bearer ${validRawInitData}`,
+      `tmX ${validRawInitData}`,
+    ]) {
+      expect(
+        extractVerifiedMiniAppHeaderInitData(new Headers({ Authorization: badAuth }))
+      ).toMatchObject({ status: 401, code: "MISSING_INIT_DATA" });
+    }
+    // 绕过 Fetch Headers 构造器限制，直接核验第 4 字节为 NUL（0x00）时绝不误判为空格（0x20）。
+    const nulAuthHeaders: Headers = {
+      get: (name: string): string | null =>
+        name.toLowerCase() === "authorization" ? `tma\u0000${validRawInitData}` : null,
+    } as unknown as Headers;
+    expect(extractVerifiedMiniAppHeaderInitData(nulAuthHeaders)).toMatchObject({
+      status: 401,
+      code: "MISSING_INIT_DATA",
+    });
+
     const session: Readonly<MiniAppAuthSession> = issueMiniAppAuthSession();
     const downgradedRes: Response = await dispatchRawMiniAppTestRequest(
       new Request("http://127.0.0.1:3000/api/status", {
@@ -571,11 +614,24 @@ describe("Mini App 完整 Origin 协议校验与严格单查询参数解析", ()
         "ticket"
       )
     ).toBe("");
+    expect(
+      parseStrictSingleQueryParam(
+        new URL("http://127.0.0.1:3000/api/gallery/download?ticket"),
+        "ticket"
+      )
+    ).toBe("");
+    expect(
+      parseStrictSingleQueryParam(
+        new URL("http://127.0.0.1:3000/api/gallery/download?%26=encoded"),
+        "&"
+      )
+    ).toBe("encoded");
     for (const rejectedUrl of [
       "http://127.0.0.1:3000/api/gallery/download",
       "http://127.0.0.1:3000/api/gallery/download?",
       "http://127.0.0.1:3000/api/gallery/download?other=1",
       "http://127.0.0.1:3000/api/gallery/download?ticket=abc&extra=1",
+      "http://127.0.0.1:3000/api/gallery/download?other=1&ticket=abc",
       "http://127.0.0.1:3000/api/gallery/download?ticket=abc&ticket=def",
       "http://127.0.0.1:3000/api/gallery/download?ticket=abc&",
     ]) {

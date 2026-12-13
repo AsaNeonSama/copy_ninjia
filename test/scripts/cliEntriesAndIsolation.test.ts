@@ -13,7 +13,10 @@ import {
   formatCoverageMetrics,
   runCoverageMetricsCheck,
 } from "../../scripts/checkCoverageMetrics";
-import { checkFixtureRoots } from "../../scripts/checkInstallIsolation";
+import {
+  assertNoInstallStagingFiles,
+  checkFixtureRoots,
+} from "../../scripts/checkInstallIsolation";
 import { checkInstallScriptSyntax } from "../../scripts/checkInstallScriptSyntax";
 import { METRIC_SENTENCE_FILES, declaredCoverageMetrics } from "../../scripts/conventions/coverageMetrics";
 import type { CoverageMetrics } from "../../scripts/conventions/coverageMetrics";
@@ -217,6 +220,21 @@ describe("scripts CLI 与隔离脚本直测", () => {
     await expect(assertPackagedResourcesMatch(pkgRoot)).rejects.toThrow("SHA-256 does not match source");
 
     await checkFixtureRoots();
+
+    const stagingRoot: string = makeTempRoot("copy-ninjia-install-staging-");
+    mkdirSync(join(stagingRoot, "static"), { recursive: true });
+    mkdirSync(join(stagingRoot, "dynamic"), { recursive: true });
+    await Bun.write(join(stagingRoot, "static", "bot.json"), "{}");
+    await Bun.write(join(stagingRoot, "dynamic", "agent.json"), "{}");
+    assertNoInstallStagingFiles(stagingRoot, "clean config tree");
+
+    const leakedStatic: string = join(stagingRoot, "static", ".bot.json.install.abc123");
+    await Bun.write(leakedStatic, "{}");
+    expect((): void => assertNoInstallStagingFiles(stagingRoot, "static staging leak")).toThrow("static staging leak");
+    rmSync(leakedStatic, { force: true });
+
+    await Bun.write(join(stagingRoot, "dynamic", ".agent.json.install.def456"), "{}");
+    expect((): void => assertNoInstallStagingFiles(stagingRoot, "dynamic staging leak")).toThrow("dynamic staging leak");
   });
 
   test("release CLI 覆盖帮助输出、参数校验及 check/build/verify/publish 路由", async () => {

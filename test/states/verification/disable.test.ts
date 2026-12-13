@@ -13,6 +13,7 @@ const NOW: number = 30_000_000;
 function pending(reminderMessageId: number | undefined, replyReminderMessageId: number | undefined): PendingState {
   return {
     kind: "pending",
+    tokenId: 1,
     label: "杂鱼D",
     isBot: false,
     announcementMessageId: 701,
@@ -67,7 +68,7 @@ describe("handleGuardDisabled：关闭入群守卫时的收尾", () => {
   });
 
   test("checkingInviter：按冻结快照里的提醒 id 删除，放弃拉人者终核", () => {
-    const state: VerificationState = { kind: "checkingInviter", inviterId: 88, snapshot: SNAPSHOT, executionStarted: true };
+    const state: VerificationState = { kind: "checkingInviter", tokenId: 2, inviterId: 88, snapshot: SNAPSHOT, executionStarted: true };
 
     expect(handleGuardDisabled(state)).toEqual({
       next: undefined,
@@ -79,6 +80,7 @@ describe("handleGuardDisabled：关闭入群守卫时的收尾", () => {
     for (const reason of ["timeout", "flood"] as const) {
       const state: VerificationState = {
         kind: "expelling",
+        tokenId: 3,
         reason,
         snapshot: SNAPSHOT,
         executionStarted: false,
@@ -99,6 +101,7 @@ describe("handleGuardDisabled：关闭入群守卫时的收尾", () => {
     const states: readonly VerificationState[] = [
       {
         kind: "kickPending",
+        tokenId: 4,
         label: "杂鱼D",
         isBot: false,
         requestedAt: NOW,
@@ -107,8 +110,8 @@ describe("handleGuardDisabled：关闭入群守卫时的收尾", () => {
         effectStarted: true,
         executionStarted: true,
       },
-      { kind: "exempt", label: "杂鱼D", isBot: false },
-      { kind: "kicked", label: "杂鱼D", isBot: true, kickedAt: NOW },
+      { kind: "exempt", tokenId: 5, label: "杂鱼D", isBot: false },
+      { kind: "kicked", tokenId: 6, label: "杂鱼D", isBot: true, kickedAt: NOW },
     ];
     for (const state of states) {
       const { next, effects }: VerificationTransition = handleGuardDisabled(state);

@@ -7,13 +7,24 @@ import {
 import { createPrioritizedBoundedTaskRunner } from "../../../libs/prioritizedBoundedTaskRunner";
 import type { PrioritizedBoundedTaskRunner, TaskPriority } from "../../../libs/prioritizedBoundedTaskRunner";
 
-/** 媒体下载、转码与视觉解析底层有界任务执行器实例。 */
-const executor: PrioritizedBoundedTaskRunner = createPrioritizedBoundedTaskRunner({
-  maxConcurrent: MEDIA_DESCRIPTION_MAX_CONCURRENCY,
-  maxPending: MEDIA_DESCRIPTION_MAX_PENDING,
-  maxBackgroundPending: MEDIA_DESCRIPTION_MAX_PENDING,
-  interactiveBurst: 1,
-});
+/**
+ * 构造媒体下载、转码与视觉解析底层有界任务执行器实例。
+ *
+ * @returns 新建的有界任务执行器
+ */
+function createMediaTaskExecutor(): PrioritizedBoundedTaskRunner {
+  return createPrioritizedBoundedTaskRunner({
+    maxConcurrent: MEDIA_DESCRIPTION_MAX_CONCURRENCY,
+    maxPending: MEDIA_DESCRIPTION_MAX_PENDING,
+    maxBackgroundPending: MEDIA_DESCRIPTION_MAX_PENDING,
+    interactiveBurst: 1,
+  });
+}
+
+/** 媒体下载、转码与视觉解析底层有界任务执行器 holder（支持测试隔离重置）。 */
+const executorHolder: { current: PrioritizedBoundedTaskRunner } = {
+  current: createMediaTaskExecutor(),
+};
 
 /** 当前在途的冷启动探测等待计数（计入 `MEDIA_DESCRIPTION_MAX_PENDING` 排队总配额）。 */
 const probeWaits: { current: number } = { current: 0 };
@@ -25,12 +36,12 @@ const probeWaits: { current: number } = { current: 0 };
  *   （满额拒绝新排队任务），Worker 重建后从空队列重新创建。
  */
 export const mediaTaskRunner: PrioritizedBoundedTaskRunner = {
-  get activeCount(): number { return executor.activeCount; },
-  get pendingCount(): number { return executor.pendingCount; },
-  get backgroundPendingCount(): number { return executor.backgroundPendingCount; },
+  get activeCount(): number { return executorHolder.current.activeCount; },
+  get pendingCount(): number { return executorHolder.current.pendingCount; },
+  get backgroundPendingCount(): number { return executorHolder.current.backgroundPendingCount; },
   run<T>(priority: TaskPriority, task: () => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
     if (!hasMediaTaskCapacity(false)) return Promise.resolve(undefined);
-    return executor.run(priority, task, signal);
+    return executorHolder.current.run(priority, task, signal);
   },
 };
 
@@ -41,8 +52,8 @@ export const mediaTaskRunner: PrioritizedBoundedTaskRunner = {
  * @returns 是否仍有准入容量
  */
 export function hasMediaTaskCapacity(waitOnly: boolean): boolean {
-  return (!waitOnly && executor.activeCount < MEDIA_DESCRIPTION_MAX_CONCURRENCY) ||
-    executor.pendingCount + probeWaits.current < MEDIA_DESCRIPTION_MAX_PENDING;
+  return (!waitOnly && executorHolder.current.activeCount < MEDIA_DESCRIPTION_MAX_CONCURRENCY) ||
+    executorHolder.current.pendingCount + probeWaits.current < MEDIA_DESCRIPTION_MAX_PENDING;
 }
 
 /**
@@ -59,4 +70,10 @@ export function reserveMediaProbeWait(): (() => void) | undefined {
     held = false;
     probeWaits.current -= 1;
   };
+}
+
+/** 重置媒体执行器队列与冷启动探测等待计数（测试隔离用）。 */
+export function resetMediaTasksCache(): void {
+  executorHolder.current = createMediaTaskExecutor();
+  probeWaits.current = 0;
 }

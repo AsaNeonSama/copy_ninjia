@@ -135,8 +135,8 @@ export class TimestampDeque {
    * 方法调用。
    *
    * 全仓滑动窗口的边界定义就是这里。
-   * 另外两种数组形态（`trimSlidingWindowArray` 与 `trimSlidingWindowArrayInPlace`，用于
-   * 要随快照落盘的窗口）位于 libs/slidingWindowRateLimit.ts，与本方法逐字一致；该约束由
+   * 数组形态（`trimSlidingWindowArray`，用于要随快照落盘的窗口）位于
+   * libs/slidingWindowRateLimit.ts，与本方法逐字一致；该约束由
    * test/libs/slidingWindowBoundary.test.ts 的同输入对拍锁住。
    *
    * 两步，按执行顺序：

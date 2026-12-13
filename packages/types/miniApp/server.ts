@@ -1,13 +1,17 @@
 /** Mini App HTTP 路由中间件链与处理器共享的请求上下文。 */
 export interface MiniAppRouteContext {
-  /** 原始（或经中间件解密请求体后的）HTTP 请求对象。 */
+  /** 原始 HTTP 请求对象。 */
   readonly request: Request;
-  /** 已解析的请求 URL。 */
+  /** 已解析（或经加密请求中间件解封 `?e=` 查询串后）的请求 URL。 */
   readonly url: URL;
   /** 大写 HTTP 方法（如 `"GET"`、`"POST"`、`"DELETE"`、`"HEAD"`）。 */
   readonly method: string;
   /** 鉴权提交阶段确认后的会话内部谱系标识（仅 `requireSession: true` 路由由已提交会话注入，绝不从请求头派生）。 */
   readonly sessionLineageId?: string;
+  /** 经加密请求中间件解封的明文请求体文本（仅非 `GET`/`HEAD` JSON 信封加密路由注入）。 */
+  readonly decryptedBodyText?: string;
+  /** 经加密请求中间件解封的明文请求体字节（仅非 `GET`/`HEAD` 二进制帧加密路由注入）。 */
+  readonly decryptedBodyBytes?: Uint8Array;
 }
 
 /** Mini App 标准路由处理器函数签名。 */

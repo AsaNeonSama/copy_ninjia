@@ -45,10 +45,10 @@ const {
   MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS,
   MINI_APP_SESSION_ROTATE_AT_SEEN_IVS,
 } = await import("../../packages/consts/miniAppCrypto");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   clearAllMiniAppGalleryDownloadTickets,
   issueMiniAppGalleryDownloadTicket,

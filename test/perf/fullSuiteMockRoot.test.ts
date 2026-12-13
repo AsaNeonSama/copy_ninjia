@@ -24,10 +24,8 @@ import {
 import { MOCK_ROOT_PREFIX } from "../../scripts/perf/identityDatabase/constants";
 import { BENCHMARK_CONFIG_ROOT_NAME } from "../../scripts/perf/fullSuite/constants";
 import { removeCreatedPerformanceMockRootAfterAll } from "../helpers/performanceMockRoot";
-import {
-  parseAdDetectAgentConfig,
-  parseAgentDeploymentConfig,
-} from "../../packages/config/agent";
+import { parseAgentDeploymentConfig } from "../../packages/config/agent";
+import { parseAdDetectAgentConfig } from "../../packages/config/agentCapability";
 import { parseBotConfig } from "../../packages/config/botInput";
 
 describe("全量基准的 mock 根边界", () => {

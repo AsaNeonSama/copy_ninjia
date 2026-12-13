@@ -1,4 +1,4 @@
-import { MINI_APP_DOWNLOAD_OBJECT_URL_REVOKE_DELAY_MS } from "../consts/miniApp";
+import { MINI_APP_DOWNLOAD_OBJECT_URL_REVOKE_DELAY_MS } from "../consts/miniApp/gallery";
 import { MINI_APP_DOWNLOAD_TICKET_PARAM } from "../consts/miniAppCrypto";
 import { getTelegramWebApp } from "../libs/telegram";
 import type { MiniAppGalleryDownloadTicketResponse } from "../types/miniApp/gallery";

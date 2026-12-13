@@ -24,12 +24,12 @@ mock.module("../../packages/infra/telegram/avatar/read", () => ({ readCurrentAva
 const { bot } = await import("../../packages/infra/telegram/mainClient");
 const { telegramApiState } = await import("../../packages/cache/perThread/telegramApi");
 const { resetPendingMessageDeletions } = await import("../../packages/infra/telegram/actions/messageLifecycle");
-const { getOrCreateWedChat } = await import("../../packages/commands/wed/chats");
+const { getOrCreateWedChat, trimWedSessions } = await import("../../packages/commands/wed/chats");
 const { getOrCreateWedMemberState } = await import("../../packages/commands/wed/persistence");
 const { handleWedCommand, teardownWedInChat } = await import("../../packages/commands/wed");
 const { dispatchWedCallback, dispatchWedCommand } = await import("../../packages/commands/wed/dispatch");
 const { drainWedRuntime, initWedRuntime, submitWedTask } = await import("../../packages/commands/wed/runtime");
-const { WED_MAX_CONCURRENT, WED_MAX_PENDING } = await import("../../packages/consts/wed");
+const { WED_MAX_CONCURRENT, WED_MAX_PENDING, WED_SESSION_LIMIT } = await import("../../packages/consts/wed");
 const { WED_TEXTS } = await import("../../packages/consts/atmosphere/teasing/wed");
 const { STATE_MANAGED_CHAT_LIMIT } = await import("../../packages/consts/storage");
 const { TELEGRAM_DELETE_MESSAGES_BATCH_MAX } = await import("../../packages/consts/telegram");
@@ -385,6 +385,56 @@ test("空闲结果超过单次批量上限时分批删除，失败的一批保�
     .toBeTrue();
   expect(sessions.at(-1)!.messageId).toBeUndefined();
   expect(logError).toHaveBeenCalledTimes(1);
+});
+
+test("带额外参数、缺少 from 或 bot 发起的命令在建缓存前直接走校验分支", async () => {
+  wedChats.clear();
+  resetWedMemberStates();
+  const human: User = { id: 1, is_bot: false, first_name: "人类" };
+  await dispatchWedCommand({ chat, msg: { message_id: 1, chat, from: human, text: "/wed extra" }, from: human, msgId: 1, match: " extra " } as never);
+  expect(send.mock.calls.at(-1)![1]).toBe(WED_TEXTS.usage);
+  expect(wedChats.size).toBe(0);
+
+  const botUser: User = { id: 2, is_bot: true, first_name: "Bot" };
+  await dispatchWedCommand({ chat, msg: { message_id: 2, chat, from: botUser, text: "/wed" }, from: botUser, msgId: 2, match: "" } as never);
+  expect(send.mock.calls.at(-1)![1]).toBe(WED_TEXTS.groupOnly);
+  expect(wedChats.size).toBe(0);
+
+  await dispatchWedCommand({ chat, msg: { message_id: 3, chat, text: "/wed" }, from: undefined, msgId: 3, match: "" } as never);
+  expect(send.mock.calls.at(-1)![1]).toBe(WED_TEXTS.groupOnly);
+  expect(wedChats.size).toBe(0);
+});
+
+test("trimWedSessions 一次循环裁剪多份超额空闲已送达会话并跳过忙碌会话", () => {
+  const state = getOrCreateWedChat(chat.id)!;
+  const total: number = WED_SESSION_LIMIT + 3;
+  const controllers: AbortController[] = [];
+  for (let index: number = 0; index < total; index++) {
+    const controller = new AbortController();
+    controllers.push(controller);
+    state.sessions.set(index + 1, {
+      chatId: chat.id,
+      actor: { id: index + 1, is_bot: false, first_name: `U${index + 1}` },
+      messageThreadId: undefined,
+      controller,
+      busy: index === 1,
+      confirmed: false,
+      messageId: 1000 + index,
+      targetId: 999,
+    });
+  }
+
+  trimWedSessions(state);
+
+  expect(state.sessions.size).toBe(WED_SESSION_LIMIT);
+  expect(state.sessions.has(1)).toBeFalse();
+  expect(controllers[0]!.signal.aborted).toBeTrue();
+  expect(state.sessions.has(2)).toBeTrue();
+  expect(controllers[1]!.signal.aborted).toBeFalse();
+  expect(state.sessions.has(3)).toBeFalse();
+  expect(controllers[2]!.signal.aborted).toBeTrue();
+  expect(state.sessions.has(4)).toBeFalse();
+  expect(controllers[3]!.signal.aborted).toBeTrue();
 });
 
 test("teardown 等待空闲结果时忙碌会话自行结束，不会重复删除忙碌结果", async () => {

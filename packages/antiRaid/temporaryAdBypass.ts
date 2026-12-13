@@ -12,6 +12,7 @@ import {
   promoteAdBypassWhitelistMembership,
 } from "../infra/identityPolicy/whitelist";
 import { logger } from "../infra/logger";
+import { resolveLocalDayIndices } from "../libs/time";
 import { messageIdentityMetadata } from "../users/identityMetadata";
 import {
   isTemporaryAdBypassActive,
@@ -47,7 +48,14 @@ export function recordEligibleTemporaryAdBypassActivity(
   const activity: Readonly<TemporaryAdBypassActivity> | undefined =
     recordTemporaryAdBypassActivity(senderId, now);
   if (activity === undefined) return false;
-  if (!wasActive && isTemporaryAdBypassActive(activity, now)) {
+  if (
+    !wasActive &&
+    activity.adBypass &&
+    isTemporaryAdBypassActive(
+      activity,
+      resolveLocalDayIndices(now, activity.countedAt, activity.qualifiedAt)
+    )
+  ) {
     // 仅在首次达到免检条件时通知 Worker 清理该身份的在途广告检测状态。
     clearIdentityAdDetection(senderId);
   }

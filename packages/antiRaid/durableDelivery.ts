@@ -182,7 +182,7 @@ function flushAntiRaidMirrors(
  * @param replacedJoins 黑名单移除批次取消时需回退的 `removalId -> join` 消息映射
  * @returns 实际投递给 Worker 的消息列表（对账后全被扣留或过滤时为空数组）
  */
-async function postAntiRaidMessagesDurably(
+export async function postAntiRaidMessagesDurably(
   messages: readonly AntiRaidWorkerMessage[],
   replacedJoins?: ReadonlyMap<number, AntiRaidWorkerMessage>
 ): Promise<readonly AntiRaidWorkerMessage[]> {
@@ -242,20 +242,6 @@ async function postAntiRaidMessagesDurably(
     );
   }
   return messagesToPost;
-}
-
-/**
- * 向 Worker 投递消息并等待邮箱屏障与已变更镜像的领域落盘屏障。
- *
- * @param messages 待投递给 Anti-Raid Worker 的消息批次
- * @param replacedJoins 黑名单移除批次取消时需回退的 `removalId -> join` 消息映射
- * @returns 实际投递给 Worker 的消息条数（见 prepareDurableAntiRaidMessages）。
- */
-export async function postAntiRaidDurably(
-  messages: readonly AntiRaidWorkerMessage[],
-  replacedJoins?: ReadonlyMap<number, AntiRaidWorkerMessage>
-): Promise<number> {
-  return (await postAntiRaidMessagesDurably(messages, replacedJoins)).length;
 }
 
 // 黑名单清扫的执行 owner（判定在 infra/blocklist/，执行在 Worker）。

@@ -16,10 +16,10 @@ const { resetIdentityStorageCache } = await import(
 );
 const { miniAppAuthSessions } = await import("../../packages/cache/main/miniApp");
 const { BOT_TOKEN, SUPER_ADMIN_USER_ID } = await import("../../packages/config/bot");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   createSuperAdminHeaders,
   dispatchMiniAppTestRequest: handleMiniAppHttpRequest,

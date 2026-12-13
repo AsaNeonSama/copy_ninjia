@@ -72,7 +72,7 @@ function fillDedupes(size: number = VERIFICATION_RUNTIME_CAPACITY): void {
     const key: string = verificationKey(CHAT_ID, userId);
     if (verificationEntries.has(key)) continue;
     const entry: VerificationEntry = {
-      state: exemptOf("容量占位", false), timer: undefined, terminalRetries: 0, cleanupSettled: false, challenge: undefined,
+      state: exemptOf(userId, "容量占位", false), timer: undefined, terminalRetries: 0, cleanupSettled: false, challenge: undefined,
     };
     verificationEntries.set(key, entry);
   }
@@ -293,7 +293,7 @@ describe("验证运行态容量与去重生命周期", () => {
       const record: PendingVerificationSnapshot = pendingRecord(userId);
       verificationEntries.set(verificationKey(CHAT_ID, userId), {
         state: {
-          kind: "pending", label: record.label, isBot: false,
+          kind: "pending", tokenId: userId, label: record.label, isBot: false,
           announcementMessageId: undefined, trackedMessageTimes: [], invitedBy: undefined,
           reminderMessageId: record.reminderMessageId, replyReminderMessageId: undefined,
           welcomeAnchorMessageId: undefined,

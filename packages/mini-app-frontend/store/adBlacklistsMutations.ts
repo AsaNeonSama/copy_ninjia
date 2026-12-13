@@ -1,4 +1,5 @@
 import { mutateMiniAppAdBlacklist } from "../api/adBlacklists";
+import { isSuppressedStaleMiniAppAuthError } from "../api/authError";
 import {
   extractServerNoticeParams,
   getMiniAppTranslations,
@@ -12,8 +13,11 @@ import type {
   MiniAppAdBlacklistMutationResponse,
 } from "../types/miniApp/adBlacklists";
 import type { MiniAppServerNoticeParams } from "../types/miniAppI18n";
-import { notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
-import type { MiniAppToastTone, MiniAppUiStoreState } from "./app";
+import { isMiniAppGateClosed, notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
+import type {
+  MiniAppToastTone,
+  MiniAppUiStoreState,
+} from "./app";
 import type { MiniAppAdBlacklistsStoreState } from "./adBlacklists";
 
 /** 构造内容黑名单新增与移除子动作所需的仓库读写与刷新回调。 */
@@ -28,12 +32,12 @@ export interface CreateAdBlacklistsMutationsOptions {
     tone?: MiniAppToastTone,
     metaSource?: unknown
   ) => void;
-  /** 发生实际内存变更后按发起/目标页签刷新列表并避免重复 GET。 */
+  /** 发生实际内存变更后按发起/目标页签刷新列表并避免重复 GET；刷新成功提交返回 `true`，被覆盖或失败返回 `false`。 */
   readonly refreshAfterMutation: (
     originKind: MiniAppAdBlacklistKind,
     targetKind: MiniAppAdBlacklistKind,
     sameOriginPatch: Partial<MiniAppAdBlacklistsStoreState>
-  ) => Promise<void>;
+  ) => Promise<boolean>;
 }
 
 /** 内容黑名单的新增与移除子动作集合。 */
@@ -131,11 +135,20 @@ export function createAdBlacklistsMutations({
 
         if (!result.ok) {
           if (result.changed) {
-            await refreshAfterMutation(originKind, targetKind, {
-              addPackInput: "",
-              noticeBanner: { kind: "error", message: localizedText },
-            });
-          } else if (get().kind === originKind) {
+            const reloaded: boolean = await refreshAfterMutation(
+              originKind,
+              targetKind,
+              {
+                addPackInput: "",
+                noticeBanner: { kind: "error", message: localizedText },
+              }
+            );
+            if (reloaded && !isMiniAppGateClosed()) {
+              notify(localizedText, "danger", result);
+            }
+            return;
+          }
+          if (get().kind === originKind) {
             set({
               noticeBanner: { kind: "error", message: localizedText },
             });
@@ -144,24 +157,33 @@ export function createAdBlacklistsMutations({
           return;
         }
 
-        await refreshAfterMutation(originKind, targetKind, {
-          addFormOpen: false,
-          addPackInput: "",
-          noticeBanner: null,
-        });
-        notify(
-          localizedText,
-          result.persisted === false ? "warning" : "info",
-          result
+        const reloaded: boolean = await refreshAfterMutation(
+          originKind,
+          targetKind,
+          {
+            addFormOpen: false,
+            addPackInput: "",
+            noticeBanner: null,
+          }
         );
+        if (reloaded && !isMiniAppGateClosed()) {
+          notify(
+            localizedText,
+            result.persisted === false ? "warning" : "info",
+            result
+          );
+        }
       } catch (error: unknown) {
         if (notifyMiniAppIfAuthError(error)) {
+          return;
+        }
+        const raw: string = errorMessage(error);
+        if (isSuppressedStaleMiniAppAuthError(raw, error)) {
           return;
         }
         const latestT: Readonly<MiniAppTranslations> = getMiniAppTranslations(
           useMiniAppStore.getState().language
         );
-        const raw: string = errorMessage(error);
         const localized: string = latestT.serverNotice(
           raw,
           extractServerNoticeParams(error)
@@ -212,10 +234,19 @@ export function createAdBlacklistsMutations({
         );
         if (!result.ok) {
           if (result.changed) {
-            await refreshAfterMutation(activeKind, activeKind, {
-              noticeBanner: { kind: "error", message: localizedText },
-            });
-          } else if (get().kind === activeKind) {
+            const reloaded: boolean = await refreshAfterMutation(
+              activeKind,
+              activeKind,
+              {
+                noticeBanner: { kind: "error", message: localizedText },
+              }
+            );
+            if (reloaded && !isMiniAppGateClosed()) {
+              notify(localizedText, "danger", result);
+            }
+            return;
+          }
+          if (get().kind === activeKind) {
             set({
               noticeBanner: { kind: "error", message: localizedText },
             });
@@ -223,22 +254,31 @@ export function createAdBlacklistsMutations({
           notify(localizedText, "danger", result);
           return;
         }
-        await refreshAfterMutation(activeKind, activeKind, {
-          noticeBanner: null,
-        });
-        notify(
-          localizedText,
-          result.changed && result.persisted !== false ? "info" : "warning",
-          result
+        const reloaded: boolean = await refreshAfterMutation(
+          activeKind,
+          activeKind,
+          {
+            noticeBanner: null,
+          }
         );
+        if (reloaded && !isMiniAppGateClosed()) {
+          notify(
+            localizedText,
+            result.changed && result.persisted !== false ? "info" : "warning",
+            result
+          );
+        }
       } catch (error: unknown) {
         if (notifyMiniAppIfAuthError(error)) {
+          return;
+        }
+        const raw: string = errorMessage(error);
+        if (isSuppressedStaleMiniAppAuthError(raw, error)) {
           return;
         }
         const latestT: Readonly<MiniAppTranslations> = getMiniAppTranslations(
           useMiniAppStore.getState().language
         );
-        const raw: string = errorMessage(error);
         const localized: string = latestT.serverNotice(
           raw,
           extractServerNoticeParams(error)

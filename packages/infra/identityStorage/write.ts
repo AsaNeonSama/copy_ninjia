@@ -1,7 +1,7 @@
 import * as diskIO from "../diskIO";
 import { assertStorageAdmission } from "../diskIO/storageAdmission";
 import { canQueueDiskIOBusiness } from "../diskIO/transport";
-import { describeFlushFailure } from "../diskIO/businessWrite";
+import { describeFlushFailure, nextSafeRevision, sortByRevisionAsc } from "../diskIO/businessWrite";
 import { storageWriteCost } from "../../libs/storageWriteBudget";
 import {
   identityEntryCounts,
@@ -78,9 +78,7 @@ function prepareIdentityPolicyWrite(
   if (value !== null && other !== null) {
     throw new Error(`Identity ${id} cannot exist in both whitelist and blocklist.`);
   }
-  if (!Number.isSafeInteger(identityWriteRevision.current + 1)) {
-    throw new Error("Identity policy revision space is exhausted.");
-  }
+  const revision: number = nextSafeRevision(identityWriteRevision.current, "Identity policy");
   const previous: Readonly<WhitelistEntryData> | Readonly<BlocklistEntryData> | null =
     table === "whitelist" ? entry.whitelist : entry.blocklist;
   const data: string | null = value === null
@@ -88,7 +86,6 @@ function prepareIdentityPolicyWrite(
     : table === "whitelist"
       ? encodeWhitelistEntryData(value as Readonly<WhitelistEntryData>)
       : encodeBlocklistEntryData(value as Readonly<BlocklistEntryData>);
-  const revision: number = identityWriteRevision.current + 1;
   const message: IdentityPolicyWriteDiskMessage = {
     type: "identityPolicyWrite",
     table,
@@ -314,10 +311,7 @@ function replayIdentityPolicyWrites(
   for (const [table, writes] of tables) {
     for (const [id, change] of writes) queued.push({ table, id, change });
   }
-  queued.sort(
-    (left: QueuedIdentityWrite, right: QueuedIdentityWrite): number =>
-      left.change.revision - right.change.revision
-  );
+  sortByRevisionAsc(queued, (item: QueuedIdentityWrite): number => item.change.revision);
   for (const write of queued) {
     if (!transport.post({
       type: "identityPolicyWrite",

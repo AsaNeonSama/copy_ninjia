@@ -8,7 +8,7 @@ import { expect } from "bun:test";
 const TEMPLATE_SENTINEL: string = "\u0000";
 
 /** 模板按插值位置切出的非空固定片段，按出现顺序。 */
-export function templateParts(render: (value: string) => string): string[] {
+function templateParts(render: (value: string) => string): string[] {
   return render(TEMPLATE_SENTINEL)
     .split(TEMPLATE_SENTINEL)
     .filter((part: string): boolean => part.length > 0);

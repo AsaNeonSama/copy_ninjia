@@ -72,7 +72,7 @@ async function defaultReadAdPackBlacklistPage(
 const readAdPackBlacklistsMock = mock(defaultReadAdPackBlacklists);
 const readAdPackBlacklistPageMock = mock(defaultReadAdPackBlacklistPage);
 
-const flushDiskIODomain = mock(async (domain: DiskIODomain): Promise<DomainFlushOutcome> => {
+async function defaultFlushDiskIODomain(domain: DiskIODomain): Promise<DomainFlushOutcome> {
   if (domain === "adPackBlacklist" && flushResult.result === "flushed" && acknowledgeOnFlush) {
     const writes: AdPackBlacklistPersistedRevision[] = [];
     for (const message of posted) {
@@ -97,7 +97,9 @@ const flushDiskIODomain = mock(async (domain: DiskIODomain): Promise<DomainFlush
     }
   }
   return flushResult;
-});
+}
+
+const flushDiskIODomain = mock(defaultFlushDiskIODomain);
 
 mock.module("../../packages/infra/diskIO", () => (diskIOStub({
   isDiskIOInitialized: (): boolean => diskIOInitialized,
@@ -136,21 +138,31 @@ const {
 const { diskIORuntime } = await import("../../packages/cache/main/diskIO");
 const {
   addAdPackBlacklistBatch,
-  addAdPackBlacklistEntry,
-  confirmAdPackBlacklistPersisted,
+  confirmAdPackBlacklistWritesPersisted,
   findFirstBlacklistedAdPack,
   flushAdPackBlacklistWrites,
   getAdPackBlacklistCount,
   getAdPackBlacklistCounts,
   hydrateAdPackBlacklistCounts,
   listAdPackBlacklistPage,
-  peekCachedAdPackBlacklist,
   persistAdPackBlacklistAdd,
   persistAdPackBlacklistRemove,
-  readAdPackBlacklistStates,
   registerAdPackBlacklistObserver,
-  removeAdPackBlacklistEntry,
 } = await import("../../packages/infra/adPackBlacklistStorage");
+const {
+  readAdPackBlacklistStates,
+} = await import("../../packages/infra/adPackBlacklistStorage/read");
+const {
+  addAdPackBlacklistEntry,
+  removeAdPackBlacklistEntry,
+} = await import("../../packages/infra/adPackBlacklistStorage/write");
+
+/** 读取测试下主线程内存中的最新黑名单状态（优先未 ACK 写表，其次 768 LRU 热缓存）。 */
+function peekMemoryBlacklistState(kind: AdPackBlacklistKind, pack: string): boolean | undefined {
+  const pending = unacknowledgedAdPackBlacklistWrites[kind].get(pack);
+  if (pending !== undefined) return pending.blacklisted;
+  return adPackBlacklistCache.peek(`${kind}:${pack}`);
+}
 
 const observed: AdPackBlacklistCounts[] = [];
 let savedObserver: typeof adPackBlacklistObserver.current = null;
@@ -165,7 +177,8 @@ beforeEach((): void => {
   acceptDiskPost = true;
   flushResult = { result: "flushed" };
   acknowledgeOnFlush = true;
-  flushDiskIODomain.mockClear();
+  flushDiskIODomain.mockReset();
+  flushDiskIODomain.mockImplementation(defaultFlushDiskIODomain);
   readAdPackBlacklistsMock.mockReset();
   readAdPackBlacklistsMock.mockImplementation(defaultReadAdPackBlacklists);
   readAdPackBlacklistPageMock.mockReset();
@@ -201,11 +214,11 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
 
     backingStore.sticker.add("ColdPack");
     hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
-    expect(peekCachedAdPackBlacklist("sticker", "ColdPack")).toBeUndefined();
+    expect(peekMemoryBlacklistState("sticker", "ColdPack")).toBeUndefined();
     expect(await findFirstBlacklistedAdPack("sticker", ["MissingPack", "ColdPack"])).toBe("ColdPack");
     expect(readAdPackBlacklistsMock).toHaveBeenCalledTimes(1);
-    expect(peekCachedAdPackBlacklist("sticker", "ColdPack")).toBeTrue();
-    expect(peekCachedAdPackBlacklist("sticker", "MissingPack")).toBeFalse();
+    expect(peekMemoryBlacklistState("sticker", "ColdPack")).toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "MissingPack")).toBeFalse();
 
     // 二次查询直接命中 768 LRU（含正/负缓存），不再访问 SQLite。
     readAdPackBlacklistsMock.mockClear();
@@ -234,13 +247,13 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
 
     // 提交到模拟 SQLite 后，最早写入的 Sticker_0000 已被 768 LRU 淘汰，但查询仍回落 SQLite 命中。
     expect(await flushAdPackBlacklistWrites()).toBeTrue();
-    expect(peekCachedAdPackBlacklist("sticker", "Sticker_0000")).toBeUndefined();
+    expect(peekMemoryBlacklistState("sticker", "Sticker_0000")).toBeUndefined();
 
     readAdPackBlacklistsMock.mockClear();
     const matched: string | null = await findFirstBlacklistedAdPack("sticker", ["NotInDb", "Sticker_0000"]);
     expect(matched).toBe("Sticker_0000");
     expect(readAdPackBlacklistsMock).toHaveBeenCalledTimes(1);
-    expect(peekCachedAdPackBlacklist("sticker", "Sticker_0000")).toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "Sticker_0000")).toBeTrue();
     expect(adPackBlacklistCache.size).toBe(AD_PACK_BLACKLIST_READ_CACHE_MAX_ENTRIES);
   });
 
@@ -363,8 +376,8 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
       stickerPacks: ["ValidSticker_1"],
       emojiPacks: ["ValidEmoji_1", "bad emoji"],
     })).rejects.toThrow("valid Telegram sticker pack short name");
-    expect(peekCachedAdPackBlacklist("sticker", "ValidSticker_1")).toBeUndefined();
-    expect(peekCachedAdPackBlacklist("emoji", "ValidEmoji_1")).toBeUndefined();
+    expect(peekMemoryBlacklistState("sticker", "ValidSticker_1")).toBeUndefined();
+    expect(peekMemoryBlacklistState("emoji", "ValidEmoji_1")).toBeUndefined();
     expect(posted).toHaveLength(0);
     expect(observed).toHaveLength(0);
     expect(unacknowledgedAdPackBlacklistTotals).toEqual({ entries: 0, bytes: 0 });
@@ -435,7 +448,10 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
 
     acknowledgeOnFlush = false;
     expect(await flushAdPackBlacklistWrites()).toBeFalse();
-    expect(await confirmAdPackBlacklistPersisted("emoji", "Pack_A")).toBeFalse();
+    expect(await persistAdPackBlacklistRemove("emoji", "Pack_A")).toEqual({
+      changed: false,
+      persisted: false,
+    });
 
     acknowledgeOnFlush = true;
     expect(await flushAdPackBlacklistWrites()).toBeTrue();
@@ -447,7 +463,7 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     await expect(addAdPackBlacklistEntry("sticker", "BlockedByGate")).rejects.toThrow(
       "Disk I/O refused ad pack blacklist state publication."
     );
-    expect(peekCachedAdPackBlacklist("sticker", "BlockedByGate")).not.toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "BlockedByGate")).not.toBeTrue();
     expect(unacknowledgedAdPackBlacklistWrites.sticker.has("BlockedByGate")).toBeFalse();
     expect(getAdPackBlacklistCount("sticker")).toBe(0);
     expect(observed).toHaveLength(0);
@@ -457,7 +473,7 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     await expect(addAdPackBlacklistEntry("sticker", "Exhausted")).rejects.toThrow(
       "revision space is exhausted"
     );
-    expect(peekCachedAdPackBlacklist("sticker", "Exhausted")).not.toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "Exhausted")).not.toBeTrue();
     expect(unacknowledgedAdPackBlacklistWrites.sticker.has("Exhausted")).toBeFalse();
     expect(getAdPackBlacklistCount("sticker")).toBe(0);
     expect(observed).toHaveLength(0);
@@ -474,8 +490,8 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     }
     expect(adPackBlacklistCache.peek("sticker:Pack_A")).toBeUndefined();
     expect(adPackBlacklistCache.peek("emoji:Emoji_B")).toBeUndefined();
-    expect(peekCachedAdPackBlacklist("sticker", "Pack_A")).toBeFalse();
-    expect(peekCachedAdPackBlacklist("emoji", "Emoji_B")).toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "Pack_A")).toBeFalse();
+    expect(peekMemoryBlacklistState("emoji", "Emoji_B")).toBeTrue();
 
     const replayed: AdPackBlacklistWriteDiskMessage[] = [];
     const transport: DiskIORecoveryTransport = {
@@ -768,7 +784,7 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     releaseStaleMiss!();
     const resolvedAfterAdd: ReadonlyMap<string, boolean> = await staleReadPromise;
     expect(resolvedAfterAdd.get("RaceAdd")).toBeTrue();
-    expect(peekCachedAdPackBlacklist("sticker", "RaceAdd")).toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "RaceAdd")).toBeTrue();
 
     // 场景 B：冷读在途期间并发删除 RaceRemove，迟到的正命中 DB 回复被本地未 ACK=false 覆盖。
     resetAdPackBlacklistCache();
@@ -792,12 +808,11 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     expect(await removeAdPackBlacklistEntry("sticker", "RaceRemove")).toBeTrue();
     releaseStaleHit!();
     expect(await staleMatchPromise).toBeNull();
-    expect(peekCachedAdPackBlacklist("sticker", "RaceRemove")).toBeFalse();
+    expect(peekMemoryBlacklistState("sticker", "RaceRemove")).toBeFalse();
   });
 
   test("读路径边界：非法参数、异常观察者隔离、越权/重复回传校验、未初始化降级与单/多包冷读", async () => {
     const badKind: AdPackBlacklistKind = "invalid" as AdPackBlacklistKind;
-    expect(() => peekCachedAdPackBlacklist(badKind, "Pack_1")).toThrow('"sticker" or "emoji"');
     await expect(readAdPackBlacklistStates(badKind, ["Pack_1"])).rejects.toThrow('"sticker" or "emoji"');
     await expect(findFirstBlacklistedAdPack(badKind, ["Pack_1"])).rejects.toThrow('"sticker" or "emoji"');
     expect(() => hydrateAdPackBlacklistCounts({ sticker: -1, emoji: 0 })).toThrow("sticker pack blacklist count");
@@ -851,5 +866,100 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     expect(uninitMulti.get("UninitializedB")).toBeFalse();
     expect(await findFirstBlacklistedAdPack("sticker", ["UninitializedOne"])).toBeNull();
     expect(readAdPackBlacklistsMock).not.toHaveBeenCalled();
+  });
+
+  test("confirmAdPackBlacklistWritesPersisted 刷盘失败、超时或缺少目标 ACK 时记录 logger.error，且隔离无关未确认写入", async () => {
+    await addAdPackBlacklistEntry("emoji", "LingeringEmoji");
+    await addAdPackBlacklistEntry("sticker", "LingeringSticker");
+    await addAdPackBlacklistEntry("sticker", "TargetA");
+    await addAdPackBlacklistEntry("sticker", "TargetB");
+    const revA: number = unacknowledgedAdPackBlacklistWrites.sticker.get("TargetA")!.revision;
+    const revB: number = unacknowledgedAdPackBlacklistWrites.sticker.get("TargetB")!.revision;
+
+    // 场景 1：flush 返回 failed，记录带 result/detail 的 logger.error。
+    errorLogs.length = 0;
+    flushResult = { result: "failed", failedDomains: ["adPackBlacklist"] };
+    expect(await confirmAdPackBlacklistWritesPersisted("sticker", ["TargetA", "TargetB", "TargetA"])).toBeFalse();
+    expect(errorLogs).toEqual([[
+      "Ad pack blacklist write was not persisted to disk.",
+      {
+        kind: "sticker",
+        packs: ["TargetA", "TargetB"],
+        revisions: [revA, revB],
+        result: "failed",
+        detail: "failed domains: adPackBlacklist",
+      },
+    ]]);
+
+    // 场景 2：flush 返回 timedOut，记录带 result/detail 的 logger.error。
+    errorLogs.length = 0;
+    flushResult = { result: "timedOut" };
+    expect(await confirmAdPackBlacklistWritesPersisted("sticker", ["TargetA", "TargetB"])).toBeFalse();
+    expect(errorLogs).toEqual([[
+      "Ad pack blacklist write was not persisted to disk.",
+      {
+        kind: "sticker",
+        packs: ["TargetA", "TargetB"],
+        revisions: [revA, revB],
+        result: "timedOut",
+        detail: "no per-domain reply",
+      },
+    ]]);
+
+    // 场景 3：flush 返回 flushed 但仅 ACK TargetA（TargetB 未 ACK），仅记录未 ACK 目标包。
+    errorLogs.length = 0;
+    flushResult = { result: "flushed" };
+    acknowledgeOnFlush = false;
+    flushDiskIODomain.mockImplementationOnce(async (): Promise<DomainFlushOutcome> => {
+      for (const listener of persistedListeners) {
+        listener({
+          type: "identityStoragePersisted",
+          writes: [],
+          temporaryAdBypassWrites: [],
+          chatStateWrites: [],
+          chatQaWrites: [],
+          adPackBlacklistWrites: [{ kind: "sticker", pack: "TargetA", revision: revA }],
+          removalWrites: [],
+        });
+      }
+      return { result: "flushed" };
+    });
+    expect(await confirmAdPackBlacklistWritesPersisted("sticker", ["TargetA", "TargetB"])).toBeFalse();
+    expect(errorLogs).toEqual([[
+      "Persistence Worker did not acknowledge ad pack blacklist write.",
+      {
+        kind: "sticker",
+        packs: ["TargetB"],
+        revisions: [revB],
+      },
+    ]]);
+
+    // 场景 4：目标包 TargetB 收到 ACK，即使同 kind 的 LingeringSticker 与另一 kind 的 LingeringEmoji 仍未 ACK，也确认成功且无错误日志。
+    errorLogs.length = 0;
+    flushDiskIODomain.mockClear();
+    flushDiskIODomain.mockImplementationOnce(async (): Promise<DomainFlushOutcome> => {
+      for (const listener of persistedListeners) {
+        listener({
+          type: "identityStoragePersisted",
+          writes: [],
+          temporaryAdBypassWrites: [],
+          chatStateWrites: [],
+          chatQaWrites: [],
+          adPackBlacklistWrites: [{ kind: "sticker", pack: "TargetB", revision: revB }],
+          removalWrites: [],
+        });
+      }
+      return { result: "flushed" };
+    });
+    expect(await confirmAdPackBlacklistWritesPersisted("sticker", ["TargetA", "TargetB"])).toBeTrue();
+    expect(flushDiskIODomain).toHaveBeenCalledTimes(1);
+    expect(errorLogs).toHaveLength(0);
+    expect(unacknowledgedAdPackBlacklistWrites.emoji.has("LingeringEmoji")).toBeTrue();
+    expect(unacknowledgedAdPackBlacklistWrites.sticker.has("LingeringSticker")).toBeTrue();
+
+    // 场景 5：传入目标均已无未确认写入时直接返回 true，不触发额外 flush。
+    flushDiskIODomain.mockClear();
+    expect(await confirmAdPackBlacklistWritesPersisted("sticker", ["TargetA", "TargetB"])).toBeTrue();
+    expect(flushDiskIODomain).not.toHaveBeenCalled();
   });
 });

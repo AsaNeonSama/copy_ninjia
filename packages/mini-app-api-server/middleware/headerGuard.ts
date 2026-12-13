@@ -5,11 +5,41 @@ import {
   MINI_APP_INIT_DATA_HEADER,
   MINI_APP_MAX_INIT_DATA_LENGTH,
   MINI_APP_TMA_AUTH_PREFIX,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/auth";
 import type { MiniAppRouteContext } from "../../types/miniApp/server";
 import { accessErrorResponse } from "../libs/response";
 import type { AccessErrorResponseParams } from "../libs/response";
 import { deriveMiniAppPublicUrlParts } from "../libs/routePath";
+
+/**
+ * 判断非空字符串是否按 ASCII 忽略大小写等于 `"null"`（逐字节位运算比对，不分配整串小写副本）。
+ * @param value 已去首尾空白的字符串。
+ * @returns 等于 `"null"`（不区分大小写）时返回 `true`。
+ */
+function isAsciiNullLiteral(value: string): boolean {
+  return (
+    value.length === 4 &&
+    (value.charCodeAt(0) | 0x20) === 0x6e /* "n" */ &&
+    (value.charCodeAt(1) | 0x20) === 0x75 /* "u" */ &&
+    (value.charCodeAt(2) | 0x20) === 0x6c /* "l" */ &&
+    (value.charCodeAt(3) | 0x20) === 0x6c /* "l" */
+  );
+}
+
+/**
+ * 判断已去空白的 `Authorization` 请求头值是否以 `MINI_APP_TMA_AUTH_PREFIX`（`"tma "`，ASCII 忽略大小写）开头。
+ * @param value 已去首尾空白的 `Authorization` 请求头值。
+ * @returns 以 `"tma "`（不区分大小写）开头时返回 `true`。
+ */
+function hasTmaAuthPrefix(value: string): boolean {
+  return (
+    value.length >= MINI_APP_TMA_AUTH_PREFIX.length &&
+    (value.charCodeAt(0) | 0x20) === 0x74 /* "t" */ &&
+    (value.charCodeAt(1) | 0x20) === 0x6d /* "m" */ &&
+    (value.charCodeAt(2) | 0x20) === 0x61 /* "a" */ &&
+    value.charCodeAt(3) === 0x20 /* " " */
+  );
+}
 
 /**
  * 判断主机名是否为本机回环地址（仅本机回环监听器允许按 `request.url` 匹配 `Origin`/`Referer`）。
@@ -38,7 +68,7 @@ export function isAllowedRequestOriginUrl(
   parsedRequestUrl?: URL
 ): boolean {
   const trimmed: string = rawUrl.trim();
-  if (trimmed.length === 0 || trimmed.toLowerCase() === "null") {
+  if (trimmed.length === 0 || isAsciiNullLiteral(trimmed)) {
     return false;
   }
   const configOrigin: string = (
@@ -129,17 +159,19 @@ export function extractVerifiedMiniAppHeaderInitData(
   const rawAuthHeader: string | null = headers.get("authorization");
   let trimmedAuthInitData: string = "";
 
-  if (rawAuthHeader !== null && rawAuthHeader.trim().length > 0) {
+  if (rawAuthHeader !== null) {
     const trimmedAuth: string = rawAuthHeader.trim();
-    if (!trimmedAuth.toLowerCase().startsWith(MINI_APP_TMA_AUTH_PREFIX)) {
-      return {
-        status: 401,
-        code: "MISSING_INIT_DATA",
-        reason: "missing_init_data",
-        error: "MISSING_INIT_DATA",
-      };
+    if (trimmedAuth.length > 0) {
+      if (!hasTmaAuthPrefix(trimmedAuth)) {
+        return {
+          status: 401,
+          code: "MISSING_INIT_DATA",
+          reason: "missing_init_data",
+          error: "MISSING_INIT_DATA",
+        };
+      }
+      trimmedAuthInitData = trimmedAuth.slice(MINI_APP_TMA_AUTH_PREFIX.length).trim();
     }
-    trimmedAuthInitData = trimmedAuth.slice(MINI_APP_TMA_AUTH_PREFIX.length).trim();
   }
 
   if (

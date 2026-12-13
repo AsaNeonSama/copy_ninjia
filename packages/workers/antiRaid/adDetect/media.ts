@@ -30,8 +30,6 @@ import type {
 import type { VisionImage } from "../../../types/media";
 import { resolveCustomEmojiMetadata } from "./blacklistFastPath";
 
-export type { AdBundleMediaSlice, ResolvedAdBundleMedia } from "../../../types/antiRaid/adDetect";
-
 /** `resolveAdBundleMedia` 解析消息束多模态素材的入参。 */
 export interface ResolveAdBundleMediaParams {
   /** 待检消息束（提供群/发送者日志上下文与已检水位 `checkedSeq`）。 */

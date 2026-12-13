@@ -7,12 +7,8 @@ import type { TimestampDeque } from "./timestampDeque";
  * 请求的排队与 429 退避由 infra/telegram/outboundGate.ts 处理。
  *
  * 窗口边界的唯一定义在 libs/timestampDeque.ts 的 `TimestampDeque.trim`；
- * 本文件只提供持久化数组形态，且与它逐字一致（对拍见
- * test/libs/slidingWindowBoundary.test.ts）：
- *
- * - `trimSlidingWindowArray`：用于随持久化快照落盘、且调用方需要一份新数组的窗口。
- * - `trimSlidingWindowArrayInPlace`：同一判据的就地形态，用于已经独占该数组的热调用点。
- *   两者的谓词逐字相同。
+ * 本文件只提供持久化数组形态 `trimSlidingWindowArray`，且与它逐字一致（对拍见
+ * test/libs/slidingWindowBoundary.test.ts）。
  *
  * 其余窗口使用 `TimestampDeque`：容量取领域硬上限，逐次记账不分配节点。
  */
@@ -43,41 +39,6 @@ export function trimSlidingWindowArray({
 }: TrimSlidingWindowArrayParams): number[] {
   const cutoff: number = now - windowMs;
   return timestamps.filter((at: number): boolean => at > cutoff && at <= now);
-}
-
-/**
- * `trimSlidingWindowArray` 的就地形态：同一谓词、同一相对顺序，不新建数组。
- *
- * 判定与上面那个函数逐字相同，两者共用一份对拍用例
- * （test/libs/slidingWindowBoundary.test.ts）。
- *
- * 判据是单趟压缩：时钟回拨后数组不再单调，本函数裁掉任意位置的未来项。
- *
- * 只给独占该数组的调用方用：入群验证的 `trackedMessageTimes` 由状态机原地持有，
- * 全部消费方都用 `[...]` 复制出去（antiRaid/verificationMirror.ts /
- * workers/antiRaid/verificationSnapshot.ts / workers/diskIO/verificationWrites.ts /
- * workers/diskIO/verificationCodec.ts），没有第二处别名。
- * 需要一份新数组的冷路径（恢复与接管）使用 `trimSlidingWindowArray`。
- *
- * @param timestamps 就地修剪的时间戳数组；长度可能变短，元素相对顺序不变。
- * @param windowMs 滑动窗口时长（ms）。
- * @param now 当前毫秒时间戳。
- */
-export function trimSlidingWindowArrayInPlace(
-  timestamps: number[],
-  windowMs: number,
-  now: number
-): void {
-  const cutoff: number = now - windowMs;
-  // 写指针不超过读进度，回写只落在已读过的槽位；长度在循环之后一次改完。
-  let write: number = 0;
-  for (const at of timestamps) {
-    if (at > cutoff && at <= now) {
-      timestamps[write] = at;
-      write += 1;
-    }
-  }
-  if (write !== timestamps.length) timestamps.length = write;
 }
 
 /** tryConsumeSlidingWindow 的入参。 */

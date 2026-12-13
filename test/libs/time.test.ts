@@ -8,10 +8,11 @@ import {
   getDayStartTimestamp,
   getLocalHour,
   isCanonicalDateKey,
+  resolveLocalDayIndices,
   shiftDateKey,
 } from "../../packages/libs/time";
-import type { CurrentTimeResult } from "../../packages/types/time";
-import { adoptTimeZone, getTimeZone } from "../../packages/config/time";
+import type { CurrentTimeResult, TimeZoneState } from "../../packages/types/time";
+import { adoptTimeZone, getTimeZone, getTimeZoneState } from "../../packages/config/time";
 import { DAY_MS } from "../../packages/consts/time";
 
 const INITIAL_TIME_ZONE: string = getTimeZone();
@@ -105,6 +106,40 @@ describe("libs/time formatLocalTime", () => {
     );
   });
 
+  test("秒级单槽缓存：同秒突发命中、跨秒与负时间戳边界刷新、换时区即时失效", () => {
+    const base: number = Date.UTC(2026, 5, 1, 3, 4, 5, 0);
+    const first: string = formatLocalTime(base + 10);
+    const stateBefore: TimeZoneState = getTimeZoneState();
+    const cachedSecond: number = stateBefore.localSecond;
+    expect(Number.isInteger(cachedSecond)).toBeTrue();
+    expect(stateBefore.localTimeText).toBe(first);
+
+    // 同秒不同毫秒命中秒级单槽并返回一致串。
+    expect(formatLocalTime(base + 999)).toBe(first);
+    expect(getTimeZoneState().localSecond).toBe(cachedSecond);
+
+    // 跨秒后刷新单槽，不串用前一秒文本。
+    const nextSecondText: string = formatLocalTime(base + 1_000);
+    expect(nextSecondText).toBe("2026/06/01 12:04:06");
+    expect(getTimeZoneState().localSecond).toBe(cachedSecond + 1);
+    expect(getTimeZoneState().localTimeText).toBe(nextSecondText);
+
+    // 负时间戳（1970 之前）跨秒边界按 floor 精确分桶。
+    adoptTimeZone("UTC");
+    expect(formatLocalTime(-1_001)).toBe("1969/12/31 23:59:58");
+    expect(formatLocalTime(-1_000)).toBe("1969/12/31 23:59:59");
+    expect(formatLocalTime(-1)).toBe("1969/12/31 23:59:59");
+    expect(formatLocalTime(0)).toBe("1970/01/01 00:00:00");
+
+    // 换时区后 localSecond 重置为 NaN，同一 timestampMs 必须重算。
+    adoptTimeZone("Asia/Tokyo");
+    expect(formatLocalTime(base)).toBe("2026/06/01 12:04:05");
+    adoptTimeZone("America/New_York");
+    expect(Number.isNaN(getTimeZoneState().localSecond)).toBeTrue();
+    expect(getTimeZoneState().localTimeText).toBe("");
+    expect(formatLocalTime(base)).toBe("2026/05/31 23:04:05");
+  });
+
   test("历史夏令时按 IANA 规则格式化", () => {
     const duringJapaneseDst: number = Date.UTC(1950, 6, 1, 3, 0, 0);
     expect(formatLocalTime(duringJapaneseDst)).toBe(reference(duringJapaneseDst));
@@ -138,6 +173,47 @@ describe("libs/time getDayIndex", () => {
     expect(maximumStart).toBeLessThanOrEqual(maximumTimestamp);
     expect(maximumTimestamp - maximumStart).toBeLessThan(24 * 60 * 60 * 1_000);
     expect(() => getDayStartTimestamp(Number.MAX_SAFE_INTEGER)).toThrow(RangeError);
+  });
+
+  test("resolveLocalDayIndices 与逐次 getDayIndex 在同日、跨日、夏令时转换与短路路径上完全一致", () => {
+    const day0: number = Date.UTC(2026, 7, 1, 3, 0, 0);
+    expect(resolveLocalDayIndices(day0 + 5_000, day0, null)).toEqual({
+      currentDay: getDayIndex(day0 + 5_000),
+      countedDay: getDayIndex(day0),
+      qualifiedDay: null,
+    });
+    expect(resolveLocalDayIndices(day0 + 5_000, day0, day0)).toEqual({
+      currentDay: getDayIndex(day0 + 5_000),
+      countedDay: getDayIndex(day0),
+      qualifiedDay: getDayIndex(day0),
+    });
+    expect(resolveLocalDayIndices(day0 + DAY_MS, day0 + 1_000, day0)).toEqual({
+      currentDay: getDayIndex(day0 + DAY_MS),
+      countedDay: getDayIndex(day0 + 1_000),
+      qualifiedDay: getDayIndex(day0),
+    });
+
+    // 跨夏令时转换点（春跳与秋回）：三时刻分别落在不同 UTC 偏移区段时仍各自按真实偏移换算日序。
+    adoptTimeZone("America/New_York");
+    const cases: readonly (readonly [number, number, number | null])[] = [
+      [Date.parse("2026-03-09T04:00:00Z"), Date.parse("2026-03-08T05:30:00Z"), Date.parse("2026-03-08T05:00:00Z")],
+      [Date.parse("2026-03-08T07:30:00Z"), Date.parse("2026-03-08T06:30:00Z"), Date.parse("2026-03-08T06:30:00Z")],
+      [Date.parse("2026-11-02T05:00:00Z"), Date.parse("2026-11-01T05:30:00Z"), Date.parse("2026-11-01T04:30:00Z")],
+      [Date.parse("2026-11-01T06:30:00Z"), Date.parse("2026-11-01T05:30:00Z"), null],
+    ];
+    for (const [now, countedAt, qualifiedAt] of cases) {
+      expect(resolveLocalDayIndices(now, countedAt, qualifiedAt)).toEqual({
+        currentDay: getDayIndex(now),
+        countedDay: getDayIndex(countedAt),
+        qualifiedDay: qualifiedAt === null ? null : getDayIndex(qualifiedAt),
+      });
+    }
+
+    for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 8_640_000_000_000_001]) {
+      expect(() => resolveLocalDayIndices(invalid, day0, day0)).toThrow(RangeError);
+      expect(() => resolveLocalDayIndices(day0, invalid, null)).toThrow(RangeError);
+      expect(() => resolveLocalDayIndices(day0, day0, invalid)).toThrow(RangeError);
+    }
   });
 });
 

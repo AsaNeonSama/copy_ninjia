@@ -19,19 +19,19 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 <!-- performance-benchmark:start -->
 
-**Latest full benchmark** · Bun 1.4.5 · 3-run mean · 2026-12-06T08:54:43Z · Process start to local recovery ready 354.9 ms · Route one group message through base dispatch 108.3 ns · ai_chat: generate and send one reply turn (no network or human-like pause) 184.1 µs / 4,195 ops/s · Ad detection: fully classify and dispose of one group message (no network) 1.75 ms / 538 ops/s
+**Latest full benchmark** · Bun 1.4.5 · 3-run mean · 2026-12-13T06:01:19Z · Process start to local recovery ready 354.9 ms · Route one group message through base dispatch 106.1 ns · ai_chat: generate and send one reply turn (no network or human-like pause) 183.1 µs / 4,551 ops/s · Ad detection: fully classify and dispose of one group message (no network) 1.71 ms / 534 ops/s
 
 ## Environment
 
 | Metric | Value |
 | --- | --- |
 | Runtime | Bun 1.4.5 (`a7733435cf40429e3b35c36072769df2052b80f1`) |
-| Kernel | linux 6.8.0-151-generic · x64 |
+| Kernel | linux 6.8.0-155-generic · x64 |
 | CPU cores | 4 |
 | Memory | 7.76 GiB |
 | Rounds | 3 |
 | Mock data root | `performance/` |
-| Generated at | 2026-12-06T08:54:43Z |
+| Generated at | 2026-12-13T06:01:19Z |
 
 ## Total throughput and I/O (per round)
 
@@ -39,13 +39,13 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Metric | Value |
 | --- | --- |
-| Measured operations | 394,548,253 |
-| Process reads | 184.28 MiB |
+| Measured operations | 448,448,253 |
+| Process reads | 184.32 MiB |
 | Process writes | 185.48 MiB |
-| Block-device reads | 2.67 KiB |
+| Block-device reads | 44.00 KiB |
 | Block-device writes | 235.67 MiB |
-| Read syscalls | 50,049 |
-| Write syscalls | 128,326 |
+| Read syscalls | 50,047 |
+| Write syscalls | 128,335 |
 | Mock root on disk | 15.11 MiB |
 | Mock root files | 144 |
 
@@ -55,17 +55,17 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Phase | Duration | Variation |
 | --- | --- | --- |
-| Load production modules<br><code>module-graph</code> | 120.2 ms | ±2.5% |
-| Acquire the single-instance data-root lock<br><code>instance-lock</code> | 12.46 ms | ±9.9% |
-| Remove interrupted atomic-write temporary files and check the config layout<br><code>orphan-cleanup</code> | 1.50 ms | ±3.1% |
-| Read and strictly parse runtime state<br><code>state-load</code> | 1.32 ms | ±3.3% |
-| Validate deployment config and AI personas<br><code>deployment-inputs</code> | 5.57 ms | ±4.4% |
-| Create the Disk I/O Worker<br><code>disk-io-init</code> | 651.5 µs | ±5.4% |
-| Recover data from SQLite and snapshots<br><code>persisted-load</code> | 195.2 ms | ±1.8% |
-| Populate main-thread hot caches<br><code>hydrate</code> | 4.81 ms | ±2.7% |
-| Process start to local recovery ready<br><code>ready-total</code> | 354.9 ms | ±1.7% |
+| Load production modules<br><code>module-graph</code> | 116.3 ms | ±0.9% |
+| Acquire the single-instance data-root lock<br><code>instance-lock</code> | 11.93 ms | ±13.0% |
+| Remove interrupted atomic-write temporary files and check the config layout<br><code>orphan-cleanup</code> | 1.69 ms | ±9.8% |
+| Read and strictly parse runtime state<br><code>state-load</code> | 1.38 ms | ±3.3% |
+| Validate deployment config and AI personas<br><code>deployment-inputs</code> | 5.55 ms | ±0.9% |
+| Create the Disk I/O Worker<br><code>disk-io-init</code> | 767.5 µs | ±8.2% |
+| Recover data from SQLite and snapshots<br><code>persisted-load</code> | 199.0 ms | ±2.6% |
+| Populate main-thread hot caches<br><code>hydrate</code> | 4.92 ms | ±0.9% |
+| Process start to local recovery ready<br><code>ready-total</code> | 354.9 ms | ±1.4% |
 
-> Recovered this round: 8,192 whitelist · 8,192 blocklist · 25 chat states · 375 chat Q&A entries · 25 AI memory snapshots; process peak RSS 124.19 MiB.
+> Recovered this round: 8,192 whitelist · 8,192 blocklist · 25 chat states · 375 chat Q&A entries · 25 AI memory snapshots; process peak RSS 125.47 MiB.
 
 ## Hot path · production functions
 
@@ -73,36 +73,36 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Scenario | Typical time per call | Calls per second | Peak RSS | Retained after GC | Variation |
 | --- | --- | --- | --- | --- | --- |
-| Route one group message through base dispatch<br><code>incoming-message-spine</code> | 108.3 ns | 9,269,297 ops/s | 99.48 MiB | 13.10 KiB | ±5.8% |
-| Build the trigger context and record payload for one directly addressed media message<br><code>ai-media-direct-trigger</code> | 81.5 ns | 12,369,562 ops/s | 102.67 MiB | 22.48 KiB | ±8.8% |
-| Resolve a sender without a username<br><code>sender-no-username</code> | 1.1 ns | 869,724,253 ops/s | 91.87 MiB | 27.61 KiB | ±1.0% |
-| Resolve a sender whose username is unchanged<br><code>sender-stable-username</code> | 13.1 ns | 76,645,889 ops/s | 91.61 MiB | 28.87 KiB | ±3.5% |
-| Resolve senders when users and channel identities interleave in one chat<br><code>sender-mixed-identity</code> | 31.0 ns | 32,288,621 ops/s | 92.35 MiB | 29.22 KiB | ±2.4% |
-| Reject an empty self-sent message<br><code>self-sent-empty</code> | 0.9 ns | 1,089,759,080 ops/s | 89.37 MiB | 28.46 KiB | ±16.0% |
-| Decide whether a group message is a self-sent echo while the bot has recently sent one<br><code>self-sent-active</code> | 44.0 ns | 22,925,397 ops/s | 91.24 MiB | 28.50 KiB | ±8.8% |
-| Read the current chat state directly<br><code>chat-state-read</code> | 4.0 ns | 247,303,340 ops/s | 90.68 MiB | 27.87 KiB | ±2.7% |
-| Look up one chat in the state Map<br><code>chat-state-map-read</code> | 9.5 ns | 105,847,248 ops/s | 90.79 MiB | 28.58 KiB | ±1.9% |
-| Update the AI activity sliding window<br><code>ai-activity-window</code> | 33.7 ns | 29,709,843 ops/s | 94.54 MiB | 28.56 KiB | ±5.0% |
-| Create a missing AI activity LRU entry<br><code>ai-activity-lru-miss</code> | 1.094 µs | 914,816 ops/s | 116.71 MiB | 24.23 KiB | ±2.7% |
-| Look up local identity permissions<br><code>identity-permission-read</code> | 38.3 ns | 26,102,667 ops/s | 96.72 MiB | 27.91 KiB | ±0.8% |
-| Advance temporary-allowlist activity across its qualified steady state and grant edge<br><code>temporary-whitelist-activity</code> | 39.8 ns | 25,175,001 ops/s | 100.62 MiB | 28.97 KiB | ±4.8% |
-| Look up an existing flood-control window<br><code>flood-window-hit</code> | 45.9 ns | 21,778,971 ops/s | 93.17 MiB | 28.21 KiB | ±1.7% |
-| Grow and trim a flood-control window<br><code>flood-window-growth</code> | 185.4 ns | 5,398,345 ops/s | 102.67 MiB | 22.07 KiB | ±3.0% |
-| Update a steady-state flood-control window<br><code>flood-window-steady</code> | 208.7 ns | 4,793,322 ops/s | 141.19 MiB | 22.54 KiB | ±1.3% |
-| Ad detection empty-metadata fast path<br><code>ad-empty-metadata</code> | 4.3 ns | 230,586,113 ops/s | 91.14 MiB | 26.98 KiB | ±2.1% |
-| Clone an ad candidate Worker payload<br><code>ad-wire-clone</code> | 2.820 µs | 354,677 ops/s | 100.51 MiB | 23.85 KiB | ±0.6% |
-| Reject a full ad-detection queue<br><code>ad-capacity-reject</code> | 20.1 ns | 49,703,570 ops/s | 102.26 MiB | 24.77 KiB | ±1.4% |
-| Build one AI context message<br><code>buffered-message-build</code> | 221.8 ns | 4,509,264 ops/s | 100.57 MiB | 23.25 KiB | ±1.1% |
-| Render AI chat context into a prompt<br><code>transcript-render</code> | 33.69 µs | 29,688 ops/s | 112.61 MiB | 23.86 KiB | ±0.9% |
-| Extract a reply reference<br><code>reply-reference</code> | 24.4 ns | 41,030,653 ops/s | 102.07 MiB | 24.37 KiB | ±4.2% |
-| Extract an @mention from Telegram entities<br><code>mention-facts</code> | 38.6 ns | 25,941,876 ops/s | 112.62 MiB | 29.59 KiB | ±1.2% |
-| No-entity mention fast path<br><code>mention-facts-plain</code> | 4.0 ns | 253,354,833 ops/s | 90.93 MiB | 26.94 KiB | ±3.3% |
-| Update a gag speech counter<br><code>gag-speak-counter</code> | 35.8 ns | 27,967,226 ops/s | 98.83 MiB | 23.66 KiB | ±3.3% |
-| Claim a fortune-send receipt<br><code>luck-receipt-fast-path</code> | 16.0 ns | 62,622,039 ops/s | 91.12 MiB | 28.51 KiB | ±0.9% |
-| Look up a fortune tier by percentage<br><code>luck-tier-table</code> | 14.5 ns | 69,046,258 ops/s | 90.60 MiB | 27.43 KiB | ±1.6% |
-| Check log text that needs no redaction<br><code>redact-clean-log</code> | 75.9 ns | 13,181,213 ops/s | 90.19 MiB | 27.48 KiB | ±2.7% |
-| Mini App backend: verify dual-layer auth and query managed chat status summaries<br><code>mini-app-status-route</code> | 6.982 µs | 143,222 ops/s | 103.63 MiB | 26.01 KiB | ±0.4% |
-| Mini App frontend: diff status cards, format metrics and compute FLIP/spring animation frames<br><code>mini-app-frontend-render</code> | 539.7 ns | 1,853,212 ops/s | 110.53 MiB | 35.27 KiB | ±1.2% |
+| Route one group message through base dispatch<br><code>incoming-message-spine</code> | 106.1 ns | 9,431,204 ops/s | 100.83 MiB | 15.60 KiB | ±2.2% |
+| Build the trigger context and record payload for one directly addressed media message<br><code>ai-media-direct-trigger</code> | 3.1 ns | 328,441,917 ops/s | 108.09 MiB | 23.55 KiB | ±12.4% |
+| Resolve a sender without a username<br><code>sender-no-username</code> | 1.1 ns | 904,568,003 ops/s | 92.46 MiB | 27.82 KiB | ±0.8% |
+| Resolve a sender whose username is unchanged<br><code>sender-stable-username</code> | 12.6 ns | 79,661,330 ops/s | 93.33 MiB | 28.68 KiB | ±0.5% |
+| Resolve senders when users and channel identities interleave in one chat<br><code>sender-mixed-identity</code> | 31.3 ns | 31,914,045 ops/s | 94.71 MiB | 29.07 KiB | ±0.6% |
+| Reject an empty self-sent message<br><code>self-sent-empty</code> | 0.8 ns | 1,197,797,020 ops/s | 91.16 MiB | 28.38 KiB | ±1.0% |
+| Decide whether a group message is a self-sent echo while the bot has recently sent one<br><code>self-sent-active</code> | 43.2 ns | 23,240,565 ops/s | 92.98 MiB | 28.64 KiB | ±7.1% |
+| Read the current chat state directly<br><code>chat-state-read</code> | 4.0 ns | 250,445,564 ops/s | 91.84 MiB | 27.68 KiB | ±1.1% |
+| Look up one chat in the state Map<br><code>chat-state-map-read</code> | 9.5 ns | 105,388,323 ops/s | 92.26 MiB | 27.89 KiB | ±1.7% |
+| Update the AI activity sliding window<br><code>ai-activity-window</code> | 31.4 ns | 31,880,592 ops/s | 95.71 MiB | 28.97 KiB | ±1.5% |
+| Create a missing AI activity LRU entry<br><code>ai-activity-lru-miss</code> | 1.102 µs | 908,119 ops/s | 118.21 MiB | 24.45 KiB | ±2.2% |
+| Look up local identity permissions<br><code>identity-permission-read</code> | 40.1 ns | 24,957,693 ops/s | 98.17 MiB | 28.41 KiB | ±1.7% |
+| Advance temporary-allowlist activity across its qualified steady state and grant edge<br><code>temporary-whitelist-activity</code> | 36.3 ns | 27,634,589 ops/s | 103.09 MiB | 25.50 KiB | ±4.6% |
+| Look up an existing flood-control window<br><code>flood-window-hit</code> | 45.3 ns | 22,192,535 ops/s | 95.07 MiB | 28.68 KiB | ±6.6% |
+| Grow and trim a flood-control window<br><code>flood-window-growth</code> | 186.8 ns | 5,369,708 ops/s | 103.80 MiB | 22.08 KiB | ±5.6% |
+| Update a steady-state flood-control window<br><code>flood-window-steady</code> | 207.7 ns | 4,814,939 ops/s | 144.02 MiB | 23.41 KiB | ±1.2% |
+| Ad detection empty-metadata fast path<br><code>ad-empty-metadata</code> | 4.3 ns | 233,711,921 ops/s | 93.26 MiB | 27.31 KiB | ±2.0% |
+| Clone an ad candidate Worker payload<br><code>ad-wire-clone</code> | 2.852 µs | 350,771 ops/s | 102.08 MiB | 23.78 KiB | ±2.1% |
+| Reject a full ad-detection queue<br><code>ad-capacity-reject</code> | 20.3 ns | 49,379,745 ops/s | 102.86 MiB | 24.12 KiB | ±2.3% |
+| Build one AI context message<br><code>buffered-message-build</code> | 172.2 ns | 5,807,955 ops/s | 102.30 MiB | 29.26 KiB | ±1.0% |
+| Render AI chat context into a prompt<br><code>transcript-render</code> | 33.48 µs | 29,872 ops/s | 114.91 MiB | 23.48 KiB | ±0.7% |
+| Extract a reply reference<br><code>reply-reference</code> | 28.2 ns | 36,343,431 ops/s | 102.98 MiB | 24.14 KiB | ±16.0% |
+| Extract an @mention from Telegram entities<br><code>mention-facts</code> | 34.2 ns | 29,262,757 ops/s | 94.89 MiB | 28.20 KiB | ±4.1% |
+| No-entity mention fast path<br><code>mention-facts-plain</code> | 4.1 ns | 241,980,536 ops/s | 92.84 MiB | 27.53 KiB | ±0.6% |
+| Update a gag speech counter<br><code>gag-speak-counter</code> | 37.0 ns | 26,999,067 ops/s | 100.27 MiB | 22.93 KiB | ±0.5% |
+| Claim a fortune-send receipt<br><code>luck-receipt-fast-path</code> | 15.7 ns | 63,887,454 ops/s | 91.87 MiB | 27.13 KiB | ±1.0% |
+| Look up a fortune tier by percentage<br><code>luck-tier-table</code> | 14.5 ns | 69,130,955 ops/s | 91.51 MiB | 26.47 KiB | ±0.6% |
+| Check log text that needs no redaction<br><code>redact-clean-log</code> | 75.6 ns | 13,223,047 ops/s | 92.00 MiB | 27.15 KiB | ±1.6% |
+| Mini App backend: verify dual-layer auth and query managed chat status summaries<br><code>mini-app-status-route</code> | 7.131 µs | 140,269 ops/s | 105.06 MiB | 25.99 KiB | ±1.5% |
+| Mini App frontend: diff status cards, format metrics and compute FLIP/spring animation frames<br><code>mini-app-frontend-render</code> | 545.3 ns | 1,834,081 ops/s | 112.48 MiB | 35.15 KiB | ±1.2% |
 
 ## Complete flows · commands and durable actions
 
@@ -110,22 +110,22 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Production action | Complete runs/s | Mean time per run | Typical time (p50) | Slow-run time (p95) | Slowest run | Business records/s | Block-device writes | Variation |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Append one join log and receive its durable ACK<br><code>join-log-append</code> | 943 ops/s | 1.06 ms | 952.0 µs | 1.52 ms | 10.11 ms | 943 records/s | 3.91 MiB | ±5.9% |
-| Write 128 identity policies and receive the durable ACK<br><code>identity-policy-write</code> | 330 ops/s | 3.04 ms | 2.81 ms | 5.07 ms | 17.32 ms | 42,183 records/s | 21.42 MiB | ±4.7% |
-| Record one temporary-allowlist activity and receive its exact SQLite ACK<br><code>temporary-whitelist-write</code> | 680 ops/s | 1.47 ms | 1.38 ms | 2.00 ms | 7.00 ms | 680 records/s | 3.15 MiB | ±1.6% |
-| Write one chat state and receive its SQLite durable ACK<br><code>chat-state-write</code> | 646 ops/s | 1.56 ms | 1.38 ms | 2.18 ms | 12.44 ms | 646 records/s | 3.13 MiB | ±7.7% |
-| Write one chat Q&A entry and receive its SQLite durable ACK<br><code>chat-qa-write</code> | 614 ops/s | 1.63 ms | 1.50 ms | 2.24 ms | 7.10 ms | 614 records/s | 3.13 MiB | ±1.9% |
-| Rewrite one AI memory snapshot and receive its durable ACK<br><code>ai-memory-snapshot</code> | 413 ops/s | 2.42 ms | 2.24 ms | 3.48 ms | 14.09 ms | 413 records/s | 5.55 MiB | ±2.7% |
-| Append one diagnostic log and receive its durable ACK<br><code>diagnostic-log</code> | 794 ops/s | 1.26 ms | 1.18 ms | 1.74 ms | 7.14 ms | 794 records/s | 4.11 MiB | ±4.0% |
-| Ad detection: fully classify and dispose of one group message (no network)<br><code>ad-detect-command</code> | 538 ops/s | 1.86 ms | 1.75 ms | 2.48 ms | 5.03 ms | 538 records/s | 1.82 MiB | ±3.4% |
-| ai_chat: generate and send one reply turn (no network or human-like pause)<br><code>ai-reply-command</code> | 4,195 ops/s | 237.8 µs | 184.1 µs | 421.2 µs | 1.31 ms | 4,195 records/s | 0 B | ±8.5% |
-| cron send_voice: synthesize, encode and send one voice message (no network)<br><code>cron-send-voice</code> | 9 ops/s | 116.8 ms | 116.3 ms | 121.8 ms | 123.0 ms | 9 records/s | 0 B | ±1.7% |
-| cron.json change to one task: hot reload and reschedule (full-size task table)<br><code>cron-config-reload</code> | 114 ops/s | 8.77 ms | 8.29 ms | 10.18 ms | 13.70 ms | 114 records/s | 7.31 MiB | ±2.6% |
-| Mini App API request: full sync auth pipeline, chat detail aggregation and 24h join-log query (GET /api/chats/detail?e=...)<br><code>mini-app-api-request</code> | 2,855 ops/s | 349.7 µs | 300.9 µs | 482.7 µs | 4.10 ms | 2,855 records/s | 0 B | ±3.9% |
-| Mini App unauthorized reject page: access diagnostics and reject.html attribute injection (serveMiniAppRejectHtml)<br><code>mini-app-reject-page</code> | 24,049 ops/s | 41.32 µs | 27.37 µs | 71.01 µs | 798.8 µs | 24,049 records/s | 0 B | ±1.2% |
-| Mini App SPA page gate allow: Cookie HMAC-SHA256 verification and lockout check (evaluateMiniAppPageGateRequest)<br><code>mini-app-page-gate-allow</code> | 249,053 ops/s | 3.852 µs | 3.184 µs | 7.668 µs | 32.97 µs | 249,053 records/s | 28.00 KiB | ±1.3% |
-| Mini App ECDH login handshake: precheck Ed25519-signed ephemeral X25519 key exchange, HKDF derivation and encrypted login issuing 45m AES PSK (GET /api/auth/precheck → POST /api/auth/login)<br><code>mini-app-auth-login</code> | 1,440 ops/s | 693.3 µs | 662.0 µs | 839.4 µs | 4.22 ms | 1,440 records/s | 364.00 KiB | ±1.2% |
-| Mini App protected gallery asset: dual-layer session & ?e= query verification and cached file response (GET /api/gallery/file?e=...)<br><code>mini-app-gallery-asset</code> | 5,229 ops/s | 190.6 µs | 164.6 µs | 244.3 µs | 4.03 ms | 5,229 records/s | 0 B | ±2.0% |
+| Append one join log and receive its durable ACK<br><code>join-log-append</code> | 852 ops/s | 1.18 ms | 1.05 ms | 1.65 ms | 8.45 ms | 852 records/s | 3.91 MiB | ±7.5% |
+| Write 128 identity policies and receive the durable ACK<br><code>identity-policy-write</code> | 327 ops/s | 3.06 ms | 2.87 ms | 5.41 ms | 12.07 ms | 41,842 records/s | 21.42 MiB | ±0.9% |
+| Record one temporary-allowlist activity and receive its exact SQLite ACK<br><code>temporary-whitelist-write</code> | 702 ops/s | 1.43 ms | 1.28 ms | 2.02 ms | 9.20 ms | 702 records/s | 3.15 MiB | ±7.3% |
+| Write one chat state and receive its SQLite durable ACK<br><code>chat-state-write</code> | 665 ops/s | 1.51 ms | 1.41 ms | 2.13 ms | 5.52 ms | 665 records/s | 3.13 MiB | ±6.1% |
+| Write one chat Q&A entry and receive its SQLite durable ACK<br><code>chat-qa-write</code> | 652 ops/s | 1.55 ms | 1.35 ms | 2.43 ms | 8.26 ms | 652 records/s | 3.13 MiB | ±10.1% |
+| Rewrite one AI memory snapshot and receive its durable ACK<br><code>ai-memory-snapshot</code> | 418 ops/s | 2.40 ms | 2.20 ms | 3.45 ms | 10.24 ms | 418 records/s | 5.55 MiB | ±5.3% |
+| Append one diagnostic log and receive its durable ACK<br><code>diagnostic-log</code> | 744 ops/s | 1.34 ms | 1.25 ms | 1.88 ms | 8.50 ms | 744 records/s | 4.11 MiB | ±3.0% |
+| Ad detection: fully classify and dispose of one group message (no network)<br><code>ad-detect-command</code> | 534 ops/s | 1.87 ms | 1.71 ms | 2.63 ms | 7.38 ms | 534 records/s | 1.82 MiB | ±2.9% |
+| ai_chat: generate and send one reply turn (no network or human-like pause)<br><code>ai-reply-command</code> | 4,551 ops/s | 217.7 µs | 183.1 µs | 396.2 µs | 659.2 µs | 4,551 records/s | 0 B | ±4.3% |
+| cron send_voice: synthesize, encode and send one voice message (no network)<br><code>cron-send-voice</code> | 9 ops/s | 114.0 ms | 113.7 ms | 118.6 ms | 119.4 ms | 9 records/s | 0 B | ±0.5% |
+| cron.json change to one task: hot reload and reschedule (full-size task table)<br><code>cron-config-reload</code> | 113 ops/s | 8.83 ms | 8.50 ms | 10.54 ms | 12.14 ms | 113 records/s | 7.31 MiB | ±2.7% |
+| Mini App API request: full sync auth pipeline, chat detail aggregation and 24h join-log query (GET /api/chats/detail?e=...)<br><code>mini-app-api-request</code> | 3,078 ops/s | 323.9 µs | 285.3 µs | 411.8 µs | 3.72 ms | 3,078 records/s | 0 B | ±0.7% |
+| Mini App unauthorized reject page: access diagnostics and reject.html attribute injection (serveMiniAppRejectHtml)<br><code>mini-app-reject-page</code> | 23,809 ops/s | 41.75 µs | 27.42 µs | 74.13 µs | 810.4 µs | 23,809 records/s | 0 B | ±1.1% |
+| Mini App SPA page gate allow: Cookie HMAC-SHA256 verification and lockout check (evaluateMiniAppPageGateRequest)<br><code>mini-app-page-gate-allow</code> | 250,545 ops/s | 3.834 µs | 3.168 µs | 7.575 µs | 45.22 µs | 250,545 records/s | 25.33 KiB | ±0.6% |
+| Mini App ECDH login handshake: precheck Ed25519-signed ephemeral X25519 key exchange, HKDF derivation and encrypted login issuing 45m AES PSK (GET /api/auth/precheck → POST /api/auth/login)<br><code>mini-app-auth-login</code> | 1,464 ops/s | 682.1 µs | 647.5 µs | 827.5 µs | 4.01 ms | 1,464 records/s | 364.00 KiB | ±0.9% |
+| Mini App protected gallery asset: dual-layer session & ?e= query verification and cached file response (GET /api/gallery/file?e=...)<br><code>mini-app-gallery-asset</code> | 5,250 ops/s | 189.7 µs | 159.7 µs | 266.1 µs | 3.27 ms | 5,250 records/s | 0 B | ±1.0% |
 
 ## Storage · SQLite and main-thread caches
 
@@ -133,12 +133,12 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Operation | Calls per second | Mean batch time | Block-device writes | Retained after GC | Variation |
 | --- | --- | --- | --- | --- | --- |
-| Query the main-thread identity LRU cache<br><code>main-lru-read</code> | 41,476,244 ops/s | 193.1 ns | 0 B | 10.48 KiB | ±3.0% |
-| Write an identity through to SQLite and await its ACK<br><code>main-write-through-acked</code> | 44,045 ops/s | 2.91 ms | 56.55 MiB | 21.06 KiB | ±2.2% |
-| SQLite query (reused warm connection)<br><code>storage-read-hot-connection</code> | 396,744 ops/s | 20.17 µs | 5.31 MiB | 29.58 KiB | ±1.6% |
-| SQLite query (new connection per batch)<br><code>storage-read-cold-connection</code> | 9,892 ops/s | 808.9 µs | 34.02 MiB | 234.48 KiB | ±1.5% |
-| SQLite transactional write (reused warm connection)<br><code>storage-write-hot-connection</code> | 58,979 ops/s | 2.17 ms | 73.18 MiB | 165.06 KiB | ±2.5% |
-| SQLite transactional write (new connection per batch)<br><code>storage-write-cold-connection</code> | 18,560 ops/s | 6.93 ms | 12.62 MiB | 415.75 KiB | ±6.8% |
+| Query the main-thread identity LRU cache<br><code>main-lru-read</code> | 41,466,106 ops/s | 193.0 ns | 0 B | 10.71 KiB | ±1.3% |
+| Write an identity through to SQLite and await its ACK<br><code>main-write-through-acked</code> | 44,459 ops/s | 2.88 ms | 56.55 MiB | 22.36 KiB | ±2.8% |
+| SQLite query (reused warm connection)<br><code>storage-read-hot-connection</code> | 395,109 ops/s | 20.25 µs | 5.31 MiB | 45.95 KiB | ±0.7% |
+| SQLite query (new connection per batch)<br><code>storage-read-cold-connection</code> | 10,167 ops/s | 787.1 µs | 34.02 MiB | 232.42 KiB | ±1.7% |
+| SQLite transactional write (reused warm connection)<br><code>storage-write-hot-connection</code> | 60,888 ops/s | 2.10 ms | 73.18 MiB | 163.48 KiB | ±2.6% |
+| SQLite transactional write (new connection per batch)<br><code>storage-write-cold-connection</code> | 17,856 ops/s | 7.19 ms | 12.62 MiB | 416.48 KiB | ±5.4% |
 
 ## Containers and algorithms
 
@@ -146,9 +146,9 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Container | Typical time per call | Calls per second | Peak RSS | Retained after GC | Variation |
 | --- | --- | --- | --- | --- | --- |
-| Record into and expire a quota-capped sliding timestamp window<br><code>quota-timestamp-window</code> | 16.7 ns | 59,916,478 ops/s | 101.47 MiB | 23.26 KiB | ±1.8% |
-| Record saturation and expiry in the bounded join window<br><code>join-timestamp-window</code> | 27.5 ns | 36,381,159 ops/s | 93.22 MiB | 28.73 KiB | ±4.3% |
-| Append to and evict from bounded AI rolling memory<br><code>bounded-rolling-buffer</code> | 15.4 ns | 65,672,383 ops/s | 101.91 MiB | 28.93 KiB | ±11.0% |
+| Record into and expire a quota-capped sliding timestamp window<br><code>quota-timestamp-window</code> | 16.7 ns | 60,325,310 ops/s | 102.30 MiB | 23.11 KiB | ±8.9% |
+| Record saturation and expiry in the bounded join window<br><code>join-timestamp-window</code> | 28.3 ns | 35,404,096 ops/s | 94.94 MiB | 28.57 KiB | ±2.1% |
+| Append to and evict from bounded AI rolling memory<br><code>bounded-rolling-buffer</code> | 17.7 ns | 57,102,469 ops/s | 103.02 MiB | 29.76 KiB | ±10.2% |
 
 ## Join log · 250k capacity line
 
@@ -156,8 +156,8 @@ The benchmark results on this page are generated automatically by `bun run perf:
 
 | Operation | Elapsed | Allocated before GC | Retained after GC | Variation |
 | --- | --- | --- | --- | --- |
-| Copy a snapshot of 250k join-log records<br><code>snapshot</code> | 79.82 ms | 1.01 MiB | 5.05 KiB | ±0.5% |
-| Trim 250k join-log records to the capacity limit<br><code>capacity</code> | 3.67 ms | 0 B | -4.76 KiB | ±6.2% |
+| Copy a snapshot of 250k join-log records<br><code>snapshot</code> | 79.26 ms | 1.01 MiB | 4.91 KiB | ±0.4% |
+| Trim 250k join-log records to the capacity limit<br><code>capacity</code> | 3.51 ms | 0 B | -5.27 KiB | ±1.1% |
 
 > Reproduce with `bun run perf:full`.
 

@@ -2,7 +2,7 @@ import {
   MINI_APP_FLIP_COLLAPSE_EASING_POINTS,
   MINI_APP_FRAME_MOTION_MAX_LAG_MS,
   MINI_APP_FRAME_MOTION_MAX_STEP_MS,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/animation";
 
 /** 浏览器 `globalThis` 上逐帧调度接口的最小类型声明。 */
 export interface FrameMotionHost {

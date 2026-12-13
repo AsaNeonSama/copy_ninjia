@@ -6,36 +6,17 @@
 export {
   installAiCacheUsageSink,
   reportAiCacheUsage,
-  reportAiCostUsage,
-  reportAiSearchUsage,
   warnAiUsageUnavailable,
-} from "./aiCacheUsage/core";
-export type {
-  AiCacheUsageReport,
-  AiCostUsageReport,
-  AiSearchUsageReport,
 } from "./aiCacheUsage/core";
 export {
   reportOpenAiChatUsage,
   reportOpenAiDecisionUsage,
   reportOpenAiResponsesUsage,
 } from "./aiCacheUsage/openai";
-export type {
-  OpenAiChatUsageReport,
-  OpenAiDecisionUsageReport,
-  OpenAiResponsesUsageReport,
-} from "./aiCacheUsage/openai";
 export { reportXAiUsage } from "./aiCacheUsage/xai";
-export type { XAiUsageReport } from "./aiCacheUsage/xai";
 export { reportAnthropicUsage } from "./aiCacheUsage/anthropic";
-export type { AnthropicUsageReport } from "./aiCacheUsage/anthropic";
 export {
   reportGeminiDecisionUsage,
   reportGeminiInteractionUsage,
   reportGeminiUsage,
-} from "./aiCacheUsage/gemini";
-export type {
-  GeminiDecisionUsageReport,
-  GeminiInteractionUsageReport,
-  GeminiUsageReport,
 } from "./aiCacheUsage/gemini";

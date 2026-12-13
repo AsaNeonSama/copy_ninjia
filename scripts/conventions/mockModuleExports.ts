@@ -1,7 +1,7 @@
 import { relative } from "node:path";
 import ts from "typescript";
 import { isRuntimeBuiltinModule } from "./nodeCompatibility";
-import { unwrapExpression } from "./staticAccess";
+import { staticStringLiteral, unwrapExpression } from "./staticAccess";
 
 /**
  * 测试 `mock.module(specifier, factory)` 导出键一致性门禁：
@@ -67,21 +67,6 @@ function isMockModuleCall(node: ts.CallExpression): boolean {
   const receiver: ts.Expression = unwrapExpression(callee.expression);
   if (ts.isIdentifier(receiver)) return receiver.text === "mock";
   return ts.isPropertyAccessExpression(receiver) && receiver.name.text === "mock";
-}
-
-/**
- * 提取静态字符串字面量或无插值模板字面量的文本；动态表达式返回 undefined。
- *
- * @param node 待提取的表达式节点
- * @returns 静态字符串内容，非静态字符串时返回 undefined
- */
-function staticStringLiteral(node: ts.Expression | undefined): string | undefined {
-  if (node === undefined) return undefined;
-  const unwrapped: ts.Expression = unwrapExpression(node);
-  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
-    return unwrapped.text;
-  }
-  return undefined;
 }
 
 /**

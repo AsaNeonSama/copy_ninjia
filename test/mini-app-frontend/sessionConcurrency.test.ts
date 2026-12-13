@@ -2,7 +2,7 @@
  * Mini App 并发在途加密请求遇到滑动续期或登出时保持 `(token, CryptoKey)` 成对一致的专项测试。
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   miniAppFetchJson,
   resolveMiniAppSessionCryptoSnapshot,
@@ -23,6 +23,7 @@ import {
   getMiniAppSessionCryptoKey,
   hasMiniAppSessionCryptoKey,
   hydrateMiniAppSessionFromStorage,
+  readMiniAppSessionExpiresAt,
   readMiniAppSessionToken,
   setMiniAppSessionToken,
 } from "../../packages/mini-app-frontend/libs/credentials";
@@ -48,6 +49,7 @@ import {
   TEST_RUNTIME_SIGNING_KEY_PAIR,
   TEST_SESSION_KEY,
 } from "./helpers/encryptedFetchMock";
+import { yieldImmediate } from "./helpers/fakeTimerFlush";
 
 const originalFetch: typeof fetch = globalThis.fetch;
 const originalIndexedDb: unknown = (globalThis as { indexedDB?: unknown }).indexedDB;
@@ -345,64 +347,109 @@ describe("Mini App 并发在途加密请求的令牌与密钥世代一致性", (
     const realImportKey: typeof globalThis.crypto.subtle.importKey =
       globalThis.crypto.subtle.importKey.bind(globalThis.crypto.subtle);
 
-    // 1. 连续 3 次轮换落在 await importKey 窗口内（含最后一次重试落地稳定）：循环追赶后最终稳定返回 token3 的成对快照且不误清会话。
-    let rotationStep: number = 0;
-    globalThis.crypto.subtle.importKey = (async (
-      ...args: Parameters<typeof globalThis.crypto.subtle.importKey>
-    ): Promise<CryptoKey> => {
-      const key: CryptoKey = await realImportKey(...args);
-      if (rotationStep === 0) {
-        rotationStep = 1;
-        setMiniAppSessionToken(token1, expiresAt, TEST_ROTATED_SESSION_KEY);
-      } else if (rotationStep === 1) {
-        rotationStep = 2;
-        setMiniAppSessionToken(token2, expiresAt, TEST_SESSION_KEY);
-      } else if (rotationStep === 2) {
-        rotationStep = 3;
-        setMiniAppSessionToken(token3, expiresAt, TEST_ROTATED_SESSION_KEY);
-      }
-      return key;
-    }) as typeof globalThis.crypto.subtle.importKey;
+    const installGatedImportKey = (
+      gateCount: number
+    ): Readonly<{
+      readonly entered: readonly PromiseWithResolvers<void>[];
+      readonly gates: readonly PromiseWithResolvers<void>[];
+    }> => {
+      const entered: PromiseWithResolvers<void>[] = Array.from(
+        { length: gateCount },
+        (): PromiseWithResolvers<void> => Promise.withResolvers<void>()
+      );
+      const gates: PromiseWithResolvers<void>[] = Array.from(
+        { length: gateCount },
+        (): PromiseWithResolvers<void> => Promise.withResolvers<void>()
+      );
+      let gateIndex: number = 0;
+      globalThis.crypto.subtle.importKey = (async (
+        ...args: Parameters<typeof globalThis.crypto.subtle.importKey>
+      ): Promise<CryptoKey> => {
+        const myIndex: number = gateIndex;
+        gateIndex += 1;
+        const key: CryptoKey = await realImportKey(...args);
+        entered[myIndex]?.resolve();
+        const myGate: PromiseWithResolvers<void> | undefined = gates[myIndex];
+        if (myGate !== undefined) {
+          await myGate.promise;
+        }
+        return key;
+      }) as typeof globalThis.crypto.subtle.importKey;
+      return { entered, gates };
+    };
+
+    // 1. 连续 3 次轮换依次落在 3 轮重试的 await importKey 窗口内（第 3 次重试后稳定在 token3）：
+    //    循环结束后的尾部校验直接返回 token3 的成对快照且不误清会话。
+    const catchup = installGatedImportKey(4);
     try {
       setMiniAppSessionToken(token0, expiresAt, TEST_SESSION_KEY);
-      const snapshot = await resolveMiniAppSessionCryptoSnapshot();
+      await catchup.entered[0]!.promise;
+      const catchupPromise = resolveMiniAppSessionCryptoSnapshot();
+      setMiniAppSessionToken(token1, expiresAt, TEST_ROTATED_SESSION_KEY);
+      await catchup.entered[1]!.promise;
+      catchup.gates[0]!.resolve();
+      await yieldImmediate();
+      setMiniAppSessionToken(token2, expiresAt, TEST_SESSION_KEY);
+      await catchup.entered[2]!.promise;
+      catchup.gates[1]!.resolve();
+      await yieldImmediate();
+      setMiniAppSessionToken(token3, expiresAt, TEST_ROTATED_SESSION_KEY);
+      await catchup.entered[3]!.promise;
+      catchup.gates[2]!.resolve();
+      await yieldImmediate();
+      catchup.gates[3]!.resolve();
+
+      const snapshot = await catchupPromise;
       expect(snapshot.sentSessionToken).toBe(token3);
       expect(snapshot.cryptoKeyAtSend).not.toBeNull();
       expect(readMiniAppSessionToken()).toBe(token3);
       expect(hasMiniAppSessionCryptoKey()).toBeTrue();
 
-      // 2. 四次连续轮换耗尽追赶上限：抛出 PASSWORD_REQUIRED，但绝不清空更新后的 token4 活跃会话。
-      const gates: readonly PromiseWithResolvers<void>[] = [
-        Promise.withResolvers<void>(),
-        Promise.withResolvers<void>(),
-        Promise.withResolvers<void>(),
-        Promise.withResolvers<void>(),
-      ];
-      let gateIndex: number = 0;
-      globalThis.crypto.subtle.importKey = (async (
-        ...args: Parameters<typeof globalThis.crypto.subtle.importKey>
-      ): Promise<CryptoKey> => {
-        const myGate: PromiseWithResolvers<void> | undefined = gates[gateIndex];
-        gateIndex += 1;
-        if (myGate !== undefined) {
-          await myGate.promise;
-        }
-        return realImportKey(...args);
-      }) as typeof globalThis.crypto.subtle.importKey;
+      // 2. 追赶期间在检查完最新令牌后密钥恰因到期失效（hasMiniAppSessionCryptoKey 为 false）：立即中断重试并清理失效会话。
+      const expiryBaseMs: number = Date.now();
+      const shortExpiresAt: number = expiryBaseMs + 1_000;
+      const missingKey = installGatedImportKey(1);
+      setMiniAppSessionToken(token0, shortExpiresAt, TEST_SESSION_KEY);
+      await missingKey.entered[0]!.promise;
+      const missingKeyPromise = resolveMiniAppSessionCryptoSnapshot();
+      setMiniAppSessionToken(token1, shortExpiresAt, TEST_ROTATED_SESSION_KEY);
+      let dateNowTicks: number = 0;
+      const dateNowSpy = spyOn(Date, "now").mockImplementation((): number => {
+        dateNowTicks += 1;
+        // 循环首读 latestTokenBeforeEncrypt 时尚未到期，紧接着 hasMiniAppSessionCryptoKey 触发到期边沿。
+        return dateNowTicks === 1 ? shortExpiresAt - 1 : shortExpiresAt;
+      });
+      try {
+        missingKey.gates[0]!.resolve();
+        await expect(missingKeyPromise).rejects.toThrow(
+          "[PASSWORD_REQUIRED] PASSWORD_REQUIRED"
+        );
+        expect(readMiniAppSessionToken()).toBe("");
+        expect(hasMiniAppSessionCryptoKey()).toBeFalse();
+      } finally {
+        dateNowSpy.mockRestore();
+      }
+
+      // 3. 四次连续轮换耗尽追赶上限：抛出 PASSWORD_REQUIRED，但绝不清空更新后的 token4 活跃会话。
+      const exhausted = installGatedImportKey(4);
       setMiniAppSessionToken(token0, expiresAt, TEST_SESSION_KEY);
+      await exhausted.entered[0]!.promise;
       const exhaustedPromise: Promise<unknown> = resolveMiniAppSessionCryptoSnapshot();
       // 每次在当前代 importKey 兑现前切到下一代，迫使追赶循环耗尽 3 次重试。
       setMiniAppSessionToken(token1, expiresAt, TEST_ROTATED_SESSION_KEY);
-      gates[0]!.resolve();
-      await Bun.sleep(0);
+      await exhausted.entered[1]!.promise;
+      exhausted.gates[0]!.resolve();
+      await yieldImmediate();
       setMiniAppSessionToken(token2, expiresAt, TEST_SESSION_KEY);
-      gates[1]!.resolve();
-      await Bun.sleep(0);
+      await exhausted.entered[2]!.promise;
+      exhausted.gates[1]!.resolve();
+      await yieldImmediate();
       setMiniAppSessionToken(token3, expiresAt, TEST_ROTATED_SESSION_KEY);
-      gates[2]!.resolve();
-      await Bun.sleep(0);
+      await exhausted.entered[3]!.promise;
+      exhausted.gates[2]!.resolve();
+      await yieldImmediate();
       setMiniAppSessionToken(token4, expiresAt, TEST_SESSION_KEY);
-      gates[3]!.resolve();
+      exhausted.gates[3]!.resolve();
       await expect(exhaustedPromise).rejects.toThrow(
         "[PASSWORD_REQUIRED] PASSWORD_REQUIRED"
       );
@@ -411,5 +458,84 @@ describe("Mini App 并发在途加密请求的令牌与密钥世代一致性", (
     } finally {
       globalThis.crypto.subtle.importKey = realImportKey;
     }
+  });
+
+  test("并发请求解封同一轮换新令牌时仅单调顺延 expiresAt，不回退缩短已延长的到期时间", async () => {
+    const token0: string = "a".repeat(64);
+    const token1: string = "b".repeat(64);
+    const nowMs: number = Date.now();
+    const initialExpiresAt: number = nowMs + 60_000;
+    const earlierRotatedExpiresAt: number = nowMs + 120_000;
+    const laterRotatedExpiresAt: number = nowMs + 240_000;
+    seedTestMiniAppSession(token0, initialExpiresAt, TEST_SESSION_KEY);
+    const cryptoKey0: CryptoKey = await importMiniAppAesGcmKey(TEST_SESSION_KEY);
+    const sealedKey1: string = await sealRotatedMiniAppSessionKey(
+      cryptoKey0,
+      TEST_ROTATED_SESSION_KEY,
+      token1
+    );
+
+    const reqAGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
+    const reqBGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
+    const reqCGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
+    let started: number = 0;
+    const allStarted: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+
+    globalThis.fetch = (async (
+      input: Parameters<typeof fetch>[0]
+    ): Promise<Response> => {
+      const url: URL = new URL(String(input), "https://mini.test/");
+      started += 1;
+      if (started === 3) {
+        allStarted.resolve();
+      }
+      if (url.pathname === "/api/concurrent-a") return reqAGate.promise;
+      if (url.pathname === "/api/concurrent-b") return reqBGate.promise;
+      if (url.pathname === "/api/concurrent-c") return reqCGate.promise;
+      return Response.json({ error: "not found" }, { status: 404 });
+    }) as typeof fetch;
+
+    const reqA: Promise<{ readonly id: string }> = miniAppFetchJson("./api/concurrent-a");
+    const reqB: Promise<{ readonly id: string }> = miniAppFetchJson("./api/concurrent-b");
+    const reqC: Promise<{ readonly id: string }> = miniAppFetchJson("./api/concurrent-c");
+    await allStarted.promise;
+
+    const buildRotatedRes = async (
+      path: string,
+      id: string,
+      expiresAt: number
+    ): Promise<Response> =>
+      Response.json(
+        await encryptMiniAppEnvelope(
+          cryptoKey0,
+          JSON.stringify({ id }),
+          buildMiniAppEnvelopeAad("GET", path, "res")
+        ),
+        {
+          headers: {
+            [MINI_APP_SESSION_HEADER]: token1,
+            [MINI_APP_SESSION_EXPIRES_AT_HEADER]: String(expiresAt),
+            [MINI_APP_SESSION_KEY_HEADER]: sealedKey1,
+          },
+        }
+      );
+
+    // 1. 请求 A 先落地，将本地会话切换为 (token1, earlierRotatedExpiresAt)。
+    reqAGate.resolve(await buildRotatedRes("/api/concurrent-a", "a", earlierRotatedExpiresAt));
+    expect((await reqA).id).toBe("a");
+    expect(readMiniAppSessionToken()).toBe(token1);
+    expect(readMiniAppSessionExpiresAt()).toBe(earlierRotatedExpiresAt);
+
+    // 2. 同批携带 token0 的请求 B 携同一 token1 与更晚 expiresAt 落地：单调顺延至 laterRotatedExpiresAt。
+    reqBGate.resolve(await buildRotatedRes("/api/concurrent-b", "b", laterRotatedExpiresAt));
+    expect((await reqB).id).toBe("b");
+    expect(readMiniAppSessionToken()).toBe(token1);
+    expect(readMiniAppSessionExpiresAt()).toBe(laterRotatedExpiresAt);
+
+    // 3. 同批请求 C 携同一 token1 但更早 expiresAt 落地：保持 laterRotatedExpiresAt 不回退。
+    reqCGate.resolve(await buildRotatedRes("/api/concurrent-c", "c", earlierRotatedExpiresAt));
+    expect((await reqC).id).toBe("c");
+    expect(readMiniAppSessionToken()).toBe(token1);
+    expect(readMiniAppSessionExpiresAt()).toBe(laterRotatedExpiresAt);
   });
 });

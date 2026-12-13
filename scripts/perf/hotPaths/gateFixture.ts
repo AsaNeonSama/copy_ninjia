@@ -7,7 +7,6 @@ import {
 import {
   createBenchmarkConfigRoot,
   createRunRoot,
-  createRuntimeRoot,
   removeMockPath,
 } from "../fullSuite/mockRoot";
 import { perfChildEnvironment } from "../childEnvironment";
@@ -37,18 +36,6 @@ export async function createHotPathGateFixture(): Promise<HotPathGateFixture> {
 }
 
 /**
- * 为一个 profile 或 retained 子进程建立独占运行时数据根。
- *
- * @param fixture 热路径门禁隔离夹具
- * @returns 新建的运行时数据根目录路径
- */
-export function createHotPathGateRuntimeRoot(
-  fixture: HotPathGateFixture
-): string {
-  return createRuntimeRoot(fixture.runRoot);
-}
-
-/**
  * 子进程只读取隔离配置和数据根，其余环境按 `perfChildEnvironment` 继承父进程。
  *
  * @param fixture 热路径门禁隔离夹具
@@ -63,13 +50,4 @@ export function hotPathGateChildEnvironment(
     [CONFIG_ROOT_ENV]: fixture.configRoot,
     [RUNTIME_DATA_ROOT_ENV]: runtimeRoot,
   });
-}
-
-/**
- * 清理整次门禁根及其中的严格配置副本。
- *
- * @param fixture 待清理的热路径门禁隔离夹具
- */
-export function removeHotPathGateFixture(fixture: HotPathGateFixture): void {
-  removeMockPath(fixture.runRoot);
 }

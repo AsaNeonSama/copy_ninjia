@@ -52,7 +52,7 @@ import { BOT_CHAT_PERMISSION_LABELS } from "../../packages/consts/botAdmin";
 import { BOT_STATUS_FEATURE_LABELS } from "../../packages/consts/botStatus";
 import { CHAT_FEATURE_SWITCHES } from "../../packages/consts/chatFeatureSwitch";
 import { CHAT_TEARDOWN_ORDER } from "../../packages/consts/chatTeardown";
-import { AGENT_BASE_URL_POLICY, HTTP_OR_HTTPS_CONFIG_URL_POLICY, HTTPS_CONFIG_URL_POLICY } from "../../packages/consts/configUrl";
+import { AGENT_BASE_URL_POLICY, HTTP_OR_HTTPS_CONFIG_URL_POLICY, HTTPS_CONFIG_URL_POLICY, MINI_APP_URL_POLICY } from "../../packages/consts/configUrl";
 import { AI_CACHE_SUMMARY_ALLOWED_FIELDS, AI_CACHE_TOKEN_ROW_ALLOWED_FIELDS, AI_CACHE_TOTALS_ALLOWED_FIELDS } from "../../packages/consts/diskIO/aiCache";
 import { DISK_IO_REQUEST_REJECTED, DISK_IO_REQUEST_TIMED_OUT, DISK_IO_RESPAWN_PRIORITIES } from "../../packages/consts/diskIO/common";
 import { GAG_MIN_OPERATION_TIERS, GAG_REPLACEMENT_CHARACTERS } from "../../packages/consts/gag";
@@ -125,7 +125,16 @@ import { STATUS_QUAD_CHECK_BOX_HEIGHTS_PX, STATUS_QUAD_CHECK_BOX_WIDTHS_PX } fro
 import { WHITELIST_PERMISSION_KEYS as FRONTEND_WHITELIST_PERMISSION_KEYS } from "../../packages/mini-app-frontend/consts/whitelist";
 import type { PreparedReplyAction, ReplyActionChains, ReplyToolset } from "../../packages/types/aiChat/replies";
 import type { ChatState } from "../../packages/types/chatState";
-import type { BotConfig } from "../../packages/types/config";
+import type {
+  AdDetectAgentConfig,
+  AdDetectConfig,
+  AgentDeploymentConfig,
+  AssetConfig,
+  BotConfig,
+  GoogleServiceAccountKey,
+  MoodConfig,
+  StickerConfig,
+} from "../../packages/types/config";
 import type { CronConfig, CronTask } from "../../packages/types/cron";
 import type { MiniAppBunRouteTable } from "../../packages/types/miniApp/server";
 import { botPermissions } from "../helpers/botPermissions";
@@ -277,6 +286,10 @@ function assertConfigUrlPoliciesReadonly(): void {
   AGENT_BASE_URL_POLICY.allowLoopbackHttp = false;
   // @ts-expect-error allowedProtocols 只读数组不允许就地追加。
   AGENT_BASE_URL_POLICY.allowedProtocols.push("http:");
+  // @ts-expect-error Mini App 入口 URL 策略容器与协议列表必须在编译期保持只读。
+  MINI_APP_URL_POLICY.rejectQuery = false;
+  // @ts-expect-error allowedProtocols 只读数组不允许就地追加。
+  MINI_APP_URL_POLICY.allowedProtocols.push("http:");
   // @ts-expect-error 仅 https URL 策略容器与协议列表必须在编译期保持只读。
   HTTPS_CONFIG_URL_POLICY.rejectUserInfo = true;
   // @ts-expect-error allowedProtocols 只读数组不允许就地追加。
@@ -570,8 +583,12 @@ function assertToolDeclarationsReadonly(): void {
   TOOL_DECLARATIONS.push(TOOL_DECLARATIONS[0]!);
   // @ts-expect-error 工具声明的字段同样只读，不能就地改名。
   TOOL_DECLARATIONS[0]!.name = "changed";
+  // @ts-expect-error AI 工具参数 JSON Schema 禁止调用方改写。
+  TOOL_DECLARATIONS[0]!.parametersJsonSchema.type = "string";
   // @ts-expect-error 检索工具声明不可修改。
   WEB_SEARCH_TOOL_DECLARATION.name = "changed";
+  // @ts-expect-error Google 搜索工具参数 JSON Schema 禁止调用方改写。
+  WEB_SEARCH_TOOL_DECLARATION.parametersJsonSchema.type = "string";
 }
 void assertToolDeclarationsReadonly;
 
@@ -770,17 +787,11 @@ function assertMiniAppBunRouteTableReadonly(routes: MiniAppBunRouteTable): void 
 }
 void assertMiniAppBunRouteTableReadonly;
 
-function assertToolAndDeploymentConfigReadonly(
+function assertDeploymentConfigReadonly(
   botConfig: BotConfig,
   cronConfig: CronConfig,
   cronTask: CronTask
 ): void {
-  // @ts-expect-error 工具声明列表禁止调用方增删。
-  TOOL_DECLARATIONS.push(WEB_SEARCH_TOOL_DECLARATION);
-  // @ts-expect-error AI 工具参数 JSON Schema 禁止调用方改写。
-  TOOL_DECLARATIONS[0]!.parametersJsonSchema.type = "string";
-  // @ts-expect-error Google 搜索工具参数 JSON Schema 禁止调用方改写。
-  WEB_SEARCH_TOOL_DECLARATION.parametersJsonSchema.type = "string";
   // @ts-expect-error BotConfig 的 miniApp 字段与内层配置禁止调用方改写。
   botConfig.miniApp = undefined;
   // @ts-expect-error BotMiniAppConfig 密码字段禁止调用方改写。
@@ -790,7 +801,45 @@ function assertToolAndDeploymentConfigReadonly(
   // @ts-expect-error CronTask 调度字段禁止调用方改写。
   cronTask.cron = "0 0 * * *";
 }
-void assertToolAndDeploymentConfigReadonly;
+void assertDeploymentConfigReadonly;
+
+function assertAdAndAgentDeploymentConfigReadonly(
+  adDetectConfig: AdDetectConfig,
+  agentConfig: AgentDeploymentConfig,
+  adDetectAgentConfig: AdDetectAgentConfig
+): void {
+  // @ts-expect-error AdDetectConfig 的处罚配置禁止调用方改写。
+  adDetectConfig.punishment = { kind: "mute", durationMs: null };
+  // @ts-expect-error AdDetectConfig 的参考样本列表禁止调用方增删。
+  adDetectConfig.samples.push("mock");
+  // @ts-expect-error AgentDeploymentConfig 的能力槽位禁止调用方替换。
+  agentConfig.text = agentConfig.summary;
+  // @ts-expect-error AgentDeploymentConfig 下层能力模型字段禁止调用方改写。
+  agentConfig.text.model = "mock";
+  // @ts-expect-error AdDetectAgentConfig 的模型字段禁止调用方改写。
+  adDetectAgentConfig.model = "mock";
+}
+void assertAdAndAgentDeploymentConfigReadonly;
+
+function assertAssetAndContentDeploymentConfigReadonly(
+  assetConfig: AssetConfig,
+  serviceAccountKey: GoogleServiceAccountKey,
+  content: { readonly mood: MoodConfig; readonly sticker: StickerConfig }
+): void {
+  // @ts-expect-error AssetConfig 的外部素材字段禁止调用方改写。
+  assetConfig.gagThumbnailUrl = "https://changed.example/g.png";
+  // @ts-expect-error AssetConfig 的默认头像来源字段禁止调用方改写。
+  assetConfig.botDefaultAvatar.kind = "path";
+  // @ts-expect-error GoogleServiceAccountKey 的账号字段禁止调用方改写。
+  serviceAccountKey.client_email = "mock@example.com";
+  // @ts-expect-error MoodConfig 的心情列表禁止调用方增删。
+  content.mood.moods.push(content.mood.moods[0]!);
+  // @ts-expect-error MoodOption 的字段禁止调用方改写。
+  content.mood.moods[0]!.name = "mock";
+  // @ts-expect-error StickerConfig 的贴纸包列表禁止调用方增删。
+  content.sticker.packs.push("mock");
+}
+void assertAssetAndContentDeploymentConfigReadonly;
 
 /**
  * help / query 两条回执在正文里嵌 JSON 代码块，pre 实体的 offset 就是前缀的 UTF-16 长度；

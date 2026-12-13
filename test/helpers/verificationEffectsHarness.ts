@@ -186,9 +186,18 @@ export const USER_ID: number = 42;
 export const INVITER_ID: number = 77;
 export const KEY: string = `${CHAT_ID}:${USER_ID}`;
 
+const fixtureTokenCounter: { current: number } = { current: 0 };
+
+/** 分配单调递增的测试夹具令牌编号，保证每次构造的新状态夹具都拥有独立 `tokenId`。 */
+export function allocateFixtureTokenId(): number {
+  fixtureTokenCounter.current += 1;
+  return fixtureTokenCounter.current;
+}
+
 export function pendingState(): VerificationState {
   return {
     kind: "pending",
+    tokenId: allocateFixtureTokenId(),
     label: "待验证成员",
     isBot: false,
     announcementMessageId: undefined,
@@ -216,12 +225,13 @@ export function snapshot(overrides: Partial<ExpelSnapshot> = {}): ExpelSnapshot 
 }
 
 export function checkingInviterState(expelSnapshot: ExpelSnapshot): VerificationState {
-  return checkingInviterOf(INVITER_ID, expelSnapshot);
+  return checkingInviterOf(allocateFixtureTokenId(), INVITER_ID, expelSnapshot);
 }
 
 export function kickPendingState(): VerificationState & { kind: "kickPending" } {
   return {
     kind: "kickPending",
+    tokenId: allocateFixtureTokenId(),
     label: "待验证成员",
     isBot: false,
     requestedAt: 1_000,
@@ -261,10 +271,10 @@ export function run(
 }
 
 /**
- * 状态机原地改写当前条目的事件按生产状态机真实转移：驱逐播报标记（expelNoticeSent、
+ * 同 `tokenId` Copy-on-Write 更新当前条目的事件按生产状态机真实转移：驱逐播报标记（expelNoticeSent、
  * removalConfirmed）与 Worker 本地执行门（kickRequestSent、kickRequestFailed、
- * terminalAttemptUnsettled）。快照有变化时调用 onPublished（对应生产 dispatchVerification
- * 发布新 revision）；它们不记入 dispatched。
+ * terminalAttemptUnsettled）。将返回的新状态回写至当前条目，快照有变化时调用 onPublished（对应生产
+ * dispatchVerification 发布新 revision）；它们不记入 dispatched。
  * @returns event 是否属于这几类事件。
  */
 export function applyInPlaceEvent(event: VerificationEvent, onPublished: () => void): boolean {
@@ -276,8 +286,13 @@ export function applyInPlaceEvent(event: VerificationEvent, onPublished: () => v
     event.type !== "terminalAttemptUnsettled"
   ) return false;
   const entry: { state: unknown } | undefined = requireDeps().verificationEntries.get(KEY);
-  const { snapshotChanged = false }: VerificationTransition =
-    transitionVerification(entry?.state as VerificationState | undefined, event);
+  const { next, snapshotChanged = false }: VerificationTransition =
+    transitionVerification(
+      entry?.state as VerificationState | undefined,
+      event,
+      allocateFixtureTokenId
+    );
+  if (entry !== undefined && next !== undefined) entry.state = next;
   if (snapshotChanged) onPublished();
   return true;
 }
@@ -286,6 +301,7 @@ export function applyInPlaceEvent(event: VerificationEvent, onPublished: () => v
 export function installVerificationEffectsHooks(injected: VerificationEffectsDeps): void {
   deps.current = injected;
   beforeEach(() => {
+    fixtureTokenCounter.current = 0;
     for (const entry of injected.verificationEntries.values()) {
       if (entry.timer !== undefined) clearTimeout(entry.timer);
     }

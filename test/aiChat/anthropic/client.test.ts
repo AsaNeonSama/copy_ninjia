@@ -98,12 +98,24 @@ describe("requestAnthropicMessage", () => {
     await requestAnthropicMessage({ capability: "media", buildBody: body, errorLabel: "test" });
     expect(constructions).toStrictEqual([
       {
-        apiKey: "anthropic-key", baseURL: "https://proxy.example/anthropic", logLevel: ANTHROPIC_SDK_LOG_LEVEL,
-        timeout: ANTHROPIC_REQUEST_TIMEOUTS_MS.text, maxRetries: ANTHROPIC_REQUEST_MAX_RETRIES, middleware: undefined,
+        apiKey: "anthropic-key",
+        baseURL: "https://proxy.example/anthropic",
+        webhookKey: null,
+        openTelemetry: { traces: false, propagation: false },
+        logLevel: ANTHROPIC_SDK_LOG_LEVEL,
+        timeout: ANTHROPIC_REQUEST_TIMEOUTS_MS.text,
+        maxRetries: ANTHROPIC_REQUEST_MAX_RETRIES,
+        middleware: undefined,
       },
       {
-        apiKey: "anthropic-key", baseURL: "https://proxy.example/anthropic", logLevel: ANTHROPIC_SDK_LOG_LEVEL,
-        timeout: ANTHROPIC_REQUEST_TIMEOUTS_MS.media, maxRetries: ANTHROPIC_REQUEST_MAX_RETRIES, middleware: undefined,
+        apiKey: "anthropic-key",
+        baseURL: "https://proxy.example/anthropic",
+        webhookKey: null,
+        openTelemetry: { traces: false, propagation: false },
+        logLevel: ANTHROPIC_SDK_LOG_LEVEL,
+        timeout: ANTHROPIC_REQUEST_TIMEOUTS_MS.media,
+        maxRetries: ANTHROPIC_REQUEST_MAX_RETRIES,
+        middleware: undefined,
       },
     ]);
     expect(reported[0]).toMatchObject({ kind: "tokens", capability: "text", provider: "anthropic", model: "claude-test", inputTokens: 12, cachedInputTokens: 5, outputTokens: 3 });

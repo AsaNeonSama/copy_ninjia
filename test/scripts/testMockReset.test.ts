@@ -101,6 +101,22 @@ describe("排过 Once 的替身必须用 mockReset 复位", () => {
     ]);
   });
 
+  test("命名空间成员形式的生命周期钩子（bunTest.beforeEach）同样计入复位钩子", async () => {
+    const problems: readonly string[] = await problemsFor({
+      "a.test.ts": [
+        'import * as bunTest from "bun:test";',
+        "const send = bunTest.mock((): number => 1);",
+        "bunTest.beforeEach(() => { send.mockClear(); });",
+        'bunTest.test("x", () => { send.mockReturnValueOnce(2); });',
+        "",
+      ].join("\n"),
+    });
+    expect(problems).toEqual([
+      "a.test.ts:3:28: send is reset with mockClear() but queues *Once values (a.test.ts:4:27); " +
+      "reset it with mockReset() and reinstall its default implementation",
+    ]);
+  });
+
   test("mockReset 后装回默认实现、只清调用记录却从不排 Once、用例中途清调用记录，都放行", async () => {
     const problems: readonly string[] = await problemsFor({
       "a.test.ts": [

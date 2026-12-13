@@ -3,7 +3,7 @@ import {
   miniAppPendingPickers,
   miniAppPickerSequence,
 } from "../../cache/main/miniApp";
-import { MINI_APP_PICKER_TTL_MS } from "../../consts/miniApp";
+import { MINI_APP_PICKER_TTL_MS } from "../../consts/miniApp/features";
 import type {
   MiniAppPickerResultEvent,
   MiniAppPreparedPickerSession,

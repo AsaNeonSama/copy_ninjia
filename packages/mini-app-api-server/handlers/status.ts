@@ -55,7 +55,8 @@ export async function handleGetMoodRoute(): Promise<Response> {
 }
 
 /**
- * 处理 `POST /api/mood/switch`：向 AI Worker 发起全局心情重抽并返回新心情名称与英文状态码。
+ * 处理 `POST /api/mood/switch`：先校验 AI 配置与心情表就绪性（不可用返回 `400`）以及 AI Worker 可用性（不可用返回 `503`），
+ * 全部就绪后向 AI Worker 发起全局心情重抽并返回新心情名称与英文状态码。
  * @returns JSON 响应。
  */
 export async function handlePostMoodSwitchRoute(): Promise<Response> {
@@ -71,6 +72,16 @@ export async function handlePostMoodSwitchRoute(): Promise<Response> {
       message: "MOOD_SWITCH_FAILED",
     };
     return jsonResponse(brokenBody, 400);
+  }
+  if (!aiChatWorkerState.available) {
+    logger.operation("[MiniApp] mood.switch", { ok: false, currentMood: null });
+    const unavailableBody: Readonly<MiniAppMoodMutationResult> = {
+      ok: false,
+      available: false,
+      currentMood: null,
+      message: "MOOD_SWITCH_FAILED",
+    };
+    return jsonResponse(unavailableBody, 503);
   }
   try {
     const moodName: string = await requestAiMood("switchMood");

@@ -954,4 +954,24 @@ describe("pending verification daily append JSON", () => {
       delete (Object.prototype as Record<string, unknown>)[protoKey];
     }
   });
+
+  test("maintainVerificationDay 失败时重置 verificationFileState 并向上抛出错误", async () => {
+    const active: VerificationSnapshot = snapshot(1);
+    await Bun.write(join(dir, `${DAY_ONE}.json`), JSON.stringify({
+      "-1001:42": storedVerificationSnapshot(active),
+    }, null, DAY_FILE_JSON_INDENT));
+    const inspection = await inspectVerificationDay(DAY_ONE, dir);
+    adoptVerificationDay(inspection);
+    expect(verificationFileState.current).not.toBeNull();
+    expect(verificationFileState.appendedEntries).toBeGreaterThan(0);
+    expect(verificationFileState.appendedBytes).toBeGreaterThan(0);
+
+    // 将目标目录替换成同名普通文件，令 mkdirSync 稳定抛出 EEXIST 进入失败清理分支。
+    const blockedDir: string = join(dir, "blocked-dir-file");
+    await Bun.write(blockedDir, "blocker");
+    await expect(maintainVerificationDay({ ...inspection, dir: blockedDir })).rejects.toThrow();
+    expect(verificationFileState.current).toBeNull();
+    expect(verificationFileState.appendedEntries).toBe(0);
+    expect(verificationFileState.appendedBytes).toBe(0);
+  });
 });

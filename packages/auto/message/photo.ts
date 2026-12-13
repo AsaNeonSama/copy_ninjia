@@ -1,9 +1,7 @@
-import { recordChatMedia } from "../../aiChat";
 import { resolveSpeaker } from "./facts";
 import { pickPhotoFile } from "../../libs/telegramImage";
-import { buildAiRecordMediaMessage, mediaReplyBackpressurePlaceholder } from "./recordContext";
-import type { MessageTriggerContext, RandomMediaTrigger } from "../../types/auto";
-import { claimRandomMediaTrigger, mediaTriggerHandled } from "./triggerPolicy";
+import { dispatchAiMediaRecord } from "./mediaDispatch";
+import type { MessageTriggerContext } from "../../types/auto";
 import type { AiSpeakerSnapshot } from "../../types/aiChat/speaker";
 import type { TelegramVisionSource } from "../../types/media";
 
@@ -18,10 +16,10 @@ export function handlePhotoMessage(context: MessageTriggerContext): boolean {
   if (!Array.isArray(message.photo) || message.photo.length === 0) return false;
 
   const speaker: AiSpeakerSnapshot = resolveSpeaker(message);
-  const randomTrigger: RandomMediaTrigger = claimRandomMediaTrigger(context, speaker.id);
   const photoFile: TelegramVisionSource = pickPhotoFile(message.photo);
   const caption: string = typeof message.caption === "string" ? message.caption : "";
-  recordChatMedia(buildAiRecordMediaMessage({
+  // 直接回复/@ 只开放工具资格，具体是否要编辑图片交给模型判断。
+  return dispatchAiMediaRecord({
     context,
     speaker,
     kind: "photo",
@@ -30,10 +28,7 @@ export function handlePhotoMessage(context: MessageTriggerContext): boolean {
     fileUniqueId: photoFile.fileUniqueId,
     width: photoFile.width,
     height: photoFile.height,
-    replyTelegramBackpressured: mediaReplyBackpressurePlaceholder(context, randomTrigger),
-    // 直接回复/@ 只开放工具资格，具体是否要编辑图片交给模型判断。
     stickerFallbackText: undefined,
     voiceMime: undefined,
-  }));
-  return mediaTriggerHandled(context, randomTrigger);
+  });
 }

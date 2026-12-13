@@ -99,17 +99,17 @@ export function handleJoinEvent(
   }
   dispatchVerification(chatId, member.id, event);
 
-  // 把早到的楼中楼确认绑定到本次 join 的精确状态对象。
-  const currentState: VerificationState | undefined =
-    verificationEntries.get(key)?.state;
+  // 把早到的楼中楼确认绑定到本次 join 的精确执行令牌（tokenId）。
+  const currentTokenId: number | undefined =
+    verificationEntries.get(key)?.state.tokenId;
   const confirmation: ThreadCommentConfirmation | undefined =
     threadCommentConfirmations.get(key);
   if (
     confirmation !== undefined &&
-    currentState !== undefined &&
+    currentTokenId !== undefined &&
     !confirmation.boundToJoin
   ) {
-    confirmation.expectedState = currentState;
+    confirmation.expectedTokenId = currentTokenId;
     confirmation.boundToJoin = true;
   }
 }
@@ -160,7 +160,7 @@ function rememberOrDispatchConfirmedComment({
 }
 
 /**
- * 在关联频道缓存冷缺失时登记楼中楼回复确认 owner，并异步拉取本群是否绑定关联频道；确认为真且状态对象未换代时补发豁免。
+ * 在关联频道缓存冷缺失时登记楼中楼回复确认 owner，并异步拉取本群是否绑定关联频道；确认为真且执行令牌（`tokenId`）未换代时补发豁免。
  * @param params 楼中楼评论异步确认参数。
  */
 function confirmThreadComment({
@@ -170,16 +170,16 @@ function confirmThreadComment({
   key,
   allowFloodTerminalExemption,
 }: ConfirmThreadCommentParams): void {
-  const expectedState: VerificationState | undefined =
-    verificationEntries.get(key)?.state;
+  const expectedTokenId: number | undefined =
+    verificationEntries.get(key)?.state.tokenId;
   const existing: ThreadCommentConfirmation | undefined =
     threadCommentConfirmations.get(key);
   if (existing !== undefined) {
-    const sameStateToken: boolean = existing.expectedState === expectedState;
+    const sameStateToken: boolean = existing.expectedTokenId === expectedTokenId;
     existing.messageId = message.messageId;
     existing.observedAt = observedAt;
-    existing.expectedState = expectedState;
-    existing.boundToJoin = expectedState !== undefined;
+    existing.expectedTokenId = expectedTokenId;
+    existing.boundToJoin = expectedTokenId !== undefined;
     existing.allowFloodTerminalExemption =
       allowFloodTerminalExemption ||
       (
@@ -198,8 +198,8 @@ function confirmThreadComment({
   const confirmation: ThreadCommentConfirmation = {
     messageId: message.messageId,
     observedAt,
-    expectedState,
-    boundToJoin: expectedState !== undefined,
+    expectedTokenId,
+    boundToJoin: expectedTokenId !== undefined,
     allowFloodTerminalExemption,
   };
   threadCommentConfirmations.set(key, confirmation);
@@ -212,11 +212,11 @@ function confirmThreadComment({
       threadCommentConfirmations.delete(key);
       if (hasLinked !== true) return;
 
-      const currentState: VerificationState | undefined =
-        verificationEntries.get(key)?.state;
-      if (currentState !== confirmation.expectedState) return;
-      if (currentState === undefined && confirmation.boundToJoin) return;
-      if (currentState === undefined) {
+      const currentTokenId: number | undefined =
+        verificationEntries.get(key)?.state.tokenId;
+      if (currentTokenId !== confirmation.expectedTokenId) return;
+      if (currentTokenId === undefined && confirmation.boundToJoin) return;
+      if (currentTokenId === undefined) {
         rememberRecentComment({
           chatId: message.chatId,
           userId: message.userId,
@@ -266,7 +266,7 @@ export function handleTrackedMessageEvent(
       });
       return;
     }
-    // 冷缓存先 fail closed；确认有关联频道后再以状态对象同一性升级为豁免。
+    // 冷缓存先 fail closed；确认有关联频道后再以执行令牌（tokenId）一致为前提升级为豁免。
     const previousState: VerificationState | undefined =
       verificationEntries.get(key)?.state;
     dispatchVerification(message.chatId, message.userId, {

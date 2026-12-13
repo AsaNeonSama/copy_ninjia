@@ -32,20 +32,23 @@ export function getOrCreateWedChat(chatId: number): WedChat | undefined {
 
 /**
  * 新结果送达或重抽失败换回原会话后，将会话表裁剪回 WED_SESSION_LIMIT 份已送达结果：
- * 按送达顺序从最早到最新扫描，跳过正在执行动作的忙碌会话，滑出最早的一份空闲结果并 abort 其 controller（不删群内消息）。
+ * 按送达顺序从最早到最新扫描，跳过正在执行动作的忙碌会话，依次滑出多余的最早空闲结果并 abort 其 controller（不删群内消息）。
  * @param chat 目标群的 `/wed` 交互状态。
  */
 export function trimWedSessions(chat: WedChat): void {
   let delivered: number = 0;
-  let earliestIdle: WedSession | undefined;
+  const idleDelivered: WedSession[] = [];
   for (const session of chat.sessions.values()) {
     if (session.messageId === undefined) continue;
     delivered++;
-    if (earliestIdle === undefined && !session.busy) earliestIdle = session;
+    if (!session.busy) idleDelivered.push(session);
   }
-  if (delivered > WED_SESSION_LIMIT && earliestIdle !== undefined) {
-    chat.sessions.delete(earliestIdle.actor.id);
-    earliestIdle.controller.abort();
+  let excess: number = delivered - WED_SESSION_LIMIT;
+  for (let index: number = 0; index < idleDelivered.length && excess > 0; index++) {
+    const session: WedSession = idleDelivered[index]!;
+    chat.sessions.delete(session.actor.id);
+    session.controller.abort();
+    excess--;
   }
 }
 

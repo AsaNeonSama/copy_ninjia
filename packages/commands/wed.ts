@@ -267,7 +267,7 @@ async function runWedCallbackAction({ chat, session, action }: WedCallbackAction
     if (!succeeded) await sendWedNotice(session, failureNotice(deliverySignal), session.messageId);
   } finally {
     session.busy = false;
-    if (session.controller.signal.aborted) await removeWedResult(session);
+    if (session.controller.signal.aborted && !chat.departed) await removeWedResult(session);
   }
 }
 

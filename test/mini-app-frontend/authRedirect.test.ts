@@ -5,7 +5,7 @@
  * - 裸错误码、裸 HTTP 401 及过时请求序号竞态不吞掉鉴权重定向，且非会话业务校验错误（`INVALID_TOTP_CODE`、`TOTP_SETUP_EXPIRED`）保持停留在原页。
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../packages/mini-app-frontend/App";
@@ -65,6 +65,10 @@ import {
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  flushFakeTimersUntil,
+  flushUntil,
+} from "./helpers/fakeTimerFlush";
 
 type MockRouteHandler = (
   url: URL,
@@ -404,7 +408,7 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
       return chatsGate.promise;
     });
     const staleRaceChatsStore: MiniAppChatsStore = createChatsStore();
-    const pendingList: Promise<void> = staleRaceChatsStore.getState().loadChatList();
+    const pendingList: Promise<boolean> = staleRaceChatsStore.getState().loadChatList();
     await chatsEntered.promise;
     staleRaceChatsStore.getState().setChatPage(2);
     chatsGate.resolve(jsonRes({ code: "PASSWORD_REQUIRED", error: "SESSION_EXPIRED" }, 401));
@@ -528,24 +532,7 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
     );
     expect(isSuppressedStaleMiniAppAuthError(staleBusinessError.message, staleBusinessError)).toBeFalse();
 
-    // 2. 旧请求先返回 401（传输层清空旧令牌）并在 waitMinimumLoadingDuration 期间完成重新登录后，滞后 notify 不得清除新登录会话，也不得弹出误导性过期 Toast。
-    seedActiveSession(staleToken);
-    useMiniAppStore.setState({ toastText: "", toastSeq: 0 });
-    registerRoute("GET /api/chats", (): Response =>
-      jsonRes({ code: "PASSWORD_REQUIRED", error: "SESSION_EXPIRED" }, 401)
-    );
-    const delayedReLoginChatsStore: MiniAppChatsStore = createChatsStore();
-    const delayedPending: Promise<void> = delayedReLoginChatsStore.getState().loadChatList();
-    await Bun.sleep(20);
-    expect(readMiniAppSessionToken()).toBe("");
-    seedActiveSession(rotatedToken);
-    await delayedPending;
-    expect(useMiniAppStore.getState().gateState).toBe("unlocked");
-    expect(readMiniAppSessionToken()).toBe(rotatedToken);
-    expect(useMiniAppStore.getState().toastText).toBe("");
-    expect(useMiniAppStore.getState().toastSeq).toBe(0);
-
-    // 3. 响应解密失败（旧密钥滞后密文失步）经 statusStore 流入 notify 时同样不误清、不锁定且不弹过期 Toast。
+    // 2. 响应解密失败（旧密钥滞后密文失步）经 statusStore 流入 notify 时同样不误清、不锁定且不弹过期 Toast。
     const savedWrappedFetch: typeof fetch = globalThis.fetch;
     try {
       seedActiveSession(staleToken);
@@ -578,6 +565,45 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
       expect(useMiniAppStore.getState().toastSeq).toBe(0);
     } finally {
       globalThis.fetch = savedWrappedFetch;
+    }
+  });
+
+  test("旧请求先返回 401 清空旧令牌并在最短骨架时长窗口内重新登录后，滞后 notify 不误清新会话也不弹过期 Toast", async () => {
+    const staleToken: string = "d".repeat(64);
+    const rotatedToken: string = "e".repeat(64);
+    jest.useFakeTimers();
+    try {
+      seedActiveSession(staleToken);
+      useMiniAppStore.setState({ toastText: "", toastSeq: 0 });
+      let chatsEntered: boolean = false;
+      const chatsGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
+      registerRoute("GET /api/chats", (): Promise<Response> => {
+        chatsEntered = true;
+        return chatsGate.promise;
+      });
+      const delayedReLoginChatsStore: MiniAppChatsStore = createChatsStore();
+      const delayedPending: Promise<boolean> = delayedReLoginChatsStore.getState().loadChatList();
+      await flushUntil((): boolean => chatsEntered);
+      chatsGate.resolve(
+        jsonRes({ code: "PASSWORD_REQUIRED", error: "SESSION_EXPIRED" }, 401)
+      );
+      await flushUntil(
+        (): boolean => readMiniAppSessionToken() === "" && jest.getTimerCount() > 0
+      );
+      expect(readMiniAppSessionToken()).toBe("");
+      seedActiveSession(rotatedToken);
+      let settled: boolean = false;
+      void delayedPending.finally((): void => {
+        settled = true;
+      });
+      await flushFakeTimersUntil((): boolean => settled);
+      await delayedPending;
+      expect(useMiniAppStore.getState().gateState).toBe("unlocked");
+      expect(readMiniAppSessionToken()).toBe(rotatedToken);
+      expect(useMiniAppStore.getState().toastText).toBe("");
+      expect(useMiniAppStore.getState().toastSeq).toBe(0);
+    } finally {
+      jest.useRealTimers();
     }
   });
 
@@ -651,7 +677,7 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
         return chatsGate.promise;
       });
       const chatsStore: MiniAppChatsStore = createChatsStore();
-      const pendingChats: Promise<void> = chatsStore.getState().loadChatList();
+      const pendingChats: Promise<boolean> = chatsStore.getState().loadChatList();
       await chatsEntered.promise;
       rotateLocalSession();
       chatsGate.resolve(buildResponse());
@@ -771,7 +797,7 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
         return denyGate.promise;
       });
       const chatsStore: MiniAppChatsStore = createChatsStore();
-      const pending: Promise<void> = chatsStore.getState().loadChatList();
+      const pending: Promise<boolean> = chatsStore.getState().loadChatList();
       await denyEntered.promise;
       rotateLocalSession();
       denyGate.resolve(jsonRes({ ok: false, status: 403, code: denyCode, error: denyCode }, 403));

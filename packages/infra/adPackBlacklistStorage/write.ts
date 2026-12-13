@@ -19,7 +19,7 @@ import type {
   UnacknowledgedAdPackBlacklistWrite,
 } from "../../types/adPackBlacklist";
 import type { AdPackBlacklistWriteDiskMessage } from "../../types/diskIO/messages";
-import { postWithTransport } from "../diskIO/businessWrite";
+import { nextSafeRevision, postWithTransport } from "../diskIO/businessWrite";
 import { assertStorageAdmission } from "../diskIO/storageAdmission";
 import { canQueueDiskIOBusiness } from "../diskIO/transport";
 import { logger } from "../logger";
@@ -93,10 +93,10 @@ function prepareAdPackBlacklistWrite(
   pack: string,
   blacklisted: boolean
 ): AdPackBlacklistWriteDiskMessage {
-  const revision: number = nextAdPackBlacklistRevision.current + 1;
-  if (!Number.isSafeInteger(revision)) {
-    throw new Error("Ad pack blacklist revision space is exhausted.");
-  }
+  const revision: number = nextSafeRevision(
+    nextAdPackBlacklistRevision.current,
+    "Ad pack blacklist"
+  );
   const previous: UnacknowledgedAdPackBlacklistWrite | undefined =
     unacknowledgedAdPackBlacklistWrites[kind].get(pack);
   const bytes: number = storageWriteCost(null, pack);

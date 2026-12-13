@@ -358,7 +358,7 @@ export interface SuperAdminInitDataOptions {
  * @param options Bot Token、超管用户 ID 与可选用户名/时间戳参数。
  * @returns URLSearchParams 编码后的 `initData`。
  */
-export function buildAdminInitData({
+function buildAdminInitData({
   botToken,
   superAdminUserId,
   username,

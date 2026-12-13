@@ -6,7 +6,7 @@ import {
   MINI_APP_EXPAND_SCROLL_TOP_MARGIN_PX,
   MINI_APP_FLIP_COLLAPSE_DURATION_MS,
   MINI_APP_FOLLOW_SCROLL_ABORT_EVENTS,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/animation";
 import { runFrameMotion } from "./frameMotion";
 
 /** 支持读取相对视口几何边界的 DOM 节点最小类型接口。 */

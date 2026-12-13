@@ -1,5 +1,6 @@
 import { relative } from "node:path";
 import ts from "typescript";
+import { isStringLiteralNode } from "./staticAccess";
 import { isLiteralConstant } from "./sourceAnalysis";
 
 /**
@@ -187,16 +188,6 @@ export function isMatcherCall(node: ts.Node): node is ts.CallExpression & { read
   return ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
     isExpectChain(node.expression.expression);
-}
-
-/**
- * 节点是否是字符串字面量或无插值模板字面量。
- *
- * @param node 待检查的 AST 节点
- * @returns 为字符串字面量或无插值模板字面量时返回 true
- */
-export function isStringLiteralNode(node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
-  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
 }
 
 /** 测试块定义函数名：其标题参数不视为自造夹具字面量。 */

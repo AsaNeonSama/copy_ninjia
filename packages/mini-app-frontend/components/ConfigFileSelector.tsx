@@ -1,10 +1,23 @@
 import { Fragment, memo, useCallback, useEffect, useRef } from "react";
 import type React from "react";
-import { MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS } from "../consts/miniApp";
+import { MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS } from "../consts/miniApp/animation";
 import {
   MINI_APP_CONFIG_SELECTOR_MIN_THUMB_PERCENT,
   MINI_APP_CONFIG_SELECTOR_VISIBLE_OPTIONS,
 } from "../consts/miniAppConfig";
+import {
+  computeAxisScrollbarThumbMetrics,
+  computeScrollbarPointerScrollOffset,
+  engageScrollbarDragCapture,
+  releaseScrollbarDragCapture,
+  resolveScrollbarDragGrab,
+} from "../libs/customScrollbar";
+import type {
+  AxisScrollbarThumbMetrics,
+  CustomScrollbarThumbNode,
+  CustomScrollbarTrackNode,
+  ResolvedScrollbarDragGrab,
+} from "../libs/customScrollbar";
 import { ChevronDownSvgIcon } from "../resource";
 import type {
   MiniAppConfigFileItem,
@@ -35,37 +48,6 @@ interface SelectorScrollableListNode {
   readonly children?: ArrayLike<SelectorOptionNode>;
   /** 子节点集合（无 `children` 实现时回退读取）。 */
   readonly childNodes?: ArrayLike<SelectorOptionNode>;
-}
-
-/** 视口矩形纵向度量最小接口。 */
-interface SelectorBoundingRect {
-  /** 元素顶部视口纵坐标。 */
-  readonly top: number;
-  /** 元素外盒像素高度。 */
-  readonly height: number;
-}
-
-/** 纵向高度滑条轨道节点的最小接口。 */
-interface SelectorScrollTrackNode {
-  /** 读取轨道当前视口矩形。 */
-  readonly getBoundingClientRect?: () => SelectorBoundingRect;
-  /** 捕获指定指针 ID 的后续移动事件。 */
-  readonly setPointerCapture?: (pointerId: number) => void;
-  /** 释放已捕获的指针 ID。 */
-  readonly releasePointerCapture?: (pointerId: number) => void;
-}
-
-/** 纵向高度滑条滑块节点的最小接口。 */
-interface SelectorScrollThumbNode {
-  /** 行内样式映射（直接同步 `height` 与 `top` 百分比，避免滚动触发 React 重渲染）。 */
-  readonly style?: Record<string, string>;
-  /** 读取滑块当前视口矩形。 */
-  readonly getBoundingClientRect?: () => SelectorBoundingRect;
-  /** 类名列表（拖拽期间切换 `.dragging` 强调态）。 */
-  readonly classList?: Readonly<{
-    readonly add?: (token: string) => void;
-    readonly remove?: (token: string) => void;
-  }>;
 }
 
 /** `computeConfigSelectorThumbMetrics` 计算纵向高度滑条比例的入参。 */
@@ -100,20 +82,17 @@ export function computeConfigSelectorThumbMetrics({
   clientHeight,
   itemCount,
 }: ConfigSelectorThumbMetricsInput): Readonly<ConfigSelectorThumbMetrics> {
-  if (clientHeight > 0 && scrollHeight > clientHeight) {
-    const rawHeightPercent: number = (clientHeight / scrollHeight) * 100;
-    const heightPercent: number = Math.min(
-      100,
-      Math.max(MINI_APP_CONFIG_SELECTOR_MIN_THUMB_PERCENT, rawHeightPercent)
-    );
-    const maxScrollTop: number = scrollHeight - clientHeight;
-    const clampedRatio: number = Math.min(
-      1,
-      Math.max(0, scrollTop / maxScrollTop)
-    );
+  const axisMetrics: Readonly<AxisScrollbarThumbMetrics> =
+    computeAxisScrollbarThumbMetrics({
+      scrollOffset: scrollTop,
+      scrollSize: scrollHeight,
+      clientSize: clientHeight,
+      minThumbPercent: MINI_APP_CONFIG_SELECTOR_MIN_THUMB_PERCENT,
+    });
+  if (axisMetrics.overflow) {
     return {
-      heightPercent,
-      topPercent: clampedRatio * (100 - heightPercent),
+      heightPercent: axisMetrics.sizePercent,
+      topPercent: axisMetrics.offsetPercent,
     };
   }
 
@@ -196,10 +175,10 @@ function ConfigFileSelectorView({
 
   const listRef: React.RefObject<SelectorScrollableListNode | null> =
     useRef<SelectorScrollableListNode | null>(null);
-  const trackRef: React.RefObject<SelectorScrollTrackNode | null> =
-    useRef<SelectorScrollTrackNode | null>(null);
-  const thumbRef: React.RefObject<SelectorScrollThumbNode | null> =
-    useRef<SelectorScrollThumbNode | null>(null);
+  const trackRef: React.RefObject<CustomScrollbarTrackNode | null> =
+    useRef<CustomScrollbarTrackNode | null>(null);
+  const thumbRef: React.RefObject<CustomScrollbarThumbNode | null> =
+    useRef<CustomScrollbarThumbNode | null>(null);
   const dragPointerIdRef: React.RefObject<number | null> =
     useRef<number | null>(null);
   const dragGrabOffsetPxRef: React.RefObject<number> = useRef<number>(0);
@@ -218,7 +197,7 @@ function ConfigFileSelectorView({
     items.length > MINI_APP_CONFIG_SELECTOR_VISIBLE_OPTIONS;
 
   const syncScrollbarThumb: () => void = useCallback((): void => {
-    const thumb: SelectorScrollThumbNode | null = thumbRef.current;
+    const thumb: CustomScrollbarThumbNode | null = thumbRef.current;
     if (thumb?.style === undefined) {
       return;
     }
@@ -242,13 +221,13 @@ function ConfigFileSelectorView({
   );
   const setTrackNode: (el: unknown) => void = useCallback(
     (el: unknown): void => {
-      trackRef.current = el as SelectorScrollTrackNode | null;
+      trackRef.current = el as CustomScrollbarTrackNode | null;
     },
     []
   );
   const setThumbNode: (el: unknown) => void = useCallback(
     (el: unknown): void => {
-      thumbRef.current = el as SelectorScrollThumbNode | null;
+      thumbRef.current = el as CustomScrollbarThumbNode | null;
       if (el !== null) {
         syncScrollbarThumb();
       }
@@ -264,8 +243,7 @@ function ConfigFileSelectorView({
       if (dragPointerIdRef.current !== null) {
         const pointerId: number = dragPointerIdRef.current;
         dragPointerIdRef.current = null;
-        trackRef.current?.releasePointerCapture?.(pointerId);
-        thumbRef.current?.classList?.remove?.("dragging");
+        releaseScrollbarDragCapture(trackRef.current, thumbRef.current, pointerId);
       }
       if (displayOpen === null || isClosing) {
         return;
@@ -311,46 +289,27 @@ function ConfigFileSelectorView({
   ) => void = useCallback(
     (clientY: number, grabOffsetPx: number): void => {
       const list: SelectorScrollableListNode | null = listRef.current;
-      const track: SelectorScrollTrackNode | null = trackRef.current;
-      const thumb: SelectorScrollThumbNode | null = thumbRef.current;
-      if (list === null || track?.getBoundingClientRect === undefined) {
+      if (list === null) {
         return;
       }
-      const scrollHeight: number = list.scrollHeight ?? 0;
-      const clientHeight: number = list.clientHeight ?? 0;
-      if (scrollHeight <= clientHeight || clientHeight <= 0) {
+      const nextScrollTop: number | null = computeScrollbarPointerScrollOffset({
+        axis: "v",
+        clientCoord: clientY,
+        grabOffsetPx,
+        track: trackRef.current,
+        thumb: thumbRef.current,
+        scrollOffset: list.scrollTop,
+        scrollSize: list.scrollHeight ?? 0,
+        clientSize: list.clientHeight ?? 0,
+        minThumbPercent: MINI_APP_CONFIG_SELECTOR_MIN_THUMB_PERCENT,
+      });
+      if (nextScrollTop === null) {
         return;
       }
-      const trackRect: SelectorBoundingRect = track.getBoundingClientRect();
-      if (trackRect.height <= 0) {
-        return;
-      }
-      const metrics: Readonly<ConfigSelectorThumbMetrics> =
-        computeConfigSelectorThumbMetrics({
-          scrollTop: list.scrollTop,
-          scrollHeight,
-          clientHeight,
-          itemCount: items.length,
-        });
-      const measuredThumbH: number =
-        thumb?.getBoundingClientRect?.().height ?? 0;
-      const thumbHeightPx: number =
-        measuredThumbH > 0
-          ? measuredThumbH
-          : (trackRect.height * metrics.heightPercent) / 100;
-      const movableTrackPx: number = Math.max(
-        1,
-        trackRect.height - thumbHeightPx
-      );
-      const desiredTopPx: number = Math.min(
-        movableTrackPx,
-        Math.max(0, clientY - trackRect.top - grabOffsetPx)
-      );
-      list.scrollTop =
-        (desiredTopPx / movableTrackPx) * (scrollHeight - clientHeight);
+      list.scrollTop = nextScrollTop;
       syncScrollbarThumb();
     },
-    [items.length, syncScrollbarThumb]
+    [syncScrollbarThumb]
   );
 
   const handleScrollbarPointerDown: (
@@ -362,23 +321,15 @@ function ConfigFileSelectorView({
       }
       event.preventDefault();
       event.stopPropagation();
-      const thumbRect: SelectorBoundingRect | undefined =
-        thumbRef.current?.getBoundingClientRect?.();
-      let grabOffsetPx: number = (thumbRect?.height ?? 0) / 2;
-      let clickedThumbDirectly: boolean = false;
-      if (
-        thumbRect !== undefined &&
-        thumbRect.height > 0 &&
-        event.clientY >= thumbRect.top &&
-        event.clientY <= thumbRect.top + thumbRect.height
-      ) {
-        grabOffsetPx = event.clientY - thumbRect.top;
-        clickedThumbDirectly = true;
-      }
+      const { grabOffsetPx, clickedThumbDirectly }: Readonly<ResolvedScrollbarDragGrab> =
+        resolveScrollbarDragGrab({
+          clientCoord: event.clientY,
+          thumbRect: thumbRef.current?.getBoundingClientRect?.(),
+          axis: "v",
+        });
       dragPointerIdRef.current = event.pointerId;
       dragGrabOffsetPxRef.current = grabOffsetPx;
-      trackRef.current?.setPointerCapture?.(event.pointerId);
-      thumbRef.current?.classList?.add?.("dragging");
+      engageScrollbarDragCapture(trackRef.current, thumbRef.current, event.pointerId);
       if (!clickedThumbDirectly) {
         applyPointerPositionToScroll(event.clientY, grabOffsetPx);
       }
@@ -411,8 +362,7 @@ function ConfigFileSelectorView({
         return;
       }
       dragPointerIdRef.current = null;
-      trackRef.current?.releasePointerCapture?.(event.pointerId);
-      thumbRef.current?.classList?.remove?.("dragging");
+      releaseScrollbarDragCapture(trackRef.current, thumbRef.current, event.pointerId);
     },
     []
   );

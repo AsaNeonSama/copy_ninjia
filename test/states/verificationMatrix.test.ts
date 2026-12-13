@@ -1,17 +1,16 @@
 /**
  * 入群验证状态机的「状态 × 事件」矩阵：每个状态 kind（expelling 按 reason 拆三行）
- * 对每个事件类型的 next 归类与效果种类。每格现造状态：pending / kickPending /
- * 终态的若干转移原地修改对象。
+ * 对每个事件类型的 next 归类（基于 `tokenId` 同代/换代）与效果种类，并验证每次转移不原地改写输入状态。
  */
 
 import { describe, expect, test } from "bun:test";
 import { cartesianProduct } from "../../packages/libs/cartesianProduct";
 import { joinCreatesNewRecord, transitionVerification } from "../../packages/states/verification";
 import { checkingInviterOf, exemptOf, expellingOf, kickedOf, kickPendingOf } from "../../packages/states/verification/shared";
+import { createTokenAllocator } from "../helpers/verificationStateFixtures";
 import type {
   ExpelSnapshot,
   JoinEvent,
-  KickPendingState,
   VerificationEffect,
   VerificationEvent,
   VerificationState,
@@ -29,10 +28,12 @@ type VerificationRowLabel =
   | "expelling:timeout"
   | "expelling:flood"
   | "expelling:wrongAnswer";
-/** 转移后的 next：删除记录、原样返回同一对象（含原地修改），或新对象的 kind。 */
+/** 转移后的 next：删除记录、保持同 `tokenId`（含无变化与 CoW 更新），或换代新令牌的 kind。 */
 type VerificationNextLabel = "absent" | "same" | VerificationState["kind"];
 type VerificationCell = readonly [VerificationNextLabel, readonly VerificationEffect["kind"][]];
 
+const INITIAL_TOKEN_ID: number = 1;
+const STALE_TOKEN_ID: number = 9_999;
 const JOINED_AT: number = 1_000;
 /** 距入群 1 秒：在双路投递误差窗口内，也远未到提醒未送达的续期上限。 */
 const NOW: number = 2_000;
@@ -48,11 +49,12 @@ const SNAPSHOT: ExpelSnapshot = {
   expiresAt: JOINED_AT + VERIFICATION_TIMEOUT_MS,
 };
 
-/** 每格现造一份状态；pending 已有可见提醒，kickPending 尚未执行。 */
+/** 每格现造一份状态（统一起始 tokenId）；pending 已有可见提醒，kickPending 尚未执行。 */
 const VERIFICATION_ROWS: Readonly<Record<VerificationRowLabel, () => VerificationState | undefined>> = {
   absent: (): VerificationState | undefined => undefined,
   pending: (): VerificationState => ({
     kind: "pending",
+    tokenId: INITIAL_TOKEN_ID,
     label: LABEL,
     isBot: false,
     announcementMessageId: 10,
@@ -64,9 +66,10 @@ const VERIFICATION_ROWS: Readonly<Record<VerificationRowLabel, () => Verificatio
     joinedAt: JOINED_AT,
     expiresAt: JOINED_AT + VERIFICATION_TIMEOUT_MS,
   }),
-  exempt: (): VerificationState => ({ kind: "exempt", label: LABEL, isBot: false }),
+  exempt: (): VerificationState => ({ kind: "exempt", tokenId: INITIAL_TOKEN_ID, label: LABEL, isBot: false }),
   kickPending: (): VerificationState => ({
     kind: "kickPending",
+    tokenId: INITIAL_TOKEN_ID,
     label: LABEL,
     isBot: false,
     requestedAt: JOINED_AT,
@@ -75,23 +78,12 @@ const VERIFICATION_ROWS: Readonly<Record<VerificationRowLabel, () => Verificatio
     effectStarted: false,
     executionStarted: false,
   }),
-  kicked: (): VerificationState => ({ kind: "kicked", label: LABEL, isBot: false, kickedAt: JOINED_AT }),
-  checkingInviter: (): VerificationState => checkingInviterOf(7, SNAPSHOT),
-  "expelling:timeout": (): VerificationState => expellingOf("timeout", SNAPSHOT),
-  "expelling:flood": (): VerificationState => expellingOf("flood", SNAPSHOT),
-  "expelling:wrongAnswer": (): VerificationState => expellingOf("wrongAnswer", SNAPSHOT),
+  kicked: (): VerificationState => ({ kind: "kicked", tokenId: INITIAL_TOKEN_ID, label: LABEL, isBot: false, kickedAt: JOINED_AT }),
+  checkingInviter: (): VerificationState => checkingInviterOf(INITIAL_TOKEN_ID, 7, SNAPSHOT),
+  "expelling:timeout": (): VerificationState => expellingOf({ tokenId: INITIAL_TOKEN_ID, reason: "timeout", snapshot: SNAPSHOT }),
+  "expelling:flood": (): VerificationState => expellingOf({ tokenId: INITIAL_TOKEN_ID, reason: "flood", snapshot: SNAPSHOT }),
+  "expelling:wrongAnswer": (): VerificationState => expellingOf({ tokenId: INITIAL_TOKEN_ID, reason: "wrongAnswer", snapshot: SNAPSHOT }),
 };
-
-/** 不属于任何一行的 kickPending 对象，作执行门事件里已换代的 token。 */
-function staleKickAttempt(): KickPendingState {
-  return kickPendingOf({
-    label: LABEL,
-    isBot: false,
-    requestedAt: JOINED_AT,
-    countedJoinAt: JOINED_AT,
-    announcementMessageId: 10,
-  });
-}
 
 /** 每个事件类型一列；参数取最常见的形态（自主入群、本人在当前提醒上答对、非管理员拉人者）。 */
 const VERIFICATION_COLUMNS: Readonly<Record<VerificationEvent["type"], () => VerificationEvent>> = {
@@ -138,12 +130,12 @@ const VERIFICATION_COLUMNS: Readonly<Record<VerificationEvent["type"], () => Ver
   expelNoticeSent: (): VerificationEvent => ({ type: "expelNoticeSent", notice: "success" }),
   removalConfirmed: (): VerificationEvent => ({ type: "removalConfirmed" }),
   kickRetry: (): VerificationEvent => ({ type: "kickRetry" }),
-  // 三个执行门事件带另造的 attemptState，代表已换代的 token：每一行都原样返回。
-  kickRequestSent: (): VerificationEvent => ({ type: "kickRequestSent", attemptState: staleKickAttempt() }),
-  kickRequestFailed: (): VerificationEvent => ({ type: "kickRequestFailed", attemptState: staleKickAttempt() }),
+  // 三个执行门事件带不匹配的 attemptTokenId，代表已换代的令牌：每一行都原样返回。
+  kickRequestSent: (): VerificationEvent => ({ type: "kickRequestSent", attemptTokenId: STALE_TOKEN_ID }),
+  kickRequestFailed: (): VerificationEvent => ({ type: "kickRequestFailed", attemptTokenId: STALE_TOKEN_ID }),
   terminalAttemptUnsettled: (): VerificationEvent => ({
     type: "terminalAttemptUnsettled",
-    attemptState: checkingInviterOf(7, SNAPSHOT),
+    attemptTokenId: STALE_TOKEN_ID,
   }),
   kickSettled: (): VerificationEvent => ({ type: "kickSettled", now: NOW }),
   reminderLanded: (): VerificationEvent => ({
@@ -259,7 +251,7 @@ function verificationNextLabel(
   next: VerificationState | undefined
 ): VerificationNextLabel {
   if (next === undefined) return "absent";
-  if (next === before) return "same";
+  if (before !== undefined && next.tokenId === before.tokenId) return "same";
   return next.kind;
 }
 
@@ -269,8 +261,10 @@ describe("入群验证状态 × 事件矩阵", () => {
       const actual: Partial<Record<VerificationEvent["type"], VerificationCell>> = {};
       for (const column of Object.keys(VERIFICATION_COLUMNS) as VerificationEvent["type"][]) {
         const before: VerificationState | undefined = VERIFICATION_ROWS[row]();
+        const beforeSnapshot: VerificationState | undefined = structuredClone(before);
         const transition: VerificationTransition =
-          transitionVerification(before, VERIFICATION_COLUMNS[column]());
+          transitionVerification(before, VERIFICATION_COLUMNS[column](), createTokenAllocator(INITIAL_TOKEN_ID + 1));
+        expect(before).toEqual(beforeSnapshot);
         actual[column] = [
           verificationNextLabel(before, transition.next),
           transition.effects.map(
@@ -284,10 +278,11 @@ describe("入群验证状态 × 事件矩阵", () => {
 
   test("执行预算耗尽：只有三个终态被卸载并保留最后一份持久化快照，其余状态原样返回", () => {
     const retained: VerificationRowLabel[] = [];
+    const allocateTokenId = createTokenAllocator(INITIAL_TOKEN_ID + 1);
     for (const row of Object.keys(VERIFICATION_ROWS) as VerificationRowLabel[]) {
       const before: VerificationState | undefined = VERIFICATION_ROWS[row]();
       const transition: VerificationTransition =
-        transitionVerification(before, { type: "terminalAttemptBudgetExhausted" });
+        transitionVerification(before, { type: "terminalAttemptBudgetExhausted" }, allocateTokenId);
       if (transition.retainPersistedSnapshot === true) {
         expect(transition.next).toBeUndefined();
         retained.push(row);
@@ -306,13 +301,14 @@ describe("入群验证状态 × 事件矩阵", () => {
   });
 
   test("处置完成只让 expelling 退出，并且不带 tombstone 豁免标记", () => {
+    const allocateTokenId = createTokenAllocator(INITIAL_TOKEN_ID + 1);
     for (const row of ["expelling:timeout", "expelling:flood", "expelling:wrongAnswer"] as const) {
       const transition: VerificationTransition =
-        transitionVerification(VERIFICATION_ROWS[row](), { type: "expelSettled" });
+        transitionVerification(VERIFICATION_ROWS[row](), { type: "expelSettled" }, allocateTokenId);
       expect(transition).toEqual({ next: undefined, effects: [] });
     }
     const inviterCheck: VerificationState | undefined = VERIFICATION_ROWS.checkingInviter();
-    expect(transitionVerification(inviterCheck, { type: "expelSettled" }))
+    expect(transitionVerification(inviterCheck, { type: "expelSettled" }, allocateTokenId))
       .toEqual({ next: inviterCheck, effects: [] });
   });
 
@@ -321,21 +317,21 @@ describe("入群验证状态 × 事件矩阵", () => {
       makeState: [
         VERIFICATION_ROWS.absent,
         VERIFICATION_ROWS.pending,
-        (): VerificationState => exemptOf(LABEL, false),
+        (): VerificationState => exemptOf(INITIAL_TOKEN_ID, LABEL, false),
         VERIFICATION_ROWS.kickPending,
-        (): VerificationState => {
-          const state: KickPendingState = kickPendingOf({
+        (): VerificationState => ({
+          ...kickPendingOf({
+            tokenId: INITIAL_TOKEN_ID,
             label: LABEL,
             isBot: false,
             requestedAt: JOINED_AT,
             countedJoinAt: JOINED_AT,
             announcementMessageId: 10,
-          });
-          state.executionStarted = true;
-          state.effectStarted = true;
-          return state;
-        },
-        (): VerificationState => kickedOf(LABEL, false, JOINED_AT),
+          }),
+          effectStarted: true,
+          executionStarted: true,
+        }),
+        (): VerificationState => kickedOf({ tokenId: INITIAL_TOKEN_ID, label: LABEL, isBot: false, kickedAt: JOINED_AT }),
         VERIFICATION_ROWS.checkingInviter,
         VERIFICATION_ROWS["expelling:timeout"],
         VERIFICATION_ROWS["expelling:flood"],
@@ -367,10 +363,14 @@ describe("入群验证状态 × 事件矩阵", () => {
         now: JOINED_AT + item.dt,
       };
       const creates: boolean = joinCreatesNewRecord(state, event);
-      const transition: VerificationTransition = transitionVerification(state, event);
+      const transition: VerificationTransition = transitionVerification(
+        state,
+        event,
+        createTokenAllocator(INITIAL_TOKEN_ID + 1)
+      );
       const createdNew: boolean =
         (transition.next?.kind === "pending" || transition.next?.kind === "kickPending") &&
-        transition.next !== state;
+        transition.next.tokenId !== state?.tokenId;
       expect(creates).toBe(createdNew);
     }
   });
@@ -390,6 +390,7 @@ describe("入群验证状态 × 事件矩阵", () => {
     };
 
     const kickPending = kickPendingOf({
+      tokenId: INITIAL_TOKEN_ID,
       label: LABEL,
       isBot: false,
       requestedAt: 10_000,
@@ -400,7 +401,7 @@ describe("入群验证状态 × 事件矩阵", () => {
     expect(joinCreatesNewRecord(kickPending, { ...baseJoinEvent, announcementMessageId: undefined })).toBeTrue();
     expect(joinCreatesNewRecord(kickPending, { ...baseJoinEvent, announcementMessageId: 10 })).toBeFalse();
 
-    const kicked: VerificationState = kickedOf(LABEL, false, 10_000);
+    const kicked: VerificationState = kickedOf({ tokenId: INITIAL_TOKEN_ID, label: LABEL, isBot: false, kickedAt: 10_000 });
     expect(joinCreatesNewRecord(kicked, { ...baseJoinEvent, announcementMessageId: 99 })).toBeTrue();
   });
 
@@ -410,37 +411,38 @@ describe("入群验证状态 × 事件矩阵", () => {
     type ExemptionSource = "identity" | "actorSync" | "channelComment";
 
     const makeKickState: Readonly<Record<KickRow, () => VerificationState>> = {
-      kicked: (): VerificationState => kickedOf(LABEL, false, JOINED_AT),
+      kicked: (): VerificationState => kickedOf({ tokenId: INITIAL_TOKEN_ID, label: LABEL, isBot: false, kickedAt: JOINED_AT }),
       "kickPending:fresh": (): VerificationState => kickPendingOf({
+        tokenId: INITIAL_TOKEN_ID,
         label: LABEL,
         isBot: false,
         requestedAt: JOINED_AT,
         countedJoinAt: JOINED_AT,
         announcementMessageId: 10,
       }),
-      "kickPending:effectStarted": (): VerificationState => {
-        const state: KickPendingState = kickPendingOf({
+      "kickPending:effectStarted": (): VerificationState => ({
+        ...kickPendingOf({
+          tokenId: INITIAL_TOKEN_ID,
           label: LABEL,
           isBot: false,
           requestedAt: JOINED_AT,
           countedJoinAt: JOINED_AT,
           announcementMessageId: 10,
-        });
-        state.effectStarted = true;
-        return state;
-      },
-      "kickPending:executionStarted": (): VerificationState => {
-        const state: KickPendingState = kickPendingOf({
+        }),
+        effectStarted: true,
+      }),
+      "kickPending:executionStarted": (): VerificationState => ({
+        ...kickPendingOf({
+          tokenId: INITIAL_TOKEN_ID,
           label: LABEL,
           isBot: false,
           requestedAt: JOINED_AT,
           countedJoinAt: JOINED_AT,
           announcementMessageId: 10,
-        });
-        state.effectStarted = true;
-        state.executionStarted = true;
-        return state;
-      },
+        }),
+        effectStarted: true,
+        executionStarted: true,
+      }),
     };
 
     const timingNow: Readonly<Record<Timing, number>> = {
@@ -480,7 +482,11 @@ describe("入群验证状态 × 事件矩阵", () => {
       };
 
       expect(joinCreatesNewRecord(before, event)).toBeFalse();
-      const transition: VerificationTransition = transitionVerification(before, event);
+      const transition: VerificationTransition = transitionVerification(
+        before,
+        event,
+        createTokenAllocator(INITIAL_TOKEN_ID + 1)
+      );
       const actual: VerificationCell = [
         verificationNextLabel(before, transition.next),
         transition.effects.map((effect: VerificationEffect): VerificationEffect["kind"] => effect.kind),

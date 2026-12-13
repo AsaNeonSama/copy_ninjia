@@ -16,7 +16,15 @@ import { submitWedTask } from "./runtime";
  */
 export function dispatchWedCommand(ctx: CommandContext<Context>): void | Promise<void> {
   if (wedRuntime.current?.accepting !== true) return;
-  if ((ctx.chat.type !== "group" && ctx.chat.type !== "supergroup") || ctx.msg.sender_chat !== undefined) return handleWedCommand(ctx);
+  if (
+    (ctx.chat.type !== "group" && ctx.chat.type !== "supergroup") ||
+    ctx.msg.sender_chat !== undefined ||
+    ctx.from === undefined ||
+    ctx.from.is_bot ||
+    ctx.match.trim().length > 0
+  ) {
+    return handleWedCommand(ctx);
+  }
   const chat: WedChat | undefined = getOrCreateWedChat(ctx.chat.id);
   if (chat !== undefined && submitWedTask(chat, (): Promise<void> => handleWedCommand(ctx))) return;
   return replyCommandNotice(ctx, chat === undefined ? chatAtmosphere().WED_TEXTS.full : chatAtmosphere().WED_TEXTS.queueFull).then((): void => undefined);

@@ -1,7 +1,7 @@
 import {
   MINI_APP_BIDI_CONTROL_CHARS_PATTERN,
   MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN,
-} from "../consts/miniApp";
+} from "../consts/miniApp/auth";
 import type {
   MiniAppCapabilityDetailItem,
   MiniAppCapabilityStatus,

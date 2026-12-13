@@ -17,7 +17,7 @@ import {
 } from "../cache/main/antiRaid/verificationMirror";
 import { VERIFICATION_RECORD_CAPACITY } from "../consts/antiRaid/verification";
 import { verificationKey } from "../libs/verificationKey";
-import { isTerminalVerificationPhase } from "../states/verification/shared";
+import { isTerminalVerificationPhase } from "../states/verificationPhase";
 import { postDiskIO } from "../infra/diskIO";
 import { signalBusinessWorkerFatal } from "../infra/workerSupervisor";
 import type {

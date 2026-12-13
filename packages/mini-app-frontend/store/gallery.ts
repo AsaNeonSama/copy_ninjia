@@ -8,7 +8,7 @@ import { uploadMiniAppGalleryImageBytes } from "../api/galleryUpload";
 import {
   MINI_APP_GALLERY_DEFAULT_PAGE_SIZE,
   RANDOM_IMAGE_MAX_BYTES,
-} from "../consts/miniApp";
+} from "../consts/miniApp/gallery";
 import { extractServerNoticeParams, getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
@@ -24,7 +24,7 @@ import type {
   MiniAppGalleryPage,
   MiniAppGalleryUploadResult,
 } from "../types/miniApp/gallery";
-import { notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
+import { isMiniAppGateClosed, notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
 import type { MiniAppUiStoreState } from "./app";
 
 /** `GalleryPage` 图库管理的状态与动作接口。 */
@@ -56,9 +56,9 @@ export interface MiniAppGalleryStoreState {
 
   /**
    * 拉取指定页图片列表（缺省沿用当前页码与每页张数），保证骨架屏最短展示时长且只采纳最后一次请求结果。
-   * 成功后递增缩略图批次号并一次性提交分页数据与加载完成态。
+   * 成功后递增缩略图批次号、清空 `loadedImages` 并一次性提交分页数据与加载完成态，返回 `true`；被后发请求覆盖或失败时返回 `false`。
    */
-  readonly loadGallery: (targetPage?: number, targetPageSize?: number) => Promise<void>;
+  readonly loadGallery: (targetPage?: number, targetPageSize?: number) => Promise<boolean>;
   /** 缩略图加载完成或失败时调用：属于当前批次的文件名合并入队，在骨架屏最短展示时长后按批次一次性写入已加载表。 */
   readonly markThumbLoaded: (fileName: string, epoch: number) => void;
   /** 预览图加载完成或失败时调用：属于当前预览周期时在骨架屏最短展示时长后标记为已加载。 */
@@ -73,9 +73,9 @@ export interface MiniAppGalleryStoreState {
   readonly changePageSize: (pageSize: number) => void;
   /** 下载指定图片到系统默认下载目录，确认后以 Toast 回报。 */
   readonly downloadImage: (fileName: string) => Promise<void>;
-  /** 确认后删除指定图片并重载当前页。 */
+  /** 确认后删除指定图片并重载当前页；仅在重载成功且鉴权门禁未关闭时提示删除结果。 */
   readonly deleteImage: (fileName: string) => Promise<void>;
-  /** 逐张上传选中图片并汇总结果（空文件与超 10 MiB 文件在本地即拦截报错，新增入库或目录缺失时回到第 1 页重载）；遇鉴权失败（会话失效或锁定）立即中止并交由全局通知处理。 */
+  /** 逐张上传选中图片并汇总结果（空文件与超 10 MiB 文件在本地即拦截报错，新增入库或目录缺失时回到第 1 页重载，重载失败或鉴权门禁已关闭时不提示汇总结果）；遇鉴权失败（会话失效或锁定）立即中止并交由全局通知处理。 */
   readonly uploadFiles: (files: readonly File[]) => Promise<void>;
 }
 
@@ -117,7 +117,7 @@ export function createGalleryStore(): MiniAppGalleryStore {
         batchEpoch: 0,
         previewLoaded: false,
 
-        loadGallery: async (targetPage?: number, targetPageSize?: number): Promise<void> => {
+        loadGallery: async (targetPage?: number, targetPageSize?: number): Promise<boolean> => {
           const reqPage: number = targetPage ?? get().page;
           const reqSize: number = targetPageSize ?? get().pageSize;
           const reqId: number = ++requestSeq;
@@ -130,7 +130,7 @@ export function createGalleryStore(): MiniAppGalleryStore {
             );
             await waitMinimumLoadingDuration(startedAt);
             if (reqId !== requestSeq) {
-              return;
+              return false;
             }
             const nextEpoch: number = currentBatchEpoch + 1;
             currentBatchEpoch = nextEpoch;
@@ -145,15 +145,17 @@ export function createGalleryStore(): MiniAppGalleryStore {
               page: result.page,
               loading: false,
             });
+            return true;
           } catch (error: unknown) {
             await waitMinimumLoadingDuration(startedAt);
             if (reqId !== requestSeq) {
               notifyMiniAppIfAuthError(error);
-              return;
+              return false;
             }
             set({ loading: false });
             const message: string = errorMessage(error);
             useMiniAppStore.getState().notify(message, "info", error);
+            return false;
           }
         },
 
@@ -261,13 +263,15 @@ export function createGalleryStore(): MiniAppGalleryStore {
               if (get().previewItem?.fileName === fileName) {
                 previewEpoch += 1;
                 settledPreviewEpoch = previewEpoch;
-                set({ previewItem: null, loadedImages: {} });
-              } else {
-                set({ loadedImages: {} });
+                set({ previewItem: null });
               }
-              await get().loadGallery(get().page, get().pageSize);
-              await waitMinimumLoadingDuration(pageRenderAt);
-              useMiniAppStore.getState().notify(t.gallery.deletedToast(shortName));
+              const reloaded: boolean = await get().loadGallery(get().page, get().pageSize);
+              if (reloaded) {
+                await waitMinimumLoadingDuration(pageRenderAt);
+                if (!isMiniAppGateClosed()) {
+                  useMiniAppStore.getState().notify(t.gallery.deletedToast(shortName));
+                }
+              }
             } else {
               useMiniAppStore.getState().notify(result.message, "danger", result);
             }
@@ -347,14 +351,23 @@ export function createGalleryStore(): MiniAppGalleryStore {
               }
             }
 
+            let reloaded: boolean = true;
             if (added > 0 || sawMissingDirectory) {
-              set({ loadedImages: {}, uploadStatusText: null });
-              await get().loadGallery(1, get().pageSize);
-              await waitMinimumLoadingDuration(pageRenderAt);
+              set({ uploadStatusText: null });
+              reloaded = await get().loadGallery(1, get().pageSize);
+              if (reloaded) {
+                await waitMinimumLoadingDuration(pageRenderAt);
+              }
             } else {
               set({ uploadStatusText: null });
             }
 
+            if (!reloaded) {
+              return;
+            }
+            if (isMiniAppGateClosed()) {
+              return;
+            }
             const app: MiniAppUiStoreState = useMiniAppStore.getState();
             if (files.length === 1) {
               if (lastResult?.ok === true) {

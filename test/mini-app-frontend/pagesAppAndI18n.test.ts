@@ -388,11 +388,31 @@ describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交�
   });
 
   test("App 根组件同步主题/标题/多语言 <html lang>、驱动首屏预检并按 gateState 切换视图与卸载清定时器", async () => {
+    jest.useFakeTimers();
     let precheckCalls: number = 0;
     route("GET /api/auth/precheck", (): Response => {
       precheckCalls += 1;
       return Response.json({ ok: false, code: "FORBIDDEN_USER", error: "forbidden" }, { status: 403 });
     });
+    route("GET /api/status", (): Response =>
+      Response.json({
+        generatedAt: 1_700_000_000_000,
+        uptimeMs: 1_000,
+        cpuAveragePercent: 0,
+        memoryCurrentRssBytes: 1_024,
+        memoryPeakRssBytes: 1_024,
+        memoryHeapUsedBytes: 512,
+        memoryOtherBytes: 512,
+        memoryTotalBytes: 4_096,
+        managedChatCount: 0,
+        whitelistCount: 0,
+        blocklistCount: 0,
+        activeSessions: { gag: 0, wed: 0, verify: 0, qaSet: 0, total: 0 },
+        telegramOutbound: { inFlight: 0, retryWaiting: 0, retryQueueMax: 64 },
+        capabilities: [],
+      }));
+    route("GET /api/mood", (): Response =>
+      Response.json({ available: false, currentMood: null }));
 
     await withMountedDom(async ({ env, container, root }): Promise<void> => {
       useMiniAppStore.setState({ gateState: "checking", language: "zh", theme: "light" });
@@ -417,9 +437,13 @@ describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交�
         getMiniAppTranslations("en").appTitle
       );
 
+      seedTestMiniAppSession("d".repeat(64), Date.now() + 600_000);
       await act(async (): Promise<void> => {
         useMiniAppStore.getState().setLanguage("ja");
         useMiniAppStore.setState({ gateState: "unlocked" });
+      });
+      await act(async (): Promise<void> => {
+        await flushFakeTimersUntil((): boolean => useMiniAppStore.getState().statusReady);
       });
       expect(env.document.documentElement.getAttribute("lang")).toBe("ja");
       expect((env.document as unknown as { title?: string }).title).toBe(

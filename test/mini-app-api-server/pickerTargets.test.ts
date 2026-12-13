@@ -24,12 +24,16 @@ const { BOT_TOKEN, SUPER_ADMIN_USER_ID } = await import("../../packages/config/b
 const { getChatState, getOrCreateChatState } = await import(
   "../../packages/infra/chatStateStorage"
 );
-const {
-  handleMiniAppSharedMessage,
-  issueMiniAppAuthSession,
-  prepareMiniAppPicker,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
+const { prepareMiniAppPicker } = await import(
+  "../../packages/mini-app-api-server/picker/prepare"
+);
+const { handleMiniAppSharedMessage } = await import(
+  "../../packages/mini-app-api-server/picker/sharedMessage"
+);
 const {
   createSuperAdminHeaders,
   dispatchMiniAppTestRequest,

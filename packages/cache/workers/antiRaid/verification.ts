@@ -13,8 +13,7 @@ import type { DeferredVerificationRecord } from
 /**
  * `chatId:userId` -> 入群验证状态机运行态条目（含 pending 真人成员本次验证的算术题缓存 `challenge`）。
  * 填充：状态机转移至非 ABSENT 状态或收到 adoptVerifications 接管时写入；`challenge` 在首次登记该成员的提醒投递时写入。
- * 清理：转移回 ABSENT（验证通过、离群、终态结算、守卫关闭）时按 key 删除，adopt 换代际时清空重建；状态换成新对象时整条换新，
- * `challenge` 随之失效，其有效期由条目自身的验证超时 timer 界定，不另设计时器或清扫。
+ * 清理：转移回 ABSENT（验证通过、离群、终态结算、守卫关闭）时按 key 删除，adopt 换代际时清空重建；同 `tokenId` CoW 更新仅覆写 `entry.state` 并保留 `challenge`，`tokenId` 换代时整条换新，`challenge` 随之失效，其有效期由条目自身的验证超时 timer 界定，不另设计时器或清扫。
  * 重建：Worker 崩溃重启后由主线程发送 adoptVerifications 全量重放（states/verification/adopt.ts）；`challenge` 不重放，本人作答时按 `missing` 换题重发。
  * 容量：上限为 VERIFICATION_RUNTIME_CAPACITY（持久阶段另受 VERIFICATION_RECORD_CAPACITY 约束），满载时拒收新 key 并触发 fatal，不淘汰持久责任。
  */
@@ -78,6 +77,23 @@ export const threadCommentConfirmations: Map<string, ThreadCommentConfirmation> 
  * 填充：发起提醒发送时登记；清理：状态转移、发送完成、群停用、adopt 或 Worker 停止时删除；重建：Worker 重启后由持久化 pending 快照重新安排；容量：verificationEntries 中 pending 成员的子集。
  */
 export const reminderDeliveries: Map<string, ReminderDelivery> = new Map();
+
+/**
+ * 本 Worker 最近分配的入群验证状态执行令牌（`tokenId`，单调递增正整数）。
+ * 填充：`allocateVerificationTokenId` 在每次状态换代或 `adoptVerifications` 重建状态时递增写入。
+ * 清理与重建：运行期单调递增不回退，Worker 崩溃重启后归零从 1 起算（跨重启隔离由 `verificationGeneration` 保障）；容量：固定为单个数值 holder。
+ */
+const lastVerificationTokenId: { current: number } = { current: 0 };
+
+/**
+ * 分配下一个单调递增的入群验证状态执行令牌（`tokenId`）。
+ *
+ * @returns 严格递增的正整数令牌编号
+ */
+export function allocateVerificationTokenId(): number {
+  lastVerificationTokenId.current += 1;
+  return lastVerificationTokenId.current;
+}
 
 /**
  * 清理已超过 VERIFICATION_REVISION_RETENTION_MS 保留期的终结修订号墓碑（墙钟回拨按保留期已结束处理）。

@@ -18,7 +18,7 @@ export function verificationSnapshotScenario(clone: boolean): Scenario {
     { length: JOIN_WINDOW_CAPACITY },
     (_: unknown, size: number): Parameters<typeof verificationSnapshot>[0] => {
       const state: PendingState = {
-        kind: "pending", label: "待验证成员", isBot: false,
+        kind: "pending", tokenId: size + 1, label: "待验证成员", isBot: false,
         announcementMessageId: undefined,
         trackedMessageTimes: Array.from({ length: size }, (_: unknown, index: number): number => BENCHMARK_EPOCH_MS + index),
         invitedBy: undefined,

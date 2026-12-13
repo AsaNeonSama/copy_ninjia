@@ -130,7 +130,7 @@
 
 - **目录归属**：
   - 字面量常量：`packages/consts/<domain>.ts`（Mini App 前端放 `packages/mini-app-frontend/consts/<domain>.ts`，见「Mini App 前后端边界」）。领域变大时拆分为 `packages/consts/<domain>/`，原文件仅保留 `export * from` 兼容入口，新代码直接导入子模块。
-  - 环境变量边界：env 派生配置放 `packages/consts/paths.ts`，环境变量名放 `packages/consts/environment.ts`（`packages/` 与 `index.ts` 中仅这两处允许读取 `process.env`）。
+  - 环境变量边界：env 派生配置放 `packages/consts/paths.ts`，环境变量名放 `packages/consts/environment.ts`（`packages/` 与 `index.ts` 中仅这两处允许读取 `process.env`、`Bun.env` 与 `import.meta.env`，含属性访问、静态下标访问与具名解构，由 `bun run check:conventions` 强制）。
   - 部署 JSON 严格解析：`packages/config/<domain>.ts`。
 - **命名与注释**：使用 `SCREAMING_SNAKE_CASE` 和显式类型，长数值用 `_` 分隔；每个常量必须带中文 JSDoc，写明用途、不变量和所属模块。
 - **编译期不可变**：
@@ -157,7 +157,7 @@
 
 #### 配置与启动期 Ed25519 密钥
 
-- `config/static/bot.json` 顶层 `mini_app` 可选；启用时下属 `url`、`port`、`password` 必填，`host` 可选并缺省归一化为 `MINI_APP_DEFAULT_HOST`（`"127.0.0.1"`），存在时须为非空字符串（见 `packages/config/botInput.ts`、`packages/types/config.ts`）。
+- `config/static/bot.json` 顶层 `mini_app` 可选；启用时下属 `url`、`port`、`password` 必填，`host` 可选并缺省归一化为 `MINI_APP_DEFAULT_HOST`（`"127.0.0.1"`），存在时须为非空字符串（见 `packages/config/botInput.ts`、`packages/types/config.ts`）；其中 `url` 按 `MINI_APP_URL_POLICY` 严格校验，仅允许绝对 `https://`，拒绝 userinfo（用户名/密码）、查询串（`?`）与片段（`#`）。
 - 配置文件与 CLI 均不得持久化或生成 Ed25519 签名密钥对；出现 `signing_private_key` 或 `signing_public_key` 字段时严格校验直接拒绝。
 - 每次 `startMiniAppServer` 在主线程内存中生成一对全新、私钥不可导出的 Web Crypto `Ed25519` 签名密钥对，存于 `miniAppRuntimeSigningKeyHolder`，由 `ensureMiniAppRuntimeSigningKeyPair()` 管理并在 `stopMiniAppServer()` 时清空。
 - 物化前端打包产物时（`packages/mini-app-api-server/handlers/page.ts`）：将 Bun 原生 HTML import 产出 JS 块中的占位符 `MINI_APP_SERVER_SIGNING_PUBLIC_KEY_PLACEHOLDER`（对应 `packages/mini-app-frontend/consts/miniAppCrypto.ts` 的 `MINI_APP_SERVER_SIGNING_PUBLIC_KEY_BASE64`）替换为本次启动内存生成的 32 字节 Ed25519 原始公钥 Base64，重算 SHA-256 `ETag`，保留 `PRIVATE_REVALIDATE_CACHE_HEADERS` 协商语义。
@@ -173,8 +173,9 @@
 
 #### 预检与 X25519 ECDH 登录握手
 
-- **`GET /api/auth/precheck`**：
-  - 未解锁的超管请求：生成一次性临时 X25519 密钥对，用本次启动内存 Ed25519 私钥对规范抄本（`MINI_APP_HANDSHAKE_SIGNATURE_DOMAIN`、`handshakeId`、`serverPublicKey`、`expiresAt`）签名后下发 `handshake`，存入主线程 `miniAppAuthHandshakes`（容量上限 `MINI_APP_HANDSHAKE_MAX`，TTL `MINI_APP_HANDSHAKE_TTL_MS`）。
+- **`GET /api/auth/precheck`**（`packages/mini-app-api-server/handlers/authPrecheck.ts`）：
+  - 独立拒绝页 `reject.html` 探测请求（`GET ./api/auth/precheck?probe=1`，参数名 `MINI_APP_PRECHECK_PROBE_QUERY_PARAM`）：仅校验 `initData`、超管身份与锁定期并签发/刷新门禁 Cookie，不生成、不入表一次性临时 X25519 握手。
+  - 未解锁的超管非探测请求：经 `issueMiniAppAuthHandshake` 生成一次性临时 X25519 密钥对，用本次启动内存 Ed25519 私钥对规范抄本（`MINI_APP_HANDSHAKE_SIGNATURE_DOMAIN`、`handshakeId`、`serverPublicKey`、`expiresAt`）签名后下发 `handshake`，存入主线程 `miniAppAuthHandshakes`（容量上限 `MINI_APP_HANDSHAKE_MAX`，TTL `MINI_APP_HANDSHAKE_TTL_MS`）。每次 `await`（获取签名密钥对、生成 X25519 密钥对、Ed25519 签名）后均复核握手吊销单调代际 `miniAppHandshakeRevocationGeneration` 与 `miniAppRuntimeSigningKeyHolder.current` 同一性；若异步窗口内发生吊销/停机/密钥轮换则丢弃结果不写回缓存，由处理器复核锁定状态后返回 `403 PASSWORD_LOCKED`（清除门禁 Cookie）或 `503 INVALID_HANDSHAKE`。
   - 已解锁会话：仅只读核验有效性，不下发握手、不轮换令牌、不签发会话密钥。
 - **前端预检处置**（`packages/mini-app-frontend/api/authPrecheck.ts`、`packages/mini-app-frontend/libs/handshakeCrypto.ts`、`packages/mini-app-frontend/api/authLogin.ts`）：
   - 使用注入的源站 Ed25519 公钥验签并校准本地过期时间后暂存握手凭据。
@@ -202,11 +203,11 @@
     - `pendingSessionKey`：仅在登录签发时短暂持有，登录响应序列化后立即清除（轮换路径不写入 `pendingSessionKey`）。
     - `sealedSessionKeyPromise` / `sealedSessionKey`：轮换提交时同步启动共享 `sealedSessionKeyPromise` 并在封装落定时写入 `sealedSessionKey`、清空该 Promise；新令牌确认或宽限期到期时一并清除。期间携带 `previousToken` 的加密响应路由请求等待同一 `sealedSessionKeyPromise` 或直接取回已落定的 `sealedSessionKey`，原样重新附带同一新令牌与密文，不再轮换。
 - **前端存储与水合**（`packages/mini-app-frontend/libs/credentials.ts`、`packages/mini-app-frontend/libs/sessionKeyStorage.ts`）：
-  - 令牌与不可导出 `CryptoKey` 作为同代 `{ token, cryptoKey }` 配对存于 IndexedDB，`{ token, expiresAt }` 元数据存于 `sessionStorage`；禁止使用 `localStorage`、禁止明文密钥落盘、禁止在 `globalThis` 上挂任何 `__copyNinjaSession*` / `__copyNinjaAssetToken`。
+  - 令牌与不可导出 `CryptoKey` 作为同代 `{ token, cryptoKey }` 配对存于 IndexedDB，`{ token, expiresAt }` 元数据存于 `sessionStorage`；禁止使用 `localStorage`、禁止明文密钥落盘、禁止在 `globalThis` 上挂任何 `__copyNinjaSession*` / `__copyNinjaAssetToken` / `__copyNinjaGallery*`；`credentials.ts` 与 `reject.html` 读取 `sessionStorage` 时若发现旧版含明文 `sessionKey` 字段的对象，一律视作非法并立即清除。
   - 启动时经 `hydrateMiniAppSessionFromStorage()` 以 IndexedDB 配对为准水合恢复（`sessionStorage` 令牌已更新而新密钥未落盘时恢复上一代配对并回写元数据）；任一缺失或形态不符即自毁清理。
 - **并发快照与两阶段提交**：
   - 前端并发请求按同代 `(sentSessionToken, cryptoKeyAtSend)` 快照加解密，仅当本地活跃令牌仍等于 `sentSessionToken` 时写入轮换后的新令牌与新密钥。
-  - 服务端按「`lookupMiniAppSessionState` 只读预检 → 请求体解密与 IV 查重 → 成功后 `commitMiniAppSessionAccess`」两阶段提交；解密窗口内令牌被并发轮换并确认时，按会话谱系 `lineageId` 定位存活会话，在查找时的密钥纪元 IV 集合上提交且不轮换。
+  - 服务端按「`lookupMiniAppSessionState` 只读预检 → 请求体解密与 IV 查重 → 成功后 `commitMiniAppSessionAccess`」两阶段提交；`unwrapEncryptedMiniAppRequest` 直接复用原 `ctx.request` 而不克隆 `Request`，将解密结果通过 `MiniAppRouteContext` 的 `decryptedBodyText` / `decryptedBodyBytes` 传给下游处理器；解密窗口内令牌被并发轮换并确认时，按会话谱系 `lineageId` 定位存活会话，在查找时的密钥纪元 IV 集合上提交且不轮换。
   - `400 INVALID_ENCRYPTED_PAYLOAD` 不得清除 `previousToken`，不得触发滑动轮换，不得附带 `X-Mini-App-Session*` 响应头。
 
 #### AES-256-GCM 信封、查询串与下载鉴权
@@ -220,7 +221,7 @@
 - **IV 防重放水位**：
   - 同一密钥代际维护有界 `seenRequestIvs` 集合，硬上限为 `MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS = 4_096`。
   - 达到 `MINI_APP_SESSION_ROTATE_AT_SEEN_IVS = 3_072` 水位起，由加密响应路由主动触发滑动轮换并重置 IV 集合与随机轮换冷却时间。
-  - 重复 IV 直接返回 `400`；超出硬上限吊销会话并返回 `401`。
+  - 重复 IV（含单次请求在 `?e=` 与加密请求体之间复用同一 IV，在解密前即拦截，不记录 IV、不清除 `previousToken` 且不触发轮换）直接返回 `400`；超出硬上限吊销会话并返回 `401`。
 - **URL 查询串加密（`?e=`）**：
   - 启用 `encryptRequest: true` 的路由禁止在 URL 传递明文业务参数；非空业务查询串封装为 `?e=<ivBase64>.<cipherBase64>`（`MINI_APP_ENCRYPTED_QUERY_PARAM`，密文上限 `MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH`）。
   - AEAD `additionalData` 绑定 `"${METHOD} ${canonicalApiRoutePath}"`，严格仅允许单一 `e` 参数。
@@ -240,7 +241,7 @@
   - 触发范围：`MINI_APP_SESSION_REAUTH_ERROR_CODES`（`PASSWORD_REQUIRED`、`SESSION_EXPIRED`、`INVALID_ENCRYPTED_PAYLOAD`、`INVALID_HANDSHAKE`）、响应解密或轮换密钥解封失败、裸 HTTP `401`。
 - **一层拒绝错误**：非会话依赖的一层门禁拒绝无条件清除本地会话，经 `checking` 重新预检进入 `AccessDeniedPage`；依赖活跃会话延展窗口的 `MINI_APP_EXPIRED_AUTH_DATE_CODE`（`EXPIRED_AUTH_DATE`）按发包令牌一致性防误清，仅在未轮换为新会话或无发包令牌上下文时清除并重定向。
   - 触发范围：`MINI_APP_ACCESS_DENIED_ERROR_CODES`（`PASSWORD_LOCKED`、`EXPIRED_AUTH_DATE`、`MISSING_INIT_DATA`、`MALFORMED_INIT_DATA`、`MISSING_HASH`、`MISSING_USER`、`INVALID_SIGNATURE`、`FORBIDDEN_USER`、`CROSS_SITE_FORBIDDEN`、`DIRECT_NAVIGATION_FORBIDDEN`、`WEBCRYPTO_UNSUPPORTED`）。
-- **竞态保护**：过时请求序号竞态不得吞掉当前会话的鉴权重定向；待重预检或已处于 `denied` 状态时不得被滞后重认证错误退回 `password`；已轮换或重新登录至新会话令牌后，滞后旧令牌的重认证与延展期 `EXPIRED_AUTH_DATE` 响应不得清除或锁定新会话。
+- **竞态保护**：过时请求序号竞态不得吞掉当前会话的鉴权重定向；待重预检或已处于 `denied` 状态时不得被滞后重认证错误退回 `password`；已轮换或重新登录至新会话令牌后，滞后旧令牌的重认证与延展期 `EXPIRED_AUTH_DATE` 响应不得清除或锁定新会话；登录成功即作废登录在途期间因一层拒绝发起的重预检。
 
 #### 默认加密策略与免加密边界
 
@@ -250,7 +251,10 @@
   - `POST /api/auth/login`：由临时 X25519 + HKDF 派生的 `c2sKey` / `s2cKey` 对内层凭据请求与 `200`/`403` 响应独立完成端到端加密。
   - `GET|HEAD /api/gallery/file`（`MINI_APP_GALLERY_FILE_AUTH_POLICY`）与 `GET|HEAD /api/gallery/download`（`MINI_APP_GALLERY_DOWNLOAD_AUTH_POLICY`）：仅二进制流响应体免加密且不轮换会话密钥，`?e=` 或 `?ticket=` 按策略校验。
   - `POST /api/gallery/upload`（`MINI_APP_GALLERY_UPLOAD_AUTH_POLICY`）：请求与响应双向必须经会话密钥 AES-256-GCM 加解密并执行 IV 防重放校验。
-  - 未知非 `/api/` 路径：一律落入页面门禁或 `401`。
+  - 未命中原生路由表的非 `/api/` 路径（`packages/mini-app-api-server/server/register.ts`）按三类兜底分发：
+    - 匹配 `MINI_APP_BUNDLE_ASSET_ROUTE_PATTERN` 的 `GET`/`HEAD` 前端打包静态资源路径：进入页面门禁（未认证返回 `401`，跨站或直接导航返回 `403`）；
+    - 命中 `MINI_APP_PROTECTED_ASSET_EXT_PATTERN` 的受保护图片/矢量图后缀路径（所有 HTTP 方法）：经 `MINI_APP_PROTECTED_ASSET_AUTH_POLICY` 核验（未认证返回 `401`，已认证返回 `404 {"error":"Resource not found"}`）；
+    - 其余未知非 `/api/` 路径：直接返回无指纹 `404 {"error":"Not found"}`。
 
 #### 前后端同构与互操作门禁
 
@@ -272,6 +276,7 @@
 - **通信与高频禁忌**：禁止每次读取都使用 request/reply；每条群消息的高频路径禁止镜像同步，接收方所需最终字段必须放入现有消息。
 - **镜像 JSDoc**：写明权威线程、推送时机、全量或增量模式、Worker 或进程重启后的重放方，以及“无条目”的 fail-safe 含义；不得把缺失解释为沿用旧值。
 - **纯函数拆分**：纯函数不得与另一线程独占缓存放在同一文件，必须拆为不接触缓存的叶子模块。
+- **Worker 定时器**：`packages/workers/` 内的 `setTimeout`/`setInterval`（含 `globalThis.setTimeout`/`globalThis.setInterval` 及静态下标形式）必须赋值保存句柄并在同一函数体内紧随调用 `.unref()`（由 `bun run check:conventions` 的 `scripts/conventions/workerTimers.ts` 强制）。
 
 ### 性能、内存与 Bun/JSC JIT
 
@@ -291,7 +296,7 @@
 - **入口与门禁边界**：全量基准入口为 `bun run perf:full`（`scripts/perf/fullSuite.ts`），只在发布和明确指令时运行，不进 `bun run check`；全量基准不设失败阈值、不改退出码，热路径 GC/RSS/JIT 硬门禁使用 `bun run perf:hot-path-gate`。
 - **分区与轮数**：分区固定为冷启动、生产热路径、端到端落盘链路、SQLite 与主线程缓存、容器与算法、入群日志容量线；每项在独立子进程跑三轮，报告平均值、最小值、最大值与变异系数。
 - **临时目录清理**：数据写入仓库根 `performance/`，配置读取 `config_example/`，每轮跑完删除整棵目录；运行结束后 `performance/` 下不得有残留目录。
-- **文档与结果写出**：`--write-doc` 必须以单一开关同时写出两处（不得拆分为两个 flag）——三份 `11-performance.md` 的基准区块与仓库根 `performance-result.json` 的 `fullSuite.lastRun`（结构化报告全文）。`performance-result.json` 的 `hotPathProfileGate` 节由热路径门禁写入，两侧只替换各自对应字段（见 `scripts/perf/performanceResult.ts`）。
+- **文档与结果写出**：`--write-doc` 必须以单一开关同时写出两处（不得拆分为两个 flag）——三份 `11-performance.md` 的基准区块与仓库根 `performance-result.json` 的 `fullSuite.lastRun`（结构化报告全文）；`scripts/perf/fullSuite.ts` 的 `parseOptions` 在 `--write-doc` 与非默认 `--rounds` 组合时直接抛错拒绝（fail-closed）。`performance-result.json` 的 `hotPathProfileGate` 节由热路径门禁写入，两侧只替换各自对应字段（见 `scripts/perf/performanceResult.ts`）。
 - **模块导入隔离**：父进程与 `scripts/perf/fullSuite/` 下除 `fixture.ts`、`seed.ts`、`coldStart.ts`、`chain.ts`、`storage.ts` 以外的模块，只能 import 纯常量与 `import type`，不得 import `packages/` 下的实现模块。
 - **复用生产逻辑**：新增被测项复用 `scripts/perf/` 已有实现与生产入口，不得为基准另写生产逻辑、落盘格式或夹具规模（夹具规模引用生产常量）。
 - **命令链路出站替换**：完整命令链路（`ad-detect-command`、`ai-reply-command`、`cron-send-voice`）只在**基准侧**替换出站——模型客户端使用 `packages/cache/` 已有 holder，Telegram 使用 `scripts/perf/outboundGuard.ts` 的罐头应答并在 `installOutboundGuards` 之后安装到最外层；`packages/` 不得包含基准专用分支，基准不得发起真实请求。
@@ -300,7 +305,7 @@
 ### 类型与接口
 
 - **显式标注**：变量、参数、返回值、对象属性、数组元素和普通 `for` 变量必须显式标注类型；仅豁免 `for...of`/`for...in` 变量、初始化器为全标注箭头函数的 `const`、自引用 `typeof` 常量。导出函数必须标注返回类型（包括 `Promise<T>`）。
-- **共享类型与导入**：共享类型按领域放在 `packages/types/<domain>.ts`（Mini App 前端放 `packages/mini-app-frontend/types/<domain>.ts` 或领域子目录 `types/miniApp/`），生产代码与 `scripts/` 直接导入领域文件；`packages/types/antiRaid.ts`、`packages/types/diskIO.ts`、`packages/types/miniApp.ts`、`packages/mini-app-frontend/types/miniApp.ts` 等聚合入口仅供测试。类型导入必须单独使用 `import type`。
+- **共享类型与导入**：共享类型按领域放在 `packages/types/<domain>.ts`（Mini App 前端放 `packages/mini-app-frontend/types/<domain>.ts` 或领域子目录 `types/miniApp/`），生产代码与 `scripts/` 直接导入领域文件；`packages/types/antiRaid.ts`、`packages/types/diskIO.ts`、`packages/types/miniApp.ts`、`packages/mini-app-frontend/types/miniApp.ts` 等聚合入口仅供测试（`bun run check:conventions` 同时拦截这些测试专用聚合入口的静态 `import`、`export ... from`、类型位置 `import("...").T` 与动态 `import("...")`）。类型导入必须单独使用 `import type`。
 - **严格约束**：保持 `strict` 和 `noUncheckedIndexedAccess` 并处理索引返回的 `undefined`；生产代码禁止 `any`（测试代码豁免）；异常捕获必须使用 `catch (error: unknown)`。
 - **函数与参数**：位置参数最多 3 个，超出必须改为函数旁导出的 options interface 并在签名处解构；可选项使用 `?`，默认值写在解构处。导出函数使用 `function`，箭头函数仅用于回调和 IIFE。
 - **JSX 与并发**：JSX/TSX 片段必须显式使用 `react` 的 `<Fragment>`，禁止 `<>...</>` 简写。非必要绝不使用 `Promise.all`，必须使用 `Promise.allSettled` 并做有界重试和批处理。
@@ -308,6 +313,7 @@
 ### 测试
 
 - 断言涉及部署配置、示例配置（`config_example/`）或代码常量取值时，必须从对应的配置解析结果、holder 或常量模块读取，不得在测试中写死具体值；仅测试自建夹具和 mock 允许使用字面量。
+- 排过 `*Once` 队列的测试替身在复位钩子中必须使用 `mockReset()` 并重装默认实现，顶层/套件级 `spyOn` 须在对应作用域清理钩子还原；`bun run check:conventions`（`scripts/conventions/testMockReset.ts`）同时识别直接调用与命名空间限定的生命周期钩子（如 `<ns>.beforeEach`、`afterEach`、`beforeAll`、`afterAll`）。
 
 ### 注释、日志与文档
 
@@ -327,7 +333,7 @@
 
 #### 日志分级与落盘
 
-- **日志入口**：`packages/` 与 `index.ts` 必须使用 `logger`，禁止直接使用 `console.log`；`packages/` 下仅 `packages/workers/diskIOWorker.ts` 和 `packages/workers/diskIO/` 内的错误允许使用 `console.error`（由 `bun run check:conventions` 强制）。
+- **日志入口**：`packages/` 与 `index.ts` 必须使用 `logger`，禁止直接访问 `console.*`（`packages/` 下仅 `packages/workers/diskIOWorker.ts` 和 `packages/workers/diskIO/` 内的错误允许使用 `console.error`）；`bun run check:conventions` 统一拦截 `console.*`、`globalThis.console.*`、静态下标访问、具名解构以及动态 `console[expr]`（`packages/infra/logger.ts` 内部日志分发除外）。
 - **CLI 与文案语言**：`scripts/` 的一次性 CLI（约定自检、冷迁移、性能基准）不接入 `logger`，直接输出到 stdout/stderr。`logger.info`、`logger.operation`、`logger.warn`、`logger.error` 的框架日志文案使用英文。
 - **级别定义与配置分发**：`logger`（`packages/infra/logger.ts`）按严重度递增支持 `info` < `operation` < `warn` < `error`（见 `packages/consts/logger.ts` 的 `LOG_LEVELS`、`LOG_LEVEL_PRIORITY`）。`config/static/bot.json` 支持可选字段 `log_level`（允许 `"info"`、`"operation"`、`"warn"`、`"error"`，缺省与 `config_example/static/bot.json` 模板均默认 `"operation"`，见 `DEFAULT_LOG_LEVEL`）；`packages/config/botInput.ts` 启动时严格拒绝非法值，`adoptLogLevel`（`packages/config/logLevel.ts`）写入当前线程并在各 Worker 初始化及快照重放时同步下发。
 
@@ -394,7 +400,7 @@
 
 #### 发布基准
 
-- 使用默认三轮，与上一次发布同机器、同 Bun 构建；`--rounds` 仅用于本地排查，非默认轮数的读数不得写进文档。
+- 使用默认三轮，与上一次发布同机器、同 Bun 构建；`--rounds` 仅用于本地排查，非默认轮数的读数不得写进文档（`scripts/perf/fullSuite.ts` 的 `parseOptions` 在 `--write-doc` 与非默认 `--rounds` 组合时 fail-closed 抛错拒绝）。
 - 跑基准前停掉机器上的其它重负载（包括本仓库的服务进程和其它门禁）。
 - 全量基准与 `bun run check` 不得连着跑，等机器空载后再跑后一个；热路径软上报按空载读数判定。
 - 基准区块由脚本按 `<!-- performance-benchmark:start -->` 与 `<!-- performance-benchmark:end -->` 标记整块替换，写入 `docs/{cn,en,ja}/11-performance.md`；区块内容不得手工编辑，三种语言必须同批更新。

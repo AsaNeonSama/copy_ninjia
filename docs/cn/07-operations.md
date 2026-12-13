@@ -214,7 +214,7 @@ WantedBy=multi-user.target
 
 ### 全新部署建空库
 
-服务启动时如果发现数据库文件缺失，不会私自猜测建库，而是直接报错。全新部署必须按照 [01 环境搭建的初始化身份数据库步骤](01-getting-started.md#初始化身份数据库) 创建符合当前 Schema 的空数据库；运行 `install.sh` 脚本在未发现数据库时也会自动执行该步骤。如果数据库已存在，该建库脚本会自动拒绝覆盖。
+服务启动时如果发现数据库文件缺失，不会私自猜测建库，而是直接报错。全新部署必须按照 [01 环境搭建的初始化身份数据库步骤](01-getting-started.md#初始化身份数据库) 创建符合当前 Schema 的空数据库；运行 `install.sh` 脚本在未发现数据库时也会自动执行该步骤。如果数据库已存在，该建库脚本会自动拒绝覆盖；初始化由 `bootstrapStorageDatabase`（`packages/database/interact/initialization.ts`）建库、写入初始 `storage_metadata` 并开启 WAL 模式，若中途失败则关闭连接并经 `removePartialStorageDatabaseFiles` 清理不完整数据库主文件及 `-wal`/`-shm`/`-journal` 旁路文件，避免残留半初始化库。
 
 <a id="upgrade-ad-pack-blacklists"></a>
 
@@ -244,6 +244,7 @@ WantedBy=multi-user.target
 迁移入口脚本为 [`scripts/migrateWedMemberWindow.ts`](../../scripts/migrateWedMemberWindow.ts)，用于把 `memory/wed/<chatId>.json` 从 17.2.1 的成员 ID 数组离线改写为按进入顺序排列的 `{ id, enteredAt }` 滑窗数组：
 - **滑窗改写规则**：每群保留数组末尾（最近进入）至多 `WED_MEMBER_LIMIT` 个 ID，顺序不变，`enteredAt` 统一记为迁移开始时刻；超出部分从最早一端截断丢弃，丢弃总数记入 `ready.json` 的 `truncatedMembers`。
 - **输入边界校验**：仅接收 17.2.1 格式的成员文件（每份至多 `WED_MEMBER_WINDOW_SOURCE_LIMIT` 个不重复正安全整数 ID，群文件数不超过 `STATE_MANAGED_CHAT_LIMIT`）；已迁移文件、非规范文件名与符号链接一律拒绝，`*.tmp` 等非 `.json` 残留不参与迁移。
+- **非破坏性与源快照复核**：`prepareWedMemberWindowMigration` 先完整读取源备份清单、SHA-256、权限属主与 `mtimeMs`，将转换产物原子写入独立 `--output-root` 并按生产读取器回读校验，最后再次复核源目录文件清单、哈希、权限属主与 `mtimeMs` 均未变动（与 `migrate:ad-pack-blacklists` 一致）后才写出 `ready.json` 并移除 `incomplete.json`；若中途失败或源备份发生变化则保留现场，重跑须指定新 `--output-root`。
 - **其余持久化与配置迁移说明**：
   - 两条冷迁移边分别面向独立数据集：`migrate:wed-member-window` 迁移 `memory/wed/`，`migrate:ad-pack-blacklists` 迁移 `database/storage.sqlite`（v13 → v14）与可选 4 键 `ad_detect.json`；`memory/` 下其余子目录格式不变，可直接沿用。
   - 若部署目录仍保留 17.2.1 至 18.2.0 的 `config/dynamic/ad_samples.json`，先在不带 `ad_detect.json` 的备份上执行 `migrate:ad-pack-blacklists` 升级数据库至 v14，再在停机状态下将 `ad_samples.json` 手工迁移为当前 2 键 `config/dynamic/ad_detect.json`（保留原样本数组为 `samples`，补齐必填 `punishment`（`mute` 或 `kick` 二选一）；字段规范见[部署配置说明](../../config_example/README/zh.md#ad_detectjson)），并删除原 `ad_samples.json`（三级配置目录白名单会拦截残留旧文件）。

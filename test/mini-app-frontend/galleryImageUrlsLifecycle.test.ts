@@ -11,14 +11,12 @@ import { MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES } from "../../packages/mini-app-f
 import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import {
   clearMiniAppGalleryImageCacheForTest,
+  inspectMiniAppGalleryImageCacheForTest,
   writeCachedMiniAppGalleryImage,
 } from "../../packages/mini-app-frontend/libs/galleryImageCache";
 import { useGalleryImageUrls } from "../../packages/mini-app-frontend/libs/useGalleryImageUrls";
 import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
-import type {
-  MiniAppGalleryItem,
-  TelegramWindow,
-} from "../../packages/mini-app-frontend/types/miniApp";
+import type { MiniAppGalleryItem } from "../../packages/mini-app-frontend/types/miniApp";
 import { installMiniDom } from "../helpers/miniAppDom";
 import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
 import {
@@ -210,7 +208,6 @@ describe("Mini App 图库对象 URL 生命周期", () => {
         );
 
         // 6. 卸载清理：同步维护图库底层钉住集保护超字节上限的当前页与预览条目，卸载时中止在途请求、释放剩余 URL 并解钉回收超限内存缓存。
-        const tgWindow: TelegramWindow = globalThis;
         const deferredE = Promise.withResolvers<Response>();
         pendingByFile.set("unmount-e.png", deferredE);
         await act(async (): Promise<void> => {
@@ -221,7 +218,7 @@ describe("Mini App 图库对象 URL 生命周期", () => {
           }));
         });
         await waitUntil((): boolean => fetchCalls.includes("unmount-e.png"));
-        expect([...(tgWindow.__copyNinjaGalleryPinnedFileNames ?? [])].sort()).toEqual([
+        expect([...inspectMiniAppGalleryImageCacheForTest().pinnedFileNames].sort()).toEqual([
           "batch-b.png",
           "batch-c.png",
           "unmount-e.png",
@@ -237,8 +234,8 @@ describe("Mini App 图库对象 URL 生命周期", () => {
           blob: new Blob([new Uint8Array(bigBlobBytes)], { type: "image/png" }),
           etag: '"pin-c"',
         });
-        expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(2);
-        expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(2 * bigBlobBytes);
+        expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(2);
+        expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(2 * bigBlobBytes);
 
         const revokesBeforeUnmount: number = revokeSpy.mock.calls.length;
         await act(async (): Promise<void> => { root.unmount(); });
@@ -246,11 +243,11 @@ describe("Mini App 图库对象 URL 生命周期", () => {
         expect(revokeSpy.mock.calls.length - revokesBeforeUnmount).toBe(2);
         expect(revokeSpy).toHaveBeenCalledWith(urlB);
         expect(revokeSpy).toHaveBeenCalledWith(urlC);
-        expect(tgWindow.__copyNinjaGalleryPinnedFileNames?.size ?? 0).toBe(0);
-        expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes ?? 0).toBeLessThanOrEqual(
+        expect(inspectMiniAppGalleryImageCacheForTest().pinnedFileNames.size).toBe(0);
+        expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBeLessThanOrEqual(
           MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES
         );
-        expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(1);
+        expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(1);
 
         const createdBeforeUnmountedResolve: number = createSpy.mock.calls.length;
         const revokesBeforeUnmountedResolve: number = revokeSpy.mock.calls.length;

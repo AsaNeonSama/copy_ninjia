@@ -197,4 +197,15 @@ describe("aiChat/workerBridge 崩溃、错误与事件分支", () => {
     supervisorOptions!.onEvent({ type: "abuseMark", userId: 42 });
     expect(isAbuseMarkedUser(42)).toBeTrue();
   });
+
+  test("terminateAiChat 同步清空 lastInitState 并关闭可用标记", async () => {
+    startAiChatWorker({ id: 9, username: "copy_bot", first_name: "Copy" });
+    expect(lastInitState.current).not.toBeNull();
+    expect(aiChatWorkerState.available).toBeTrue();
+
+    await terminateAiChat();
+
+    expect(lastInitState.current).toBeNull();
+    expect(aiChatWorkerState.available).toBeFalse();
+  });
 });

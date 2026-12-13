@@ -1,9 +1,12 @@
 import { useMemo } from "react";
 import type React from "react";
-import { MINI_APP_TOAST_CLOSE_ANIMATION_MS } from "../consts/miniApp";
+import { MINI_APP_TOAST_CLOSE_ANIMATION_MS } from "../consts/miniApp/animation";
+import { getMiniAppTranslations } from "../i18n";
+import type { MiniAppTranslations } from "../i18n";
 import { AlertSvgIcon, CloseSvgIcon, StatusSvgIcon } from "../resource";
 import { useMiniAppStore } from "../store/app";
 import type { MiniAppToastTone, MiniAppUiStoreState } from "../store/app";
+import type { MiniAppLanguage } from "../types/miniApp/ui";
 import { useDelayedUnmount } from "./animations/useDelayedUnmount";
 import type { DelayedUnmountState } from "./animations/useDelayedUnmount";
 
@@ -23,6 +26,9 @@ interface RenderedToastSnapshot {
  * @returns React 节点或 `null`
  */
 export function Toast(): React.JSX.Element | null {
+  const language: MiniAppLanguage = useMiniAppStore(
+    (state: MiniAppUiStoreState): MiniAppLanguage => state.language
+  );
   const toastText: string = useMiniAppStore(
     (state: MiniAppUiStoreState): string => state.toastText
   );
@@ -51,6 +57,7 @@ export function Toast(): React.JSX.Element | null {
     useDelayedUnmount(activeToast, MINI_APP_TOAST_CLOSE_ANIMATION_MS);
 
   if (displayToast === null) return null;
+  const t: Readonly<MiniAppTranslations> = getMiniAppTranslations(language);
   const isWarnOrDanger: boolean =
     displayToast.tone === "warning" || displayToast.tone === "danger";
   return (
@@ -71,7 +78,7 @@ export function Toast(): React.JSX.Element | null {
         className="toast-close"
         disabled={isClosing}
         onClick={clearToast}
-        aria-label="Close"
+        aria-label={t.toastCloseAria}
       >
         <CloseSvgIcon size={14} />
       </button>

@@ -28,11 +28,12 @@ export function createOpenAiClient({
   timeoutMs,
   maxRetries,
 }: OpenAiClientOptions): OpenAI {
-  // 显式给出官方默认 baseURL 与日志级别，并将 organization/project/webhookSecret 置 null，使 SDK 不回退读取
-  // OPENAI_BASE_URL / OPENAI_LOG / OPENAI_ORG_ID / OPENAI_PROJECT_ID / OPENAI_WEBHOOK_SECRET 环境变量；
+  // 显式给出官方默认 baseURL 与日志级别，并将 adminAPIKey/organization/project/webhookSecret 置 null，使 SDK 不回退读取
+  // OPENAI_BASE_URL / OPENAI_LOG / OPENAI_ADMIN_KEY / OPENAI_ORG_ID / OPENAI_PROJECT_ID / OPENAI_WEBHOOK_SECRET 环境变量；
   // 构造参数关不掉的 OPENAI_CUSTOM_HEADERS 由 consts/paths.ts 在加载时拒绝。
   return new OpenAI({
     apiKey,
+    adminAPIKey: null,
     baseURL: baseUrl ?? OPENAI_API_BASE_URL,
     organization: null,
     project: null,

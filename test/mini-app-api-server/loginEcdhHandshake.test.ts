@@ -64,10 +64,12 @@ const { generateMiniAppTotpCodeAt } = await import(
   "../../packages/libs/miniAppTotp"
 );
 const {
-  issueMiniAppAuthSession,
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const { ensureMiniAppRuntimeSigningKeyPair } = await import(
   "../../packages/mini-app-api-server/auth/handshake"
 );

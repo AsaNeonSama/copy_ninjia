@@ -15,8 +15,10 @@ import {
 } from "../../packages/consts/miniAppCrypto";
 import { MINI_APP_AES_GCM_TAG_BYTES } from "../../packages/mini-app-frontend/consts/miniAppCrypto";
 import {
+  decodeMiniAppBase64Bytes as serverDecodeBase64Bytes,
   decryptMiniAppBinary as serverDecryptBinary,
   decryptMiniAppText as serverDecryptText,
+  decryptPrevalidatedMiniAppText as serverDecryptPrevalidatedText,
   encryptMiniAppEnvelope as serverEncryptEnvelope,
   encryptMiniAppEnvelopeBytes as serverEncryptEnvelopeBytes,
   importMiniAppAesGcmKey as serverImportKey,
@@ -344,6 +346,63 @@ describe("Mini App 前后端 libs/crypto 跨端互通与负例矩阵", () => {
     expect(serverParseEnvelope(whitespaceIvEnvelope)).toBeNull();
     expect(frontendIsEnvelope(whitespacePayloadEnvelope)).toBeFalse();
     expect(serverParseEnvelope(whitespacePayloadEnvelope)).toBeNull();
+
+    // 4. 服务端直接键校验：拒原型链继承键、缺键、多键、非布尔 encrypted，并保持公开解码/解密严格拒空白与预校验解密等价。
+    const inheritedEnvelope: Record<string, unknown> = Object.assign(
+      Object.create({ encrypted: true }) as Record<string, unknown>,
+      { iv: serverEnvelope.iv, payload: serverEnvelope.payload, extra: 1 }
+    );
+    const inheritedPayload: Record<string, unknown> = Object.assign(
+      Object.create({ iv: serverEnvelope.iv }) as Record<string, unknown>,
+      { payload: serverEnvelope.payload, extra: 1 }
+    );
+    expect(serverParseEnvelope(inheritedEnvelope)).toBeNull();
+    expect(serverParsePayload(inheritedPayload)).toBeNull();
+    expect(
+      serverParseEnvelope({ encrypted: "true", iv: serverEnvelope.iv, payload: serverEnvelope.payload })
+    ).toBeNull();
+    expect(serverParsePayload({ iv: serverEnvelope.iv })).toBeNull();
+    expect(
+      serverParsePayload({ iv: serverEnvelope.iv, payload: `${serverEnvelope.payload}\u00a0` })
+    ).toBeNull();
+
+    expect(serverDecodeBase64Bytes("")).toBeNull();
+    expect(serverDecodeBase64Bytes(` ${serverEnvelope.iv}`)).toBeNull();
+    expect(serverDecodeBase64Bytes(`${serverEnvelope.iv}\n`)).toBeNull();
+    expect(
+      await serverDecryptText({
+        cryptoKey: serverKey,
+        encrypted: { iv: ` ${serverEnvelope.iv}`, payload: serverEnvelope.payload },
+      })
+    ).toBeNull();
+    expect(
+      await serverDecryptText({
+        cryptoKey: serverKey,
+        encrypted: { iv: serverEnvelope.iv, payload: `${serverEnvelope.payload}\n` },
+      })
+    ).toBeNull();
+
+    const parsedValidEnvelope: Readonly<MiniAppEncryptedEnvelope> | null =
+      serverParseEnvelope(serverEnvelope);
+    expect(parsedValidEnvelope).not.toBeNull();
+    expect(
+      await serverDecryptPrevalidatedText({
+        cryptoKey: serverKey,
+        encrypted: parsedValidEnvelope!,
+      })
+    ).toBe(JSON.stringify({ check: "tamper" }));
+    expect(
+      await serverDecryptPrevalidatedText({
+        cryptoKey: serverKey,
+        encrypted: { iv: shortIv, payload: serverEnvelope.payload },
+      })
+    ).toBeNull();
+    expect(
+      await serverDecryptPrevalidatedText({
+        cryptoKey: serverKey,
+        encrypted: { iv: serverEnvelope.iv, payload: tamperedServerCipher },
+      })
+    ).toBeNull();
   });
 
   test("二进制上传帧跨端互通与负例：前端 encryptMiniAppBinary -> 服务端 decryptMiniAppBinary，截断/篡改/错密钥/错 AAD 一律拒绝", async (): Promise<void> => {

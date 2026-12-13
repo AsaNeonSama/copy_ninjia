@@ -2,7 +2,7 @@ import { BOT_TOKEN, SUPER_ADMIN_USER_ID } from "../../config/bot";
 import {
   MINI_APP_PAGE_GATE_COOKIE_MAX_AGE_SECONDS,
   MINI_APP_PAGE_GATE_COOKIE_NAME,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/auth";
 import {
   deriveMiniAppPageGateSecretKey,
   issueMiniAppPageGateToken,

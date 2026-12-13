@@ -165,7 +165,7 @@ export function isFollowedByColon(source: string, afterStringIndex: number): boo
 }
 
 /**
- * 从负号或数字起点扫描连续非边界字符并按严格 JSON 数值文法校验。
+ * 从负号或数字起点以零切片码元状态机按 RFC 8259 严格 JSON 数值文法扫描至下一个词法边界。
  *
  * @param source JSON 原始文本
  * @param startIndex 数值起始下标
@@ -175,15 +175,70 @@ export function scanJsonNumberEnd(
   source: string,
   startIndex: number
 ): Readonly<JsonSpanScanResult> {
-  let endIndex: number = startIndex;
-  while (
-    endIndex < source.length &&
-    !isTokenBoundaryCode(source.charCodeAt(endIndex))
-  ) {
-    endIndex += 1;
+  const len: number = source.length;
+  let cursor: number = startIndex;
+  let valid: boolean = true;
+
+  if (cursor < len && source.charCodeAt(cursor) === 0x2d) {
+    cursor += 1;
   }
-  const rawNumber: string = source.slice(startIndex, endIndex);
-  const valid: boolean =
-    /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/u.test(rawNumber);
-  return { endIndex, valid };
+
+  if (cursor >= len) {
+    valid = false;
+  } else {
+    const intStart: number = source.charCodeAt(cursor);
+    if (intStart === 0x30) {
+      cursor += 1;
+    } else if (intStart >= 0x31 && intStart <= 0x39) {
+      cursor += 1;
+      while (cursor < len && isDecimalDigitCode(source.charCodeAt(cursor))) {
+        cursor += 1;
+      }
+    } else {
+      valid = false;
+    }
+  }
+
+  if (valid && cursor < len && source.charCodeAt(cursor) === 0x2e) {
+    cursor += 1;
+    if (cursor < len && isDecimalDigitCode(source.charCodeAt(cursor))) {
+      cursor += 1;
+      while (cursor < len && isDecimalDigitCode(source.charCodeAt(cursor))) {
+        cursor += 1;
+      }
+    } else {
+      valid = false;
+    }
+  }
+
+  if (valid && cursor < len) {
+    const expCode: number = source.charCodeAt(cursor);
+    if (expCode === 0x65 || expCode === 0x45) {
+      cursor += 1;
+      if (cursor < len) {
+        const signCode: number = source.charCodeAt(cursor);
+        if (signCode === 0x2b || signCode === 0x2d) {
+          cursor += 1;
+        }
+      }
+      if (cursor < len && isDecimalDigitCode(source.charCodeAt(cursor))) {
+        cursor += 1;
+        while (cursor < len && isDecimalDigitCode(source.charCodeAt(cursor))) {
+          cursor += 1;
+        }
+      } else {
+        valid = false;
+      }
+    }
+  }
+
+  if (cursor < len && !isTokenBoundaryCode(source.charCodeAt(cursor))) {
+    valid = false;
+    cursor += 1;
+    while (cursor < len && !isTokenBoundaryCode(source.charCodeAt(cursor))) {
+      cursor += 1;
+    }
+  }
+
+  return { endIndex: cursor, valid };
 }

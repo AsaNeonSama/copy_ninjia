@@ -58,8 +58,18 @@ import {
 } from "./antiRaid/adDetect/config";
 import { ANTI_RAID_CACHE_SWEEP_INTERVAL_MS } from "../consts/antiRaid/cache";
 import { clearChatAdminCache, resetAdminCache, sweepAdminCache } from "../cache/workers/antiRaid/admins";
-import { resetLinkedChannelCache, sweepLinkedChannelCache } from "../cache/workers/antiRaid/linkedChannels";
+import {
+  clearChatLinkedChannelCache,
+  resetLinkedChannelCache,
+  sweepLinkedChannelCache,
+} from "../cache/workers/antiRaid/linkedChannels";
+import {
+  recentChannelComments,
+  recentCommentsMinObservedAt,
+} from "../cache/workers/antiRaid/recentComments";
 import { sweepVerificationRevisionCache } from "../cache/workers/antiRaid/verification";
+import { verificationKeyPrefix } from "../libs/verificationKey";
+import type { RecentChannelComment } from "../types/antiRaid/internal";
 import type {
   AntiRaidWorkerMessage,
   AntiRaidWorkerRequest,
@@ -94,6 +104,24 @@ import { installBusinessWorkerPort } from "./businessWorkerPort";
 declare const self: Worker;
 
 /**
+ * 清除指定群在关联频道评论暂存表中的条目，并重算剩余条目的最小 `observedAt` 下界。
+ * @param chatId 群组 ID。
+ */
+function clearChatRecentComments(chatId: number): void {
+  if (recentChannelComments.size === 0) return;
+  const prefix: string = verificationKeyPrefix(chatId);
+  let minObservedAt: number = Number.POSITIVE_INFINITY;
+  recentChannelComments.forEach((entry: RecentChannelComment, key: string): void => {
+    if (key.startsWith(prefix)) {
+      recentChannelComments.delete(key);
+    } else if (entry.observedAt < minObservedAt) {
+      minObservedAt = entry.observedAt;
+    }
+  });
+  recentCommentsMinObservedAt.current = minObservedAt;
+}
+
+/**
  * 路由一条主线程消息。
  * @param msg 主线程发往入群守卫线程的业务消息。
  */
@@ -125,6 +153,8 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
       clearChatAdDetect(msg.chatId);
       clearChatFloodWindows(msg.chatId);
       clearChatAdminCache(msg.chatId);
+      clearChatLinkedChannelCache(msg.chatId);
+      clearChatRecentComments(msg.chatId);
       applyBotPermissionsChange(msg.chatId, undefined);
       forgetWorkerChatKind(msg.chatId);
       break;

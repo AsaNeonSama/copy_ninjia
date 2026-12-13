@@ -1,4 +1,4 @@
-import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp";
+import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp/auth";
 import {
   MINI_APP_AES_GCM_ALGORITHM,
   MINI_APP_AES_GCM_IV_BYTES,
@@ -6,7 +6,7 @@ import {
   MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH,
   MINI_APP_SESSION_KEY_BITS,
 } from "../../consts/miniAppCrypto";
-import { hasExactKeys, isPlainRecord } from "../../libs/record";
+import { isPlainRecord } from "../../libs/record";
 import type {
   MiniAppEncryptedEnvelope,
   MiniAppEncryptedPayload,
@@ -20,7 +20,7 @@ const STRICT_UTF8_DECODER: TextDecoder = new TextDecoder("utf-8", {
   fatal: true,
 });
 
-/** `decryptMiniAppText` 解密 AES-256-GCM 密文片段的入参。 */
+/** `decryptMiniAppText` 与 `decryptPrevalidatedMiniAppText` 解密 AES-256-GCM 密文片段的入参。 */
 export interface DecryptMiniAppTextOptions {
   /** 已导入的 AES-256-GCM 对称密钥。 */
   readonly cryptoKey: CryptoKey;
@@ -66,14 +66,11 @@ export function generateMiniAppRandomHex(byteLength: number): string {
 }
 
 /**
- * 严格解码标准 RFC 4648 Base64 字符串为 `Uint8Array<ArrayBuffer>`；含任何空白字符、URL-safe 字符、缺失填充或非零填充残位时返回 `null`。
- * @param raw 待解码的 Base64 字符串。
+ * 对已确认非空且不含空白字符的 Base64 字符串执行严格 RFC 4648 解码。
+ * @param raw 已确认非空且不含空白字符的标准 Base64 字符串。
  * @returns 解码后的字节数组，格式非法时返回 `null`。
  */
-export function decodeMiniAppBase64Bytes(raw: string): Uint8Array<ArrayBuffer> | null {
-  if (raw.length === 0 || /\s/u.test(raw)) {
-    return null;
-  }
+function decodeValidatedBase64Bytes(raw: string): Uint8Array<ArrayBuffer> | null {
   try {
     return Uint8Array.fromBase64(raw, {
       alphabet: "base64",
@@ -82,6 +79,18 @@ export function decodeMiniAppBase64Bytes(raw: string): Uint8Array<ArrayBuffer> |
   } catch (_error: unknown) {
     return null;
   }
+}
+
+/**
+ * 严格解码标准 RFC 4648 Base64 字符串为 `Uint8Array<ArrayBuffer>`；含任何空白字符、URL-safe 字符、缺失填充或非零填充残位时返回 `null`。
+ * @param raw 待解码的 Base64 字符串。
+ * @returns 解码后的字节数组，格式非法时返回 `null`。
+ */
+export function decodeMiniAppBase64Bytes(raw: string): Uint8Array<ArrayBuffer> | null {
+  if (raw.length === 0 || /\s/u.test(raw)) {
+    return null;
+  }
+  return decodeValidatedBase64Bytes(raw);
 }
 
 /**
@@ -138,25 +147,6 @@ async function encryptMiniAppPayloadBytes(
 }
 
 /**
- * 使用给定的 256-bit `AES-GCM` `CryptoKey` 与随机 12 字节 IV 加密 UTF-8 文本。
- * @param cryptoKey 已导入的 `AES-GCM` 对称密钥。
- * @param plaintext 待加密的 UTF-8 明文字符串。
- * @param additionalData 可选的附加认证数据（AAD）。
- * @returns Base64 编码的 `{ iv, payload }` 载荷。
- */
-async function encryptMiniAppText(
-  cryptoKey: CryptoKey,
-  plaintext: string,
-  additionalData?: Uint8Array<ArrayBuffer>
-): Promise<Readonly<MiniAppEncryptedPayload>> {
-  return encryptMiniAppPayloadBytes(
-    cryptoKey,
-    UTF8_ENCODER.encode(plaintext),
-    additionalData
-  );
-}
-
-/**
  * 使用给定的 256-bit `AES-GCM` `CryptoKey` 加密已编码的合法 UTF-8 字节序列并包装为标准传输信封；
  * 仅用于 `jsonResponse`/`Response.json` 产出的合法 UTF-8 JSON 响应体，按原始字节加密且不执行 BOM 剥离或非法字节替换。
  * @param cryptoKey 已导入的 `AES-GCM` 对称密钥。
@@ -198,22 +188,28 @@ export async function encryptMiniAppEnvelope(
 }
 
 /**
- * 解密并校验 AES-256-GCM `{ iv, payload }` 片段；IV 长度不符、密文短于认证标签、标签校验失败或非严格 UTF-8 时统一返回 `null`。
+ * 解密并校验 AES-256-GCM `{ iv, payload }` 片段的内部共享实现。
  * @param options 对称密钥、密文片段与可选 AAD。
+ * @param skipWhitespaceCheck 为 `true` 时假定 `iv` 与 `payload` 已通过非空及无空白校验，跳过重复 `/\s/u` 扫描。
  * @returns 解密还原的 UTF-8 明文字符串；校验失败时返回 `null`。
  */
-export async function decryptMiniAppText({
-  cryptoKey,
-  encrypted,
-  additionalData,
-}: Readonly<DecryptMiniAppTextOptions>): Promise<string | null> {
-  const iv: Uint8Array<ArrayBuffer> | null = decodeMiniAppBase64Bytes(encrypted.iv);
+async function decryptMiniAppTextInternal(
+  {
+    cryptoKey,
+    encrypted,
+    additionalData,
+  }: Readonly<DecryptMiniAppTextOptions>,
+  skipWhitespaceCheck: boolean
+): Promise<string | null> {
+  const iv: Uint8Array<ArrayBuffer> | null = skipWhitespaceCheck
+    ? decodeValidatedBase64Bytes(encrypted.iv)
+    : decodeMiniAppBase64Bytes(encrypted.iv);
   if (iv?.byteLength !== MINI_APP_AES_GCM_IV_BYTES) {
     return null;
   }
-  const cipherBytes: Uint8Array<ArrayBuffer> | null = decodeMiniAppBase64Bytes(
-    encrypted.payload
-  );
+  const cipherBytes: Uint8Array<ArrayBuffer> | null = skipWhitespaceCheck
+    ? decodeValidatedBase64Bytes(encrypted.payload)
+    : decodeMiniAppBase64Bytes(encrypted.payload);
   const minTagBytes: number = MINI_APP_AES_GCM_TAG_BITS / 8;
   if (cipherBytes === null || cipherBytes.byteLength < minTagBytes) {
     return null;
@@ -236,6 +232,29 @@ export async function decryptMiniAppText({
 }
 
 /**
+ * 解密并校验 AES-256-GCM `{ iv, payload }` 片段；IV 长度不符、含空白字符、密文短于认证标签、标签校验失败或非严格 UTF-8 时统一返回 `null`。
+ * @param options 对称密钥、密文片段与可选 AAD。
+ * @returns 解密还原的 UTF-8 明文字符串；校验失败时返回 `null`。
+ */
+export async function decryptMiniAppText(
+  options: Readonly<DecryptMiniAppTextOptions>
+): Promise<string | null> {
+  return decryptMiniAppTextInternal(options, false);
+}
+
+/**
+ * 解密已由 `parseMiniAppEncryptedEnvelope` 或 `parseMiniAppEncryptedPayload` 完成非空与无空白校验的 `{ iv, payload }` 片段，
+ * 跳过重复的整串 `/\s/u` 扫描并保持其余长度、认证标签与严格 UTF-8 校验不变。
+ * @param options 对称密钥、已预校验的密文片段与可选 AAD。
+ * @returns 解密还原的 UTF-8 明文字符串；校验失败时返回 `null`。
+ */
+export async function decryptPrevalidatedMiniAppText(
+  options: Readonly<DecryptMiniAppTextOptions>
+): Promise<string | null> {
+  return decryptMiniAppTextInternal(options, true);
+}
+
+/**
  * 严格校验未知 JSON 值是否为仅含 `{ iv: string, payload: string }` 且不含空白字符的加密载荷结构。
  * @param raw 待校验的未知值。
  * @returns 校验通过时返回只读载荷对象，否则返回 `null`。
@@ -243,22 +262,29 @@ export async function decryptMiniAppText({
 export function parseMiniAppEncryptedPayload(
   raw: unknown
 ): Readonly<MiniAppEncryptedPayload> | null {
-  if (!isPlainRecord(raw) || !hasExactKeys(raw, ["iv", "payload"])) {
+  if (
+    !isPlainRecord(raw) ||
+    Object.keys(raw).length !== 2 ||
+    !Object.hasOwn(raw, "iv") ||
+    !Object.hasOwn(raw, "payload")
+  ) {
     return null;
   }
+  const iv: unknown = raw.iv;
+  const payload: unknown = raw.payload;
   if (
-    typeof raw.iv !== "string" ||
-    raw.iv.length === 0 ||
-    /\s/u.test(raw.iv) ||
-    typeof raw.payload !== "string" ||
-    raw.payload.length === 0 ||
-    /\s/u.test(raw.payload)
+    typeof iv !== "string" ||
+    iv.length === 0 ||
+    /\s/u.test(iv) ||
+    typeof payload !== "string" ||
+    payload.length === 0 ||
+    /\s/u.test(payload)
   ) {
     return null;
   }
   return {
-    iv: raw.iv,
-    payload: raw.payload,
+    iv,
+    payload,
   };
 }
 
@@ -272,25 +298,30 @@ export function parseMiniAppEncryptedEnvelope(
 ): Readonly<MiniAppEncryptedEnvelope> | null {
   if (
     !isPlainRecord(raw) ||
-    !hasExactKeys(raw, ["encrypted", "iv", "payload"]) ||
+    Object.keys(raw).length !== 3 ||
+    !Object.hasOwn(raw, "encrypted") ||
+    !Object.hasOwn(raw, "iv") ||
+    !Object.hasOwn(raw, "payload") ||
     raw.encrypted !== true
   ) {
     return null;
   }
+  const iv: unknown = raw.iv;
+  const payload: unknown = raw.payload;
   if (
-    typeof raw.iv !== "string" ||
-    raw.iv.length === 0 ||
-    /\s/u.test(raw.iv) ||
-    typeof raw.payload !== "string" ||
-    raw.payload.length === 0 ||
-    /\s/u.test(raw.payload)
+    typeof iv !== "string" ||
+    iv.length === 0 ||
+    /\s/u.test(iv) ||
+    typeof payload !== "string" ||
+    payload.length === 0 ||
+    /\s/u.test(payload)
   ) {
     return null;
   }
   return {
     encrypted: true,
-    iv: raw.iv,
-    payload: raw.payload,
+    iv,
+    payload,
   };
 }
 
@@ -342,9 +373,9 @@ export async function sealRotatedMiniAppSessionKey(
   nextSessionKey: string,
   nextSessionToken: string
 ): Promise<string> {
-  const sealed: Readonly<MiniAppEncryptedPayload> = await encryptMiniAppText(
+  const sealed: Readonly<MiniAppEncryptedPayload> = await encryptMiniAppPayloadBytes(
     currentCryptoKey,
-    nextSessionKey,
+    UTF8_ENCODER.encode(nextSessionKey),
     UTF8_ENCODER.encode(nextSessionToken)
   );
   return `${sealed.iv}.${sealed.payload}`;

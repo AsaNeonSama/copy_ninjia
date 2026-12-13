@@ -1,8 +1,8 @@
 import {
   MINI_APP_API_AUTH_POLICY,
   MINI_APP_PROTECTED_ASSET_AUTH_POLICY,
-  MINI_APP_PROTECTED_ASSET_EXT_PATTERN,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/auth";
+import { MINI_APP_PROTECTED_ASSET_EXT_PATTERN } from "../../consts/miniApp/http";
 import type { MiniAppRouteContext } from "../../types/miniApp/server";
 import { buildNoStoreHeaders, jsonResponse } from "../libs/response";
 import { configuredBasePathname, normalizeRoutePathname } from "../libs/routePath";
@@ -64,7 +64,7 @@ function isProtectedMiniAppAssetPath(routePath: string): boolean {
  * 处理未命中 `Bun.serve` 原生路由表的请求，按以下顺序兜底分发：
  * 1. `GET`/`HEAD` 访问无尾斜杠 `${basePath}` 时返回 `308` 补斜杠重定向；
  * 2. 尝试匹配并验明门禁分发前端打包静态资源；
- * 3. 非 `DELETE` 的受保护非 `/api/` 图片后缀路径经受保护资源鉴权策略核验后返回 `404`；
+ * 3. 受保护非 `/api/` 图片或矢量图后缀路径（所有 HTTP 方法）均经 `MINI_APP_PROTECTED_ASSET_AUTH_POLICY` 核验（未认证返回 `401`，已认证返回 `404`）；
  * 4. 非 `/api/` 未知路径直接返回 `404`；`/api/` 下的未知路径或方法不匹配经完整双层 API 鉴权后返回 `404`。
  * @param request 传入的 HTTP `Request`。
  * @returns 完整的 HTTP `Response`。
@@ -97,7 +97,7 @@ export async function handleMiniAppHttpRequest(request: Request): Promise<Respon
   );
   if (bundleAssetResponse !== null) return bundleAssetResponse;
 
-  if (method !== "DELETE" && isProtectedMiniAppAssetPath(routePath)) {
+  if (isProtectedMiniAppAssetPath(routePath)) {
     return runMiniAppAuthorized(
       ctx,
       MINI_APP_PROTECTED_ASSET_AUTH_POLICY,

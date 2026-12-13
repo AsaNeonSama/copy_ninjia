@@ -21,25 +21,27 @@ import {
 } from "../consts/commands";
 import { TELEGRAM_CUSTOM_EMOJI_STICKERS_MAX_IDS } from "../consts/telegram";
 import {
+  confirmAdPackBlacklistWritesPersisted,
   getAdPackBlacklistCount,
   listAdPackBlacklistPage,
-  persistAdPackBlacklistAdd,
-  persistAdPackBlacklistRemove,
 } from "../infra/adPackBlacklistStorage";
 import type { AdPackBlacklistPageSlice } from "../infra/adPackBlacklistStorage";
+import {
+  addAdPackBlacklistEntry,
+  removeAdPackBlacklistEntry,
+  requeueUnacknowledgedAdPackBlacklistWrite,
+} from "../infra/adPackBlacklistStorage/write";
 import { chatAtmosphere } from "../infra/atmosphere";
 import { logger } from "../infra/logger";
 import { replyCommandNotice } from "../infra/telegram";
-import { logApiError, telegramApi } from "../infra/telegram/client";
-import { currentUpdateAbortSignal, throwIfUpdateAborted } from "../infra/updateContext";
+import { runTelegramAction } from "../infra/telegram/actions/core";
+import { telegramApi } from "../infra/telegram/client";
 import { explicitReplyTo } from "../libs/forumTopic";
+import { parsePositiveSafeInteger } from "../libs/positiveInt";
 import { deduplicatePreservingOrder } from "../libs/stickerPackNames";
 import { telegramSignal } from "../libs/telegramSignal";
 import { sanitizeDisplayName, truncateInline } from "../libs/text";
-import type {
-  AdPackBlacklistKind,
-  AdPackBlacklistPersistResult,
-} from "../types/adPackBlacklist";
+import type { AdPackBlacklistKind } from "../types/adPackBlacklist";
 import type { AdDetectBlacklistTexts, AtmosphereTexts } from "../types/atmosphere";
 import type { CachedUser } from "../types/chatState";
 import { rejectUnlessPermitted } from "./commandActor";
@@ -89,18 +91,6 @@ function kindLabelOf(
   texts: Readonly<AdDetectBlacklistTexts>
 ): string {
   return kind === "sticker" ? texts.kindSticker : texts.kindEmoji;
-}
-
-/**
- * 严格解析 `list` 子命令的可选页码参数：仅接受无前导零的十进制安全正整数。
- *
- * @param raw 原始页码参数文本。
- * @returns 合法页码正整数；非法时返回 `undefined`。
- */
-function parseBlacklistPage(raw: string): number | undefined {
-  if (!/^[1-9]\d*$/.test(raw)) return undefined;
-  const page: number = Number(raw);
-  return Number.isSafeInteger(page) ? page : undefined;
 }
 
 /**
@@ -174,27 +164,27 @@ async function resolveEmojiPacksFromReply(
   }
 
   const resolvedPacks: Set<string> = new Set<string>();
-  const updateSignal: AbortSignal | undefined = currentUpdateAbortSignal();
   for (
     let start: number = 0;
     start < emojiIds.length;
     start += TELEGRAM_CUSTOM_EMOJI_STICKERS_MAX_IDS
   ) {
     const batch: string[] = emojiIds.slice(start, start + TELEGRAM_CUSTOM_EMOJI_STICKERS_MAX_IDS);
-    throwIfUpdateAborted(updateSignal);
-    let stickers: readonly Sticker[];
-    try {
-      stickers = updateSignal === undefined
-        ? await telegramApi.getCustomEmojiStickers(batch)
-        : await telegramApi.getCustomEmojiStickers(batch, telegramSignal(updateSignal));
-      throwIfUpdateAborted(updateSignal);
-    } catch (error: unknown) {
-      if (updateSignal?.aborted === true) throwIfUpdateAborted(updateSignal);
-      logApiError("resolve custom emoji blacklist packs", error, {
+    const stickers: readonly Sticker[] | undefined = await runTelegramAction({
+      action: "resolve custom emoji blacklist packs",
+      errorContext: {
         chatId: ctx.chat.id,
         actorId,
         batchSize: batch.length,
-      });
+      },
+      execute: (signal?: AbortSignal): Promise<Sticker[]> =>
+        signal === undefined
+          ? telegramApi.getCustomEmojiStickers(batch)
+          : telegramApi.getCustomEmojiStickers(batch, telegramSignal(signal)),
+      map: (result: Sticker[]): readonly Sticker[] => result,
+      fallback: undefined,
+    });
+    if (stickers === undefined) {
       await replyCommandNotice(ctx, texts.replyEmojiQueryFailed);
       return null;
     }
@@ -286,7 +276,7 @@ async function handleBlacklistList(
   const rawPage: string | undefined = restArgs[0];
   const page: number | undefined = rawPage === undefined
     ? 1
-    : parseBlacklistPage(rawPage);
+    : parsePositiveSafeInteger(rawPage);
   if (page === undefined) {
     await replyCommandNotice(ctx, texts.listInvalidPage);
     return;
@@ -384,24 +374,26 @@ async function handleBlacklistMutate({
 
   const changedPacks: string[] = [];
   const unchangedPacks: string[] = [];
-  let allPersisted: boolean = true;
+  const packsToConfirm: string[] = [];
   let hasUnconfirmedPersist: boolean = false;
   let storageFailed: boolean = false;
 
   for (const pack of packs) {
     try {
-      const result: AdPackBlacklistPersistResult = action === "add"
-        ? await persistAdPackBlacklistAdd(kind, pack)
-        : await persistAdPackBlacklistRemove(kind, pack);
-      if (result.changed) changedPacks.push(pack);
-      else unchangedPacks.push(pack);
-      if (!result.persisted) {
-        allPersisted = false;
-        hasUnconfirmedPersist = true;
+      const changed: boolean = action === "add"
+        ? (await addAdPackBlacklistEntry(kind, pack)) === "added"
+        : await removeAdPackBlacklistEntry(kind, pack);
+      if (changed) {
+        changedPacks.push(pack);
+        packsToConfirm.push(pack);
+      } else {
+        unchangedPacks.push(pack);
+        if (requeueUnacknowledgedAdPackBlacklistWrite(kind, pack)) {
+          packsToConfirm.push(pack);
+        }
       }
     } catch (error: unknown) {
       storageFailed = true;
-      allPersisted = false;
       logger.error("Failed to mutate ad pack blacklist:", {
         chatId: ctx.chat.id,
         actorId,
@@ -412,6 +404,25 @@ async function handleBlacklistMutate({
       break;
     }
   }
+
+  if (packsToConfirm.length > 0) {
+    try {
+      if (!(await confirmAdPackBlacklistWritesPersisted(kind, packsToConfirm))) {
+        hasUnconfirmedPersist = true;
+      }
+    } catch (error: unknown) {
+      hasUnconfirmedPersist = true;
+      logger.error("Failed to flush ad pack blacklist writes:", {
+        chatId: ctx.chat.id,
+        actorId,
+        kind,
+        action,
+        packs: packsToConfirm,
+      }, error);
+    }
+  }
+
+  const allPersisted: boolean = !storageFailed && !hasUnconfirmedPersist;
 
   logger.operation("[TelegramCommand] /ad_detect blacklist", {
     chatId: ctx.chat.id,

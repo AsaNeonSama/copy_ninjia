@@ -46,6 +46,9 @@ describe("/qa set 表单会话", () => {
     expect(second!.messageThreadId).toBe(88);
     expect(qaFormSessions.get(CHAT_ID)).toBe(second!);
     expect(qaFormSessions.size).toBe(1);
+
+    closeQaFormSession(first!);
+    expect(qaFormSessions.get(CHAT_ID)).toBe(second!);
   });
 
   test("达到全局上限后拒绝新建，而不是踢掉别人正在填的那张", () => {
@@ -66,8 +69,9 @@ describe("/qa set 表单会话", () => {
       onDiscard: noop,
     })!;
 
-    expect(closeQaFormSession(session)).toBeTrue();
-    expect(closeQaFormSession(session)).toBeFalse();
+    closeQaFormSession(session);
+    expect(qaFormSessions.size).toBe(0);
+    closeQaFormSession(session);
 
     expect(qaFormSessions.size).toBe(0);
     expect(qaFormSessions.get(CHAT_ID)).toBeUndefined();

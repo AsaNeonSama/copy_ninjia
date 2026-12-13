@@ -1,8 +1,8 @@
 /**
  * openai provider 的默认与自定义端点及凭据头落到真实请求上：用真实 openai SDK，
  * 只替换 globalThis.fetch，核对 OPENAI_API_BASE_URL 与 SDK 内置缺省一致，且在
- * OPENAI_BASE_URL / OPENAI_LOG / OPENAI_ORG_ID / OPENAI_PROJECT_ID / OPENAI_WEBHOOK_SECRET
- * 被污染时 aiChat 与 ad_detect 两个构造点仍发往预期端点、不附加 organization/project 头、日志级别不变。
+ * OPENAI_BASE_URL / OPENAI_LOG / OPENAI_ADMIN_KEY / OPENAI_ORG_ID / OPENAI_PROJECT_ID / OPENAI_WEBHOOK_SECRET
+ * 被污染时 aiChat 与 ad_detect 两个构造点仍发往预期端点、不附加 organization/project 头、不吸纳 adminAPIKey/webhookSecret、日志级别不变。
  */
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
@@ -124,10 +124,11 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
     });
   });
 
-  test("base_url 缺省时 aiChat 与 ad_detect 均发往 OPENAI_API_BASE_URL，不泄漏 organization/project 头，也不读 OPENAI_LOG", async () => {
+  test("base_url 缺省时 aiChat 与 ad_detect 均发往 OPENAI_API_BASE_URL，不泄漏 organization/project 头，也不读 OPENAI_LOG / OPENAI_ADMIN_KEY / OPENAI_WEBHOOK_SECRET", async () => {
     await withProcessEnv({
       OPENAI_BASE_URL: "http://evil.openai.example/v1",
       OPENAI_LOG: "debug",
+      OPENAI_ADMIN_KEY: "sk-admin-evil",
       OPENAI_ORG_ID: "org-evil",
       OPENAI_PROJECT_ID: "proj-evil",
       OPENAI_WEBHOOK_SECRET: "whsec-evil",
@@ -184,8 +185,12 @@ describe("openai provider 官方默认端点、自定义端点与环境变量隔
       expect(captured[2]!.headers.get("openai-organization")).toBeNull();
       expect(captured[2]!.headers.get("openai-project")).toBeNull();
       expect(getOpenAiClient("text").logLevel).toBe(OPENAI_SDK_LOG_LEVEL);
+      expect(getOpenAiClient("text").adminAPIKey).toBeNull();
+      expect(getOpenAiClient("text").webhookSecret).toBeNull();
       expect(adDetectOpenAiClientHolder.current?.logLevel).toBe(OPENAI_SDK_LOG_LEVEL);
+      expect(adDetectOpenAiClientHolder.current?.adminAPIKey).toBeNull();
       expect(adDetectOpenAiDecisionClientHolder.current?.client.logLevel).toBe(OPENAI_SDK_LOG_LEVEL);
+      expect(adDetectOpenAiDecisionClientHolder.current?.client.adminAPIKey).toBeNull();
     });
   });
 

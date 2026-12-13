@@ -313,6 +313,53 @@ describe("StateStore", () => {
       await expect(store.flush(1_000, true)).resolves.toBe("flushed");
       expect(attempts).toBe(2);
     });
+
+    test("失败重试退避期间调用 flush(0, true) 取消重试并拒绝挂起的持久化等待者，不令 save() 永久挂起", async () => {
+      let attempts: number = 0;
+      const store = new StateStore({
+        retryDelaysMs: [60],
+        maxAttempts: 3,
+        onRetryError: () => {},
+        writeText: async () => {
+          attempts++;
+          throw new Error("disk hiccup");
+        },
+      });
+
+      const first: Promise<void> = store.save(schema(96));
+      await settleMicrotasks((): boolean => attempts === 1);
+      await settleMicrotasks();
+      const second: Promise<void> = store.save(schema(97));
+      expect(attempts).toBe(1);
+
+      await expect(store.flush(0, true)).resolves.toBe("timedOut");
+      await expect(first).rejects.toThrow("quiesced with zero flush budget");
+      await expect(second).rejects.toThrow("quiesced with zero flush budget");
+
+      // 重试计时器已被清除：时间推进后不会发起新写入。
+      jest.advanceTimersByTime(120);
+      await settleMicrotasks();
+      expect(attempts).toBe(1);
+      await expect(store.save(schema(98))).rejects.toThrow("quiescing");
+    });
+  });
+
+  test("在途写入尚未结算时调用 flush(0, true) 返回 timedOut 但保留在途等待者直至写出结算", async () => {
+    const writes: string[] = [];
+    const release: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const store = new StateStore({
+      writeText: async (_path, content) => {
+        writes.push(content);
+        await release.promise;
+      },
+    });
+
+    const saved: Promise<void> = store.save(schema(99));
+    await waitUntil((): boolean => writes.length === 1);
+    await expect(store.flush(0, true)).resolves.toBe("timedOut");
+    release.resolve();
+    await expect(saved).resolves.toBeUndefined();
+    expect(writes).toHaveLength(1);
   });
 
   test("flush 立即写出后台窗口内的最新值", async () => {

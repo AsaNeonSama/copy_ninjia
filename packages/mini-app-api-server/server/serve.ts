@@ -9,14 +9,14 @@ import {
   miniAppServiceRestartRunnerHolder,
 } from "../../cache/main/miniApp";
 import { getBotMiniAppConfig } from "../../config/bot";
-import { MINI_APP_MAX_UPLOAD_BODY_BYTES } from "../../consts/miniApp";
+import { MINI_APP_MAX_UPLOAD_BODY_BYTES } from "../../consts/miniApp/http";
 import { logger } from "../../infra/logger";
 import type { BotMiniAppConfig } from "../../types/config";
 import {
   clearMiniAppRuntimeSigningKeyPair,
   ensureMiniAppRuntimeSigningKeyPair,
 } from "../auth/handshake";
-import { clearAllMiniAppAuthSessions } from "../auth/session";
+import { clearAllMiniAppAuthSessions } from "../auth/sessionLifecycle";
 import { resetMiniAppTotpMemoryCache } from "../auth/totpStorage";
 import { jsonResponse } from "../libs/response";
 import { deriveMiniAppPublicUrlParts } from "../libs/routePath";

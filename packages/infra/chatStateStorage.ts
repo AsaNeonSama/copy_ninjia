@@ -8,7 +8,12 @@
 
 import { assertStorageAdmission } from "./diskIO/storageAdmission";
 import { canQueueDiskIOBusiness } from "./diskIO/transport";
-import { describeFlushFailure, postWithTransport } from "./diskIO/businessWrite";
+import {
+  describeFlushFailure,
+  nextSafeRevision,
+  postWithTransport,
+  sortByRevisionAsc,
+} from "./diskIO/businessWrite";
 import { storageWriteCost } from "../libs/storageWriteBudget";
 import {
   chatStateCache,
@@ -234,11 +239,8 @@ function encodeCurrentChatState(chatId: number): EncodedChatStateWrite {
  */
 export function queueChatStateWrite(chatId: number): number {
   assertTelegramChatId(chatId, "chat state write");
-  if (!Number.isSafeInteger(chatStateWriteRevision.current + 1)) {
-    throw new Error("Chat-state revision space is exhausted.");
-  }
+  const revision: number = nextSafeRevision(chatStateWriteRevision.current, "Chat-state");
   const encoded: EncodedChatStateWrite = encodeCurrentChatState(chatId);
-  const revision: number = chatStateWriteRevision.current + 1;
   const message: ChatStateWriteDiskMessage = {
     type: "chatStateWrite",
     chatId,
@@ -326,8 +328,7 @@ function replayChatStateWrites(transport: DiskIORecoveryTransport): boolean {
   for (const [chatId, pending] of unacknowledgedChatStateWrites) {
     writes.push({ chatId, revision: pending.revision });
   }
-  writes.sort((left: QueuedChatStateWrite, right: QueuedChatStateWrite): number =>
-    left.revision - right.revision);
+  sortByRevisionAsc(writes, (item: QueuedChatStateWrite): number => item.revision);
   for (const write of writes) {
     const encoded: EncodedChatStateWrite = encodeCurrentChatState(write.chatId);
     const current: UnacknowledgedChatStateWrite | undefined =

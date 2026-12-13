@@ -1,9 +1,7 @@
 import { Fragment } from "react";
 import type React from "react";
-import {
-  MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS,
-  MINI_APP_LANGUAGES,
-} from "../consts/miniApp";
+import { MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS } from "../consts/miniApp/animation";
+import { MINI_APP_LANGUAGES } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { GlobeSvgIcon, MoonSvgIcon, SunSvgIcon } from "../resource";

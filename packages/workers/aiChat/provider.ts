@@ -12,7 +12,7 @@ import {
   resetAiProviderFacades,
 } from "../../cache/workers/aiChat/providerScheduler";
 import { geminiClientCache } from "../../cache/workers/aiChat/gemini";
-import { resetMediaInputSupport } from "../../cache/workers/aiChat/mediaInputSupport";
+import { resetMediaInputSupport } from "./ai/mediaInputSupport";
 import { openAiClientCache } from "../../cache/workers/aiChat/openai";
 import { anthropicClientCache } from "../../cache/workers/aiChat/anthropic";
 import { adoptAgentDeploymentConfig, getAgentDeploymentConfig, requireAgentCapabilityConfig } from "../../config/agent";

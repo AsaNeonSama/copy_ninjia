@@ -26,6 +26,20 @@ import type {
 import { assertCondition, assertContains, assertEqual } from "./installIsolation/assertions";
 import { checkServiceDataRoot, checkServiceObservation, checkServiceProtection } from "./installIsolation/serviceChecks";
 
+/**
+ * 递归扫描配置目录树，断言不存在任何 `.install.` 安装暂存文件残留。
+ *
+ * @param configRoot 待扫描的配置根目录
+ * @param message 发现残留暂存文件时的断言失败消息
+ */
+export function assertNoInstallStagingFiles(configRoot: string, message: string): void {
+  const entries: readonly string[] = readdirSync(configRoot, { recursive: true, encoding: "utf8" });
+  assertCondition(
+    entries.every((entry: string): boolean => !entry.includes(".install.")),
+    message
+  );
+}
+
 /** 校验 Telegram 候选配置校验失败时的回滚与外部备份保留行为。 */
 async function checkTelegramRollback(): Promise<void> {
   const fixture: InstallerFixture = await createFixture();
@@ -59,12 +73,7 @@ async function checkTelegramRollback(): Promise<void> {
   assertContains(manifest, "config/static/bot.json\tmode=640", "备份清单必须记录路径与权限");
   assertCondition(/sha256=[0-9a-f]{64}/.test(manifest), "备份清单必须记录 SHA-256");
   assertContains(await Bun.file(fixture.callLog).text(), "cp-preserve=failure", "属主保留失败分支必须实测");
-  assertCondition(
-    !readdirSync(fixture.configRoot).some(
-      (name: string): boolean => name.includes(".install.")
-    ),
-    "校验失败后不得残留候选配置"
-  );
+  assertNoInstallStagingFiles(fixture.configRoot, "校验失败后不得残留候选配置");
 }
 
 /** 校验候选文件权限收紧失败时 EXIT trap 对候选文件的清理行为。 */
@@ -76,10 +85,7 @@ async function checkStagingPermissionFailureCleanup(): Promise<void> {
     { FAKE_STAGING_CHMOD_FAIL: "1" }
   );
   assertCondition(result.exitCode !== 0, "候选文件权限收紧失败时安装器必须失败");
-  assertCondition(
-    readdirSync(fixture.configRoot).every((name: string): boolean => !name.includes(".install.")),
-    "权限收紧失败也必须由 EXIT trap 清理候选文件"
-  );
+  assertNoInstallStagingFiles(fixture.configRoot, "权限收紧失败也必须由 EXIT trap 清理候选文件");
 }
 
 /** 校验交互中断后重跑安装器并跳过 AI 配置的恢复行为。 */

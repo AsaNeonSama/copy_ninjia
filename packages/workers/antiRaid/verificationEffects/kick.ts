@@ -1,6 +1,6 @@
 /**
  * 私密模式入群秒踢副作用（Anti-Raid Worker 侧）：
- * 核验执行 token、机器人权限、群类型与成员在群状态后执行超级群「只踢不封」或普通群踢出，并在异常时安排退避重试（约束见 `docs/cn/04-invariants.md`）。
+ * 核验执行令牌（`tokenId`）、机器人权限、群类型与成员在群状态后执行超级群「只踢不封」或普通群踢出，并在异常时安排退避重试（约束见 `docs/cn/04-invariants.md`）。
  */
 import { verificationEntries } from "../../../cache/workers/antiRaid/verification";
 import { logger } from "../../../infra/logger";
@@ -14,7 +14,6 @@ import type {
   VerificationDispatcher,
   VerificationEntry,
 } from "../../../types/antiRaid/internal";
-import type { VerificationState } from "../../../types/states/verification";
 import type { KickChatMemberOutcome } from "../../../infra/telegram";
 import { botCanRestrictIn } from "../botPermissions";
 import { resolveChatIsSupergroup } from "../chatKind";
@@ -26,34 +25,37 @@ interface RunKickMemberEffectParams {
   chatId: number;
   /** 待踢出成员 ID。 */
   userId: number;
-  /** 触发本批副作用时捕获的验证状态引用。 */
-  transitionState: VerificationState | undefined;
+  /** 触发本批副作用时捕获的验证状态执行令牌编号（`tokenId`）。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
 
 /**
- * 执行私密模式踢人。transitionState 是整批 effect 捕获的执行 token，任何豁免、
+ * 执行私密模式踢人。expectedTokenId 是整批 effect 捕获的执行令牌，任何豁免、
  * 停管或新一代记录都会让不可逆调用在同步复核处失效。
  * @param params 私密模式踢人副作用执行参数。
  */
 export async function runKickMemberEffect({
   chatId,
   userId,
-  transitionState,
+  expectedTokenId,
   dispatchVerification,
 }: RunKickMemberEffectParams): Promise<void> {
   const key: string = verificationKey(chatId, userId);
   const entry: VerificationEntry | undefined = verificationEntries.get(key);
   if (
-    transitionState?.kind !== "kickPending" ||
-    entry?.state !== transitionState
+    expectedTokenId === undefined ||
+    entry?.state.kind !== "kickPending" ||
+    entry.state.tokenId !== expectedTokenId
   ) return;
+  const isCurrent = (): boolean =>
+    verificationEntries.get(key)?.state.tokenId === expectedTokenId;
   // 确证缺少限制成员权限时只做成员探测：已离群即结算，否则进入退避重试。
   if (botCanRestrictIn(chatId) === false) {
     const presentWithoutPermission: boolean | undefined =
       await probeChatMembership(chatId, userId, telegramApi);
-    if (verificationEntries.get(key)?.state !== transitionState) return;
+    if (!isCurrent()) return;
     if (presentWithoutPermission === false) {
       dispatchVerification(chatId, userId, {
         type: "kickSettled",
@@ -65,24 +67,24 @@ export async function runKickMemberEffect({
       "Lockdown kick was not attempted; the bot is confirmed to lack can_restrict_members there, retaining the pending action and backing off until the permission returns.",
       { chatId, userId }
     );
-    retryTerminalAttempt({ chatId, userId, state: transitionState, dispatchVerification });
+    retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
     return;
   }
   const isSupergroup: boolean | undefined =
     await resolveChatIsSupergroup(chatId);
-  if (verificationEntries.get(key)?.state !== transitionState) return;
+  if (!isCurrent()) return;
   if (isSupergroup === undefined) {
     logger.error(
       "Lockdown kick could not resolve whether the chat is a group or supergroup; retaining the pending action rather than guessing a removal API.",
       { chatId, userId }
     );
-    retryTerminalAttempt({ chatId, userId, state: transitionState, dispatchVerification });
+    retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
     return;
   }
   // 踢人前先探测成员是否仍在群内（超级群「只踢不封」约束见 docs/cn/04-invariants.md）。
   const memberPresentBeforeKick: boolean | undefined =
     await probeChatMembership(chatId, userId, telegramApi);
-  if (verificationEntries.get(key)?.state !== transitionState) return;
+  if (!isCurrent()) return;
   if (memberPresentBeforeKick === false) {
     dispatchVerification(chatId, userId, {
       type: "kickSettled",
@@ -95,17 +97,20 @@ export async function runKickMemberEffect({
       "Lockdown kick could not confirm the member is still present; retaining the pending action rather than issuing a removal that would lift a ban placed in the meantime.",
       { chatId, userId }
     );
-    retryTerminalAttempt({ chatId, userId, state: transitionState, dispatchVerification });
+    retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
     return;
   }
 
-  dispatchVerification(chatId, userId, { type: "kickRequestSent", attemptState: transitionState });
+  dispatchVerification(chatId, userId, {
+    type: "kickRequestSent",
+    attemptTokenId: expectedTokenId,
+  });
   const outcome: KickChatMemberOutcome = await kickChatMemberWithOutcome({
     chatId,
     userId,
     isSupergroup,
   });
-  if (verificationEntries.get(key)?.state !== transitionState) return;
+  if (!isCurrent()) return;
   if (outcome === "kicked" || outcome === "absent") {
     dispatchVerification(chatId, userId, {
       type: "kickSettled",
@@ -115,10 +120,13 @@ export async function runKickMemberEffect({
   }
 
   // 请求失败后重新允许权威豁免替换 token，再用成员探测消除响应丢失的不确定性。
-  dispatchVerification(chatId, userId, { type: "kickRequestFailed", attemptState: transitionState });
+  dispatchVerification(chatId, userId, {
+    type: "kickRequestFailed",
+    attemptTokenId: expectedTokenId,
+  });
   const memberPresent: boolean | undefined =
     await probeChatMembership(chatId, userId, telegramApi);
-  if (verificationEntries.get(key)?.state !== transitionState) return;
+  if (!isCurrent()) return;
   if (memberPresent === false) {
     dispatchVerification(chatId, userId, {
       type: "kickSettled",
@@ -132,5 +140,5 @@ export async function runKickMemberEffect({
       : "Lockdown kick did not settle; retaining the pending action for retry.",
     { chatId, userId, outcome }
   );
-  retryTerminalAttempt({ chatId, userId, state: transitionState, dispatchVerification });
+  retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
 }

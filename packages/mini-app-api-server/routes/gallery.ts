@@ -16,7 +16,7 @@ import {
 import {
   MINI_APP_API_AUTH_POLICY,
   MINI_APP_GALLERY_DOWNLOAD_AUTH_POLICY,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/auth";
 import {
   MINI_APP_DOWNLOAD_TICKET_PARAM,
   MINI_APP_GALLERY_FILE_AUTH_POLICY,
@@ -72,21 +72,25 @@ export const MINI_APP_GALLERY_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_GALLERY_UPLOAD_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostGalleryUploadRoute(ctx.request)
+        handlePostGalleryUploadRoute(ctx.request, ctx.decryptedBodyBytes)
     ),
   },
   "/api/gallery/delete": {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostGalleryDeleteRoute(ctx.request)
+        handlePostGalleryDeleteRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/gallery/download-ticket": {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostGalleryDownloadTicketRoute(ctx.request, ctx.sessionLineageId)
+        handlePostGalleryDownloadTicketRoute(
+          ctx.request,
+          ctx.sessionLineageId,
+          ctx.decryptedBodyText
+        )
     ),
   },
   "/api/gallery/download": {

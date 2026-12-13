@@ -11,12 +11,12 @@ import {
 import type { BoundedResponseResult } from "../../libs/boundedResponse";
 import type { MiniAppEncryptedEnvelope } from "../../types/miniApp/configs";
 import type { MiniAppRouteContext } from "../../types/miniApp/server";
-import { evaluateMiniAppSessionRequestIvs } from "../auth/session";
-import type { MiniAppSessionRequestIvCheckResult } from "../auth/session";
+import { evaluateMiniAppSessionRequestIvs } from "../auth/sessionLookup";
+import type { MiniAppSessionRequestIvCheckResult } from "../auth/sessionLookup";
 import {
   buildMiniAppEnvelopeAad,
   decryptMiniAppBinary,
-  decryptMiniAppText,
+  decryptPrevalidatedMiniAppText,
   parseMiniAppEncryptedEnvelope,
   unsealMiniAppQuery,
 } from "../libs/crypto";
@@ -27,8 +27,9 @@ export type UnwrapEncryptedMiniAppRequestResult =
   | {
     readonly ok: true;
     readonly url: URL;
-    readonly request: Request;
     readonly consumedIvs: readonly string[];
+    readonly decryptedBodyText?: string;
+    readonly decryptedBodyBytes?: Uint8Array;
   }
   | {
     readonly ok: false;
@@ -183,7 +184,7 @@ async function parseIncomingEncryptedBody(
  * - 非 `GET`/`HEAD` 方法一律拒绝 0 字节或不足标签长的空请求体（JSON 路由强制携带 `{ encrypted: true, iv, payload }`；二进制上传路由强制携带 `[12B IV || 密文+16B 标签]`），并绑定 `${METHOD} ${routePath}:req` AAD；
  * - 若匹配密钥纪元的 `seenRequestIvs` 已达上限 `MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS`，返回 `"cap_exceeded"`。
  * @param options 路由上下文、路由路径、对称密钥、IV 集合、二进制模式标记与请求体上限。
- * @returns 解密成功时返回下游 `{ url, request, consumedIvs }`，失败时返回具体拒绝原因。
+ * @returns 解密成功时返回下游 `{ url, consumedIvs, decryptedBodyText?, decryptedBodyBytes? }`（下游处理器沿用原 `ctx.request`，不重建 `Headers`/`Request`），失败时返回具体拒绝原因。
  */
 export async function unwrapEncryptedMiniAppRequest({
   ctx,
@@ -255,18 +256,9 @@ export async function unwrapEncryptedMiniAppRequest({
   }
 
   if (parsedBody === null) {
-    const effectiveRequest: Request =
-      decryptedUrl === ctx.url
-        ? ctx.request
-        : new Request(decryptedUrl.toString(), {
-          method: ctx.request.method,
-          headers: ctx.request.headers,
-          signal: ctx.request.signal,
-        });
     return {
       ok: true,
       url: decryptedUrl,
-      request: effectiveRequest,
       consumedIvs: incomingIvs,
     };
   }
@@ -286,25 +278,18 @@ export async function unwrapEncryptedMiniAppRequest({
     if (decryptedBytes === null) {
       return { ok: false, reason: "invalid" };
     }
-    const headers: Headers = new Headers(ctx.request.headers);
-    headers.delete("content-length");
     return {
       ok: true,
       url: decryptedUrl,
-      request: new Request(decryptedUrl.toString(), {
-        method: ctx.request.method,
-        headers,
-        body: decryptedBytes,
-        signal: ctx.request.signal,
-      }),
       consumedIvs: incomingIvs,
+      decryptedBodyBytes: decryptedBytes,
     };
   }
 
   if (parsedBody.bodyEnvelope === null) {
     return { ok: false, reason: "invalid" };
   }
-  const decryptedText: string | null = await decryptMiniAppText({
+  const decryptedText: string | null = await decryptPrevalidatedMiniAppText({
     cryptoKey,
     encrypted: parsedBody.bodyEnvelope,
     additionalData: requestAad,
@@ -313,17 +298,10 @@ export async function unwrapEncryptedMiniAppRequest({
     return { ok: false, reason: "invalid" };
   }
 
-  const headers: Headers = new Headers(ctx.request.headers);
-  headers.delete("content-length");
   return {
     ok: true,
     url: decryptedUrl,
-    request: new Request(decryptedUrl.toString(), {
-      method: ctx.request.method,
-      headers,
-      body: decryptedText,
-      signal: ctx.request.signal,
-    }),
     consumedIvs: incomingIvs,
+    decryptedBodyText: decryptedText,
   };
 }

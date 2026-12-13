@@ -311,6 +311,46 @@ describe("Disk I/O 批量身份策略读取", () => {
     });
   });
 
+  test("多 ID 批量路径在 pending 为空与单表非空时均准确返回已提交行与未提交叠加", () => {
+    // 三张表 pending 均为空：走免中间 Map 的快路径。
+    const cleanReply: IdentityPoliciesReadReply = readIdentityPolicies({
+      type: "readIdentityPolicies",
+      requestId: 130,
+      ids: [1, 2, 11, 12, 21, 22, 999],
+    });
+    expect(cleanReply.error).toBeUndefined();
+    expect(new Map(cleanReply.whitelist)).toEqual(new Map([
+      [1, whitelistData("白1-已提交")],
+      [2, whitelistData("白2-待覆盖")],
+    ]));
+    expect(new Map(cleanReply.blocklist)).toEqual(new Map([
+      [11, blocklistData("黑11-已提交")],
+      [12, blocklistData("黑12-待覆盖")],
+    ]));
+    expect(
+      new Map(cleanReply.temporaryAdBypass!.map((row: StoredTemporaryAdBypassActivity): [number, StoredTemporaryAdBypassActivity] => [row.id, row]))
+    ).toEqual(new Map([
+      [21, storedBypass(21, 1)],
+      [22, storedBypass(22, 2)],
+    ]));
+
+    // 仅白名单有 pending，其余两表仍为空：各自独立走叠加与快路径。
+    const updatedWhitelist: string = whitelistData("白2-仅白名单覆盖");
+    pendingWhitelistWrites.set(2, { data: updatedWhitelist, revision: 2 });
+    const mixedReply: IdentityPoliciesReadReply = readIdentityPolicies({
+      type: "readIdentityPolicies",
+      requestId: 131,
+      ids: [1, 2, 11, 21],
+    });
+    expect(mixedReply.error).toBeUndefined();
+    expect(new Map(mixedReply.whitelist)).toEqual(new Map([
+      [1, whitelistData("白1-已提交")],
+      [2, updatedWhitelist],
+    ]));
+    expect(mixedReply.blocklist).toEqual([[11, blocklistData("黑11-已提交")]]);
+    expect(mixedReply.temporaryAdBypass).toEqual([storedBypass(21, 1)]);
+  });
+
   test("多 ID 批量路径去重并同时叠加已提交行、未提交新增、覆盖与删除", () => {
     const updatedWhitelist: string = whitelistData("白2-批量覆盖");
     const insertedWhitelist: string = whitelistData("白4-批量新增");

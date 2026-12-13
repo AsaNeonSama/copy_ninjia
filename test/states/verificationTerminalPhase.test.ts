@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isTerminalVerificationPhase,
+  isTerminalVerificationState,
+} from "../../packages/states/verificationPhase";
+import {
   checkingInviterOf,
   exemptOf,
   expellingOf,
-  isTerminalVerificationPhase,
-  isTerminalVerificationState,
   kickedOf,
   kickPendingOf,
 } from "../../packages/states/verification/shared";
@@ -32,12 +34,12 @@ describe("验证终态执行段判定", () => {
 
   test("状态对象版本与 phase 判定是同一组 kind", () => {
     const terminal: readonly VerificationState[] = [
-      kickPendingOf({ label: "杂鱼A", isBot: false, requestedAt: 0, countedJoinAt: undefined, announcementMessageId: undefined }),
-      checkingInviterOf(7, SNAPSHOT),
-      expellingOf("flood", SNAPSHOT),
+      kickPendingOf({ tokenId: 1, label: "杂鱼A", isBot: false, requestedAt: 0, countedJoinAt: undefined, announcementMessageId: undefined }),
+      checkingInviterOf(2, 7, SNAPSHOT),
+      expellingOf({ tokenId: 3, reason: "flood", snapshot: SNAPSHOT }),
     ];
     for (const state of terminal) expect(isTerminalVerificationState(state)).toBeTrue();
-    for (const state of [exemptOf("杂鱼A", false), kickedOf("杂鱼A", false, 0), undefined]) {
+    for (const state of [exemptOf(4, "杂鱼A", false), kickedOf({ tokenId: 5, label: "杂鱼A", isBot: false, kickedAt: 0 }), undefined]) {
       expect(isTerminalVerificationState(state)).toBeFalse();
     }
   });

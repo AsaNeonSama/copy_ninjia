@@ -13,7 +13,6 @@ import {
   collectFullSuiteImportProblems,
   collectInfraLayeringProblems,
   collectStatesPurityProblems,
-  STATES_CLOSURE_OPAQUE_MODULES,
 } from "../../scripts/conventions/moduleBoundaries";
 import { createModuleGraphReader } from "../../scripts/conventions/moduleGraph";
 import type { ModuleGraphReader } from "../../scripts/conventions/moduleGraph";
@@ -34,7 +33,7 @@ function params(relativePath: string, text: string): {
 }
 
 describe("环境变量读取边界", () => {
-  test("两个边界文件之外读 process.env / Bun.env 一律拦下", () => {
+  test("两个边界文件之外读 process.env / Bun.env / import.meta.env 一律拦下", () => {
     expect(collectEnvironmentAccessProblems(params(
       "packages/libs/example.ts",
       "const value = process.env.HOME;"
@@ -43,18 +42,33 @@ describe("环境变量读取边界", () => {
       "packages/libs/example.ts",
       'const value = Bun.env["HOME"];'
     ))).toEqual([expect.stringContaining("reads Bun.env")]);
+    expect(collectEnvironmentAccessProblems(params(
+      "packages/libs/example.ts",
+      "const value = import.meta.env.HOME;"
+    ))).toEqual([expect.stringContaining("reads import.meta.env")]);
+    expect(collectEnvironmentAccessProblems(params(
+      "packages/libs/example.ts",
+      'const value = import.meta["env"]["HOME"];'
+    ))).toEqual([expect.stringContaining("reads import.meta.env")]);
+    expect(collectEnvironmentAccessProblems(params(
+      "packages/libs/example.ts",
+      "const { env } = import.meta;"
+    ))).toEqual([expect.stringContaining("reads import.meta.env")]);
   });
 
   test("consts/paths.ts 与 consts/environment.ts 放行", () => {
     for (const file of ["packages/consts/paths.ts", "packages/consts/environment.ts"]) {
-      expect(collectEnvironmentAccessProblems(params(file, "const v = process.env.HOME;"))).toEqual([]);
+      expect(collectEnvironmentAccessProblems(params(
+        file,
+        "const v1 = process.env.HOME; const v2 = import.meta.env.HOME; const { env } = import.meta;"
+      ))).toEqual([]);
     }
   });
 
-  test("同名属性不误伤：别的对象上的 env 不算", () => {
+  test("同名属性与非 env 元属性不误伤：别的对象上的 env 与 import.meta.url/main 不算", () => {
     expect(collectEnvironmentAccessProblems(params(
       "packages/libs/example.ts",
-      "const value = options.env.HOME; const spawn = { env: {} };"
+      "const value = options.env.HOME; const spawn = { env: {} }; const url = import.meta.url; const main = import.meta.main;"
     ))).toEqual([]);
   });
 });
@@ -121,7 +135,7 @@ describe("packages/states 纯度", () => {
     })).toEqual([]);
   });
 
-  test("直接依赖缓存、infra 与 Worker 桥一律拦下，登记的不透明模块也不能直接引入", () => {
+  test("直接依赖缓存、配置、infra 与 Worker 桥一律拦下", () => {
     const problems: readonly string[] = collectStatesPurityProblems({
       ...params(
         ENTRY_RELATIVE,
@@ -144,13 +158,13 @@ describe("packages/states 纯度", () => {
     })).toEqual([]);
   });
 
-  test("经 libs 间接碰到缓存时拦下并给出引入路径；不透明模块放行，直接依赖不在闭包里重复报", () => {
+  test("经 libs 间接碰到缓存或配置时拦下并给出引入路径，直接依赖不在闭包里重复报", () => {
     const problems: readonly string[] = collectStatesPurityProblems({
       ...params(ENTRY_RELATIVE, 'import { B } from "../libs/y";'),
       closure: closureOf(
         ["packages/libs/y.ts"],
         ["packages/libs/y.ts", "packages/cache/main/x.ts"],
-        ["packages/libs/time.ts", ...STATES_CLOSURE_OPAQUE_MODULES],
+        ["packages/libs/time.ts", "packages/config/time.ts"],
         ["packages/infra/logger.ts"]
       ),
     });
@@ -158,10 +172,13 @@ describe("packages/states 纯度", () => {
       "packages/states/example.ts reaches packages/cache/main/x.ts at runtime " +
       "(packages/states/example.ts -> packages/libs/y.ts -> packages/cache/main/x.ts); " +
       "packages/states/ may only depend on consts, libs, types and other states modules",
+      "packages/states/example.ts reaches packages/config/time.ts at runtime " +
+      "(packages/states/example.ts -> packages/libs/time.ts -> packages/config/time.ts); " +
+      "packages/states/ may only depend on consts, libs, types and other states modules",
     ]);
   });
 
-  test("真实 states 模块：时区快照之后的 holder 不再展开，不登记时会被报出", async () => {
+  test("真实 states 模块：temporaryAdBypass.ts 完整闭包不再依赖时区配置或线程缓存", async () => {
     const projectRoot: string = process.cwd();
     const path: string = join(projectRoot, "packages", "states", "temporaryAdBypass.ts");
     const source: ts.SourceFile = ts.createSourceFile(
@@ -171,20 +188,13 @@ describe("packages/states 纯度", () => {
       true,
       ts.ScriptKind.TS
     );
-    const opaque: ReadonlySet<string> = new Set(
-      STATES_CLOSURE_OPAQUE_MODULES.map((module: string): string => join(projectRoot, module))
-    );
     const reader: ModuleGraphReader = createModuleGraphReader();
-    const bounded: Map<string, string[]> = await reader.boundedModuleClosure(path, opaque);
+    const closure: Map<string, string[]> = await reader.threadModuleClosure(path);
+    const timeConfig: string = join(projectRoot, "packages", "config", "time.ts");
     const holder: string = join(projectRoot, "packages", "cache", "perThread", "time.ts");
-    for (const module of opaque) expect(bounded.has(module)).toBeTrue();
-    expect(bounded.has(holder)).toBeFalse();
-    expect(collectStatesPurityProblems({ projectRoot, path, source, closure: bounded })).toEqual([]);
-
-    const unbounded: Map<string, string[]> = await reader.threadModuleClosure(path);
-    expect(unbounded.has(holder)).toBeTrue();
-    expect(collectStatesPurityProblems({ projectRoot, path, source, closure: unbounded }))
-      .toContainEqual(expect.stringContaining("reaches packages/cache/perThread/time.ts at runtime"));
+    expect(closure.has(timeConfig)).toBeFalse();
+    expect(closure.has(holder)).toBeFalse();
+    expect(collectStatesPurityProblems({ projectRoot, path, source, closure })).toEqual([]);
   });
 });
 

@@ -32,3 +32,32 @@ export function describeFlushFailure(outcome: DomainFlushOutcome): string {
     ? "no per-domain reply"
     : `failed domains: ${outcome.failedDomains.join(", ")}`;
 }
+
+/**
+ * 计算并校验下一个单调递增的安全整数 revision；溢出 `Number.MAX_SAFE_INTEGER` 时抛错拒绝写入。
+ *
+ * @param currentRevision 当前已发布的最大 revision。
+ * @param label 用于构造错误消息的领域名称前缀（如 `"Chat-state"`）。
+ * @returns 校验通过的下一个安全整数 revision。
+ */
+export function nextSafeRevision(currentRevision: number, label: string): number {
+  const nextRevision: number = currentRevision + 1;
+  if (!Number.isSafeInteger(nextRevision)) {
+    throw new Error(`${label} revision space is exhausted.`);
+  }
+  return nextRevision;
+}
+
+/**
+ * 将待重放的未确认写入数组按 `revisionOf` 提取的 revision 升序原地排序并返回原数组。
+ *
+ * @param items 待排序的未确认写入数组。
+ * @param revisionOf 从单条记录提取 revision 的投影函数。
+ * @returns 按 revision 升序排列的原数组。
+ */
+export function sortByRevisionAsc<T>(
+  items: T[],
+  revisionOf: (item: T) => number
+): T[] {
+  return items.sort((left: T, right: T): number => revisionOf(left) - revisionOf(right));
+}

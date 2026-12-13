@@ -8,17 +8,15 @@ import { join } from "node:path";
 import { HOT_PATH_PROFILE_REPEATS } from "../../packages/consts/performance";
 import {
   createHotPathGateFixture,
-  createHotPathGateRuntimeRoot,
   hotPathGateChildEnvironment,
-  removeHotPathGateFixture,
 } from "./hotPaths/gateFixture";
 import type { HotPathGateFixture } from "./hotPaths/gateFixture";
-import { removeMockPath } from "./fullSuite/mockRoot";
+import { createRuntimeRoot, removeMockPath } from "./fullSuite/mockRoot";
 
 const fixture: HotPathGateFixture = await createHotPathGateFixture();
 try {
   for (let round: number = 0; round < HOT_PATH_PROFILE_REPEATS; round++) {
-    const runtimeRoot: string = createHotPathGateRuntimeRoot(fixture);
+    const runtimeRoot: string = createRuntimeRoot(fixture.runRoot);
     try {
       const child: Bun.Subprocess<"ignore", "inherit", "inherit"> = Bun.spawn(
         [Bun.argv[0]!, join(import.meta.dir, "hotPaths.ts"), ...Bun.argv.slice(2)],
@@ -36,5 +34,5 @@ try {
     }
   }
 } finally {
-  removeHotPathGateFixture(fixture);
+  removeMockPath(fixture.runRoot);
 }

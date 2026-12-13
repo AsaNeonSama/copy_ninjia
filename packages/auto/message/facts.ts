@@ -57,11 +57,50 @@ export function resolveSpeaker(message: Message): AiSpeakerSnapshot {
 }
 
 /**
+ * 判断字符串是否全部由 ASCII 码元（`<= 0x7f`）组成。
+ *
+ * @param value 待检测字符串
+ * @returns 全部码元均为 ASCII 时返回 `true`
+ */
+function isAsciiString(value: string): boolean {
+  for (let index: number = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) > 0x7f) return false;
+  }
+  return true;
+}
+
+/**
+ * 零分配比对正文界内区段与纯 ASCII 小写 `@<botUsernameLower>`。
+ * 遇到非 ASCII 码元（如 `U+212A` 折入 ASCII `'k'`）时返回 `"fallback"`，交由 `.toLowerCase()` 处理。
+ *
+ * @param text 消息正文或图注
+ * @param offset `mention` 实体起始偏移（非负且不越界）
+ * @param botUsernameLower 纯 ASCII 且已折小写的机器人用户名（不含 `@`）
+ * @returns 命中返回 `"match"`，不匹配返回 `"mismatch"`，含非 ASCII 码元返回 `"fallback"`
+ */
+function matchAsciiMention(
+  text: string,
+  offset: number,
+  botUsernameLower: string
+): "match" | "mismatch" | "fallback" {
+  // 0x40 是 `@`：仅首个码元匹配 `@` 时继续逐字节比对用户名。
+  if (text.charCodeAt(offset) !== 0x40) return "mismatch";
+  const usernameStart: number = offset + 1;
+  for (let index: number = 0; index < botUsernameLower.length; index += 1) {
+    const code: number = text.charCodeAt(usernameStart + index);
+    if (code > 0x7f) return "fallback";
+    const lower: number = code >= 0x41 && code <= 0x5a ? code + 32 : code;
+    if (lower !== botUsernameLower.charCodeAt(index)) return "mismatch";
+  }
+  return "match";
+}
+
+/**
  * 单次遍历消息实体（正文 `entities` 或媒体 `caption_entities`），同时判定「是否提及本机器人」与
  * 「是否提及他人」，并返回 `consts/auto.ts` 中的共享只读常量（无实体表时返回 `NO_MENTION_FACTS`）。
  *
- * 完整落在文本内且长度大于 `@<botUsername>` 的 `mention` 实体直接记为提及他人；其余实体切片转小写后
- * 与 `@<botUsername>` 比对（对拍见 `test/auto/messageFacts.test.ts`）。
+ * 机器人用户名为纯 ASCII 且 `mention` 实体完整落在正文内时，先按精确长度筛选再逐码元忽略大小写比对，
+ * 遇到非 ASCII 码元、越界实体或非 ASCII 用户名时回退切片转小写比对（对拍见 `test/auto/messageFacts.test.ts`）。
  *
  * @param message Telegram 入站消息
  * @param botId 本机器人用户 ID
@@ -88,19 +127,41 @@ export function resolveMentionFacts(
   let hasOtherMention: boolean = false;
   let botUsernameLower: string | undefined;
   let botMentionLength: number = 0;
+  let botUsernameIsAscii: boolean = false;
   for (const entity of entities) {
     if (entity.type === "mention") {
       if (botUsernameLower === undefined) {
         botUsernameLower = botUsername ? botUsername.toLowerCase() : "";
-        // 没有用户名（含空串）时 botMentionLength 为 -1：两处长度判定都不成立，任何 mention 记为他人。
+        // 没有用户名（含空串）时 botMentionLength 为 -1，任何 mention 均记为他人。
         botMentionLength = botUsernameLower.length === 0 ? -1 : botUsernameLower.length + 1;
+        botUsernameIsAscii = botMentionLength > 0 && isAsciiString(botUsernameLower);
+      }
+      if (botMentionLength < 0) {
+        hasOtherMention = true;
+        continue;
       }
       const mentionEnd: number = entity.offset + entity.length;
-      if (
-        entity.length <= botMentionLength ||
-        entity.offset < 0 ||
-        mentionEnd > text.length
-      ) {
+      const inBounds: boolean = entity.offset >= 0 && entity.length >= 0 && mentionEnd <= text.length;
+      if (botUsernameIsAscii && inBounds) {
+        if (entity.length !== botMentionLength) {
+          hasOtherMention = true;
+          continue;
+        }
+        const matchResult: "match" | "mismatch" | "fallback" = matchAsciiMention(
+          text,
+          entity.offset,
+          botUsernameLower
+        );
+        if (matchResult === "match") {
+          isMentioned = true;
+          continue;
+        }
+        if (matchResult === "mismatch") {
+          hasOtherMention = true;
+          continue;
+        }
+      }
+      if (entity.length <= botMentionLength || !inBounds) {
         const mentionText: string = text.substring(entity.offset, mentionEnd).toLowerCase();
         if (
           mentionText.length === botMentionLength &&

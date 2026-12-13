@@ -23,7 +23,7 @@ import {
   MINI_APP_LOGIN_REQUEST_AAD,
   MINI_APP_LOGIN_RESPONSE_AAD,
   MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH,
-  MINI_APP_SESSION_KEY_BYTES,
+  MINI_APP_SESSION_KEY_BITS,
   MINI_APP_SESSION_KEY_HEADER,
 } from "../../packages/mini-app-frontend/consts/miniAppCrypto";
 import {
@@ -126,7 +126,7 @@ describe("Web Crypto 256-bit 会话加解密与密钥生命周期", () => {
     expect((): Uint8Array => base64ToBytes("")).toThrow(
       MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE
     );
-    for (const byteLen of [1, 2, 3, 12, 16, MINI_APP_SESSION_KEY_BYTES]) {
+    for (const byteLen of [1, 2, 3, 12, 16, MINI_APP_SESSION_KEY_BITS / 8]) {
       const sample: Uint8Array<ArrayBuffer> = new Uint8Array(byteLen);
       for (let i: number = 0; i < byteLen; i += 1) {
         sample[i] = (i * 37 + 13) & 0xff;
@@ -189,7 +189,7 @@ describe("Web Crypto 256-bit 会话加解密与密钥生命周期", () => {
         writable: true,
         value: undefined,
       });
-      for (const byteLen of [0, 1, 2, 3, 12, 16, MINI_APP_SESSION_KEY_BYTES]) {
+      for (const byteLen of [0, 1, 2, 3, 12, 16, MINI_APP_SESSION_KEY_BITS / 8]) {
         const sample: Uint8Array<ArrayBuffer> = new Uint8Array(byteLen);
         for (let i: number = 0; i < byteLen; i += 1) {
           sample[i] = (i * 53 + 7) & 0xff;

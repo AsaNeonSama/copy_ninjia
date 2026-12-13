@@ -228,7 +228,7 @@ export function aiMediaDirectTriggerScenario(): Scenario {
     reply_to_message: repliedTo,
   };
   return {
-    iterations: 300_000,
+    iterations: 8_000_000,
     run: (iterations: number): number => {
       let checksum: number = 0;
       for (let index: number = 0; index < iterations; index += 1) {

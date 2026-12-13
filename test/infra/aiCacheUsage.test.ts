@@ -4,8 +4,6 @@ import { logger } from "../../packages/infra/logger";
 import {
   installAiCacheUsageSink,
   reportAiCacheUsage,
-  reportAiCostUsage,
-  reportAiSearchUsage,
   reportAnthropicUsage,
   reportGeminiUsage,
   reportGeminiDecisionUsage,
@@ -15,6 +13,10 @@ import {
   reportOpenAiResponsesUsage,
   reportXAiUsage,
 } from "../../packages/infra/aiCacheUsage";
+import {
+  reportAiCostUsage,
+  reportAiSearchUsage,
+} from "../../packages/infra/aiCacheUsage/core";
 import type { AiCacheUsage } from "../../packages/types/aiCache";
 
 const reported: AiCacheUsage[] = [];

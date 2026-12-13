@@ -1,5 +1,4 @@
 import type { CommandContext, Context } from "grammy";
-import type { Chat } from "grammy/types";
 import type { AtmosphereTexts } from "../types/atmosphere";
 import type { CachedUser } from "../types/chatState";
 import type { CommandRejectionText } from "../types/commands";
@@ -9,24 +8,19 @@ import { hasWhitelistPermission } from "../infra/identityPolicy/whitelist";
 import { replyCommandNotice } from "../infra/telegram";
 import { SUPER_ADMIN_USER_ID } from "../config/bot";
 import { formatActorLabel } from "../users/userLabel";
-import { channelIdentity, userIdentity, visibleSenderChat } from "../users/visibleSender";
+import { resolveVisibleIdentity } from "../users/visibleSender";
 
 /**
  * 解析命令对外可见的发起身份。sender_chat（频道马甲/频道帖）优先于 from，
- * 普通用户回退到 from；两者都没有时返回 undefined。
+ * 普通用户回退到 ctx.from / ctx.msg.from；两者都没有时返回 undefined。
  *
- * 会话身份取 users/visibleSender.ts 的 visibleSenderChat，两种身份的形状取自同一
- * 模块的 channelIdentity / userIdentity。`/qa set` 在命令侧用本函数记下 openedById，
- * 投递侧用同一个函数算发送者。命令上下文里 `ctx.from === ctx.msg.from`。
+ * 复用 `users/visibleSender.ts` 的 `resolveVisibleIdentity`；`/qa set` 在命令侧用本函数记下 openedById，
+ * 投递侧复用同一套可见发送者规则。命令上下文里 `ctx.from === ctx.msg.from`。
  * @param ctx grammY 命令上下文。
  * @returns 发起命令的可见身份；无法解析时返回 undefined。
  */
 export function resolveCommandActor(ctx: CommandContext<Context>): CachedUser | undefined {
-  const senderChat: Chat | undefined = visibleSenderChat(ctx.msg);
-  if (senderChat !== undefined) return channelIdentity(senderChat);
-  const fromUser: typeof ctx.from = ctx.from;
-  if (fromUser === undefined) return undefined;
-  return userIdentity(fromUser);
+  return resolveVisibleIdentity(ctx.msg, ctx.from);
 }
 
 /**

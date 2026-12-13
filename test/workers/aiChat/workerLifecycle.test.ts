@@ -84,7 +84,11 @@ mock.module("../../../packages/config/stickers", () => ({
   getStickerConfig,
 }));
 mock.module("../../../packages/workers/aiChat/ai/weather", () => ({ startWeatherRefreshLoop, stopWeatherRefreshLoop }));
-mock.module("../../../packages/cache/workers/aiChat/replies", () => ({ sweepAiChatReplyCache }));
+const replyAbortControllers: Map<number, AbortController> = new Map<number, AbortController>();
+mock.module("../../../packages/cache/workers/aiChat/replies", () => ({
+  replyAbortControllers,
+  sweepAiChatReplyCache,
+}));
 mock.module("../../../packages/cache/workers/aiChat/imageGeneration", () => ({ sweepImageGenerationCache }));
 mock.module("../../../packages/workers/aiChat/rollingMemory", () => ({
   flushDirtyMemories,
@@ -129,6 +133,7 @@ const injectedAgentConfig: AgentDeploymentConfig = {
   summary: { provider: "openai", apiKey: "injected-summary-key", baseUrl: undefined, model: "injected-summary" },
   media: { provider: "google", apiKey: "injected-media-key", baseUrl: undefined, model: "injected-media" },
 };
+const { typingHeartbeats } = await import("../../../packages/cache/workers/aiChat/heartbeat");
 const { aiChatWorkerAbortController, aiChatWorkerDrain, aiChatWorkerQuiescing } =
   await import("../../../packages/cache/workers/aiChat/worker");
 
@@ -639,9 +644,32 @@ describe("AI Chat Worker lifecycle", () => {
       expect(recordChatMessage).toHaveBeenCalledTimes(1);
       expect(sweepAiChatReplyCache).toHaveBeenCalledTimes(1);
       expect(sweepImageGenerationCache).toHaveBeenCalledTimes(1);
+      const replyController: AbortController = new AbortController();
+      replyAbortControllers.set(1, replyController);
+      const heartbeatTimer = setInterval((): void => {}, 60_000);
+      typingHeartbeats.set(-1003, {
+        timer: heartbeatTimer,
+        refCount: 1,
+        action: "typing",
+        messageThreadId: undefined,
+        owner: {},
+        sendChain: Promise.resolve(),
+        pendingSend: false,
+        pendingSendDeduplicate: true,
+        lastSentPhase: "typing",
+        lastSentThreadId: undefined,
+        lastSentAt: Date.now(),
+        restUntil: 0,
+        restTimer: null,
+        inflight: new Set(),
+        consecutiveFailures: 0,
+      });
       worker.stopAiChatWorker();
       expect(workerSelf.onmessage).toBeNull();
       expect(stopWeatherRefreshLoop).toHaveBeenCalledTimes(1);
+      expect(replyController.signal.aborted).toBeTrue();
+      expect(replyAbortControllers.size).toBe(0);
+      expect(typingHeartbeats.size).toBe(0);
     } finally {
       globalThis.setInterval = originalSetInterval;
     }

@@ -17,11 +17,15 @@ import {
   MINI_APP_BATCH_KICK_POLL_INTERVAL_MS,
   MINI_APP_CHATS_DEFAULT_PAGE_SIZE,
   MINI_APP_CHATS_PAGE_SIZE_OPTIONS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/chats";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { useComponentStoreApi } from "../libs/componentStore";
 import { truncateDisplayText } from "../libs/formatters";
+import {
+  isMiniAppForeground,
+  subscribeMiniAppForeground,
+} from "../libs/telegram";
 import {
   ArrowLeftSvgIcon,
   ChatsSvgIcon,
@@ -303,11 +307,20 @@ export function ChatsPage({
     if (selectedChatId === null || viewingMessages || !batchKickRunning) {
       return undefined;
     }
-    const timer: ReturnType<typeof setInterval> = setInterval((): void => {
+    const triggerPoll = (): void => {
+      if (!isMiniAppForeground()) {
+        return;
+      }
       void pollRunningBatchKick();
-    }, MINI_APP_BATCH_KICK_POLL_INTERVAL_MS);
+    };
+    const timer: ReturnType<typeof setInterval> = setInterval(
+      triggerPoll,
+      MINI_APP_BATCH_KICK_POLL_INTERVAL_MS
+    );
+    const unsubscribeForeground: () => void = subscribeMiniAppForeground(triggerPoll);
     return (): void => {
       clearInterval(timer);
+      unsubscribeForeground();
     };
   }, [selectedChatId, viewingMessages, batchKickRunning, pollRunningBatchKick]);
 

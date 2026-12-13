@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { staticStringLiteral } from "./staticAccess";
 
 export {
   createTypeCheckProgram,
@@ -52,18 +53,6 @@ export interface RuntimeModuleReference {
   readonly names: readonly string[] | null;
   /** 引用节点在源文件中的起始位置，供报告行号。 */
   readonly start: number;
-}
-
-/**
- * 静态字符串字面量说明符；模板插值与动态表达式不参与判定。
- *
- * @param node 待提取的表达式节点
- * @returns 字符串字面量文本，否则返回 undefined
- */
-function literalSpecifier(node: ts.Expression | undefined): string | undefined {
-  if (node === undefined) return undefined;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  return undefined;
 }
 
 /**
@@ -172,7 +161,7 @@ export function runtimeModuleReferences(source: ts.SourceFile): readonly Runtime
   const references: RuntimeModuleReference[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) {
-      const specifier: string | undefined = literalSpecifier(node.moduleSpecifier);
+      const specifier: string | undefined = staticStringLiteral(node.moduleSpecifier);
       if (specifier === undefined || !isRuntimeModuleEdge(node)) return;
       const clause: ts.ImportClause | undefined = node.importClause;
       const bindings: ts.NamedImportBindings | undefined = clause?.namedBindings;
@@ -188,7 +177,7 @@ export function runtimeModuleReferences(source: ts.SourceFile): readonly Runtime
       return;
     }
     if (ts.isExportDeclaration(node)) {
-      const specifier: string | undefined = literalSpecifier(node.moduleSpecifier);
+      const specifier: string | undefined = staticStringLiteral(node.moduleSpecifier);
       if (specifier === undefined || !isRuntimeModuleEdge(node)) return;
       const clause: ts.NamedExportBindings | undefined = node.exportClause;
       if (clause === undefined || !ts.isNamedExports(clause)) {
@@ -207,7 +196,7 @@ export function runtimeModuleReferences(source: ts.SourceFile): readonly Runtime
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(node.expression) && node.expression.text === "require"))
     ) {
-      const specifier: string | undefined = literalSpecifier(node.arguments[0]);
+      const specifier: string | undefined = staticStringLiteral(node.arguments[0]);
       if (specifier !== undefined) {
         references.push({ specifier, names: loadedBindingNames(source, node), start: node.getStart(source) });
       }

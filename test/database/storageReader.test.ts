@@ -9,7 +9,10 @@ import { join } from "node:path";
 import { inArray } from "drizzle-orm";
 import { storageDatabaseHandle } from "../../packages/cache/workers/diskIO/storageDatabase";
 import { DEFAULT_WHITELIST_PERMISSIONS } from "../../packages/consts/whitelist";
-import { IDENTITY_PREFETCH_CHUNK_MAX_ENTRIES } from "../../packages/consts/identityStorage";
+import {
+  AD_PACK_BLACKLIST_READ_CHUNK_MAX_ENTRIES,
+  IDENTITY_PREFETCH_CHUNK_MAX_ENTRIES,
+} from "../../packages/consts/identityStorage";
 import { encodeChatStateData } from "../../packages/database/codec/chatState";
 import {
   encodeBlocklistEntryData,
@@ -164,6 +167,17 @@ describe("database/interact/reader 预编译读语句", () => {
     expect(
       readStoredAdPackBlacklistMatches(reader, "emoji", ["EmojiSpam_1", "StickerSpam_1"])
     ).toEqual(["EmojiSpam_1"]);
+
+    const maxPacks: readonly string[] = Array.from(
+      { length: AD_PACK_BLACKLIST_READ_CHUNK_MAX_ENTRIES },
+      (_unused: unknown, index: number): string => index === 0 ? "StickerSpam_1" : `MissingPack_${index}`
+    );
+    expect(readStoredAdPackBlacklistMatches(reader, "sticker", maxPacks)).toEqual(["StickerSpam_1"]);
+    expect((): readonly string[] => readStoredAdPackBlacklistMatches(
+      reader,
+      "sticker",
+      [...maxPacks, "OverflowPack"]
+    )).toThrow(`Ad pack blacklist reads accept at most ${AD_PACK_BLACKLIST_READ_CHUNK_MAX_ENTRIES} packs.`);
   });
 
   test("Worker 连接上整套读语句只 prepare 一次，之后每次读取复用", () => {

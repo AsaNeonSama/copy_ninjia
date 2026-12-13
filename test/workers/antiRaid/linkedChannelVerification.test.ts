@@ -48,8 +48,12 @@ const {
   verificationGeneration,
   verificationRevisions,
 } = await import("../../../packages/cache/workers/antiRaid/verification");
-const { linkedChannelFetches, resetLinkedChannelCache, linkedChannels } =
-  await import("../../../packages/cache/workers/antiRaid/linkedChannels");
+const {
+  clearChatLinkedChannelCache,
+  linkedChannelFetches,
+  linkedChannels,
+  resetLinkedChannelCache,
+} = await import("../../../packages/cache/workers/antiRaid/linkedChannels");
 const { fetchChatHasLinkedChannel } = await import(
   "../../../packages/workers/antiRaid/linkedChannel"
 );
@@ -121,6 +125,32 @@ describe("cold linked-channel verification", () => {
     await expect(fresh).resolves.toBeFalse();
     expect(linkedChannels.get(-1001)?.hasLinked).toBeFalse();
     expect(linkedChannelFetches.has(-1001)).toBeFalse();
+  });
+
+  test("单群 clearChatLinkedChannelCache 后陈旧在途查询不写回缓存，其它群不受影响", async () => {
+    const stale: Promise<boolean | undefined> = fetchChatHasLinkedChannel(-1001);
+    const other: Promise<boolean | undefined> = fetchChatHasLinkedChannel(-1002);
+    expect(chatRequests).toHaveLength(2);
+
+    clearChatLinkedChannelCache(-1001);
+    expect(linkedChannelFetches.has(-1001)).toBeFalse();
+    expect(linkedChannelFetches.has(-1002)).toBeTrue();
+
+    chatRequests[0]!.resolve({
+      id: -1001,
+      type: "supergroup",
+      linked_chat_id: -2001,
+    });
+    chatRequests[1]!.resolve({
+      id: -1002,
+      type: "supergroup",
+      linked_chat_id: -2002,
+    });
+    await expect(stale).resolves.toBeUndefined();
+    await expect(other).resolves.toBeTrue();
+    expect(linkedChannels.has(-1001)).toBeFalse();
+    expect(linkedChannels.get(-1002)?.hasLinked).toBeTrue();
+    expect(linkedChannelFetches.size).toBe(0);
   });
 
   test("明确回复频道转发帖在 join 前记为最近评论并直接豁免", () => {
@@ -458,7 +488,7 @@ describe("cold linked-channel verification", () => {
       threadCommentConfirmations.set(`full:${index}`, {
         messageId: index,
         observedAt: 0,
-        expectedState: undefined,
+        expectedTokenId: undefined,
         boundToJoin: false,
         allowFloodTerminalExemption: false,
       });

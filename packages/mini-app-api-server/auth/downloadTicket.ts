@@ -1,5 +1,5 @@
 import { miniAppGalleryDownloadTickets } from "../../cache/main/miniApp";
-import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp";
+import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp/auth";
 import {
   MINI_APP_DOWNLOAD_TICKET_TTL_MS,
   MINI_APP_SESSION_KEY_BYTES,

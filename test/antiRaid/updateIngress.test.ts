@@ -21,6 +21,8 @@ const BOT_ID: number = 999;
 const delivery: { accepts: boolean } = { accepts: true };
 /** 每次投递尝试按顺序记下，不论 Worker 收没收。 */
 const attemptedPosts: AntiRaidWorkerMessage[] = [];
+/** 记录广告检测阶段调用顺序，验证永久白名单短路与非白名单先累计后构建候选的顺序。 */
+const adPipelineOrder: string[] = [];
 const loggerLog = mock((..._args: unknown[]): void => {});
 const loggerError = mock((..._args: unknown[]): void => {});
 
@@ -35,46 +37,59 @@ mock.module("../../packages/antiRaid/workerBridge/controller", () => ({
 }));
 mock.module("../../packages/antiRaid/adCandidate", () => ({
   adDetectionSenderId: (message: Message): number | undefined => message.from?.id,
-  buildAdCandidate: ({ message, now, senderId }: AdDetectionMessageContext): AdCandidateMessage => ({
-    type: "adCandidate",
-    chatId: message.chat.id,
-    senderId,
-    messageId: message.message_id,
-    observedAt: now,
-    text: message.text ?? "",
-    firstName: message.from?.first_name ?? "",
-    lastName: "",
-    username: "",
-    isChannel: false,
-    isForwarded: false,
-    blocked: false,
-    justJoined: false,
-    linkUrls: undefined,
-    stickerSetName: undefined,
-    stickerFileId: undefined,
-    stickerFileUniqueId: undefined,
-    imageFileId: undefined,
-    imageFileUniqueId: undefined,
-    customEmojiIds: undefined,
-    sampleQuote: undefined,
-    sampleReplyTo: undefined,
-  }),
+  buildAdCandidate: ({ message, now, senderId }: AdDetectionMessageContext): AdCandidateMessage => {
+    adPipelineOrder.push(`build:${senderId}:${message.message_id}`);
+    return {
+      type: "adCandidate",
+      chatId: message.chat.id,
+      senderId,
+      messageId: message.message_id,
+      observedAt: now,
+      text: message.text ?? "",
+      firstName: message.from?.first_name ?? "",
+      lastName: "",
+      username: "",
+      isChannel: false,
+      isForwarded: false,
+      blocked: false,
+      justJoined: false,
+      linkUrls: undefined,
+      stickerSetName: undefined,
+      stickerFileId: undefined,
+      stickerFileUniqueId: undefined,
+      imageFileId: undefined,
+      imageFileUniqueId: undefined,
+      customEmojiIds: undefined,
+      sampleQuote: undefined,
+      sampleReplyTo: undefined,
+    };
+  },
 }));
 mock.module("../../packages/antiRaid/temporaryAdBypass", () => ({
-  recordEligibleTemporaryAdBypassActivity: (_context: AdDetectionMessageContext): boolean => false,
+  recordEligibleTemporaryAdBypassActivity: ({ message, senderId }: AdDetectionMessageContext): boolean => {
+    adPipelineOrder.push(`record:${senderId}:${message.message_id}`);
+    return false;
+  },
 }));
 
 const { handleAntiRaidMessageIngress } = await import("../../packages/antiRaid/updateIngress");
 const { adCandidatePostRejected } = await import("../../packages/cache/main/antiRaid/proxy");
+const { identityPolicyCache } = await import("../../packages/cache/main/identityStorage");
+const { SUPER_ADMIN_USER_ID } = await import("../../packages/config/bot");
+const { DEFAULT_WHITELIST_PERMISSIONS } = await import("../../packages/consts/whitelist");
 const { getChatState, getOrCreateChatState } = await import("../../packages/infra/chatStateStorage");
 
 /** 一条开着广告检测的超级群里的普通文本消息；只有 message_id 逐条不同。 */
-function ingest(messageId: number, chatId: number = CHAT_ID): boolean | Promise<boolean> {
+function ingest(
+  messageId: number,
+  chatId: number = CHAT_ID,
+  senderId: number = 42
+): boolean | Promise<boolean> {
   return handleAntiRaidMessageIngress({
     chat: { id: chatId, type: "supergroup", title: "群" },
     message_id: messageId,
     date: 1,
-    from: { id: 42, is_bot: false, first_name: "Zako" },
+    from: { id: senderId, is_bot: false, first_name: "Zako" },
     text: "普通群消息",
   } as Message, BOT_ID, getChatState(chatId));
 }
@@ -91,6 +106,8 @@ function attemptedCandidateIds(): number[] {
 beforeEach((): void => {
   delivery.accepts = true;
   attemptedPosts.length = 0;
+  adPipelineOrder.length = 0;
+  identityPolicyCache.clear();
   loggerLog.mockClear();
   loggerError.mockClear();
   adCandidatePostRejected.current = false;
@@ -160,5 +177,45 @@ describe("广告候选被 Worker 拒收的边沿日志", () => {
     ingest(3, otherChatId);
     expect(loggerLog).toHaveBeenCalledTimes(1);
     expect(adCandidatePostRejected.current).toBeFalse();
+  });
+
+  test("永久白名单在前置短路跳过累计与候选构建，非永久白名单严格保持先累计后构建候选顺序", () => {
+    const whitelistedId: number = 777;
+    identityPolicyCache.set(whitelistedId, {
+      whitelist: {
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: { firstName: "Vip", lastName: "", username: "" },
+      },
+      blocklist: null,
+      temporaryAdBypass: null,
+    });
+    const temporaryBypassId: number = 888;
+    identityPolicyCache.set(temporaryBypassId, {
+      whitelist: null,
+      blocklist: null,
+      temporaryAdBypass: {
+        adBypass: true,
+        adBypassGrantedAt: 1_000,
+        qualifiedDays: 1,
+        sendCount: 11,
+        countedAt: 1_000,
+        qualifiedAt: 1_000,
+      },
+    });
+
+    expect(ingest(1, CHAT_ID, SUPER_ADMIN_USER_ID)).toBe(false);
+    expect(ingest(2, CHAT_ID, whitelistedId)).toBe(false);
+    expect(adPipelineOrder).toEqual([]);
+    expect(attemptedCandidateIds()).toEqual([]);
+
+    expect(ingest(3, CHAT_ID, 42)).toBe(false);
+    expect(ingest(4, CHAT_ID, temporaryBypassId)).toBe(false);
+    expect(adPipelineOrder).toEqual([
+      "record:42:3",
+      "build:42:3",
+      `record:${temporaryBypassId}:4`,
+      `build:${temporaryBypassId}:4`,
+    ]);
+    expect(attemptedCandidateIds()).toEqual([3, 4]);
   });
 });

@@ -25,7 +25,7 @@ import {
   ChatQaCapacityError,
 } from "../infra/qaStore";
 import { forumTopicThreadId } from "../libs/forumTopic";
-import { settleWithinBudget } from "../libs/inflight";
+import { assertTimeoutMs, settleWithinBudget } from "../libs/inflight";
 import { logger } from "../infra/logger";
 import { runOutsideUpdateScope, throwIfUpdateAborted } from "../infra/updateContext";
 import { replyCommandNotice, sendCommandMessage } from "../infra/telegram";
@@ -36,8 +36,8 @@ import type { CachedUser } from "../types/chatState";
 import type { ChatTeardownReason } from "../types/chatTeardown";
 import type { FlushResult } from "../types/lifecycle";
 import type { QaEntry, QaFormIngressResult, QaFormSession } from "../types/qa";
-import type { RichTextMessage } from "../types/telegram";
-import { buildQaBoardKeyboard, buildQaBoardPages } from "./qa/board";
+import { buildQaBoardKeyboard, renderQaBoardPageAt } from "./qa/board";
+import type { RenderedQaBoardPage } from "./qa/board";
 import { claimQaFieldMessage } from "./qa/ingress";
 import { deleteQaForm, editQaForm, sendQaForm } from "./qa/notices";
 import { formatMissingQaQuestionEcho, renderQaFormPrompt } from "./qa/rendering";
@@ -161,14 +161,7 @@ async function settleQaForm(session: QaFormSession, q: string, a: string): Promi
   const formMessageId: number | undefined = session.formMessageId;
   // 同步取得结算资格（closeQaFormSession）后写入；表单保留到回执完成，回执回复到表单上。
   throwIfUpdateAborted();
-  if (!closeQaFormSession(session)) {
-    logger.operation("[TelegramCommand] /qa set form", {
-      chatId,
-      actorId: session.openedById,
-      outcome: "cancelled",
-    });
-    return;
-  }
+  closeQaFormSession(session);
   try {
     let outcome: "created" | "replaced";
     try {
@@ -314,14 +307,13 @@ async function queryQa(ctx: CommandContext<Context>, wanted: string): Promise<vo
     for (const [q, a] of entries) selected.push({ q, a });
   }
   const atmosphere: AtmosphereTexts = chatAtmosphere();
-  const pages: readonly RichTextMessage[] = buildQaBoardPages(selected, atmosphere);
-  const first: RichTextMessage | undefined = pages[0];
-  if (first === undefined) return;
+  const rendered: RenderedQaBoardPage | undefined = renderQaBoardPageAt(selected, 0, atmosphere);
+  if (rendered === undefined) return;
   await sendCommandMessage({
     chatId,
-    text: first.text,
-    entities: first.entities,
-    keyboard: buildQaBoardKeyboard(0, pages.length, atmosphere),
+    text: rendered.message.text,
+    entities: rendered.message.entities,
+    keyboard: buildQaBoardKeyboard(rendered.page, rendered.totalPages, atmosphere),
     replyToMessageId: messageId,
     // 与 /permission query 同一口径的长期保留例外；查不到那条的提示仍走默认清理。
     preserveInGroup: true,
@@ -388,6 +380,7 @@ export function teardownQaInChat(chatId: number, reason: ChatTeardownReason): vo
  * @returns 排空完成或超时结果。
  */
 export async function drainQaForms(timeoutMs: number): Promise<FlushResult> {
+  assertTimeoutMs(timeoutMs, "QA form drain timeout");
   if (qaFormSessions.size === 0) return "flushed";
   if (timeoutMs <= 0) return "timedOut";
   const deletions: Promise<void>[] = [];

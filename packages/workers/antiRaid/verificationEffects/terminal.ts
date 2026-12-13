@@ -18,7 +18,6 @@ import { verificationKey } from "../../../libs/verificationKey";
 import { isMessageDeletionSettled } from "../../../libs/messageDeletion";
 import type { VerificationDispatcher, VerificationEntry } from "../../../types/antiRaid/internal";
 import type {
-  CheckingInviterState,
   ExpelSnapshot,
   ExpellingState,
   VerificationEffect,
@@ -43,31 +42,36 @@ interface RunRecheckInviterEffectParams {
   userId: number;
   /** 拉人者终核副作用描述符。 */
   effect: Extract<VerificationEffect, { kind: "recheckInviter" }>;
+  /** 触发本批副作用时捕获的执行令牌编号（`tokenId`）。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
 
 /**
- * 只为仍匹配快照的 checkingInviter 终态执行拉人者终核。
+ * 只为仍匹配令牌与快照的 checkingInviter 终态执行拉人者终核。
  * @param params 拉人者终核执行参数。
  */
 export async function runRecheckInviterEffect({
   chatId,
   userId,
   effect,
+  expectedTokenId,
   dispatchVerification,
 }: RunRecheckInviterEffectParams): Promise<void> {
   const expectedState: VerificationState | undefined =
     verificationEntries.get(verificationKey(chatId, userId))?.state;
   if (
+    expectedTokenId === undefined ||
     expectedState?.kind !== "checkingInviter" ||
+    expectedState.tokenId !== expectedTokenId ||
     expectedState.snapshot !== effect.snapshot
   ) return;
   await recheckInviterThenSettle({
     chatId,
     userId,
     inviterId: effect.inviterId,
-    expectedState,
+    expectedTokenId,
     dispatchVerification,
   });
 }
@@ -80,18 +84,21 @@ interface RunExpelEffectParams {
   userId: number;
   /** 踢出副作用描述符，携带处置原因。 */
   effect: Extract<VerificationEffect, { kind: "expel" }>;
+  /** 触发本批副作用时捕获的执行令牌编号（`tokenId`）。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
 
 /**
- * 执行仍匹配快照的处置终态，并为未结算动作安排有上限的指数退避。
+ * 执行仍匹配令牌与快照的处置终态，并为未结算动作安排有上限的指数退避。
  * @param params 踢出处置终态执行参数。
  */
 export async function runExpelEffect({
   chatId,
   userId,
   effect,
+  expectedTokenId,
   dispatchVerification,
 }: RunExpelEffectParams): Promise<void> {
   const key: string = verificationKey(chatId, userId);
@@ -100,7 +107,9 @@ export async function runExpelEffect({
   const reason: VerificationExpelReason = effect.reason;
   if (
     entry === undefined ||
+    expectedTokenId === undefined ||
     expectedState?.kind !== "expelling" ||
+    expectedState.tokenId !== expectedTokenId ||
     expectedState.reason !== reason ||
     expectedState.snapshot !== effect.snapshot
   ) return;
@@ -117,11 +126,11 @@ export async function runExpelEffect({
     const removal: ExpelRemovalOutcome = await probeBlockedMember(
       chatId,
       userId,
-      (): boolean => verificationEntries.get(key)?.state === expectedState
+      (): boolean => verificationEntries.get(key)?.state.tokenId === expectedTokenId
     );
     if (removal === "stale") return;
     if (removal !== "absent") {
-      retryTerminalAttempt({ chatId, userId, state: expectedState, dispatchVerification });
+      retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
       return;
     }
     dispatchVerification(chatId, userId, { type: "expelSettled" });
@@ -139,20 +148,19 @@ export async function runExpelEffect({
     snapshot: effect.snapshot,
     reason,
     canRestrict: !permissionBlocked,
-    expectedState,
+    expectedTokenId,
     dispatchVerification,
   });
-  if (settled && verificationEntries.get(key)?.state === expectedState) {
+  const liveState: VerificationState | undefined = verificationEntries.get(key)?.state;
+  if (liveState?.kind !== "expelling" || liveState.tokenId !== expectedTokenId) return;
+  if (settled) {
     dispatchVerification(chatId, userId, { type: "expelSettled" });
     return;
   }
-  if (
-    verificationEntries.get(key)?.state !== expectedState ||
-    expectedState.successNoticeSent === true
-  ) return;
+  if (liveState.successNoticeSent === true) return;
 
   // 成功播报已发送时等待落盘回执；只有未结算处置才进入本地指数退避。
-  retryTerminalAttempt({ chatId, userId, state: expectedState, dispatchVerification });
+  retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
 }
 
 /** `recheckInviterThenSettle` 核对拉人者管理员身份并结算的参数。 */
@@ -163,8 +171,8 @@ interface RecheckInviterThenSettleParams {
   userId: number;
   /** 拉人者用户 ID。 */
   inviterId: number;
-  /** 发起终核时持有的 `checkingInviter` 状态对象。 */
-  expectedState: CheckingInviterState;
+  /** 发起终核时持有的 `checkingInviter` 执行令牌编号（`tokenId`）。 */
+  expectedTokenId: number;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
@@ -177,13 +185,13 @@ async function recheckInviterThenSettle({
   chatId,
   userId,
   inviterId,
-  expectedState,
+  expectedTokenId,
   dispatchVerification,
 }: RecheckInviterThenSettleParams): Promise<void> {
   const inviterIsAdmin: boolean | undefined = await isChatAdmin(chatId, inviterId, "verification inviter");
-  if (verificationEntries.get(verificationKey(chatId, userId))?.state !== expectedState) return;
+  if (verificationEntries.get(verificationKey(chatId, userId))?.state.tokenId !== expectedTokenId) return;
   if (inviterIsAdmin === undefined) {
-    retryTerminalAttempt({ chatId, userId, state: expectedState, dispatchVerification });
+    retryTerminalAttempt({ chatId, userId, expectedTokenId, dispatchVerification });
     return;
   }
   dispatchVerification(chatId, userId, { type: "timeoutInviterVerdict", inviterIsAdmin });
@@ -205,18 +213,18 @@ interface ExpelMemberParams {
    * 失败时结局按「没踢动」结算。
    */
   canRestrict: boolean;
-  /** 发起处置时持有的 `expelling` 状态对象。 */
-  expectedState: ExpellingState;
+  /** 发起处置时持有的 `expelling` 执行令牌编号（`tokenId`）。 */
+  expectedTokenId: number;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
 
 /**
  * 跨落盘重放的终态在踢人前重新确认成员仍在群里。查询失败不等于不在群，
- * 也不足以授权破坏性操作；每个 await 后都用状态对象同一性拒绝迟到结果。
+ * 也不足以授权破坏性操作；每个 await 后都用状态执行令牌复核拒绝迟到结果。
  * @param chatId 群组 ID。
  * @param userId 待踢出成员 ID。
- * @param isCurrent 状态对象同一性复核闭包。
+ * @param isCurrent 执行令牌复核闭包。
  * @returns 本轮踢人尝试的结局。
  */
 async function kickPresentMember(
@@ -248,7 +256,7 @@ async function kickPresentMember(
  * failed（与请求被拒的结局一致），探测期间状态被替换为 stale。
  * @param chatId 群组 ID。
  * @param userId 待探测成员 ID。
- * @param isCurrent 状态对象同一性复核闭包。
+ * @param isCurrent 执行令牌复核闭包。
  * @returns 探测结局（`absent`、`failed` 或 `stale`）。
  */
 async function probeBlockedMember(
@@ -270,7 +278,7 @@ interface DeleteVerificationMessagesOptions {
   readonly userId: number;
   /** 踢出终态冻结的待验证快照。 */
   readonly snapshot: ExpelSnapshot;
-  /** 状态对象同一性检查；每次删除前调用，拒绝替换后的迟到处理。 */
+  /** 执行令牌检查；每次删除前调用，拒绝替换后的迟到处理。 */
   readonly isCurrent: () => boolean;
 }
 
@@ -335,13 +343,17 @@ async function expelMember({
   snapshot,
   reason,
   canRestrict,
-  expectedState,
+  expectedTokenId,
   dispatchVerification,
 }: ExpelMemberParams): Promise<boolean> {
   const key: string = verificationKey(chatId, userId);
+  const currentExpellingState = (): ExpellingState | undefined => {
+    const state: VerificationState | undefined = verificationEntries.get(key)?.state;
+    return state?.kind === "expelling" && state.tokenId === expectedTokenId ? state : undefined;
+  };
+  const stillCurrent = (): boolean => currentExpellingState() !== undefined;
   const initialEntry: VerificationEntry | undefined = verificationEntries.get(key);
-  if (initialEntry?.state !== expectedState) return false;
-  const stillCurrent = (): boolean => verificationEntries.get(key)?.state === expectedState;
+  if (initialEntry === undefined || !stillCurrent()) return false;
   let removalOutcome: ExpelRemovalOutcome = "failed";
   if (reason === "flood") {
     removalOutcome = canRestrict
@@ -354,7 +366,7 @@ async function expelMember({
     : await deleteVerificationMessages({ chatId, userId, snapshot, isCurrent: stillCurrent });
   if (cleanup === null) return false;
   const entry: VerificationEntry | undefined = verificationEntries.get(key);
-  if (entry?.state !== expectedState) return false;
+  if (entry === undefined || !stillCurrent()) return false;
   // 只在真的一条不剩时置位；欠着账就留给下一轮重试（见 VerificationEntry.cleanupSettled）。
   if (cleanup.missed === 0) entry.cleanupSettled = true;
   if (reason !== "flood") {
@@ -363,18 +375,19 @@ async function expelMember({
       : await probeBlockedMember(chatId, userId, stillCurrent);
     if (removalOutcome === "stale") return false;
   }
+  const currentState: ExpellingState | undefined = currentExpellingState();
+  if (currentState === undefined) return false;
   // 已不在群内时：若上一轮已由机器人踢出但未完成播报（removalConfirmed），继续补发播报；否则静默结算。
   const kicked: boolean = removalOutcome === "kicked" ||
-    (removalOutcome === "absent" && expectedState.removalConfirmed === true);
-  if (removalOutcome === "absent" && !kicked) return stillCurrent();
-  if (!stillCurrent()) return false;
+    (removalOutcome === "absent" && currentState.removalConfirmed === true);
+  if (removalOutcome === "absent" && !kicked) return true;
 
   const unconfirmed: boolean = removalOutcome === "unconfirmed" || removalOutcome === "kindUnknown";
   const shouldSendNotice: boolean = kicked
-    ? expectedState.successNoticeSent !== true
+    ? currentState.successNoticeSent !== true
     : unconfirmed
-      ? expectedState.unconfirmedNoticeSent !== true
-      : expectedState.failureNoticeSent !== true;
+      ? currentState.unconfirmedNoticeSent !== true
+      : currentState.failureNoticeSent !== true;
   const noticeMessageId: number | undefined = shouldSendNotice
     ? await runTelegramAction({
       action: "send message",

@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect } from "react";
+import { Fragment, memo, useCallback } from "react";
 import type React from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -11,6 +11,7 @@ import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { buildAdBlacklistPackUrl } from "../libs/adBlacklistPackInput";
 import { copyMiniAppText, openMiniAppTelegramLink } from "../libs/telegram";
+import { useModalEscapeKey } from "../libs/useModalEscapeKey";
 import {
   AlertSvgIcon,
   CloseSvgIcon,
@@ -32,30 +33,12 @@ import type {
 } from "../types/miniApp/adBlacklists";
 import type { MiniAppLanguage } from "../types/miniApp/ui";
 import { LoadingDotsWave } from "./animations/LoadingDotsWave";
-import { useModalBodyScrollLock } from "./animations/TabHeightSizer";
 import {
   useClosingSnapshot,
   useDelayedUnmount,
 } from "./animations/useDelayedUnmount";
 import type { DelayedUnmountState } from "./animations/useDelayedUnmount";
 import { GalleryImageSkeleton } from "./skeletons/GalleryImageSkeleton";
-
-/** 支持监听全局 `keydown` 以响应 `Escape` 键关闭弹窗的文档最小接口。 */
-interface KeydownEventLike {
-  readonly key?: string;
-}
-
-/** 支持注册与移除 `keydown` 事件监听的文档宿主最小接口。 */
-interface KeydownDocumentHost {
-  readonly addEventListener?: (
-    type: "keydown",
-    listener: (event: KeydownEventLike) => void
-  ) => void;
-  readonly removeEventListener?: (
-    type: "keydown",
-    listener: (event: KeydownEventLike) => void
-  ) => void;
-}
 
 /** `AdBlacklistPreviewModal` 组件属性参数。 */
 export interface AdBlacklistPreviewModalProps {
@@ -140,28 +123,14 @@ function AdBlacklistPreviewModalView({
   );
   const displayError: string | null = useClosingSnapshot(previewError, isOpen);
 
-  useModalBodyScrollLock(displayTarget !== null);
-
-  useEffect((): (() => void) | undefined => {
-    if (!isOpen) {
-      return undefined;
+  const handleEscape: () => boolean = useCallback((): boolean => {
+    if (useMiniAppStore.getState().confirmModal !== null) {
+      return false;
     }
-    const doc: KeydownDocumentHost | undefined = (
-      globalThis as { readonly document?: KeydownDocumentHost }
-    ).document;
-    if (typeof doc?.addEventListener !== "function") {
-      return undefined;
-    }
-    const handleKeyDown = (event: KeydownEventLike): void => {
-      if (event.key === "Escape") {
-        closePreview();
-      }
-    };
-    doc.addEventListener("keydown", handleKeyDown);
-    return (): void => {
-      doc.removeEventListener?.("keydown", handleKeyDown);
-    };
-  }, [closePreview, isOpen]);
+    closePreview();
+    return true;
+  }, [closePreview]);
+  useModalEscapeKey(isOpen, handleEscape);
 
   const handleBackdropClick: (event: React.MouseEvent<HTMLDivElement>) => void =
     useCallback(

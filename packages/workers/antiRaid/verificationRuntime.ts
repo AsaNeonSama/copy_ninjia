@@ -9,6 +9,7 @@ import {
   VERIFICATION_TIMEOUT_MS,
 } from "../../consts/antiRaid/verification";
 import {
+  allocateVerificationTokenId,
   canAdmitVerificationRevision,
   deferredVerificationRecords,
   threadCommentConfirmations,
@@ -58,7 +59,7 @@ import {
   isPersistedVerificationState,
   verificationSnapshot,
 } from "./verificationSnapshot";
-import { isTerminalVerificationPhase } from "../../states/verification/shared";
+import { isTerminalVerificationPhase } from "../../states/verificationPhase";
 import {
   reportVerificationRevisionCapacity,
   reportVerificationRuntimeCapacity,
@@ -125,14 +126,20 @@ export function dispatchVerification(
   const entry: VerificationEntry | undefined = verificationEntries.get(key);
   const previousWasPersisted: boolean =
     isPersistedVerificationState(entry?.state);
+  const previousTokenId: number | undefined = entry?.state.tokenId;
   const {
     next,
     effects,
     snapshotChanged = false,
     rescheduleTimer = false,
     retainPersistedSnapshot = false,
-  }: VerificationTransition = transitionVerification(entry?.state, event);
-  if (next !== entry?.state) {
+  }: VerificationTransition = transitionVerification(
+    entry?.state,
+    event,
+    allocateVerificationTokenId
+  );
+  const tokenChanged: boolean = next?.tokenId !== previousTokenId;
+  if (tokenChanged) {
     if (entry?.state.kind !== next?.kind && next?.kind === "expelling") {
       logger.info(
         "Join verification failed.",
@@ -152,11 +159,14 @@ export function dispatchVerification(
         challenge: undefined,
       });
     }
-  } else if (rescheduleTimer && entry !== undefined && next !== undefined) {
-    if (entry.timer !== undefined) clearTimeout(entry.timer);
-    entry.timer = startVerificationTimer(chatId, userId, next);
+  } else if (entry !== undefined && next !== undefined) {
+    entry.state = next;
+    if (rescheduleTimer) {
+      if (entry.timer !== undefined) clearTimeout(entry.timer);
+      entry.timer = startVerificationTimer(chatId, userId, next);
+    }
   }
-  if (snapshotChanged || next !== entry?.state) {
+  if (snapshotChanged || tokenChanged) {
     if (retainPersistedSnapshot) {
       publishVerificationDeferred(chatId, userId);
     } else {
@@ -331,7 +341,11 @@ export function adoptVerifications(message: AdoptVerificationsMessage): void {
     verificationRevisions.set(key, { revision: record.revision });
     // 快照 → 状态的形状转换是纯逻辑，留在 states/verification/adopt.ts；本函数
     // 只负责计时器、提醒与补投这些有副作用的部分。
-    const state: VerificationState = adoptVerificationState(record, now);
+    const state: VerificationState = adoptVerificationState(
+      record,
+      now,
+      allocateVerificationTokenId
+    );
     // 同代增量重放先清旧 timer。
     const previousEntry: VerificationEntry | undefined = verificationEntries.get(key);
     if (previousEntry?.timer !== undefined) clearTimeout(previousEntry.timer);

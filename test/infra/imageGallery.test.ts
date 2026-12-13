@@ -748,4 +748,94 @@ describe("readOrLoadRandomImageGalleryCache 有界并发 lstat、并发消失跳
       }
     }
   });
+
+  test("operations 透传非消失类文件系统错误并妥善处理列表目录消失与删除 TOCTOU 消失竞态", async () => {
+    const root: string = temporaryRoot();
+    const faultRoot: string = temporaryRoot();
+    const loopA: string = join(faultRoot, "loop-a");
+    const loopB: string = join(faultRoot, "loop-b");
+    symlinkSync(loopB, loopA);
+    symlinkSync(loopA, loopB);
+    const eloopPath: string = join(loopA, "entry");
+
+    // 1. pickRandomImage：读取目录失败为非 ENOENT/ENOTDIR（ELOOP）时原样上抛。
+    await expect(pickRandomImage(loopA)).rejects.toMatchObject({ code: "ELOOP" });
+
+    // 2. pickRandomImage / statRandomImageFile / listRandomImageGalleryEntries：lstat 报非消失类错误（ELOOP）时原样上抛。
+    const fileName: string = `${"a".repeat(64)}.png`;
+    await Bun.write(join(root, fileName), "img");
+    await prepareRandomImageDir(root);
+    joinOverride = (...paths: string[]): string =>
+      paths.length === 2 && paths[0] === root && paths[1] === fileName ? eloopPath : join(...paths);
+    await expect(pickRandomImage(root)).rejects.toMatchObject({ code: "ELOOP" });
+    await expect(statRandomImageFile(root, fileName)).rejects.toMatchObject({ code: "ELOOP" });
+    randomImageGalleryCache.current = null;
+    await expect(listRandomImageGalleryEntries(root)).rejects.toMatchObject({ code: "ELOOP" });
+    joinOverride = null;
+
+    // 2.5 statRandomImageFile：目标变为非普通文件（目录或符号链接）时移除缓存并返回 null。
+    await Bun.file(join(root, fileName)).delete();
+    mkdirSync(join(root, fileName));
+    expect(await statRandomImageFile(root, fileName)).toBeNull();
+    expect(randomImageDirectoryCache.current?.names).toEqual([]);
+    rmSync(join(root, fileName), { recursive: true, force: true });
+    await Bun.write(join(root, fileName), "img");
+
+    // 3. listRandomImageGalleryEntries：isRandomImageDirectory 通过后目录在加载画廊缓存前消失，清缓存并返回 null。
+    const vanishedDir: string = join(faultRoot, "vanished-dir");
+    const realBunFile: typeof Bun.file = Bun.file;
+    const fileSpy = spyOn(Bun, "file").mockImplementation(((path: unknown, options?: unknown): Bun.BunFile => {
+      if (path === vanishedDir) {
+        return {
+          stat: async (): Promise<{ isDirectory: () => boolean }> => ({ isDirectory: (): boolean => true }),
+        } as unknown as Bun.BunFile;
+      }
+      return realBunFile(path as string, options as never);
+    }) as typeof Bun.file);
+    try {
+      expect(await listRandomImageGalleryEntries(vanishedDir)).toBeNull();
+    } finally {
+      fileSpy.mockRestore();
+    }
+
+    // 4. deleteRandomImageFile：stat 通过后文件在 delete 前被并发删除（TOCTOU ENOENT）时清缓存并返回 false。
+    await prepareRandomImageDir(root);
+    const targetPath: string = join(root, fileName);
+    const toctouSpy = spyOn(Bun, "file").mockImplementation(((path: unknown, options?: unknown): Bun.BunFile => {
+      const file: Bun.BunFile = realBunFile(path as string, options as never);
+      if (path !== targetPath) return file;
+      return {
+        delete: async (): Promise<void> => {
+          await file.delete();
+          await file.delete();
+        },
+      } as unknown as Bun.BunFile;
+    }) as typeof Bun.file);
+    try {
+      expect(await deleteRandomImageFile(root, fileName)).toBeFalse();
+      expect(randomImageDirectoryCache.current?.names).toEqual([]);
+      expect(await listRandomImageGalleryEntries(root)).toEqual([]);
+    } finally {
+      toctouSpy.mockRestore();
+    }
+
+    // 5. deleteRandomImageFile：delete 遇到非消失类 I/O 错误时原样上抛。
+    await Bun.write(targetPath, "img");
+    await prepareRandomImageDir(root);
+    const ioErrorSpy = spyOn(Bun, "file").mockImplementation(((path: unknown, options?: unknown): Bun.BunFile => {
+      if (path === targetPath) {
+        return {
+          delete: async (): Promise<void> => {
+            throw Object.assign(new Error("delete denied"), { code: "EACCES" });
+          },
+        } as unknown as Bun.BunFile;
+      }
+      return realBunFile(path as string, options as never);
+    }) as typeof Bun.file);
+    try {
+      await expect(deleteRandomImageFile(root, fileName)).rejects.toMatchObject({ code: "EACCES" });
+    } finally {
+      ioErrorSpy.mockRestore();
+    }
+  });
 });

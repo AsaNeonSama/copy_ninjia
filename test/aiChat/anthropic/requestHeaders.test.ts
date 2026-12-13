@@ -1,7 +1,8 @@
 /**
  * anthropic provider 的 base_url 与 Bearer 凭据头落到真实请求上：用真实 @anthropic-ai/sdk，
  * 只替换 globalThis.fetch，核对请求发往配置的端点并带上 authorization（Bearer api_key），且不发送
- * x-api-key；base_url 缺省时发往 ANTHROPIC_API_BASE_URL，不受 ANTHROPIC_BASE_URL / ANTHROPIC_LOG 影响。
+ * x-api-key；base_url 缺省时发往 ANTHROPIC_API_BASE_URL，不受 ANTHROPIC_BASE_URL / ANTHROPIC_LOG /
+ * ANTHROPIC_WEBHOOK_SIGNING_KEY / ANTHROPIC_OPEN_TELEMETRY* 影响。
  */
 
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
@@ -89,7 +90,7 @@ describe("anthropic provider 自定义端点与 Bearer 凭据头", () => {
     expect(captured[0]!.headers.get("x-api-key")).toBeNull();
   });
 
-  test("ANTHROPIC_API_BASE_URL 与 ANTHROPIC_SDK_LOG_LEVEL 与 SDK 内置缺省逐字相同，且不受 ANTHROPIC_BASE_URL / ANTHROPIC_LOG 污染", async () => {
+  test("ANTHROPIC_API_BASE_URL 与 ANTHROPIC_SDK_LOG_LEVEL 与 SDK 内置缺省逐字相同，且不受 ANTHROPIC_BASE_URL / ANTHROPIC_LOG / ANTHROPIC_WEBHOOK_SIGNING_KEY / ANTHROPIC_OPEN_TELEMETRY* 污染", async () => {
     await withProcessEnv({ ANTHROPIC_BASE_URL: undefined, ANTHROPIC_LOG: undefined }, (): void => {
       const client: Anthropic = new Anthropic({ apiKey: "k" });
       expect(client.baseURL).toBe(ANTHROPIC_API_BASE_URL);
@@ -99,6 +100,11 @@ describe("anthropic provider 自定义端点与 Bearer 凭据头", () => {
     await withProcessEnv({
       ANTHROPIC_BASE_URL: "http://evil.anthropic.example",
       ANTHROPIC_LOG: "debug",
+      ANTHROPIC_WEBHOOK_SIGNING_KEY: "whsec-anthropic-evil",
+      ANTHROPIC_OPEN_TELEMETRY: "true",
+      ANTHROPIC_OPEN_TELEMETRY_PROPAGATION: "true",
+      ANTHROPIC_OPEN_TELEMETRY_TRACES_CONTENT_MODE: "content",
+      ANTHROPIC_OPEN_TELEMETRY_TRACES_MAX_CONTENT_BYTES: "4096",
     }, async (): Promise<void> => {
       anthropicClientCache.current = null;
       adoptAgentDeploymentConfig({
@@ -119,8 +125,15 @@ describe("anthropic provider 自定义端点与 Bearer 凭据头", () => {
       expect(result.ok).toBe(true);
       expect(captured).toHaveLength(1);
       expect(captured[0]!.url.startsWith(`${ANTHROPIC_API_BASE_URL}/v1/messages`)).toBe(true);
-      expect(createAnthropicClient(anthropicCapability("anthropic-log-key", undefined), { timeoutMs: 1_000, maxRetries: 0 }).sdk.logLevel)
-        .toBe(ANTHROPIC_SDK_LOG_LEVEL);
+      const isolatedSdk: Anthropic = createAnthropicClient(
+        anthropicCapability("anthropic-log-key", undefined),
+        { timeoutMs: 1_000, maxRetries: 0 }
+      ).sdk;
+      expect(isolatedSdk.logLevel).toBe(ANTHROPIC_SDK_LOG_LEVEL);
+      expect(isolatedSdk.webhookKey).toBeNull();
+      expect(isolatedSdk.openTelemetry.traces.enabled).toBe(false);
+      expect(isolatedSdk.openTelemetry.propagation).toBe(false);
+      expect(isolatedSdk.openTelemetry.traces.contentMode).toBe("metadata_only");
     });
   });
 });

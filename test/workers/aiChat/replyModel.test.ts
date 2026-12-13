@@ -14,7 +14,7 @@ import { DEFAULT_AI_PERSONA } from "../../../packages/consts/aiChat/prompts/pers
  * 与 test/aiChat/openai/replySession.test.ts 分别覆盖。
  */
 
-import { beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Mock } from "bun:test";
 import { loggerStub } from "../../helpers/loggerMock";
 import { AI_CHAT_AGENT_ROLE_INSTRUCTION } from "../../../packages/consts/aiChat/prompts/agent";
@@ -96,6 +96,12 @@ const session: AiReplySession = {
 
 const callToolMock = mock((name: string): string => JSON.stringify({ error: `Unknown tool: ${name}` }));
 const loggerErrorMock = mock((..._args: unknown[]): void => {});
+let timeSentenceTick: number = 0;
+function currentTimeSentenceStub(): string {
+  timeSentenceTick += 1;
+  return `当前实际时间：2026-01-01 00:00:${String(timeSentenceTick).padStart(2, "0")}。`;
+}
+const currentTimeSentenceMock = mock(currentTimeSentenceStub);
 
 mock.module("../../../packages/workers/aiChat/provider", () => ({
   textAiProvider: () => ({
@@ -109,7 +115,7 @@ mock.module("../../../packages/workers/aiChat/provider", () => ({
 mock.module("../../../packages/workers/aiChat/ai/mood", () => ({ currentMoodInstruction: (): string => "当前心情测试" }));
 mock.module("../../../packages/workers/aiChat/ai/tools", () => ({ callTool: callToolMock }));
 mock.module("../../../packages/infra/logger", () => ({ logger: loggerStub({ error: loggerErrorMock }) }));
-mock.module("../../../packages/workers/aiChat/ai/timeSentence", () => ({ currentTimeSentence: (): string => "当前实际时间：测试。" }));
+mock.module("../../../packages/workers/aiChat/ai/timeSentence", () => ({ currentTimeSentence: currentTimeSentenceMock }));
 
 const { generateReply } = await import("../../../packages/workers/aiChat/replyModel");
 
@@ -185,6 +191,11 @@ function promptSections(label: string): ReplyPromptSections {
 /** init 接管的本进程人设；改写它的用例结束后还原。 */
 const PRELOADED_PERSONA: string | null = personaCache.current;
 
+afterAll(() => {
+  personaCache.current = PRELOADED_PERSONA;
+  replySystemPromptSlot.current = null;
+});
+
 beforeEach(() => {
   personaCache.current = PRELOADED_PERSONA;
   replySystemPromptSlot.current = null;
@@ -193,8 +204,11 @@ beforeEach(() => {
   appendedOutputs.length = 0;
   sessionParams = undefined;
   appendSucceeds = true;
+  timeSentenceTick = 0;
   requestMock.mockReset();
   requestMock.mockImplementation(requestStub);
+  currentTimeSentenceMock.mockReset();
+  currentTimeSentenceMock.mockImplementation(currentTimeSentenceStub);
   callToolMock.mockClear();
   loggerErrorMock.mockClear();
 });
@@ -306,21 +320,36 @@ test("非直接触发同样只传四个区块，区块数与触发类型无关",
 });
 
 test("同一轮回复的多次工具往返复用同一个运行时状态区块，时间不逐轮跳秒", async () => {
+  const observedRuntimeStates: (string | undefined)[] = [];
+  requestMock.mockImplementation(async (request: AiReplyTurnRequest): Promise<AiReplyTurn> => {
+    observedRuntimeStates.push(sessionParams?.volatileBlocks[1]);
+    return requestStub(request);
+  });
   turns.push(
     okTurn({ calls: [call(SEND_MESSAGE_TOOL, { text: "第一条" })] }),
+    okTurn({ calls: [call(SEND_MESSAGE_TOOL, { text: "第二条" })] }),
     okTurn({ text: "收尾" })
   );
-  const captured: readonly string[] = [];
   await expect(generateReply(-1001, promptSections("上下文"), toolset({
     functions: [declaration(SEND_MESSAGE_TOOL)],
     has: (name: string): boolean => name === SEND_MESSAGE_TOOL,
     execute: mock((..._args: unknown[]): string => JSON.stringify({ success: true })),
-    actionsUsed: (): number => 1,
+    actionsUsed: (): number => 2,
   }))).resolves.toBe("收尾");
-  expect(captured).toHaveLength(0);
-  // 区块在会话建立时收取一次，两次往返共用同一份，时间在一轮内一致。
-  expect(requestMock).toHaveBeenCalledTimes(2);
-  expect(sessionParams?.volatileBlocks?.[1]).toContain("当前实际时间：");
+  // 区块在会话建立时收取一次，多次工具往返共用同一份，时间在一轮内不会逐轮跳秒。
+  expect(currentTimeSentenceMock).toHaveBeenCalledTimes(1);
+  expect(requestMock).toHaveBeenCalledTimes(3);
+  expect(observedRuntimeStates).toHaveLength(3);
+  expect(observedRuntimeStates[0]).toContain("当前实际时间：2026-01-01 00:00:01。");
+  expect(observedRuntimeStates[1]).toBe(observedRuntimeStates[0]);
+  expect(observedRuntimeStates[2]).toBe(observedRuntimeStates[0]);
+
+  // 下一轮新回复会重新采集时间戳，不再复用上一轮的时间。
+  turns.push(okTurn({ text: "下一轮" }));
+  await expect(generateReply(-1001, promptSections("上下文"), toolset())).resolves.toBe("下一轮");
+  expect(currentTimeSentenceMock).toHaveBeenCalledTimes(2);
+  expect(sessionParams?.volatileBlocks[1]).toContain("当前实际时间：2026-01-01 00:00:02。");
+  expect(sessionParams?.volatileBlocks[1]).not.toBe(observedRuntimeStates[0]);
 });
 
 test("agent 身份权限边界与上下文协议由代码注入，不混入内置人设", async () => {

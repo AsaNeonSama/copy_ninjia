@@ -53,6 +53,10 @@ import { GalleryPage } from "../../packages/mini-app-frontend/pages/GalleryPage"
 import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
 import { createChatsStore } from "../../packages/mini-app-frontend/store/chats";
 import { createGalleryStore } from "../../packages/mini-app-frontend/store/gallery";
+import {
+  drainImmediate,
+  flushActFakeTimersUntil,
+} from "./helpers/fakeTimerFlush";
 import type { WhitelistPermissionKey } from "../../packages/mini-app-frontend/types/identityPolicy";
 import type {
   MiniAppChatTargetKind,
@@ -531,24 +535,11 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
     jest.useFakeTimers();
     const originalFetch: typeof fetch = globalThis.fetch;
     const revokeSpy = spyOn(URL, "revokeObjectURL");
-    const flushGalleryAsync = async (advanceMs: number = 0): Promise<void> => {
-      await act(async (): Promise<void> => {
-        for (let tick: number = 0; tick < 8; tick += 1) {
-          Bun.sleepSync(2);
-          await new Promise<void>((resolve: () => void): void => {
-            setImmediate(resolve);
-          });
-        }
-        if (advanceMs > 0) {
-          jest.advanceTimersByTime(advanceMs);
-          for (let tick: number = 0; tick < 8; tick += 1) {
-            Bun.sleepSync(2);
-            await new Promise<void>((resolve: () => void): void => {
-              setImmediate(resolve);
-            });
-          }
-        }
-      });
+    const flushGalleryUntil = async (
+      predicate: () => boolean,
+      stepMs: number = MINI_APP_MIN_LOADING_MS
+    ): Promise<void> => {
+      await flushActFakeTimersUntil(predicate, stepMs);
     };
 
     try {
@@ -657,14 +648,21 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         await act(async (): Promise<void> => {
           root.render(createElement(GalleryPage, { storeFactory: () => galleryStore }));
         });
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
-
         const thumbImages = (): MiniDomNode[] =>
           findElements(
             container,
             (el: MiniDomNode): boolean => el.tagName === "IMG" && hasClass(el, "gallery-thumb")
           );
+        await flushGalleryUntil(
+          (): boolean =>
+            !galleryStore.getState().loading &&
+            galleryStore.getState().loadedImages["thumb-fail.png"] === true &&
+            thumbImages().some(
+              (el: MiniDomNode): boolean =>
+                el.getAttribute("alt") === "thumb-ok.png" &&
+                (el.getAttribute("src") ?? "").startsWith("blob:")
+            )
+        );
         const okThumb: MiniDomNode | undefined = thumbImages().find(
           (el: MiniDomNode): boolean => el.getAttribute("alt") === "thumb-ok.png"
         );
@@ -680,7 +678,13 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         await act(async (): Promise<void> => {
           galleryStore.getState().setPreviewItem(makeItem("thumb-ok.png"));
         });
-        await flushGalleryAsync();
+        await flushGalleryUntil(
+          (): boolean =>
+            findElements(
+              container,
+              (el: MiniDomNode): boolean => el.tagName === "IMG" && hasClass(el, "gallery-preview-img")
+            )[0]?.getAttribute("src") === (okThumb?.getAttribute("src") ?? null)
+        );
         const previewImg: MiniDomNode | undefined = findElements(
           container,
           (el: MiniDomNode): boolean => el.tagName === "IMG" && hasClass(el, "gallery-preview-img")
@@ -692,12 +696,19 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         await act(async (): Promise<void> => {
           galleryStore.getState().setPreviewItem(makeItem("thumb-fail.png"));
         });
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
+        await flushGalleryUntil((): boolean => galleryStore.getState().previewLoaded);
         expect(galleryStore.getState().previewLoaded).toBeTrue();
         await act(async (): Promise<void> => {
           galleryStore.getState().setPreviewItem(null);
         });
-        await flushGalleryAsync(500);
+        await flushGalleryUntil(
+          (): boolean =>
+            findElements(
+              container,
+              (el: MiniDomNode): boolean => hasClass(el, "gallery-preview-img")
+            ).length === 0,
+          500
+        );
 
         // 连续加载 4 页共 80 张不同图片（加上此前 1 张共 81 张 > MINI_APP_GALLERY_BLOB_CACHE_MAX = 64）：触发最旧非可见条目淘汰。
         pageBatchTag = "evict";
@@ -705,7 +716,15 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
           await act(async (): Promise<void> => {
             void galleryStore.getState().loadGallery(page, 20);
           });
-          await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
+          await flushGalleryUntil(
+            (): boolean =>
+              !galleryStore.getState().loading &&
+              galleryStore.getState().page === page &&
+              thumbImages().length === 20 &&
+              thumbImages().every((img: MiniDomNode): boolean =>
+                (img.getAttribute("src") ?? "").startsWith("blob:")
+              )
+          );
         }
         expect(revokeSpy.mock.calls.length).toBeGreaterThanOrEqual(81 - MINI_APP_GALLERY_BLOB_CACHE_MAX);
         expect(thumbImages()).toHaveLength(20);
@@ -719,7 +738,9 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         await act(async (): Promise<void> => {
           void galleryStore.getState().loadGallery(1, 10);
         });
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
+        await flushGalleryUntil(
+          (): boolean => !galleryStore.getState().loading && pendingSignal !== undefined
+        );
         expect(pendingSignal).toBeDefined();
         expect(pendingSignal?.aborted).toBeFalse();
 
@@ -727,10 +748,17 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         await act(async (): Promise<void> => {
           void galleryStore.getState().loadGallery(2, 10);
         });
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
+        await flushGalleryUntil(
+          (): boolean =>
+            !galleryStore.getState().loading &&
+            galleryStore.getState().page === 2 &&
+            pendingSignal?.aborted === true
+        );
         expect(pendingSignal?.aborted).toBeTrue();
         pendingGate.resolve();
-        await flushGalleryAsync();
+        await act(async (): Promise<void> => {
+          await drainImmediate(12);
+        });
 
         // 卸载 GalleryPage：释放缓存中全部剩余的 blob URL。
         const revokesBeforeUnmount: number = revokeSpy.mock.calls.length;
@@ -753,8 +781,11 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         await act(async (): Promise<void> => {
           authRoot.render(createElement(GalleryPage, { storeFactory: () => authGalleryStore }));
         });
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
-        await flushGalleryAsync(MINI_APP_MIN_LOADING_MS);
+        await flushGalleryUntil(
+          (): boolean =>
+            useMiniAppStore.getState().gateState === "password" &&
+            authGalleryStore.getState().loadedImages["auth-expired.png"] === true
+        );
         expect(useMiniAppStore.getState().gateState).toBe("password");
         expect(readMiniAppSessionToken()).toBe("");
         expect(authGalleryStore.getState().loadedImages["auth-expired.png"]).toBeTrue();

@@ -173,6 +173,14 @@ export const MINI_APP_PAGE_GATE_CLOCK_SKEW_MS: number = MINUTE_MS;
 export const MINI_APP_PAGE_GATE_COOKIE_MAX_AGE_SECONDS: number = 2_700;
 
 /**
+ * `GET /api/auth/precheck` 识别独立拒绝页 `reject.html` 仅做门禁 Cookie 探测的查询参数名；
+ * 仅当查询串严格为 `?probe=1` 时跳过临时 X25519 握手签发，避免刷新页面前浪费一次性握手槽位。
+ * 不变量：不改变任何 `initData` 验签、超管身份或锁定检查语义。
+ * 所属模块：`packages/mini-app-api-server/handlers/authPrecheck.ts` 与 `packages/mini-app-api-server/resource/reject.html`。
+ */
+export const MINI_APP_PRECHECK_PROBE_QUERY_PARAM: string = "probe";
+
+/**
  * 首屏预检与临时公钥下发、ECDH 加密登录以及登出路由的鉴权策略配置（仅校验请求头快路径、Telegram WebApp 签名、超管 ID 与登录失败锁定，不要求既有二次认证会话）。
  * 不变量：供 `packages/mini-app-api-server/routes/auth.ts` 声明路由策略，登出路径不因先验会话自动续期。
  * 所属模块：`packages/mini-app-api-server/middleware/pipeline.ts`。

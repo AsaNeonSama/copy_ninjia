@@ -19,11 +19,9 @@ import {
   runHotPathGateChild,
 } from "../../scripts/perf/hotPaths/gateChild";
 import type { ChildProfileResult } from "../../scripts/perf/hotPaths/gateChild";
-import {
-  createHotPathGateFixture,
-  removeHotPathGateFixture,
-} from "../../scripts/perf/hotPaths/gateFixture";
+import { createHotPathGateFixture } from "../../scripts/perf/hotPaths/gateFixture";
 import type { HotPathGateFixture } from "../../scripts/perf/hotPaths/gateFixture";
+import { removeMockPath } from "../../scripts/perf/fullSuite/mockRoot";
 import type { HotPathGateCalibration } from "../../scripts/perf/hotPaths/gateResult";
 import {
   collectJitTiers,
@@ -40,7 +38,7 @@ const fixturesToRemove: HotPathGateFixture[] = [];
 
 afterAll((): void => {
   for (const fixture of fixturesToRemove.splice(0, fixturesToRemove.length)) {
-    removeHotPathGateFixture(fixture);
+    removeMockPath(fixture.runRoot);
   }
   for (const dir of tempRoots.splice(0, tempRoots.length)) {
     rmSync(dir, { recursive: true, force: true });

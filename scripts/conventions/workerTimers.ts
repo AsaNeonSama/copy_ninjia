@@ -1,5 +1,6 @@
 import { relative } from "node:path";
 import ts from "typescript";
+import { isGlobalReference } from "./staticAccess";
 
 /**
  * Worker isolate 内 timer 的 `unref()` 门禁。
@@ -105,19 +106,22 @@ export function collectWorkerTimerProblems(
         });
       }
     }
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      (node.expression.text === "setTimeout" || node.expression.text === "setInterval")
-    ) {
-      const scope: { from: number; to: number } = enclosingScope(node, source);
-      installs.push({
-        line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
-        kind: node.expression.text,
-        target: installTarget(node, source),
-        scopeFrom: scope.from,
-        scopeTo: scope.to,
-      });
+    if (ts.isCallExpression(node)) {
+      const timerKind: "setTimeout" | "setInterval" | null = isGlobalReference(node.expression, "setTimeout")
+        ? "setTimeout"
+        : isGlobalReference(node.expression, "setInterval")
+          ? "setInterval"
+          : null;
+      if (timerKind !== null) {
+        const scope: { from: number; to: number } = enclosingScope(node, source);
+        installs.push({
+          line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+          kind: timerKind,
+          target: installTarget(node, source),
+          scopeFrom: scope.from,
+          scopeTo: scope.to,
+        });
+      }
     }
     ts.forEachChild(node, visit);
   };

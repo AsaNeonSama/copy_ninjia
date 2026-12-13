@@ -4,7 +4,7 @@ import type {
   MiniAppTotpMutationResponse,
   MiniAppTotpSetupResponse,
 } from "../../types/miniAppTotp";
-import { revokeOtherMiniAppAuthSessions } from "../auth/session";
+import { revokeOtherMiniAppAuthSessions } from "../auth/sessionLifecycle";
 import {
   createPendingMiniAppTotpSetup,
   deleteMiniAppTotpRecord,
@@ -37,14 +37,18 @@ export function handlePostTotpSetupRoute(): Response {
  * 处理 `POST /api/totp/enable`：校验前端提交的 6 位动态码，通过后激活或替换 `memory/mini-app-totp/totp.json` 中的唯一验证器记录，并按已提交会话的内部谱系标识保留调用者会话、吊销其余已登录会话。
  * @param request HTTP 请求对象。
  * @param sessionLineageId 鉴权提交阶段确认的调用者会话内部谱系标识。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
 export async function handlePostTotpEnableRoute(
   request: Request,
-  sessionLineageId?: string
+  sessionLineageId?: string,
+  decryptedBodyText?: string
 ): Promise<Response> {
   const body: Record<string, unknown> | null = await readJsonObjectBody(
-    request
+    request,
+    undefined,
+    decryptedBodyText
   );
   const code: string = typeof body?.code === "string" ? body.code.trim() : "";
   const result: Readonly<MiniAppTotpMutationResponse> =

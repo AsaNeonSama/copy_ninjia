@@ -1,29 +1,40 @@
 import { NO_VERIFICATION_EFFECTS } from "../../consts/antiRaid/verification";
 import type {
   ExpelNoticeKind,
+  ExpellingState,
   KickRequestEvent,
   TimeoutInviterVerdictEvent,
   VerificationEffect,
   VerificationState,
-  VerificationTerminalState,
+  VerificationTokenAllocator,
   VerificationTransition,
 } from "../../types/states/verification";
-import { exemptOf, expellingOf, isTerminalVerificationPhase, kickedOf, remindersOf } from "./shared";
+import {
+  isTerminalVerificationPhase,
+  isTerminalVerificationState,
+} from "../verificationPhase";
+import { exemptOf, expellingOf, kickedOf, remindersOf } from "./shared";
 
 /**
  * 处理拉人者终核结果，管理员豁免，否则切换到可重放处置终态。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param event 拉人者管理员资格核查结论事件。
+ * @param allocateTokenId 分配新状态执行令牌的回调函数。
  * @returns 豁免转入 exempt 或转入 expelling 终态的转移结果。
  */
 export function handleTimeoutInviterVerdict(
   state: VerificationState | undefined,
-  event: TimeoutInviterVerdictEvent
+  event: TimeoutInviterVerdictEvent,
+  allocateTokenId: VerificationTokenAllocator
 ): VerificationTransition {
   if (state?.kind !== "checkingInviter") return { next: state, effects: NO_VERIFICATION_EFFECTS };
   if (!event.inviterIsAdmin) {
     return {
-      next: expellingOf("timeout", state.snapshot),
+      next: expellingOf({
+        tokenId: allocateTokenId(),
+        reason: "timeout",
+        snapshot: state.snapshot,
+      }),
       effects: NO_VERIFICATION_EFFECTS,
     };
   }
@@ -31,7 +42,10 @@ export function handleTimeoutInviterVerdict(
     remindersOf(state.snapshot),
     { kind: "retractJoinCount", joinedAt: state.snapshot.joinedAt },
   ];
-  return { next: exemptOf(state.snapshot.label, state.snapshot.isBot), effects };
+  return {
+    next: exemptOf(allocateTokenId(), state.snapshot.label, state.snapshot.isBot),
+    effects,
+  };
 }
 
 /**
@@ -44,19 +58,17 @@ export function handleTerminalPersisted(
 ): VerificationTransition {
   if (state?.kind === "kickPending") {
     if (state.effectStarted === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-    state.effectStarted = true;
     const effects: VerificationEffect[] = [];
     if (state.announcementMessageId !== undefined) {
       effects.push({ kind: "deleteMessage", messageId: state.announcementMessageId });
     }
     effects.push({ kind: "kickMember" });
-    return { next: state, effects };
+    return { next: { ...state, effectStarted: true }, effects };
   }
   if (state?.kind === "checkingInviter") {
     if (state.executionStarted === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-    state.executionStarted = true;
     return {
-      next: state,
+      next: { ...state, executionStarted: true },
       effects: [{
         kind: "recheckInviter",
         inviterId: state.inviterId,
@@ -67,9 +79,8 @@ export function handleTerminalPersisted(
   if (state?.kind === "expelling") {
     if (state.successNoticeSent === true) return { next: undefined, effects: NO_VERIFICATION_EFFECTS };
     if (state.executionStarted === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-    state.executionStarted = true;
     return {
-      next: state,
+      next: { ...state, executionStarted: true },
       effects: [{
         kind: "expel",
         reason: state.reason,
@@ -114,7 +125,7 @@ export function handleExpelSettled(
 }
 
 /**
- * 驱逐播报发出后置位对应标记；只作用于当前 expelling 终态，目标标记首次置位时重发快照，已置位时保持幂等。
+ * 驱逐播报发出后置位对应标记；只作用于当前 expelling 终态，目标标记首次置位时返回同 `tokenId` 新对象并重发快照，已置位时保持幂等。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param notice 已发出的驱逐播报种类（success / failure / unconfirmed）。
  * @returns 首次更新播报标志时携带 snapshotChanged 的转移结果。
@@ -124,17 +135,18 @@ export function handleExpelNoticeSent(
   notice: ExpelNoticeKind
 ): VerificationTransition {
   if (state?.kind !== "expelling") return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  let next: ExpellingState;
   if (notice === "success") {
     if (state.successNoticeSent === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-    state.successNoticeSent = true;
+    next = { ...state, successNoticeSent: true };
   } else if (notice === "failure") {
     if (state.failureNoticeSent === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-    state.failureNoticeSent = true;
+    next = { ...state, failureNoticeSent: true };
   } else {
     if (state.unconfirmedNoticeSent === true) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-    state.unconfirmedNoticeSent = true;
+    next = { ...state, unconfirmedNoticeSent: true };
   }
-  return { next: state, effects: NO_VERIFICATION_EFFECTS, snapshotChanged: true };
+  return { next, effects: NO_VERIFICATION_EFFECTS, snapshotChanged: true };
 }
 
 /**
@@ -149,12 +161,15 @@ export function handleRemovalConfirmed(
   if (state?.kind !== "expelling" || state.removalConfirmed === true) {
     return { next: state, effects: NO_VERIFICATION_EFFECTS };
   }
-  state.removalConfirmed = true;
-  return { next: state, effects: NO_VERIFICATION_EFFECTS, snapshotChanged: true };
+  return {
+    next: { ...state, removalConfirmed: true },
+    effects: NO_VERIFICATION_EFFECTS,
+    snapshotChanged: true,
+  };
 }
 
 /**
- * 私密模式踢人失败后的重试只对尚未执行的原 token 生效。
+ * 私密模式踢人失败后的重试只对尚未执行的原令牌生效。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @returns 满足重试条件时附带 kickMember 副作用的转移结果。
  */
@@ -168,14 +183,16 @@ export function handleKickRetry(
   ) {
     return { next: state, effects: NO_VERIFICATION_EFFECTS };
   }
-  state.effectStarted = true;
-  return { next: state, effects: [{ kind: "kickMember" }] };
+  return {
+    next: { ...state, effectStarted: true },
+    effects: [{ kind: "kickMember" }],
+  };
 }
 
 /**
- * 更新私密模式踢人请求的本地执行门（仅当 `state === event.attemptState` 时生效）：
+ * 更新私密模式踢人请求的本地执行门（仅当 `state.kind === "kickPending"` 且 `state.tokenId === event.attemptTokenId` 时生效）：
  * - `kickRequestSent`：请求即将发出，置位 `executionStarted`，后续到达的豁免不再撤销本次踢人（见 `./join.ts` 的 `joinExempt`）；
- * - `kickRequestFailed`：请求失败且尚未结算，复位 `executionStarted` 以允许权威豁免替换状态对象，`effectStarted` 保持置位。
+ * - `kickRequestFailed`：请求失败且尚未结算，复位 `executionStarted` 以允许权威豁免替换状态令牌，`effectStarted` 保持置位。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param event 踢人请求发出或失败事件载荷。
  * @returns 更新 executionStarted 后的状态转移结果。
@@ -184,41 +201,74 @@ export function handleKickRequest(
   state: VerificationState | undefined,
   event: KickRequestEvent
 ): VerificationTransition {
-  if (state !== event.attemptState) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-  state.executionStarted = event.type === "kickRequestSent";
-  return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  if (state?.kind !== "kickPending" || state.tokenId !== event.attemptTokenId) {
+    return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  }
+  const executionStarted: boolean = event.type === "kickRequestSent";
+  if (state.executionStarted === executionStarted) {
+    return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  }
+  return {
+    next: { ...state, executionStarted },
+    effects: NO_VERIFICATION_EFFECTS,
+  };
 }
 
 /**
  * 本轮终态动作未结算且即将排期退避重试时，复位 Worker 本地执行门（`effectStarted` / `executionStarted`），
- * 使后续 `kickRetry` 或 `terminalPersisted` 可再次派发动作，并允许权威豁免替换状态对象。
- * 仅对发起本轮尝试的同一状态对象生效；本地执行门不进入持久化快照。
+ * 使后续 `kickRetry` 或 `terminalPersisted` 可再次派发动作，并允许权威豁免替换状态令牌。
+ * 仅对发起本轮尝试的同一终态 `tokenId` 生效；本地执行门不进入持久化快照。
  * @param state 当前成员的验证状态，未记录时为 undefined。
- * @param attemptState 发起本轮终态尝试时的状态对象引用。
+ * @param attemptTokenId 发起本轮终态尝试时的状态执行令牌编号。
  * @returns 复位本地执行门后的状态转移结果。
  */
 export function handleTerminalAttemptUnsettled(
   state: VerificationState | undefined,
-  attemptState: VerificationTerminalState
+  attemptTokenId: number
 ): VerificationTransition {
-  if (state !== attemptState) return { next: state, effects: NO_VERIFICATION_EFFECTS };
-  if (state.kind === "kickPending") state.effectStarted = false;
-  state.executionStarted = false;
-  return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  if (!isTerminalVerificationState(state) || state.tokenId !== attemptTokenId) {
+    return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  }
+  if (state.kind === "kickPending") {
+    if (!state.effectStarted && !state.executionStarted) {
+      return { next: state, effects: NO_VERIFICATION_EFFECTS };
+    }
+    return {
+      next: { ...state, effectStarted: false, executionStarted: false },
+      effects: NO_VERIFICATION_EFFECTS,
+    };
+  }
+  if (!state.executionStarted) {
+    return { next: state, effects: NO_VERIFICATION_EFFECTS };
+  }
+  return {
+    next: { ...state, executionStarted: false },
+    effects: NO_VERIFICATION_EFFECTS,
+  };
 }
 
 /**
  * 私密模式踢人请求结算后进入双路投递去重窗口。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param now 踢人结算完成的时间戳（毫秒）。
+ * @param allocateTokenId 分配新状态执行令牌的回调函数。
  * @returns 从 kickPending 切换至 kicked 去重占位的状态转移结果。
  */
 export function handleKickSettled(
   state: VerificationState | undefined,
-  now: number
+  now: number,
+  allocateTokenId: VerificationTokenAllocator
 ): VerificationTransition {
   if (state?.kind !== "kickPending") return { next: state, effects: NO_VERIFICATION_EFFECTS };
-  return { next: kickedOf(state.label, state.isBot, now), effects: NO_VERIFICATION_EFFECTS };
+  return {
+    next: kickedOf({
+      tokenId: allocateTokenId(),
+      label: state.label,
+      isBot: state.isBot,
+      kickedAt: now,
+    }),
+    effects: NO_VERIFICATION_EFFECTS,
+  };
 }
 
 /**

@@ -261,7 +261,7 @@ function isUnencryptedResponsePath(pathname: string): boolean {
  * @param additionalData 可选 AEAD 附加认证数据（如 `${METHOD} ${canonicalPath}:req`）
  * @returns 解密后的明文 JSON 字符串；空请求体返回 `null`
  */
-export async function decryptTestRequestBody(
+async function decryptTestRequestBody(
   rawBody: RequestInit["body"],
   sessionKeyHex: string = TEST_SESSION_KEY,
   additionalData?: Uint8Array<ArrayBuffer>
@@ -287,7 +287,7 @@ export async function decryptTestRequestBody(
 }
 
 /** `encryptTestJsonResponse` 构造加密测试响应的可选配置。 */
-export interface EncryptTestJsonResponseOptions {
+interface EncryptTestJsonResponseOptions {
   readonly sessionKeyHex?: string;
   readonly additionalData?: Uint8Array<ArrayBuffer>;
 }
@@ -300,7 +300,7 @@ export interface EncryptTestJsonResponseOptions {
  * @param options 可选会话密钥与 AEAD 附加认证数据配置
  * @returns 加密后的 JSON `Response`
  */
-export async function encryptTestJsonResponse(
+async function encryptTestJsonResponse(
   payload: unknown,
   init?: ResponseInit,
   options?: Readonly<EncryptTestJsonResponseOptions>
@@ -655,19 +655,19 @@ export function wrapEncryptedTestFetch(
       if (plainText.length > 0) {
         const parsedPlain: unknown = JSON.parse(plainText);
         if (parseMiniAppEncryptedEnvelope(parsedPlain) === null) {
-          const keyAtSend: CryptoKey = await getCachedTestCryptoKey(activeKeyHex);
-          const envelope: Readonly<MiniAppEncryptedEnvelope> =
-            await encryptMiniAppEnvelope(
-              keyAtSend,
-              plainText,
-              buildMiniAppEnvelopeAad(method, canonicalPath, "res")
-            );
           outHeaders.delete("content-length");
-          return Response.json(envelope, {
-            status: rawResponse.status,
-            statusText: rawResponse.statusText,
-            headers: outHeaders,
-          });
+          return encryptTestJsonResponse(
+            parsedPlain,
+            {
+              status: rawResponse.status,
+              statusText: rawResponse.statusText,
+              headers: outHeaders,
+            },
+            {
+              sessionKeyHex: activeKeyHex,
+              additionalData: buildMiniAppEnvelopeAad(method, canonicalPath, "res"),
+            }
+          );
         }
       }
     }

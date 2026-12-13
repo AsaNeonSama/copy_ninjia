@@ -45,12 +45,16 @@ const CHAT_ID: number = -1001;
 const USER_ID: number = 42;
 const KEY: string = `${CHAT_ID}:${USER_ID}`;
 
+let nextTokenId: number = 0;
+
 function pendingState(
   isBot: boolean = false,
   overrides: Partial<PendingState> = {}
 ): PendingState {
+  nextTokenId += 1;
   return {
     kind: "pending",
+    tokenId: nextTokenId,
     label: "待验证成员",
     isBot,
     announcementMessageId: undefined,
@@ -70,6 +74,7 @@ async function settleAntiRaidTasks(): Promise<void> {
 }
 
 beforeEach(() => {
+  nextTokenId = 0;
   sendMessage.mockClear();
   deleteMessage.mockClear();
   verificationEntries.clear();
@@ -90,12 +95,12 @@ test("提醒发送期间成员状态已被替换：迟到落地的提醒自删�
     userId: USER_ID,
     label: "待验证成员",
     isBot: false,
-    expectedState: state,
+    expectedTokenId: state.tokenId,
     dispatchVerification,
   });
   expect(sendMessage).toHaveBeenCalledTimes(1);
 
-  verificationEntries.set(KEY, { state: { kind: "passed" } } as never);
+  verificationEntries.set(KEY, { state: { kind: "passed", tokenId: 999 } } as never);
   cancelReminderDelivery(KEY);
   releaseSend(555);
   await settleAntiRaidTasks();
@@ -113,7 +118,7 @@ test("状态未变时落地的提醒交回状态机登记，不删除", async ()
     userId: USER_ID,
     label: "待验证成员",
     isBot: false,
-    expectedState: state,
+    expectedTokenId: state.tokenId,
     dispatchVerification,
   });
 
@@ -140,7 +145,7 @@ test("回复式提醒：isBot 为 true 时改用机器人提醒文案与单颗�
     label: "待验证机器人",
     isBot: true,
     targetMessageId: 777,
-    expectedState: state,
+    expectedTokenId: state.tokenId,
     dispatchVerification,
   });
 
@@ -176,7 +181,7 @@ test("回复式提醒：isBot 为 false 时渲染真人回复式提醒、作答�
     label: "待验证成员",
     isBot: false,
     targetMessageId: 778,
-    expectedState: state,
+    expectedTokenId: state.tokenId,
     dispatchVerification,
   });
 
@@ -216,7 +221,7 @@ test("真人原始提醒首次登记时生成算术题并挂到条目上，机�
     userId: USER_ID,
     label: "待验证成员",
     isBot: false,
-    expectedState: humanState,
+    expectedTokenId: humanState.tokenId,
     dispatchVerification,
   });
   const challenge: VerificationChallenge | undefined = entry.challenge;
@@ -233,7 +238,7 @@ test("真人原始提醒首次登记时生成算术题并挂到条目上，机�
     userId: USER_ID,
     label: "待验证机器人",
     isBot: true,
-    expectedState: botState,
+    expectedTokenId: botState.tokenId,
     dispatchVerification,
   });
   expect(botEntry.challenge).toBeUndefined();
@@ -241,7 +246,7 @@ test("真人原始提醒首次登记时生成算术题并挂到条目上，机�
   await settleAntiRaidTasks();
 });
 
-test("expectedState 已换代、原始提醒已被发言取代或同形态提醒已落地时放弃发送且不取消现有 owner", async () => {
+test("expectedTokenId 已换代、原始提醒已被发言取代或同形态提醒已落地时放弃发送且不取消现有 owner", async () => {
   const dispatchVerification = mock((..._args: unknown[]): void => {});
 
   const oldState: PendingState = pendingState(false);
@@ -252,7 +257,7 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
     userId: USER_ID,
     label: "旧状态",
     isBot: false,
-    expectedState: oldState,
+    expectedTokenId: oldState.tokenId,
     dispatchVerification,
   });
   sendReplyReminder({
@@ -261,7 +266,7 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
     label: "旧状态",
     isBot: false,
     targetMessageId: 800,
-    expectedState: oldState,
+    expectedTokenId: oldState.tokenId,
     dispatchVerification,
   });
   expect(sendMessage).not.toHaveBeenCalled();
@@ -274,7 +279,7 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
     label: "待验证成员",
     isBot: false,
     targetMessageId: 801,
-    expectedState: supersededState,
+    expectedTokenId: supersededState.tokenId,
     dispatchVerification,
   });
   expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -284,7 +289,7 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
     userId: USER_ID,
     label: "待验证成员",
     isBot: false,
-    expectedState: supersededState,
+    expectedTokenId: supersededState.tokenId,
     dispatchVerification,
   });
   expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -299,7 +304,7 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
     userId: USER_ID,
     label: "待验证成员",
     isBot: false,
-    expectedState: landedOriginal,
+    expectedTokenId: landedOriginal.tokenId,
     dispatchVerification,
   });
   expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -312,8 +317,39 @@ test("expectedState 已换代、原始提醒已被发言取代或同形态提醒
     label: "待验证成员",
     isBot: false,
     targetMessageId: 802,
-    expectedState: landedReply,
+    expectedTokenId: landedReply.tokenId,
     dispatchVerification,
   });
   expect(sendMessage).toHaveBeenCalledTimes(1);
+});
+
+test("发送在途期间同 tokenId 的 pending 经 verifyTimeout 续期后，失败重试读取实时 expiresAt 而非旧快照", async () => {
+  const initialState: PendingState = pendingState(false, {
+    expiresAt: Date.now() - 1_000,
+  });
+  const entry: { state: PendingState; challenge?: VerificationChallenge } = { state: initialState };
+  verificationEntries.set(KEY, entry as never);
+  const dispatchVerification = mock((..._args: unknown[]): void => {});
+  sendVerificationReminder({
+    chatId: CHAT_ID,
+    userId: USER_ID,
+    label: "待验证成员",
+    isBot: false,
+    expectedTokenId: initialState.tokenId,
+    dispatchVerification,
+  });
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+
+  // 同 tokenId CoW 续期：旧 initialState.expiresAt 仍已过期，实时 entry.state.expiresAt 已延长。
+  entry.state = {
+    ...initialState,
+    expiresAt: Date.now() + VERIFICATION_TIMEOUT_MS,
+  };
+  releaseSend(undefined);
+  await settleAntiRaidTasks();
+
+  const activeDelivery = reminderDeliveries.get(KEY);
+  expect(activeDelivery).toBeDefined();
+  expect(activeDelivery?.timer).toBeDefined();
+  expect(activeDelivery?.attempts).toBe(1);
 });

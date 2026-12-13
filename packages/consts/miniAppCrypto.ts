@@ -238,9 +238,10 @@ export const MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE: string =
   "INVALID_ENCRYPTED_PAYLOAD";
 
 /**
- * 临时 ECDH 登录握手不存在、已过期、并发重放、Ed25519 验签失败或密文/绑定校验失败时返回的错误码。
+ * 临时 ECDH 登录握手不存在、已过期、并发重放、Ed25519 验签失败或密文/绑定校验失败时返回的错误码；
+ * 预检签发握手期间签名密钥轮换或服务停机而放弃下发时同样以 `503` 返回。
  * 不变量：非空大写下划线状态码，与前端 `packages/mini-app-frontend/consts/miniAppCrypto.ts` 一致。
- * 所属模块：`packages/mini-app-api-server/handlers/auth.ts`。
+ * 所属模块：`packages/mini-app-api-server/handlers/auth.ts`、`packages/mini-app-api-server/handlers/authPrecheck.ts`。
  */
 export const MINI_APP_INVALID_HANDSHAKE_CODE: string = "INVALID_HANDSHAKE";
 

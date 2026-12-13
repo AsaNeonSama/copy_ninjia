@@ -10,7 +10,7 @@
 
 import { assertStorageAdmission } from "./diskIO/storageAdmission";
 import { canQueueDiskIOBusiness } from "./diskIO/transport";
-import { postWithTransport } from "./diskIO/businessWrite";
+import { nextSafeRevision, postWithTransport, sortByRevisionAsc } from "./diskIO/businessWrite";
 import { storageWriteCost } from "../libs/storageWriteBudget";
 import {
   chatQaEntries,
@@ -79,8 +79,7 @@ function trackUnacknowledged(message: ChatQaWriteDiskMessage): void {
  * @returns 通过准入检查的群问答落盘消息。
  */
 function prepareChatQaWrite(chatId: number, q: string, answer: string | undefined): ChatQaWriteDiskMessage {
-  const revision: number = nextChatQaRevision.current + 1;
-  if (!Number.isSafeInteger(revision)) throw new Error("Chat-qa revision space is exhausted.");
+  const revision: number = nextSafeRevision(nextChatQaRevision.current, "Chat-qa");
   const data: string | null = answer === undefined ? null : encodeChatQaData(answer, `${IDENTITY_DATABASE_PATH}:chat_qa[${chatId}]`);
   const previous: UnacknowledgedChatQaWrite | undefined = unacknowledgedChatQaWrites.get(chatId)?.get(q);
   assertStorageAdmission(
@@ -217,8 +216,7 @@ function replayChatQaWrites(transport: DiskIORecoveryTransport): boolean {
       writes.push({ chatId, q, revision: pending.revision });
     }
   }
-  writes.sort((left: QueuedChatQaWrite, right: QueuedChatQaWrite): number =>
-    left.revision - right.revision);
+  sortByRevisionAsc(writes, (item: QueuedChatQaWrite): number => item.revision);
   for (const write of writes) {
     const current: UnacknowledgedChatQaWrite | undefined =
       unacknowledgedChatQaWrites.get(write.chatId)?.get(write.q);

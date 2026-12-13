@@ -13,12 +13,12 @@ import type { DelayedUnmountState } from "../components/animations/useDelayedUnm
 import { GalleryGridList } from "../components/GalleryGridList";
 import { GalleryPreviewCard } from "../components/GalleryPreviewCard";
 import { PaginationBar } from "../components/PaginationBar";
+import { MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS } from "../consts/miniApp/animation";
+import { MINI_APP_GALLERY_PAGE_SIZE_OPTIONS } from "../consts/miniApp/gallery";
 import {
-  MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS,
-  MINI_APP_GALLERY_PAGE_SIZE_OPTIONS,
   MINI_APP_HOVER_SUPPRESS_RELEASE_DELTA_PX,
   MINI_APP_PAGINATION_HOVER_DURATION_MS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { useComponentStore } from "../libs/componentStore";

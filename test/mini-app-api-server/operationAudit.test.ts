@@ -34,10 +34,10 @@ const {
 const { getOrCreateChatState } = await import("../../packages/infra/chatStateStorage");
 const { logger } = await import("../../packages/infra/logger");
 const { bot } = await import("../../packages/infra/telegram/mainClient");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   dispatchMiniAppTestRequest: handleMiniAppHttpRequest,
   performMiniAppTestEcdhLogin,

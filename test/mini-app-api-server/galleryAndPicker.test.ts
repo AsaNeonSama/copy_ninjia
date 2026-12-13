@@ -52,13 +52,21 @@ const {
   saveMiniAppPreparedKeyboardButton,
 } = await import("../../packages/infra/telegram/actions/miniApp");
 const {
-  getMiniAppPickerResult,
-  handleMiniAppSharedMessage,
-  issueMiniAppAuthSession,
-  prepareMiniAppPicker,
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
+const { prepareMiniAppPicker } = await import(
+  "../../packages/mini-app-api-server/picker/prepare"
+);
+const { getMiniAppPickerResult } = await import(
+  "../../packages/mini-app-api-server/picker/sessions"
+);
+const { handleMiniAppSharedMessage } = await import(
+  "../../packages/mini-app-api-server/picker/sharedMessage"
+);
 const {
   createSuperAdminHeaders,
   dispatchMiniAppTestRequest: handleMiniAppHttpRequest,

@@ -357,6 +357,7 @@ export async function terminateDiskIO(): Promise<void> {
   diskIORuntime.worker = null;
   diskIORuntime.initialized = false;
   diskIORuntime.writable = false;
+  if (logRelaySink.current === relayLogMessage) logRelaySink.current = null;
   diskIORuntime.diagnosticRecycleWorker = null;
   diskIORuntime.runtimeRecoveryWorker = null;
   clearRuntimeRecoveryTimer();

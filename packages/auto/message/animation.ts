@@ -1,9 +1,7 @@
-import { recordChatMedia } from "../../aiChat";
 import { pickAnimationVisionSource, resolveSpeaker } from "./facts";
-import { buildAiRecordMediaMessage, mediaReplyBackpressurePlaceholder } from "./recordContext";
+import { dispatchAiMediaRecord } from "./mediaDispatch";
 import { replyToUnresolvableMedia } from "./mediaFallback";
-import type { MessageTriggerContext, RandomMediaTrigger } from "../../types/auto";
-import { claimRandomMediaTrigger, mediaTriggerHandled } from "./triggerPolicy";
+import type { MessageTriggerContext } from "../../types/auto";
 import type { AiSpeakerSnapshot } from "../../types/aiChat/speaker";
 import type { TelegramVisionSource } from "../../types/media";
 import { ANIMATION_PLACEHOLDER } from "../../consts/auto";
@@ -30,8 +28,7 @@ export function handleAnimationMessage(context: MessageTriggerContext): boolean 
     });
   }
 
-  const randomTrigger: RandomMediaTrigger = claimRandomMediaTrigger(context, speaker.id);
-  recordChatMedia(buildAiRecordMediaMessage({
+  return dispatchAiMediaRecord({
     context,
     speaker,
     kind: "animation",
@@ -40,9 +37,7 @@ export function handleAnimationMessage(context: MessageTriggerContext): boolean 
     fileUniqueId: visionSource.fileUniqueId,
     width: visionSource.width,
     height: visionSource.height,
-    replyTelegramBackpressured: mediaReplyBackpressurePlaceholder(context, randomTrigger),
     stickerFallbackText: undefined,
     voiceMime: undefined,
-  }));
-  return mediaTriggerHandled(context, randomTrigger);
+  });
 }

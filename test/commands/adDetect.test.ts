@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
 import type { AdPackBlacklistPageSlice, ListAdPackBlacklistPageOptions } from "../../packages/infra/adPackBlacklistStorage";
-import type { AdPackBlacklistKind, AdPackBlacklistPersistResult } from "../../packages/types/adPackBlacklist";
+import type { AdPackBlacklistKind } from "../../packages/types/adPackBlacklist";
 import type { ConfigReadiness } from "../../packages/types/config";
 import { chatStateOf } from "../helpers/chatState";
 import { replyCommandNoticeVia } from "../helpers/common";
@@ -93,15 +93,17 @@ mock.module("../../packages/infra/adPackBlacklistStorage", () => ({
     };
   },
   getAdPackBlacklistCount: (kind: AdPackBlacklistKind): number => blacklistStore[kind].size,
-  persistAdPackBlacklistAdd: async (kind: AdPackBlacklistKind, pack: string): Promise<AdPackBlacklistPersistResult> => {
-    const existed = blacklistStore[kind].has(pack);
+  confirmAdPackBlacklistWritesPersisted: async (): Promise<boolean> => true,
+}));
+mock.module("../../packages/infra/adPackBlacklistStorage/write", () => ({
+  addAdPackBlacklistEntry: async (kind: AdPackBlacklistKind, pack: string): Promise<"added" | "exists"> => {
+    if (blacklistStore[kind].has(pack)) return "exists";
     blacklistStore[kind].add(pack);
-    return { changed: !existed, persisted: true };
+    return "added";
   },
-  persistAdPackBlacklistRemove: async (kind: AdPackBlacklistKind, pack: string): Promise<AdPackBlacklistPersistResult> => {
-    const deleted = blacklistStore[kind].delete(pack);
-    return { changed: deleted, persisted: true };
-  },
+  removeAdPackBlacklistEntry: async (kind: AdPackBlacklistKind, pack: string): Promise<boolean> =>
+    blacklistStore[kind].delete(pack),
+  requeueUnacknowledgedAdPackBlacklistWrite: (): boolean => false,
 }));
 
 const { handleAdDetectCommand } = await import("../../packages/commands/adDetect");

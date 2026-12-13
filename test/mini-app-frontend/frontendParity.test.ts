@@ -192,7 +192,6 @@ describe("Mini App 前端副本与服务端定义一致", () => {
     expect(frontendTimeConsts.HOUR_MS).toBe(serverTimeConsts.HOUR_MS);
     expect(frontendTimeConsts.DAY_MS).toBe(serverTimeConsts.DAY_MS);
     expect(frontendMiniAppCryptoConsts.MINI_APP_SESSION_KEY_BITS).toBe(serverMiniAppCryptoConsts.MINI_APP_SESSION_KEY_BITS);
-    expect(frontendMiniAppCryptoConsts.MINI_APP_SESSION_KEY_BYTES).toBe(serverMiniAppCryptoConsts.MINI_APP_SESSION_KEY_BYTES);
     expect(frontendMiniAppCryptoConsts.MINI_APP_AES_GCM_IV_BYTES).toBe(serverMiniAppCryptoConsts.MINI_APP_AES_GCM_IV_BYTES);
     expect(frontendMiniAppCryptoConsts.MINI_APP_AES_GCM_TAG_BITS).toBe(serverMiniAppCryptoConsts.MINI_APP_AES_GCM_TAG_BITS);
     expect(frontendMiniAppCryptoConsts.MINI_APP_AES_GCM_TAG_BYTES * 8).toBe(

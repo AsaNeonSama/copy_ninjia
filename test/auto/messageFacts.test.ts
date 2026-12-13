@@ -263,6 +263,19 @@ describe("auto/message/facts", () => {
       text: "Hi @test_bot",
       entities: [{ type: "mention", offset: 3, length: 9 }],
     }), 999, "")).toEqual({ isMentioned: false, hasOtherMention: true });
+    // 非 ASCII 码元折入 ASCII（U+212A K → k）与负长度实体均回退 .toLowerCase() 保持精确等价。
+    expect(resolveMentionFacts(message({
+      text: "Hi @\u212aot",
+      entities: [{ type: "mention", offset: 3, length: 4 }],
+    }), 999, "kot")).toEqual({ isMentioned: true, hasOtherMention: false });
+    expect(resolveMentionFacts(message({
+      text: "Hi @bot_1",
+      entities: [{ type: "mention", offset: 3, length: 6 }],
+    }), 999, "BOT_1")).toEqual({ isMentioned: true, hasOtherMention: false });
+    expect(resolveMentionFacts(message({
+      text: "@bot",
+      entities: [{ type: "mention", offset: 4, length: -4 }],
+    }), 999, "bot")).toEqual({ isMentioned: true, hasOtherMention: false });
   });
 
   test("自回复按可见发送身份判断，身份缺失或回复别人时不误判", () => {
@@ -349,6 +362,15 @@ describe("auto/message/facts", () => {
     }));
     expect(replyBot.directTriggerReason).toBe("reply");
     expect(replyBot.aiReplyProbability).toBe(0);
+
+    // 回复机器人时即使同时包含 @他人、安静期也恒返回 reply 且随机概率归零。
+    const replyBotWithOtherMention: MessageTriggerContext = triggerContextOf(message({
+      text: "@other_user 接着说",
+      entities: [{ type: "mention", offset: 0, length: 11 }],
+      reply_to_message: message({ message_id: 2, from: { id: TEST_BOT_ID, is_bot: true, first_name: "Test Bot" } }),
+    }), true);
+    expect(replyBotWithOtherMention.directTriggerReason).toBe("reply");
+    expect(replyBotWithOtherMention.aiReplyProbability).toBe(0);
   });
 
   test("回复引用保留原发送者、原文和 Telegram 选中的精确片段", () => {

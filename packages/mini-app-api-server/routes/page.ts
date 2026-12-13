@@ -1,4 +1,4 @@
-import { MINI_APP_BUNDLE_ASSET_ROUTE_PATTERN } from "../../consts/miniApp";
+import { MINI_APP_BUNDLE_ASSET_ROUTE_PATTERN } from "../../consts/miniApp/http";
 import type {
   BundledMiniAppAsset,
   BundledMiniAppAssets,

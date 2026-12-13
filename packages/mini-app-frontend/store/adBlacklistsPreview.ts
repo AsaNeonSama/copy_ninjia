@@ -1,4 +1,5 @@
 import { fetchMiniAppAdBlacklistPreview } from "../api/adBlacklists";
+import { isSuppressedStaleMiniAppAuthError } from "../api/authError";
 import {
   extractServerNoticeParams,
   getMiniAppTranslations,
@@ -111,23 +112,25 @@ export function createAdBlacklistsPreviewSlice({
         signal: controller.signal,
       });
     } catch (error: unknown) {
+      const authNotified: boolean = notifyMiniAppIfAuthError(error);
       if (controller.signal.aborted || reqId !== previewSeq) {
-        if (!controller.signal.aborted) {
-          notifyMiniAppIfAuthError(error);
-        }
         return;
       }
       if (previewAbortController === controller) {
         previewAbortController = null;
       }
-      if (notifyMiniAppIfAuthError(error)) {
+      if (authNotified) {
+        set({ previewLoadingMeta: false });
+        return;
+      }
+      const raw: string = errorMessage(error);
+      if (isSuppressedStaleMiniAppAuthError(raw, error)) {
         set({ previewLoadingMeta: false });
         return;
       }
       const latestT: Readonly<MiniAppTranslations> = getMiniAppTranslations(
         useMiniAppStore.getState().language
       );
-      const raw: string = errorMessage(error);
       const localized: string = latestT.serverNotice(
         raw,
         extractServerNoticeParams(error)
@@ -179,14 +182,12 @@ export function createAdBlacklistsPreviewSlice({
         previewLoadingImages: false,
       });
     } catch (error: unknown) {
+      const authNotified: boolean = notifyMiniAppIfAuthError(error);
       if (controller.signal.aborted || reqId !== previewSeq) {
-        if (!controller.signal.aborted) {
-          notifyMiniAppIfAuthError(error);
-        }
         return;
       }
       set({ previewLoadingImages: false });
-      if (notifyMiniAppIfAuthError(error)) {
+      if (authNotified) {
         return;
       }
       notify(errorMessage(error), "danger", error);
@@ -277,14 +278,12 @@ export function createAdBlacklistsPreviewSlice({
           previewLoadingMore: false,
         });
       } catch (error: unknown) {
+        const authNotified: boolean = notifyMiniAppIfAuthError(error);
         if (controller.signal.aborted || reqId !== previewSeq) {
-          if (!controller.signal.aborted) {
-            notifyMiniAppIfAuthError(error);
-          }
           return;
         }
         set({ previewLoadingMore: false });
-        if (notifyMiniAppIfAuthError(error)) {
+        if (authNotified) {
           return;
         }
         notify(errorMessage(error), "danger", error);

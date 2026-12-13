@@ -430,7 +430,9 @@ describe("Anti-Raid 双工能力分派", () => {
 
   test("Worker 监督句柄按既定标签与放弃后果注册", () => {
     expect(captured.options!.label).toBe("Anti-raid guard Worker");
+    expect(captured.options!.giveUpConsequence).toContain("supervised restart");
     expect(captured.options!.giveUpConsequence).toContain("join verification");
+    expect(captured.options!.giveUpConsequence).not.toContain("silently stay disabled");
   });
 });
 

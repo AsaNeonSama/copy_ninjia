@@ -3,7 +3,7 @@ import {
   MINI_APP_GALLERY_DEFAULT_PAGE_SIZE,
   MINI_APP_GALLERY_MAX_PAGE_SIZE,
   MINI_APP_GALLERY_SAFE_FILE_NAME_PATTERN,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/features";
 import {
   RANDOM_IMAGE_MAX_BYTES,
   RANDOM_IMAGE_SAVE_EXTENSIONS,

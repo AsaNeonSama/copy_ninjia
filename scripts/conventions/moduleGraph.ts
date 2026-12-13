@@ -1,7 +1,6 @@
-import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import ts from "typescript";
-import { isRuntimeModuleEdge, parseSourceFile } from "./sourceAnalysis";
+import type ts from "typescript";
+import { parseSourceFile, runtimeModuleReferences } from "./sourceAnalysis";
 
 /** 相对说明符解析出的基路径与候选 `.ts` 路径列表。 */
 export interface RelativeModuleCandidates {
@@ -30,29 +29,26 @@ export function relativeModuleCandidates(
 
 /**
  * 把相对说明符解析成仓库内的 .ts 文件；解析不到（npm 包等）返回 undefined。
- * 提供 `knownFiles` 时优先查表，未命中再回退 `existsSync`。
+ * 提供 `knownFiles` 时优先查表，未命中再回退 `Bun.file(candidate).exists()`。
  *
  * @param specifier 相对模块说明符
  * @param fromFile 发起引用的源文件绝对路径
  * @param knownFiles 可选的已知仓内文件绝对路径集合或文本映射
  * @returns 解析到的 .ts 文件绝对路径，未命中时返回 undefined
  */
-export function resolveRelativeModule(
+export async function resolveRelativeModule(
   specifier: string,
   fromFile: string,
   knownFiles?: ReadonlySet<string> | ReadonlyMap<string, unknown>
-): string | undefined {
+): Promise<string | undefined> {
   const resolved: RelativeModuleCandidates | undefined = relativeModuleCandidates(fromFile, specifier);
   if (resolved === undefined) return undefined;
   for (const candidate of resolved.candidates) {
     if (!candidate.endsWith(".ts")) continue;
-    if (knownFiles?.has(candidate) === true || existsSync(candidate)) return candidate;
+    if (knownFiles?.has(candidate) === true || await Bun.file(candidate).exists()) return candidate;
   }
   return undefined;
 }
-
-/** threadModuleClosure 不设不透明模块，闭包按全部运行时依赖展开。 */
-const NO_OPAQUE_MODULES: ReadonlySet<string> = new Set();
 
 /** 一个模块在同线程内的运行时依赖边。 */
 interface ModuleEdges {
@@ -77,10 +73,6 @@ export interface ModuleGraphReader {
    * 不跟随 `new Worker(new URL(...))`，它是线程边界。
    */
   threadModuleClosure(entry: string): Promise<Map<string, string[]>>;
-  /**
-   * 与 `threadModuleClosure` 相同，但 `opaque` 集合内的模块仅收录进闭包、不继续展开其下游依赖。
-   */
-  boundedModuleClosure(entry: string, opaque: ReadonlySet<string>): Promise<Map<string, string[]>>;
   /** 本文件会在运行期加载的 npm 包；类型专用 import 不进入结果。 */
   externalDependencies(path: string): Promise<readonly string[]>;
 }
@@ -100,48 +92,24 @@ export function createModuleGraphReader(fileTexts?: ReadonlyMap<string, string>)
     const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
     const internal: string[] = [];
     const external: string[] = [];
-    function record(specifier: string): void {
-      if (!specifier.startsWith(".")) {
-        external.push(specifier);
-        return;
+    for (const reference of runtimeModuleReferences(source)) {
+      if (!reference.specifier.startsWith(".")) {
+        external.push(reference.specifier);
+        continue;
       }
-      const resolved: string | undefined = resolveRelativeModule(specifier, path, fileTexts);
+      const resolved: string | undefined = await resolveRelativeModule(reference.specifier, path, fileTexts);
       if (resolved !== undefined) internal.push(resolved);
     }
-    function visit(node: ts.Node): void {
-      if (
-        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-        node.moduleSpecifier !== undefined &&
-        ts.isStringLiteral(node.moduleSpecifier) &&
-        isRuntimeModuleEdge(node)
-      ) {
-        record(node.moduleSpecifier.text);
-      }
-      if (
-        ts.isCallExpression(node) &&
-        node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        node.arguments[0] !== undefined &&
-        ts.isStringLiteral(node.arguments[0])
-      ) {
-        record(node.arguments[0].text);
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(source);
     const edges: ModuleEdges = { internal, external };
     edgesByPath.set(path, edges);
     return edges;
   }
 
-  async function boundedModuleClosure(
-    entry: string,
-    opaque: ReadonlySet<string>
-  ): Promise<Map<string, string[]>> {
+  async function threadModuleClosure(entry: string): Promise<Map<string, string[]>> {
     const trail: Map<string, string[]> = new Map([[entry, [entry]]]);
     const queue: string[] = [entry];
     while (queue.length > 0) {
       const current: string = queue.shift()!;
-      if (current !== entry && opaque.has(current)) continue;
       const path: string[] = trail.get(current)!;
       for (const dependency of (await moduleEdges(current)).internal) {
         if (trail.has(dependency)) continue;
@@ -153,10 +121,7 @@ export function createModuleGraphReader(fileTexts?: ReadonlyMap<string, string>)
   }
 
   return {
-    threadModuleClosure(entry: string): Promise<Map<string, string[]>> {
-      return boundedModuleClosure(entry, NO_OPAQUE_MODULES);
-    },
-    boundedModuleClosure,
+    threadModuleClosure,
     async externalDependencies(path: string): Promise<readonly string[]> {
       return (await moduleEdges(path)).external;
     },

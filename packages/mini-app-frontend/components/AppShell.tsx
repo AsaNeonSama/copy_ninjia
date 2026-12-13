@@ -1,9 +1,7 @@
 import { Fragment, memo, startTransition, useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
-import {
-  MINI_APP_SIDEBAR_CLOSE_ANIMATION_MS,
-  MINI_APP_TAB_KEYS,
-} from "../consts/miniApp";
+import { MINI_APP_SIDEBAR_CLOSE_ANIMATION_MS } from "../consts/miniApp/animation";
+import { MINI_APP_TAB_KEYS } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { getTelegramWebApp } from "../libs/telegram";

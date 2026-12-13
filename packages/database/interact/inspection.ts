@@ -360,13 +360,19 @@ export function assertStoredAdPackBlacklists(
     )
     .iterate();
   for (const row of rows) {
-    const path: string = storageRowSource(
-      source,
-      "ad_pack_blacklists",
-      `${row.kind}:${row.pack}`
-    );
-    assertAdPackBlacklistKind(row.kind, path);
-    assertAdPackBlacklistPack(row.pack, path);
+    try {
+      assertAdPackBlacklistKind(row.kind, source);
+      assertAdPackBlacklistPack(row.pack, source);
+    } catch (error: unknown) {
+      const path: string = storageRowSource(
+        source,
+        "ad_pack_blacklists",
+        `${row.kind}:${row.pack}`
+      );
+      assertAdPackBlacklistKind(row.kind, path);
+      assertAdPackBlacklistPack(row.pack, path);
+      throw error;
+    }
   }
 }
 

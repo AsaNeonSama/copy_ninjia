@@ -91,13 +91,19 @@ export function handleGetChatMessagesRoute(url: URL): Response {
 
 /**
  * 处理 `POST /api/chats/feature`：从已解密 JSON 请求体读取 `chatId`、`feature` 与 `enabled`，切换指定群的功能开关。
- * @param request HTTP 请求（请求体已由中间件解封外层加密）。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
 export async function handlePostChatFeatureRoute(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   if (body === null) {
     return jsonResponse(
       { error: "INVALID_CHAT_FEATURE_PARAMS" },
@@ -141,13 +147,19 @@ export async function handlePostChatFeatureRoute(
 
 /**
  * 处理 `POST /api/chats/batch-kick`：从已解密 JSON 请求体读取 `chatId` 与 `hours`，按 1–24 小时回溯窗口触发指定群的 `/batch_kick` 批量清理新进群成员。
- * @param request HTTP 请求（请求体已由中间件解封外层加密）。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
 export async function handlePostChatBatchKickRoute(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   if (body === null) {
     return jsonResponse(
       { error: "INVALID_BATCH_KICK_PARAMS" },
@@ -205,13 +217,19 @@ export function handleGetChatTargetsRoute(url: URL): Response {
 
 /**
  * 处理 `POST /api/chats/targets`：从已解密 JSON 请求体读取 `chatId` 与变更动作，在指定已 `/init` 群内新增、修改或移除问答对、追着删目标与追着翻目标。
- * @param request HTTP 请求（请求体已由中间件解封外层加密）。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
 export async function handlePostChatTargetsRoute(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   if (body === null) {
     return jsonResponse({ error: "INVALID_CHAT_TARGETS_PARAMS" }, 400);
   }

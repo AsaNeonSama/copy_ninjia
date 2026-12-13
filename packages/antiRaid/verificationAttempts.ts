@@ -26,7 +26,7 @@ import type {
 } from "../types/antiRaid/protocol";
 import type { VerificationDeferredEvent } from
   "../types/antiRaid/events";
-import { isTerminalVerificationPhase } from "../states/verification/shared";
+import { isTerminalVerificationPhase } from "../states/verificationPhase";
 
 /**
  * 主线程原子批准一轮终态执行；批准发生即计数，Worker 崩溃也不退还。

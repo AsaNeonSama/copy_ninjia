@@ -94,6 +94,14 @@ mock.module("../../packages/commands/targetResolution", () => ({ resolveCommandT
 const handleBlockDisable = mock(async (_ctx: unknown, _targetArgument: string): Promise<void> => {});
 mock.module("../../packages/commands/unblock", () => ({ handleBlockDisable }));
 const flushDiskIO = mock(async (): Promise<FlushResult> => "flushed");
+const readIdentityPolicies = mock(async (): Promise<{
+  readonly whitelist: readonly (readonly [number, string])[];
+  readonly blocklist: readonly (readonly [number, string])[];
+  readonly temporaryAdBypass: readonly never[];
+}> => {
+  throw new Error("Disk I/O read fixture is not configured.");
+});
+let diskIOInitialized: boolean = false;
 const persistedListeners: ((reply: IdentityStoragePersistedReply) => void)[] = [];
 /** 为 false 时 flush 成功也不回执身份写入，模拟 Worker 尚未提交这批事务。 */
 const identityAck: { enabled: boolean } = { enabled: true };
@@ -105,6 +113,8 @@ const flushBlocklistDomain = createFlushBlocklistDomain({
   identityAck,
 });
 mock.module("../../packages/infra/diskIO", () => (diskIOStub({
+  isDiskIOInitialized: (): boolean => diskIOInitialized,
+  readIdentityPolicies: readIdentityPolicies as never,
   postDiskIO,
   onDiskIORespawn: (): void => {},
   // 身份策略落盘等精确 revision ACK（flushBlocklistDomain），其余领域只看 flush 结果。
@@ -120,6 +130,8 @@ mock.module("../../packages/infra/diskIO", () => (diskIOStub({
 
 const { handleBlockCommand } = await import("../../packages/commands/block");
 const { blocklistSweepState } = await import("../../packages/cache/main/blocklist");
+const { identityPolicyCache } = await import("../../packages/cache/main/identityStorage");
+const { runProtectedIdentityMutation } = await import("../../packages/infra/identityPolicy/coordination");
 
 interface BlockResultExpectation {
   readonly bannedCount: number;
@@ -160,7 +172,11 @@ beforeEach(() => {
     resolveCommandTarget,
     postDiskIO,
   ]) mocked.mockClear();
-  for (const mocked of [banChatMember, botChatPermissionsIn, flushDiskIO]) mocked.mockReset();
+  for (const mocked of [banChatMember, botChatPermissionsIn, flushDiskIO, readIdentityPolicies]) mocked.mockReset();
+  diskIOInitialized = false;
+  readIdentityPolicies.mockImplementation(async () => {
+    throw new Error("Disk I/O read fixture is not configured.");
+  });
   flushDiskIO.mockImplementation(async (): Promise<FlushResult> => "flushed");
   identityAck.enabled = true;
   blockedUserIds.clear();
@@ -698,5 +714,74 @@ describe("/block 的黑名单落盘", () => {
 
     expect(blockedUserIds.size).toBe(0);
     expect(postDiskIO).not.toHaveBeenCalled();
+  });
+
+  test("等待身份互斥锁期间目标缓存被 LRU 淘汰且重预热失败时返回不可用提示，不写入黑名单", async () => {
+    botChatPermissionsIn.mockResolvedValue(ADMIN_PERMISSIONS);
+    diskIOInitialized = true;
+    const holderEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const holderRelease: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const holder: Promise<void> = runProtectedIdentityMutation(async (): Promise<void> => {
+      holderEntered.resolve();
+      await holderRelease.promise;
+    });
+    await holderEntered.promise;
+
+    const blocked: Promise<void> = handleBlockCommand(context());
+    try {
+      await waitUntil((): boolean => resolveCommandTarget.mock.calls.length === 1 && identityPolicyCache.has(7));
+      // 模拟排在互斥锁前的其他请求将目标从身份策略 LRU 缓存中挤出，且重预热失败。
+      identityPolicyCache.delete(7);
+      readIdentityPolicies.mockRejectedValueOnce(new Error("sqlite read unavailable"));
+      holderRelease.resolve();
+      await holder;
+      await blocked;
+    } finally {
+      holderRelease.resolve();
+      await holder;
+    }
+
+    expect(readIdentityPolicies).toHaveBeenCalledWith([7]);
+    expect(blockedUserIds.has(7)).toBeFalse();
+    expect(postDiskIO).not.toHaveBeenCalled();
+    expect(banChatMember).not.toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      chatId: -1001,
+      text: ATMOSPHERE_TEXTS.teasing.IDENTITY_POLICY_UNAVAILABLE_TEXT,
+      replyToMessageId: 10,
+    });
+  });
+
+  test("等待身份互斥锁期间目标缓存被淘汰但重预热成功时照常入名单并封禁", async () => {
+    botChatPermissionsIn.mockResolvedValue(ADMIN_PERMISSIONS);
+    diskIOInitialized = true;
+    const holderEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const holderRelease: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const holder: Promise<void> = runProtectedIdentityMutation(async (): Promise<void> => {
+      holderEntered.resolve();
+      await holderRelease.promise;
+    });
+    await holderEntered.promise;
+
+    const blocked: Promise<void> = handleBlockCommand(context());
+    try {
+      await waitUntil((): boolean => resolveCommandTarget.mock.calls.length === 1 && identityPolicyCache.has(7));
+      identityPolicyCache.delete(7);
+      readIdentityPolicies.mockResolvedValueOnce({
+        whitelist: [],
+        blocklist: [],
+        temporaryAdBypass: [],
+      });
+      holderRelease.resolve();
+      await holder;
+      await blocked;
+    } finally {
+      holderRelease.resolve();
+      await holder;
+    }
+
+    expect(readIdentityPolicies).toHaveBeenCalledWith([7]);
+    expect(blockedUserIds.get(7)?.isBlocked).toBeTrue();
+    expect(banChatMember).toHaveBeenCalledTimes(1);
   });
 });

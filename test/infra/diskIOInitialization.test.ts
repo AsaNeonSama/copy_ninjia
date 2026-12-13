@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { DiskIORecoveryTransport, LuckDrawDiskMessage } from "../../packages/types/diskIO/messages";
 import type { AiMemoryPersistedReply, DiskIOReply, VerificationPersistedReply } from "../../packages/types/diskIO/replies";
 import { diskIORuntime, pendingLoad } from "../../packages/cache/main/diskIO";
+import { logRelaySink } from "../../packages/cache/perThread/logger";
 import { onDiskIOReply } from "../../packages/infra/diskIO/observers";
 import {
   DEFAULT_MAX_PENDING_BUSINESS_MESSAGES,
@@ -693,6 +694,26 @@ describe("explicit Worker initialization", () => {
       await diskIO.terminateDiskIO();
       error.mockRestore();
       globalThis.Worker = originalWorker;
+    }
+  });
+
+  test("terminateDiskIO 仅当 logRelaySink 仍指向 relayLogMessage 时才置空，不误清外部替换的 sink", async () => {
+    const previousSink = logRelaySink.current;
+    try {
+      await withDiskIORuntime(async (): Promise<void> => {
+        diskIO.initDiskIO();
+        expect(logRelaySink.current).toBe(diskIO.relayLogMessage);
+        await diskIO.terminateDiskIO();
+        expect(logRelaySink.current).toBeNull();
+
+        diskIO.initDiskIO();
+        const customSink = (): boolean => true;
+        logRelaySink.current = customSink;
+        await diskIO.terminateDiskIO();
+        expect(logRelaySink.current).toBe(customSink);
+      });
+    } finally {
+      logRelaySink.current = previousSink;
     }
   });
 });

@@ -35,6 +35,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/aiChat/ai/weather.test.ts",
   "test/aiChat/voiceSynthesis.test.ts",
   "test/aiChat/webDigest.test.ts",
+  "test/antiRaid/adBlacklistPersistence.test.ts",
   "test/antiRaid/durableDeliveryFailure.test.ts",
   "test/antiRaid/durableDrainBudget.test.ts",
   "test/antiRaid/lockdownMirrorIteration.test.ts",
@@ -44,6 +45,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/antiRaid/workerBridgeReplay.test.ts",
   "test/app/configReload.test.ts",
   "test/app/lifecycle.test.ts",
+  "test/app/lifecycleDependencies.test.ts",
   "test/app/lifecycleFailure.test.ts",
   "test/app/lifecycleImageInput.test.ts",
   "test/app/lifecycleOffsetShutdown.test.ts",
@@ -81,6 +83,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/cron/run.test.ts",
   "test/cron/scheduler.test.ts",
   "test/database/chatQaCodec.test.ts",
+  "test/database/identityPolicyRead.test.ts",
   "test/database/storageAdmin.test.ts",
   "test/database/storageConnection.test.ts",
   "test/database/storageMigration.test.ts",
@@ -286,6 +289,7 @@ export const FAULT_INJECTION_BOUNDARIES: readonly FaultInjectionBoundary[] = [
   { path: "packages/infra/logger/forwarding.ts", purpose: "Worker log forwarding acknowledgement and drop summary" },
   { path: "packages/libs/monotonicDeadline.ts", purpose: "shutdown and retry budget deadlines" },
   { path: "packages/database/interact/connection.ts", purpose: "SQLite connection open and close" },
+  { path: "packages/database/interact/identityPolicy.ts", purpose: "SQLite identity policy reads, prepared lookups and cursor pagination" },
   {
     path: "packages/workers/diskIO/storageDatabase/identityPolicy.ts",
     purpose: "identity policy SQLite writes and paged startup reads",
@@ -335,6 +339,8 @@ export const FAULT_INJECTION_BOUNDARIES: readonly FaultInjectionBoundary[] = [
   { path: "packages/mini-app-api-server/auth/totpStorage.ts", purpose: "Mini App TOTP persistence serialization and memory cache consistency" },
   { path: "packages/mini-app-api-server/view/configs/storage.ts", purpose: "Mini App config file atomic persistence and systemctl restart boundary" },
   { path: "packages/app/lifecycle/shutdown.ts", purpose: "application shutdown ordering, drain budgets and final flush" },
+  { path: "packages/app/lifecycleDependencies.ts", purpose: "application startup state, TOTP and gallery preparation wiring" },
+  { path: "packages/antiRaid/adBlacklistPersistence.ts", purpose: "auto-blacklisted ad pack SQLite persistence and flush degradation" },
   { path: "packages/antiRaid/durableDelivery.ts", purpose: "Anti-Raid durable delivery barriers and shutdown drain budget" },
   { path: "packages/antiRaid/workerBridge/controller.ts", purpose: "Anti-Raid Worker initialization and rebuild replay" },
 ];
@@ -360,13 +366,18 @@ function usesBoundary(reference: RuntimeModuleReference, boundary: FaultInjectio
  *
  * @param importerPath 发起引用的源文件绝对路径
  * @param specifier 模块说明符
+ * @param fileTexts 可选的预加载文件正文缓存（绝对路径 → 文本），避免重复探测磁盘
  * @returns 解析后的 `.ts` 文件绝对路径，非相对说明符时返回 undefined
  */
-function resolvedSpecifierPath(importerPath: string, specifier: string): string | undefined {
+async function resolvedSpecifierPath(
+  importerPath: string,
+  specifier: string,
+  fileTexts?: ReadonlyMap<string, string>
+): Promise<string | undefined> {
   const resolved: RelativeModuleCandidates | undefined = relativeModuleCandidates(importerPath, specifier);
   if (resolved === undefined) return undefined;
   if (extname(resolved.base) === ".ts") return resolved.base;
-  return resolveRelativeModule(specifier, importerPath) ?? resolved.candidates[0];
+  return (await resolveRelativeModule(specifier, importerPath, fileTexts)) ?? resolved.candidates[0];
 }
 
 /**
@@ -398,11 +409,13 @@ async function collectListedPathProblems(
  *
  * @param projectRoot 仓库根目录绝对路径
  * @param listed 待核对的故障注入测试相对路径清单
+ * @param fileTexts 可选的预加载文件正文缓存（绝对路径 → 文本），避免重复读盘
  * @returns 漏登记或路径失效的违规问题列表
  */
 export async function collectFaultInjectionSuiteProblems(
   projectRoot: string,
-  listed: readonly string[] = FAULT_INJECTION_TESTS
+  listed: readonly string[] = FAULT_INJECTION_TESTS,
+  fileTexts?: ReadonlyMap<string, string>
 ): Promise<readonly string[]> {
   const problems: string[] = [...(await collectListedPathProblems(projectRoot, listed))];
   const listedSet: ReadonlySet<string> = new Set<string>(listed);
@@ -424,9 +437,9 @@ export async function collectFaultInjectionSuiteProblems(
     if (!path.endsWith(".test.ts")) continue;
     const relativePath: string = relative(projectRoot, path);
     if (listedSet.has(relativePath)) continue;
-    const source: ts.SourceFile = await parseSourceFile(path);
+    const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));
     for (const reference of runtimeModuleReferences(source)) {
-      const resolved: string | undefined = resolvedSpecifierPath(path, reference.specifier);
+      const resolved: string | undefined = await resolvedSpecifierPath(path, reference.specifier, fileTexts);
       if (resolved === undefined) continue;
       const harness: FaultInjectionBoundary | undefined = requiredModules.get(resolved);
       if (harness === undefined || !usesBoundary(reference, harness)) continue;

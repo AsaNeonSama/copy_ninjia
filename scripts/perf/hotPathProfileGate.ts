@@ -28,11 +28,9 @@ import {
   writeHotPathGateLastRun,
 } from "./hotPaths/gateResult";
 import type { HotPathGateCalibration } from "./hotPaths/gateResult";
-import {
-  createHotPathGateFixture,
-  removeHotPathGateFixture,
-} from "./hotPaths/gateFixture";
+import { createHotPathGateFixture } from "./hotPaths/gateFixture";
 import type { HotPathGateFixture } from "./hotPaths/gateFixture";
+import { removeMockPath } from "./fullSuite/mockRoot";
 import {
   productionJitProbes,
   runHotPathGateChild,
@@ -84,7 +82,7 @@ let gateFixturePresent: boolean = true;
 /** 幂等清理热路径门禁的临时夹具目录。 */
 function cleanupGateFixture(): void {
   if (!gateFixturePresent) return;
-  removeHotPathGateFixture(gateFixture);
+  removeMockPath(gateFixture.runRoot);
   gateFixturePresent = false;
 }
 

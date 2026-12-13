@@ -62,7 +62,7 @@ export const MEDIA_DESCRIPTION_MAX_PENDING: number = 256;
 
 /**
  * 模态探测在连续瞬时失败后的首次退避时长（见 states/mediaInputSupport.ts 与
- * cache/workers/aiChat/mediaInputSupport.ts）。退避期间的媒体请求得到
+ * workers/aiChat/ai/mediaInputSupport.ts）。退避期间的媒体请求得到
  * MEDIA_BACKOFF_RESULT。
  */
 export const MEDIA_PROBE_BACKOFF_BASE_MS: number = 30_000;
@@ -89,7 +89,7 @@ export const MEDIA_TASK_REJECTED_RESULT: Readonly<AiTextResult> = { ok: false, r
 export const MEDIA_CANCELLED_RESULT: Readonly<AiTextResult> = { ok: false, retryable: false };
 
 /**
- * media 模态从未探测过的初始状态，属 cache/workers/aiChat/mediaInputSupport.ts。两种模态各取
+ * media 模态从未探测过的初始状态，由 workers/aiChat/ai/mediaInputSupport.ts 初始化支持度状态时使用。两种模态各取
  * 这一份共享只读对象；状态机只整体替换，不就地改写；agent.json 热重载替换 media 能力时由
  * resetMediaInputSupport 递增配置代次。
  */

@@ -1,7 +1,11 @@
 import { installTemporaryMessageWorkerMock } from "../../helpers/temporaryMessageWorkerMock";
 installTemporaryMessageWorkerMock();
 import { afterAll, afterEach, beforeEach, describe, expect, jest, mock, test } from "bun:test";
-import { VERIFICATION_TIMEOUT_MS } from "../../../packages/consts/antiRaid/verification";
+import {
+  VERIFICATION_REVISION_CAPACITY,
+  VERIFICATION_RUNTIME_CAPACITY,
+  VERIFICATION_TIMEOUT_MS,
+} from "../../../packages/consts/antiRaid/verification";
 import { loggerStub } from "../../helpers/loggerMock";
 import { waitUntil } from "../../helpers/waitUntil";
 import type { AntiRaidWorkerEvent, VerificationUpsertEvent } from "../../../packages/types/antiRaid/events";
@@ -72,7 +76,15 @@ async function advanceFakeTimers(ms: number): Promise<void> {
   jest.advanceTimersByTime(ms);
   for (let index: number = 0; index < 10; index++) await Promise.resolve();
 }
-const { reminderDeliveries, verificationEntries } = await import("../../../packages/cache/workers/antiRaid/verification");
+const {
+  deferredVerificationRecords,
+  reminderDeliveries,
+  threadCommentConfirmations,
+  verificationEntries,
+  verificationRevisionCapacityFatalState,
+  verificationRevisions,
+  verificationRuntimeCapacityFatalState,
+} = await import("../../../packages/cache/workers/antiRaid/verification");
 
 function record(
   userId: number,
@@ -640,5 +652,235 @@ describe("Anti-Raid Worker verification recovery", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test("同 tokenId CoW 更新原地覆写 entry.state，保留 challenge、reminderDelivery 与 timer", () => {
+    runtime.adoptVerifications({ type: "adoptVerifications", generation: 1, verifications: [] });
+    const now: number = Date.now();
+    runtime.dispatchVerification(-1001, 61, {
+      type: "join",
+      memberId: 61,
+      label: "杂鱼CoW",
+      isBot: false,
+      identityExempt: false,
+      actorSyncExempt: false,
+      adminCacheFresh: true,
+      lockdownActive: false,
+      now,
+    });
+    const key: string = "-1001:61";
+    const entry = verificationEntries.get(key)!;
+    const initialState = entry.state;
+    const initialTimer = entry.timer;
+    const initialChallenge = entry.challenge;
+    const initialDelivery = reminderDeliveries.get(key);
+    expect(initialState.kind).toBe("pending");
+    expect(initialChallenge).toBeDefined();
+    expect(initialDelivery).toBeDefined();
+
+    // 补充投递 announcementMessageId：同 tokenId CoW，不重建条目、不取消提醒、不重排 timer。
+    runtime.dispatchVerification(-1001, 61, {
+      type: "join",
+      memberId: 61,
+      label: "杂鱼CoW",
+      isBot: false,
+      announcementMessageId: 777,
+      identityExempt: false,
+      actorSyncExempt: false,
+      adminCacheFresh: true,
+      lockdownActive: false,
+      now: now + 100,
+    });
+    expect(verificationEntries.get(key)).toBe(entry);
+    expect(entry.state).not.toBe(initialState);
+    expect(entry.state.tokenId).toBe(initialState.tokenId);
+    expect(entry.state.kind === "pending" ? entry.state.announcementMessageId : undefined).toBe(777);
+    expect(entry.timer).toBe(initialTimer);
+    expect(entry.challenge).toBe(initialChallenge);
+    expect(reminderDeliveries.get(key)).toBe(initialDelivery);
+  });
+
+  test("本地执行门同 tokenId CoW 更新（terminalPersisted / kickRequest* / terminalAttemptUnsettled）不发布伪 verificationUpsert 也不推进 revision", () => {
+    runtime.adoptVerifications({
+      type: "adoptVerifications",
+      generation: 1,
+      verifications: [{
+        chatId: -1001,
+        userId: 62,
+        generation: 1,
+        revision: 3,
+        phase: "kickPending",
+        label: "杂鱼门",
+        isBot: false,
+        trackedMessageTimes: [],
+        replyReminderRequested: false,
+        reminderSuperseded: true,
+        joinedAt: 1_000,
+        expiresAt: 1_000,
+        requestedAt: 1_000,
+      }],
+    });
+    const key: string = "-1001:62";
+    const entry = verificationEntries.get(key)!;
+    const tokenId: number = entry.state.tokenId;
+    entry.terminalRetries = 2;
+    workerEvents.length = 0;
+
+    runtime.dispatchVerification(-1001, 62, { type: "terminalPersisted" });
+    runtime.dispatchVerification(-1001, 62, { type: "kickRequestSent", attemptTokenId: tokenId });
+    runtime.dispatchVerification(-1001, 62, { type: "kickRequestFailed", attemptTokenId: tokenId });
+    runtime.dispatchVerification(-1001, 62, { type: "terminalAttemptUnsettled", attemptTokenId: tokenId });
+
+    expect(verificationEntries.get(key)).toBe(entry);
+    expect(entry.state.tokenId).toBe(tokenId);
+    expect(entry.terminalRetries).toBe(2);
+    expect(verificationRevisions.get(key)?.revision).toBe(3);
+    expect(workerEvents).toEqual([]);
+  });
+
+  test("adoptVerifications 恢复延后记录并拦截 revision / runtime 容量超限", () => {
+    runtime.adoptVerifications({
+      type: "adoptVerifications",
+      generation: 1,
+      verifications: [],
+      deferredVerifications: [
+        { chatId: -1001, userId: 71, generation: 99, revision: 1 },
+        { chatId: -1001, userId: 72, generation: 1, revision: 2 },
+      ],
+    });
+    expect(deferredVerificationRecords.has("-1001:71")).toBeFalse();
+    expect(deferredVerificationRecords.get("-1001:72")).toEqual({
+      chatId: -1001,
+      userId: 72,
+      generation: 1,
+      revision: 2,
+    });
+    expect(verificationRevisions.get("-1001:72")?.revision).toBe(2);
+
+    // 填满 verificationRevisions（不含已过期 retiredAt 墓碑），验证 deferredVerifications 超限即触发 fatal 并中止。
+    for (let index: number = 0; verificationRevisions.size < VERIFICATION_REVISION_CAPACITY; index++) {
+      verificationRevisions.set(`-9000:${index + 1}`, { revision: 1 });
+    }
+    workerEvents.length = 0;
+    runtime.adoptVerifications({
+      type: "adoptVerifications",
+      generation: 1,
+      verifications: [],
+      deferredVerifications: [
+        { chatId: -1001, userId: 73, generation: 1, revision: 1 },
+      ],
+    });
+    expect(deferredVerificationRecords.has("-1001:73")).toBeFalse();
+    expect(verificationRevisionCapacityFatalState.current).toBeTrue();
+    expect(workerEvents.some((event: AntiRaidWorkerEvent): boolean =>
+      event.type === "verificationRevisionCapacityExceeded"
+    )).toBeTrue();
+
+    // 同理验证 verifications 列表命中 revision 容量超限分支。
+    verificationRevisionCapacityFatalState.current = false;
+    workerEvents.length = 0;
+    runtime.adoptVerifications({
+      type: "adoptVerifications",
+      generation: 1,
+      verifications: [{ ...record(74, Date.now() + 60_000), generation: 1 }],
+    });
+    expect(verificationEntries.has("-1001:74")).toBeFalse();
+    expect(verificationRevisionCapacityFatalState.current).toBeTrue();
+    expect(workerEvents.some((event: AntiRaidWorkerEvent): boolean =>
+      event.type === "verificationRevisionCapacityExceeded"
+    )).toBeTrue();
+
+    // 验证 verifications 列表命中 runtime 容量超限：先淘汰非持久去重项腾位，全为持久阶段时拒绝接管。
+    runtime.adoptVerifications({ type: "adoptVerifications", generation: 2, verifications: [] });
+    const pendingEntry = {
+      state: {
+        kind: "pending",
+        tokenId: 1,
+        label: "持久占位",
+        isBot: false,
+        announcementMessageId: undefined,
+        trackedMessageTimes: [],
+        invitedBy: undefined,
+        reminderMessageId: undefined,
+        replyReminderMessageId: undefined,
+        welcomeAnchorMessageId: undefined,
+        joinedAt: Date.now() - 1_000,
+        expiresAt: Date.now() + 60_000,
+      },
+      timer: undefined,
+      terminalRetries: 0,
+      cleanupSettled: false,
+      challenge: undefined,
+    } as const;
+    for (let index: number = 0; index < VERIFICATION_RUNTIME_CAPACITY - 1; index++) {
+      verificationEntries.set(`-9100:${index + 1}`, { ...pendingEntry });
+    }
+    verificationEntries.set("-9100:dedupe", {
+      state: {
+        kind: "exempt",
+        tokenId: 2,
+        label: "可淘汰去重",
+        isBot: false,
+      },
+      timer: undefined,
+      terminalRetries: 0,
+      cleanupSettled: false,
+      challenge: undefined,
+    });
+    workerEvents.length = 0;
+    runtime.adoptVerifications({
+      type: "adoptVerifications",
+      generation: 2,
+      verifications: [
+        { ...record(75, Date.now() + 60_000), generation: 2 },
+        { ...record(76, Date.now() + 60_000), generation: 2 },
+      ],
+    });
+    expect(verificationEntries.has("-9100:dedupe")).toBeFalse();
+    expect(verificationEntries.has("-1001:75")).toBeTrue();
+    expect(verificationEntries.has("-1001:76")).toBeFalse();
+    expect(verificationRuntimeCapacityFatalState.current).toBeTrue();
+    expect(workerEvents.some((event: AntiRaidWorkerEvent): boolean =>
+      event.type === "verificationRuntimeCapacityExceeded"
+    )).toBeTrue();
+  });
+
+  test("disableJoinGuardChat 将本群延后验证转为删除墓碑并清理本群楼中楼确认，不影响其它群", () => {
+    runtime.adoptVerifications({
+      type: "adoptVerifications",
+      generation: 1,
+      verifications: [],
+      deferredVerifications: [
+        { chatId: -1001, userId: 81, generation: 1, revision: 2 },
+        { chatId: -1002, userId: 81, generation: 1, revision: 2 },
+      ],
+    });
+    threadCommentConfirmations.set("-1001:88", {
+      token: 1,
+      chatId: -1001,
+      userId: 88,
+      replyToMessageId: 100,
+    } as never);
+    threadCommentConfirmations.set("-1002:88", {
+      token: 2,
+      chatId: -1002,
+      userId: 88,
+      replyToMessageId: 101,
+    } as never);
+    workerEvents.length = 0;
+
+    runtime.disableJoinGuardChat(-1001);
+
+    expect(threadCommentConfirmations.has("-1001:88")).toBeFalse();
+    expect(threadCommentConfirmations.has("-1002:88")).toBeTrue();
+    expect(deferredVerificationRecords.has("-1001:81")).toBeFalse();
+    expect(deferredVerificationRecords.has("-1002:81")).toBeTrue();
+    expect(workerEvents).toContainEqual({
+      type: "verificationDelete",
+      chatId: -1001,
+      userId: 81,
+      generation: 1,
+      revision: 3,
+    });
   });
 });

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef } from "react";
 import type React from "react";
 import { MINI_APP_TAB_HEIGHT_TRANSITION } from "../../consts/animation";
-import {
-  MINI_APP_CHAT_TARGET_KINDS,
-  MINI_APP_TAB_HEIGHT_CLEANUP_MS,
-} from "../../consts/miniApp";
+import { MINI_APP_TAB_HEIGHT_CLEANUP_MS } from "../../consts/miniApp/animation";
+import { MINI_APP_CHAT_TARGET_KINDS } from "../../consts/miniApp/chats";
 import type { MiniAppChatTargetKind } from "../../types/miniApp/chats";
 
 /** 支持读取像素高度并写入行内高度过渡样式的折叠面板或弹窗内容容器最小 DOM 接口。 */
@@ -24,22 +22,6 @@ export interface MeasurableBodyElement {
     height: string;
     overflow: string;
     transition: string;
-  };
-}
-
-/** 支持读取或设置 `overflow` 行内样式的文档节点最小接口。 */
-interface ScrollLockableDocumentHost {
-  /** `<html>` 根节点。 */
-  readonly documentElement?: {
-    readonly style?: {
-      overflow: string;
-    };
-  };
-  /** `<body>` 节点。 */
-  readonly body?: {
-    readonly style?: {
-      overflow: string;
-    };
   };
 }
 
@@ -100,41 +82,6 @@ export function scrollModalBodyToTop(
   if (typeof element.scrollTop === "number") {
     element.scrollTop = 0;
   }
-}
-
-/**
- * 在弹窗打开期间锁定外层文档（`<html>` 与 `<body>`）滚动，卸载或关闭后自动恢复原 `overflow` 值。
- *
- * @param isModalOpen 弹窗当前是否处于打开或关闭动画阶段
- */
-export function useModalBodyScrollLock(isModalOpen: boolean): void {
-  useEffect((): (() => void) | undefined => {
-    if (!isModalOpen) {
-      return undefined;
-    }
-    const doc: ScrollLockableDocumentHost | undefined = (
-      globalThis as { readonly document?: ScrollLockableDocumentHost }
-    ).document;
-    const htmlStyle: { overflow: string } | undefined =
-      doc?.documentElement?.style;
-    const bodyStyle: { overflow: string } | undefined = doc?.body?.style;
-    const prevHtmlOverflow: string = htmlStyle?.overflow ?? "";
-    const prevBodyOverflow: string = bodyStyle?.overflow ?? "";
-    if (htmlStyle !== undefined) {
-      htmlStyle.overflow = "hidden";
-    }
-    if (bodyStyle !== undefined) {
-      bodyStyle.overflow = "hidden";
-    }
-    return (): void => {
-      if (htmlStyle !== undefined) {
-        htmlStyle.overflow = prevHtmlOverflow;
-      }
-      if (bodyStyle !== undefined) {
-        bodyStyle.overflow = prevBodyOverflow;
-      }
-    };
-  }, [isModalOpen]);
 }
 
 /** `TabHeightSizer` 弹窗标签页切换高度过渡容器的属性参数。 */

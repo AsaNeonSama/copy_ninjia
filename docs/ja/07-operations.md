@@ -222,7 +222,7 @@ WantedBy=multi-user.target
 
 ### 新規 deployment での空 database 作成
 
-起動時に `database/storage.sqlite` が存在しない場合、勝手な初期化は行わずエラー終了します。新規デプロイでは [01 環境構築の identity storage 初期化手順](01-getting-started.md#identity-storage-の初期化) に従って現行スキーマの空 DB を作成してください（`install.sh` は DB 未作成時に自動実行し、既存 DB の上書きは拒否します）。
+起動時に `database/storage.sqlite` が存在しない場合、勝手な初期化は行わずエラー終了します。新規デプロイでは [01 環境構築の identity storage 初期化手順](01-getting-started.md#identity-storage-の初期化) に従って現行スキーマの空 DB を作成してください（`install.sh` は DB 未作成時に自動実行し、既存 DB の上書きは拒否します）。初期化は `bootstrapStorageDatabase`（`packages/database/interact/initialization.ts`）が DB 作成・初期 `storage_metadata` 書き込み・WAL モード有効化を実行し、途中で失敗した場合は接続を閉じたうえで不完全な DB 本体と `-wal`・`-shm`・`-journal` サイドカーを `removePartialStorageDatabaseFiles` で削除し、半端な DB を残しません。
 
 <a id="upgrade-ad-pack-blacklists"></a>
 
@@ -252,6 +252,7 @@ WantedBy=multi-user.target
 [`scripts/migrateWedMemberWindow.ts`](../../scripts/migrateWedMemberWindow.ts) を用いて、`memory/wed/<chatId>.json` を 17.2.1 のメンバー ID 配列から参加順の `{ id, enteredAt }` スライディングウィンドウ配列へ変換します：
 - **変換内容**：各グループとも配列末尾（直近参加側）の最大 `WED_MEMBER_LIMIT` 件の ID を元の順序のまま保持し、`enteredAt` には移行開始時刻を一括設定します（溢れた古い ID は先頭側から破棄され、`ready.json` の `truncatedMembers` に記録されます）。
 - **受付条件**：17.2.1 形式のメンバーファイル（1 ファイル最大 `WED_MEMBER_WINDOW_SOURCE_LIMIT` 件の重複なし正の安全な整数 ID、最大 `STATE_MANAGED_CHAT_LIMIT` ファイル）のみを受け付け、移行済みファイル・非正規ファイル名・シンボリックリンクは拒否します（`*.tmp` 等の非 `.json` ファイルは対象外）。
+- **非破壊ステージングと元バックアップ不変性検証**：`prepareWedMemberWindowMigration` は変換前に対象ファイルのパス・SHA-256・権限／所有者・`mtimeMs` のスナップショットを取得し、新規 `--output-root` へアトミック書き出しと本番パーサーによる再読込検証を行ったうえで、元バックアップのファイル一覧・ハッシュ・モード／所有者・`mtimeMs` が不変であること（`migrate:ad-pack-blacklists` と同基準）を再確認してから `ready.json` を書き出し `incomplete.json` を削除します（中断や変更検知時は現場を保全し、新しい `--output-root` で再実行します）。
 - **その他の永続データと `ad_samples.json` → `ad_detect.json` 設定移行**：現行の 2 本のコールド移行エッジは独立したデータセットを対象とします（`memory/wed/` は `migrate:wed-member-window`、`database/storage.sqlite`〔v13 → v14〕と任意の旧 4 キー `ad_detect.json` は `migrate:ad-pack-blacklists`、他の `memory/` サブディレクトリはそのまま継続利用可）。`config/dynamic/ad_samples.json`（17.2.1〜18.2.0）が残っている場合は、先に `ad_detect.json` 不在の状態で `migrate:ad-pack-blacklists` により DB を v14 へ移行したうえで、停止中に手動で現行 2 キーの `config/dynamic/ad_detect.json`（`{ punishment, samples }`、[デプロイ設定説明](../../config_example/README/ja.md#ad_detectjson) 参照）へ変換し、旧 `ad_samples.json` を削除してください（`packages/config/layout.ts` と `install.sh` は `ad_samples.json` の残存を拒否します）。
 
 1. **サービス停止とバックアップ**：サービスを停止して `inactive` を確認し、`memory/wed/` 全体（および `ad_samples.json` を移行する場合は `config/`）を所有者・モード・SHA-256 一覧とともに外部ディレクトリへバックアップします（バックアップルート配下に `memory/wed/` の相対パスを維持）。

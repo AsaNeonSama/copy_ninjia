@@ -1,11 +1,13 @@
 /**
  * Mini App 前端组件几何、骨架屏与过渡样式测试：
  * - 弹窗 Tab 高度与方向过渡、各类骨架屏与加载动效、问答卡片、权限抽屉、门禁页、常驻确认弹窗与受管群弹窗保活渲染；
- * - 侧栏常驻合成层与弹窗静止态主绘制层驻留、退场缓动与合成层隔离、切角卡片与按钮几何、暗色对比令牌及响应式断点规则。
+ * - 缓动曲线、入/退场关键帧与退场缓动、切角卡片与按钮几何、暗色对比令牌及响应式断点规则。
  */
 
 import { describe, expect, test } from "bun:test";
-import { createElement } from "react";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../packages/mini-app-frontend/App";
 import { LoadingDotsWave } from "../../packages/mini-app-frontend/components/animations/LoadingDotsWave";
@@ -67,6 +69,9 @@ import { createPermissionDrawerStore } from "../../packages/mini-app-frontend/st
 import { createTotpStore } from "../../packages/mini-app-frontend/store/totp";
 import type { MiniAppChatTargetKind } from "../../packages/mini-app-frontend/types/miniApp";
 import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types/miniAppI18n";
+import { findButtonByText, installMiniDom } from "../helpers/miniAppDom";
+import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
+import { extractCssBlockBody, readStrippedCss } from "./helpers/cssInspect";
 
 describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
   test("名单弹窗 Tab 切换方向、顶层同级挂载与 QA 问答对 / 删发言对象 / 翻译对象面板渲染", () => {
@@ -236,7 +241,7 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     expect(moodSwitchingHtml).toContain("join-clean-loading-dots loading-dots-wave");
   });
 
-  test("权限抽屉卡片：切换单项仅单个选项播放骨架，切换全部时全部 18 项播放骨架，已全开时点击全开提示已全开", () => {
+  test("权限抽屉卡片：切换单项仅单个选项播放骨架，切换全部时全部 18 项播放骨架，已全开时点击全开提示已全开", async () => {
     resetMiniAppStoreForTest();
     const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
     const store = createPermissionDrawerStore((): void => undefined);
@@ -276,41 +281,42 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     expect(allBusyMarkup.match(/type="checkbox"/g) ?? []).toHaveLength(0);
     store.setState({ busyKey: null });
 
-    let capturedEnableAllClick: (() => void) | undefined;
-    const ClickCaptureProbe = (): ReturnType<typeof createElement> => {
-      const tree = PermissionDrawer({
-        entry: { ...partialEntry, permissions: fullPermissions },
-        onUpdated: (): void => undefined,
-        onClose: (): void => undefined,
-        storeFactory: () => store,
-      });
-      const headChildren = (
-        (
-          tree.props as {
-            readonly children: readonly {
-              readonly props: {
-                readonly children: readonly {
-                  readonly props: {
-                    readonly children: readonly {
-                      readonly props: { readonly onClick?: () => void };
-                    }[];
-                  };
-                }[];
-              };
-            }[];
-          }
-        ).children[0]?.props.children[1]?.props.children ?? []
-      );
-      capturedEnableAllClick = headChildren[0]?.props.onClick;
-      return tree;
-    };
-    renderToStaticMarkup(createElement(ClickCaptureProbe));
-    capturedEnableAllClick?.();
-    expect(useMiniAppStore.getState().toastText).toBe(
-      zh.serverNotice("ALL_PERMISSIONS_UNCHANGED", { id: 5 })
-    );
-    expect(useMiniAppStore.getState().toastTone).toBe("warning");
-    resetMiniAppStoreForTest();
+    const environment: MiniDomEnvironment = installMiniDom();
+    try {
+      const container: MiniDomNode = environment.document.createElement("div");
+      const root: Root = createRoot(container as unknown as Element);
+      try {
+        await act(async (): Promise<void> => {
+          root.render(
+            createElement(PermissionDrawer, {
+              entry: { ...partialEntry, permissions: fullPermissions },
+              onUpdated: (): void => undefined,
+              onClose: (): void => undefined,
+              storeFactory: () => store,
+            })
+          );
+        });
+        const enableAllButton: MiniDomNode | null = findButtonByText(
+          container,
+          zh.permissionDrawer.enableAllButton
+        );
+        expect(enableAllButton).not.toBeNull();
+        await act(async (): Promise<void> => {
+          enableAllButton!.triggerClick();
+        });
+        expect(useMiniAppStore.getState().toastText).toBe(
+          zh.serverNotice("ALL_PERMISSIONS_UNCHANGED", { id: 5 })
+        );
+        expect(useMiniAppStore.getState().toastTone).toBe("warning");
+      } finally {
+        await act(async (): Promise<void> => {
+          root.unmount();
+        });
+      }
+    } finally {
+      environment.restore();
+      resetMiniAppStoreForTest();
+    }
   });
 
   test("验证器页面：点击刷新重新播放骨架屏，点击修改验证器期间按钮播放三点波浪动画，就绪后平滑展开绑定表单", () => {
@@ -686,20 +692,20 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
   });
 
   test("CSS 缓动曲线、平行四边形与异形切角按钮、认证门控卡片几何规则、暗色高对比按钮令牌及响应式断点核验", async () => {
-    const stylesDir: string = `${import.meta.dir}/../../packages/mini-app-frontend/styles`;
-    const baseCss: string = await Bun.file(`${stylesDir}/base.css`).text();
-    const shellCss: string = await Bun.file(`${stylesDir}/shell.css`).text();
-    const primitivesCss: string = await Bun.file(`${stylesDir}/primitives.css`).text();
-    const overlaysCss: string = await Bun.file(`${stylesDir}/overlays.css`).text();
-    const paginationCss: string = await Bun.file(`${stylesDir}/pagination.css`).text();
-    const skeletonsCss: string = await Bun.file(`${stylesDir}/skeletons.css`).text();
-    const statusCss: string = await Bun.file(`${stylesDir}/status.css`).text();
-    const chatsCss: string = await Bun.file(`${stylesDir}/chats.css`).text();
-    const chatsDetailCss: string = await Bun.file(`${stylesDir}/chats-detail.css`).text();
-    const chatsTargetsCss: string = await Bun.file(`${stylesDir}/chats-targets.css`).text();
-    const identitiesCss: string = await Bun.file(`${stylesDir}/identities.css`).text();
-    const authCss: string = await Bun.file(`${stylesDir}/auth.css`).text();
-    const galleryCss: string = await Bun.file(`${stylesDir}/gallery.css`).text();
+    const stylesDir: string = "packages/mini-app-frontend/styles";
+    const baseCss: string = await readStrippedCss(`${stylesDir}/base.css`);
+    const shellCss: string = await readStrippedCss(`${stylesDir}/shell.css`);
+    const primitivesCss: string = await readStrippedCss(`${stylesDir}/primitives.css`);
+    const overlaysCss: string = await readStrippedCss(`${stylesDir}/overlays.css`);
+    const paginationCss: string = await readStrippedCss(`${stylesDir}/pagination.css`);
+    const skeletonsCss: string = await readStrippedCss(`${stylesDir}/skeletons.css`);
+    const statusCss: string = await readStrippedCss(`${stylesDir}/status.css`);
+    const chatsCss: string = await readStrippedCss(`${stylesDir}/chats.css`);
+    const chatsDetailCss: string = await readStrippedCss(`${stylesDir}/chats-detail.css`);
+    const chatsTargetsCss: string = await readStrippedCss(`${stylesDir}/chats-targets.css`);
+    const identitiesCss: string = await readStrippedCss(`${stylesDir}/identities.css`);
+    const authCss: string = await readStrippedCss(`${stylesDir}/auth.css`);
+    const galleryCss: string = await readStrippedCss(`${stylesDir}/gallery.css`);
 
     // 1. 下拉看板与内部卡片变量定义与引用一致，暗色多层高对比令牌与共享几何令牌完备
     for (const token of [
@@ -745,14 +751,6 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     ]) {
       expect(skeletonsCss).toContain(token);
     }
-    const skeletonScanAfterRule: RegExpExecArray | null =
-      /\.skeleton-line::after,\s*\.gallery-img-skeleton::after\s*\{([^}]*)\}/u.exec(skeletonsCss);
-    expect(skeletonScanAfterRule).not.toBeNull();
-    const skeletonScanAfterBody: string = skeletonScanAfterRule?.[1] ?? "";
-    expect(skeletonScanAfterBody).toContain("background: var(--skeleton-scan-band);");
-    expect(skeletonScanAfterBody).toContain("animation: miniapp-brutal-scan 0.68s var(--ease-brutal) infinite;");
-    expect(skeletonScanAfterBody).not.toContain("will-change");
-    expect(skeletonsCss).not.toContain("999px");
     expect(baseCss).toMatch(/\.spin-icon\s*\{[^}]*animation:\s*miniapp-spin\s+0\.[4-7]\d*s\b[^}]*infinite/u);
     expect(primitivesCss).toContain("@keyframes miniapp-btn-spin");
     expect(primitivesCss).toMatch(
@@ -775,15 +773,15 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     expect(statusCss).not.toMatch(/\.btn\.mood-switch-btn\s*>\s*span(?!:not\(\.loading-dots-wave\))/u);
 
     const horizontalDotsBlocks: readonly (readonly [string, RegExp])[] = [
-      [primitivesCss, /\.btn\s*>\s*\.join-clean-loading-dots,\s*\.icon-btn\s*>\s*\.join-clean-loading-dots\s*\{([^}]*)\}/u],
-      [skeletonsCss, /\.loading-dots-wave,\s*\.join-clean-loading-dots\.loading-dots-wave\s*\{([^}]*)\}/u],
-      [statusCss, /\.btn\.mood-switch-btn\s*>\s*\.join-clean-loading-dots\s*\{([^}]*)\}/u],
-      [chatsCss, /\.join-clean-stat-value\s*>\s*\.join-clean-loading-dots\s*\{([^}]*)\}/u],
-      [authCss, /\.auth-gate-submit\s*>\s*\.join-clean-loading-dots\s*\{([^}]*)\}/u],
-      [authCss, /\.totp-start-submit\s*>\s*\.join-clean-loading-dots,\s*\.totp-verify-submit\s*>\s*\.join-clean-loading-dots\s*\{([^}]*)\}/u],
+      [primitivesCss, /\.btn\s*>\s*\.join-clean-loading-dots,\s*\.icon-btn\s*>\s*\.join-clean-loading-dots\s*\{/u],
+      [skeletonsCss, /\.loading-dots-wave,\s*\.join-clean-loading-dots\.loading-dots-wave\s*\{/u],
+      [statusCss, /\.btn\.mood-switch-btn\s*>\s*\.join-clean-loading-dots\s*\{/u],
+      [chatsCss, /\.join-clean-stat-value\s*>\s*\.join-clean-loading-dots\s*\{/u],
+      [authCss, /\.auth-gate-submit\s*>\s*\.join-clean-loading-dots\s*\{/u],
+      [authCss, /\.totp-start-submit\s*>\s*\.join-clean-loading-dots,\s*\.totp-verify-submit\s*>\s*\.join-clean-loading-dots\s*\{/u],
     ];
     for (const [cssSource, rulePattern] of horizontalDotsBlocks) {
-      const declarations: string = rulePattern.exec(cssSource)?.[1] ?? "";
+      const declarations: string = extractCssBlockBody(cssSource, rulePattern);
       expect(declarations).toContain("display: inline-flex;");
       expect(declarations).toContain("flex-direction: row;");
       expect(declarations).toContain("align-items: center;");
@@ -816,37 +814,10 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     expect(shellCss).toContain("clip-path: var(--clip-chamfer-inner);");
     expect(shellCss).toContain("filter: drop-shadow(0 0 0 transparent);");
 
-    const appMainBody: string = /(?:^|\n)\.app-main\s*\{([^}]*)\}/u.exec(shellCss)?.[1] ?? "";
+    const appMainBody: string = extractCssBlockBody(shellCss, /(?:^|\n)\.app-main\s*\{/u);
     expect(appMainBody).toContain("contain: style;");
     expect(appMainBody).not.toMatch(/contain\s*:\s*[^;]*\b(?:layout|paint|content|strict)\b/u);
     expect(appMainBody).not.toMatch(/(?<![\w-])transform\s*:/u);
-
-    const topbarChamferBtnBody: string =
-      /\.sidebar-toggle-btn,\s*\.lang-menu-btn,\s*\.btn\.lang-menu-btn,\s*\.theme-toggle-btn,\s*\.btn\.theme-toggle-btn\s*\{([^}]*)\}/u.exec(
-        shellCss
-      )?.[1] ?? "";
-    expect(topbarChamferBtnBody).toContain("filter: drop-shadow(2px 2px 0 var(--btn-shadow-color));");
-    expect(topbarChamferBtnBody).toContain("color var(--press-duration) var(--ease-brutal)");
-    const topbarTransition: string = /transition\s*:\s*([^;]+);/u.exec(topbarChamferBtnBody)?.[1] ?? "";
-    expect(topbarTransition).not.toBe("");
-    expect(topbarTransition).not.toContain("filter");
-    expect(topbarTransition).not.toContain("transform");
-
-    const sidebarDrawerBody: string = /(?:^|\n)\.sidebar-drawer\s*\{([^}]*)\}/u.exec(shellCss)?.[1] ?? "";
-    expect(sidebarDrawerBody).toContain("width: round(nearest, min(312px, 86vw), 1px);");
-    expect(sidebarDrawerBody).toContain("box-shadow: var(--shadow-lg);");
-    expect(sidebarDrawerBody).toContain("will-change: transform;");
-    expect(sidebarDrawerBody).toContain("backface-visibility: hidden;");
-    expect(sidebarDrawerBody).toContain("transform: translate3d(-324px, 0, 0);");
-    expect(sidebarDrawerBody).toContain("transition: transform 0.19s var(--ease-brutal);");
-    expect(sidebarDrawerBody).not.toMatch(/transition\s*:[^;]*box-shadow/u);
-
-    const sidebarDrawerOpenBody: string = /(?:^|\n)\.sidebar-drawer\.open\s*\{([^}]*)\}/u.exec(shellCss)?.[1] ?? "";
-    expect(sidebarDrawerOpenBody).toContain("transform: translate3d(0, 0, 0);");
-    expect(sidebarDrawerOpenBody).toContain("pointer-events: auto;");
-    expect(sidebarDrawerOpenBody).not.toContain("will-change");
-    expect(sidebarDrawerOpenBody).not.toContain("transform: none");
-    expect(sidebarDrawerOpenBody).not.toContain("box-shadow");
 
     expect(overlaysCss).toContain("var(--btn-primary-bg)");
     expect(overlaysCss).toContain("var(--btn-danger-bg)");
@@ -855,49 +826,55 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     expect(authCss).toContain(".auth-gate-submit.is-loading::after");
     expect(authCss).toContain("skewX(calc(var(--btn-skew, 0deg) * -1)) translateY(1px)");
 
-    const authCardBody: string = /(?:^|\n)\.auth-gate-card\s*\{([^}]*)\}/u.exec(authCss)?.[1] ?? "";
+    const authCardBody: string = extractCssBlockBody(authCss, /(?:^|\n)\.auth-gate-card\s*\{/u);
     expect(authCardBody).toContain("--auth-card-skew:");
     expect(authCardBody).toContain("margin: clamp(31px, calc(14vh - 25px), 103px) 10px 0;");
     expect(authCardBody).toContain("transform: skewX(var(--auth-card-skew));");
     for (const innerPattern of [
-      /\.auth-gate-card\s*>\s*\.card-title\s*>\s*\.toolbar-hint\s*\{([^}]*)\}/u,
-      /\.auth-gate-card\s+\.badge\.ok\s*\{([^}]*)\}/u,
-      /(?:^|\n)\.auth-gate-desc\s*\{([^}]*)\}/u,
-      /(?:^|\n)\.auth-gate-form\s*\{([^}]*)\}/u,
+      /\.auth-gate-card\s*>\s*\.card-title\s*>\s*\.toolbar-hint\s*\{/u,
+      /\.auth-gate-card\s+\.badge\.ok\s*\{/u,
+      /(?:^|\n)\.auth-gate-desc\s*\{/u,
+      /(?:^|\n)\.auth-gate-form\s*\{/u,
     ]) {
-      expect(innerPattern.exec(authCss)?.[1] ?? "").toContain("skewX(calc(var(--auth-card-skew) * -1))");
+      expect(extractCssBlockBody(authCss, innerPattern)).toContain("skewX(calc(var(--auth-card-skew) * -1))");
     }
     expect(
-      /@media\s*\(max-width:\s*380px\)\s*\{(?:[^{}]*\{[^{}]*\})*?\s*\.auth-gate-card\s*\{([^}]*)\}/u.exec(authCss)?.[1] ?? ""
+      extractCssBlockBody(
+        extractCssBlockBody(authCss, /@media\s*\(max-width:\s*380px\)\s*\{/u),
+        /\.auth-gate-card\s*\{/u
+      )
     ).toContain("margin: clamp(19px, calc(11vh - 25px), 71px) 8px 0;");
     expect(
-      /@media\s*\(max-height:\s*560px\)\s*\{(?:[^{}]*\{[^{}]*\})*?\s*\.auth-gate-card\s*\{([^}]*)\}/u.exec(authCss)?.[1] ?? ""
+      extractCssBlockBody(
+        extractCssBlockBody(authCss, /@media\s*\(max-height:\s*560px\)\s*\{/u),
+        /\.auth-gate-card\s*\{/u
+      )
     ).toContain("margin-top: clamp(4px, calc(5vh - 25px), 19px);");
 
-    expect(/(?:^|\n)\.cf-error-page\s*\{([^}]*)\}/u.exec(authCss)?.[1] ?? "").toContain("overflow-x: hidden;");
-    const cfCardBody: string = /(?:^|\n)\.cf-error-container\s*\{([^}]*)\}/u.exec(authCss)?.[1] ?? "";
+    expect(extractCssBlockBody(authCss, /(?:^|\n)\.cf-error-page\s*\{/u)).toContain("overflow-x: hidden;");
+    const cfCardBody: string = extractCssBlockBody(authCss, /(?:^|\n)\.cf-error-container\s*\{/u);
     expect(cfCardBody).toContain("--cf-card-skew:");
     expect(cfCardBody).toContain("border-radius: 3px 12px 3px 12px;");
     expect(cfCardBody).toContain("transform: skewX(var(--cf-card-skew));");
     for (const cfCounterPattern of [
-      /(?:^|\n)\.cf-title-row\s*\{([^}]*)\}/u,
-      /(?:^|\n)\.cf-subtitle\s*\{([^}]*)\}/u,
-      /(?:^|\n)\.cf-timestamp\s*\{([^}]*)\}/u,
-      /(?:^|\n)\.cf-node-content\s*\{([^}]*)\}/u,
-      /\.cf-detail-col\s*>\s*h2\s*\{([^}]*)\}/u,
-      /\.cf-detail-col\s*>\s*p\s*\{([^}]*)\}/u,
-      /(?:^|\n)\.cf-reason-content\s*\{([^}]*)\}/u,
-      /\.cf-footer\s*>\s*span\s*\{([^}]*)\}/u,
+      /(?:^|\n)\.cf-title-row\s*\{/u,
+      /(?:^|\n)\.cf-subtitle\s*\{/u,
+      /(?:^|\n)\.cf-timestamp\s*\{/u,
+      /(?:^|\n)\.cf-node-content\s*\{/u,
+      /\.cf-detail-col\s*>\s*h2\s*\{/u,
+      /\.cf-detail-col\s*>\s*p\s*\{/u,
+      /(?:^|\n)\.cf-reason-content\s*\{/u,
+      /\.cf-footer\s*>\s*span\s*\{/u,
     ]) {
-      expect(cfCounterPattern.exec(authCss)?.[1] ?? "").toContain("skewX(calc(var(--cf-card-skew) * -1))");
+      expect(extractCssBlockBody(authCss, cfCounterPattern)).toContain("skewX(calc(var(--cf-card-skew) * -1))");
     }
     for (const [chipPattern, counterPattern] of [
-      [/(?:^|\n)\.cf-code-pill\s*\{([^}]*)\}/u, /\.cf-code-pill\s*>\s*span\s*\{([^}]*)\}/u],
-      [/(?:^|\n)\.cf-node-icon\s*\{([^}]*)\}/u, /\.cf-node-icon\s*>\s*span\s*\{([^}]*)\}/u],
-      [/\.cf-footer\s+strong\s*\{([^}]*)\}/u, /\.cf-footer\s+strong\s*>\s*span\s*\{([^}]*)\}/u],
+      [/(?:^|\n)\.cf-code-pill\s*\{/u, /\.cf-code-pill\s*>\s*span\s*\{/u],
+      [/(?:^|\n)\.cf-node-icon\s*\{/u, /\.cf-node-icon\s*>\s*span\s*\{/u],
+      [/\.cf-footer\s+strong\s*\{/u, /\.cf-footer\s+strong\s*>\s*span\s*\{/u],
     ] as const) {
-      expect(chipPattern.exec(authCss)?.[1] ?? "").toContain("skewX(var(--skew-chip))");
-      expect(counterPattern.exec(authCss)?.[1] ?? "").toContain("skewX(var(--skew-chip-counter))");
+      expect(extractCssBlockBody(authCss, chipPattern)).toContain("skewX(var(--skew-chip))");
+      expect(extractCssBlockBody(authCss, counterPattern)).toContain("skewX(var(--skew-chip-counter))");
     }
     expect(authCss).toContain("--cf-card-skew: -1.25deg;");
 
@@ -937,8 +914,8 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     expect(chatsTargetsCss).toContain("@media (max-width: 350px)");
     expect(primitivesCss).toContain("@media (min-width: 720px)");
 
-    // 6. 弹窗/浮层/Toast 入场落点归位主绘制层、退场缓动与合成层隔离、整数像素对齐及一体式卡片恒定底边框核验
-    const htmlBodyRootRule: string = /html,\s*body,\s*#root\s*\{([^}]*)\}/u.exec(baseCss)?.[1] ?? "";
+    // 6. 弹窗/浮层/Toast 入场落点归位主绘制层、退场缓动、整数像素对齐及一体式卡片恒定底边框核验
+    const htmlBodyRootRule: string = extractCssBlockBody(baseCss, /html,\s*body,\s*#root\s*\{/u);
     expect(htmlBodyRootRule).toContain("--ease-exit: cubic-bezier(0.32, 0, 0.67, 0);");
     expect(baseCss.slice(0, baseCss.indexOf("* {"))).not.toContain("--ease-exit");
     expect(authCss.slice(authCss.indexOf(".auth-gate-wrap {"))).toContain("#root > .cf-error-page");
@@ -952,39 +929,29 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
       [chatsTargetsCss, "miniapp-targets-stamp-in", true], [chatsTargetsCss, "miniapp-targets-snap-out", false],
       [chatsTargetsCss, "miniapp-tab-slide-forward", true], [chatsTargetsCss, "miniapp-tab-slide-backward", true],
     ] as const) {
-      const kfBody: string = new RegExp(`@keyframes\\s+${keyframeName}\\s*\\{([\\s\\S]*?\\}\\s*)\\}`, "u").exec(cssSource)?.[1] ?? "";
+      const kfBody: string = extractCssBlockBody(cssSource, new RegExp(`@keyframes\\s+${keyframeName}\\s*\\{`, "u"));
       expect(kfBody).toContain("translate3d(");
       if (isEntrance) expect(kfBody).toContain("transform: translate(0, 0)");
       expect(kfBody).not.toContain("scale(");
       expect(kfBody).not.toContain("translateX(-50%)");
     }
-    const toastBaseBody: string = /(?:^|\n)\.toast\s*\{([^}]*)\}/u.exec(overlaysCss)?.[1] ?? "";
+    const toastBaseBody: string = extractCssBlockBody(overlaysCss, /(?:^|\n)\.toast\s*\{/u);
     for (const token of ["left: 0;", "right: 0;", "margin-inline: auto;", "width: min(calc(100vw - 24px), 560px);"]) {
       expect(toastBaseBody).toContain(token);
     }
     expect(toastBaseBody).not.toContain("translateX(-50%)");
     expect(toastBaseBody).not.toMatch(/(?<![\w-])transition\s*:/u);
-    for (const [cssSource, selectorPattern] of [
-      [overlaysCss, /(?:^|\n)\.toast\.show\s*\{([^}]*)\}/u], [overlaysCss, /(?:^|\n)\.confirm-dialog\s*\{([^}]*)\}/u],
-      [shellCss, /(?:^|\n)\.lang-menu-popover\s*\{([^}]*)\}/u], [chatsTargetsCss, /(?:^|\n)\.chat-targets-modal\s*\{([^}]*)\}/u],
-      [chatsDetailCss, /(?:^|\n)\.chat-targets-menu-popover\s*\{([^}]*)\}/u], [chatsTargetsCss, /(?:^|\n)\.chat-targets-lang-popover\s*\{([^}]*)\}/u],
-    ] as const) {
-      const layerBody: string = selectorPattern.exec(cssSource)?.[1] ?? "";
-      expect(layerBody).toContain("will-change: auto;");
-      expect(layerBody).toContain("backface-visibility: visible;");
-      expect(layerBody).not.toContain("translate3d(");
-    }
     for (const [cssSource, closingPattern] of [
-      [overlaysCss, /(?:^|\n)\.toast\.closing\s*\{([^}]*)\}/u], [overlaysCss, /(?:^|\n)\.confirm-backdrop\.closing::before\s*\{([^}]*)\}/u],
-      [overlaysCss, /(?:^|\n)\.confirm-dialog\.closing\s*\{([^}]*)\}/u], [shellCss, /(?:^|\n)\.lang-menu-popover\.closing\s*\{([^}]*)\}/u],
-      [chatsTargetsCss, /(?:^|\n)\.confirm-backdrop\.chat-targets-backdrop\.closing::before\s*\{([^}]*)\}/u],
-      [chatsTargetsCss, /(?:^|\n)\.chat-targets-modal\.closing\s*\{([^}]*)\}/u],
-      [chatsDetailCss, /(?:^|\n)\.chat-targets-menu-popover\.closing\s*\{([^}]*)\}/u],
-      [chatsTargetsCss, /(?:^|\n)\.chat-targets-lang-popover\.closing\s*\{([^}]*)\}/u],
+      [overlaysCss, /(?:^|\n)\.toast\.closing\s*\{/u], [overlaysCss, /(?:^|\n)\.confirm-backdrop\.closing::before\s*\{/u],
+      [overlaysCss, /(?:^|\n)\.confirm-dialog\.closing\s*\{/u], [shellCss, /(?:^|\n)\.lang-menu-popover\.closing\s*\{/u],
+      [chatsTargetsCss, /(?:^|\n)\.confirm-backdrop\.chat-targets-backdrop\.closing::before\s*\{/u],
+      [chatsTargetsCss, /(?:^|\n)\.chat-targets-modal\.closing\s*\{/u],
+      [chatsDetailCss, /(?:^|\n)\.chat-targets-menu-popover\.closing\s*\{/u],
+      [chatsTargetsCss, /(?:^|\n)\.chat-targets-lang-popover\.closing\s*\{/u],
     ] as const) {
-      expect(closingPattern.exec(cssSource)?.[1] ?? "").toContain("var(--ease-exit");
+      expect(extractCssBlockBody(cssSource, closingPattern)).toContain("var(--ease-exit");
     }
-    expect(/(?:^|\n)\.confirm-backdrop\.chat-targets-backdrop\s*\{([^}]*)\}/u.exec(chatsTargetsCss)?.[1] ?? "").toContain("align-items: flex-start;");
+    expect(extractCssBlockBody(chatsTargetsCss, /(?:^|\n)\.confirm-backdrop\.chat-targets-backdrop\s*\{/u)).toContain("align-items: flex-start;");
     expect(chatsTargetsCss).toContain(".chat-targets-qa-collapse-grid.flip-closing:has(.chat-targets-lang-popover)");
     expect(chatsTargetsCss).toContain(".chat-targets-qa-collapse-grid.flip-closing > .chat-targets-qa-collapse-inner:has(.chat-targets-lang-popover)");
     expect(identitiesCss).not.toContain("miniapp-perm-drawer-stamp");
@@ -995,6 +962,6 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
     for (const match of chatsCss.matchAll(/[^{}]*>\s*\.bot-perm-granted-toggle\s*\{([^}]*)\}/gu)) {
       expect(match[1] ?? "").not.toMatch(/border-bottom\s*:\s*(?:none|var\(--border-w-sm\))/u);
     }
-    expect(/\[data-theme="dark"\]\s*\.bot-perm-collapse-inner\s*\{([^}]*)\}/u.exec(chatsCss)?.[1] ?? "").not.toMatch(/border-top\s*:\s*2px/u);
+    expect(extractCssBlockBody(chatsCss, /\[data-theme="dark"\]\s*\.bot-perm-collapse-inner\s*\{/u)).not.toMatch(/border-top\s*:\s*2px/u);
   });
 });

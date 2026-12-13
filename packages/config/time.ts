@@ -1,9 +1,4 @@
-/**
- * 本线程启动时区快照的接管与读取。
- *
- * `packages/states/` 经 libs/time.ts 的按日运算传递依赖本模块；纯度门禁把它登记为不透明模块，
- * 不再展开它背后的 holder（scripts/conventions/moduleBoundaries.ts 的 STATES_CLOSURE_OPAQUE_MODULES）。
- */
+/** 本线程启动时区快照的接管与读取。 */
 import { timeZoneState } from "../cache/perThread/time";
 import { BOT_CONFIG_PATH } from "../consts/paths";
 import { invalidInput } from "../libs/inputValidation";
@@ -11,7 +6,7 @@ import type { TimeZoneState } from "../types/time";
 
 /**
  * 接管主线程已严格校验的启动时区；格式器在当前 isolate 构造一次并复用。UTC 偏移区段以空区段起步、
- * 日期前缀单槽缓存以 `NaN` 起步，由 libs/time.ts 的首次对应运算填充；换时区时整份状态一起替换重建。
+ * 日期前缀与秒级单槽缓存以 `NaN` 起步，由 libs/time.ts 的首次对应运算填充；换时区时整份状态一起替换重建。
  * @param timeZone 已通过校验的 IANA 时区名称。
  */
 export function adoptTimeZone(timeZone: string): void {
@@ -28,6 +23,8 @@ export function adoptTimeZone(timeZone: string): void {
     offsetMs: 0,
     dateDay: Number.NaN,
     datePrefix: "",
+    localSecond: Number.NaN,
+    localTimeText: "",
     logDateDay: Number.NaN,
     logDatePrefix: "",
   };

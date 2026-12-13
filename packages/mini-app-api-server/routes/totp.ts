@@ -5,7 +5,7 @@ import {
   handlePostTotpEnableRoute,
   handlePostTotpSetupRoute,
 } from "../handlers/totp";
-import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp";
+import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp/auth";
 import { withMiniAppAuth } from "../middleware/pipeline";
 
 /**
@@ -34,7 +34,11 @@ export const MINI_APP_TOTP_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostTotpEnableRoute(ctx.request, ctx.sessionLineageId)
+        handlePostTotpEnableRoute(
+          ctx.request,
+          ctx.sessionLineageId,
+          ctx.decryptedBodyText
+        )
     ),
   },
   "/api/totp/delete": {

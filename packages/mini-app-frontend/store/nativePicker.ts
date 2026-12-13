@@ -5,7 +5,7 @@ import { errorMessage } from "../libs/errorMessage";
 import { getTelegramWebApp } from "../libs/telegram";
 import type { TelegramWebApp } from "../types/miniApp/host";
 import type { MiniAppPickerResultEvent } from "../types/miniApp/identities";
-import { useMiniAppStore } from "./app";
+import { notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
 import type { MiniAppToastTone } from "./app";
 
 /** 已确认支持 `requestChat` 方法的 Telegram WebApp 宿主句柄。 */
@@ -112,6 +112,9 @@ export function createMiniAppNativePickerController(): MiniAppNativePickerContro
     try {
       outcome = await waitForMiniAppPickerResult(requestId, controller.signal);
     } catch (error: unknown) {
+      if (notifyMiniAppIfAuthError(error)) {
+        return;
+      }
       if (controller.signal.aborted) {
         return;
       }
@@ -134,7 +137,11 @@ export function createMiniAppNativePickerController(): MiniAppNativePickerContro
         .notify(t.identities.pickerTimeoutToast, timeoutTone);
       return;
     }
-    await onResult(outcome);
+    try {
+      await onResult(outcome);
+    } catch (error: unknown) {
+      useMiniAppStore.getState().notify(errorMessage(error), "warning", error);
+    }
   };
 
   return {

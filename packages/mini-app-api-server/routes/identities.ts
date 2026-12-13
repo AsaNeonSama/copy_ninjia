@@ -8,7 +8,7 @@ import {
   handlePostPickerPrepareRoute,
   handlePostWhitelistRoute,
 } from "../handlers/identities";
-import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp";
+import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp/auth";
 import { withMiniAppAuth } from "../middleware/pipeline";
 
 /**
@@ -26,7 +26,7 @@ export const MINI_APP_IDENTITIES_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostWhitelistRoute(ctx.request)
+        handlePostWhitelistRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/identities/blocklist": {
@@ -38,21 +38,21 @@ export const MINI_APP_IDENTITIES_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostBlocklistRoute(ctx.request)
+        handlePostBlocklistRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/identities/permission": {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostPermissionRoute(ctx.request)
+        handlePostPermissionRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/picker/prepare": {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostPickerPrepareRoute(ctx.request)
+        handlePostPickerPrepareRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/picker/result": {

@@ -9,11 +9,11 @@ import {
   getAdDetectAgentConfig,
   getAgentDeploymentConfig,
   loadAgentConfigSnapshots,
-  parseAdDetectAgentConfig,
   parseAgentDeploymentConfig,
   requireAgentCapabilityConfig,
   validateAgentDeploymentConfig,
 } from "../../packages/config/agent";
+import { parseAdDetectAgentConfig } from "../../packages/config/agentCapability";
 import {
   adDetectAgentConfigCache,
   agentDeploymentConfigCache,

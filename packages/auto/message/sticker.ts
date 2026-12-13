@@ -1,11 +1,9 @@
-import { recordChatMedia } from "../../aiChat";
 import { describeStickerForContext } from "../../aiChat/stickerDescribe";
 import { pickStickerVisionSource } from "../../libs/telegramImage";
 import { resolveSpeaker } from "./facts";
-import { buildAiRecordMediaMessage, mediaReplyBackpressurePlaceholder } from "./recordContext";
+import { dispatchAiMediaRecord } from "./mediaDispatch";
 import { replyToUnresolvableMedia } from "./mediaFallback";
-import type { MessageTriggerContext, RandomMediaTrigger } from "../../types/auto";
-import { claimRandomMediaTrigger, mediaTriggerHandled } from "./triggerPolicy";
+import type { MessageTriggerContext } from "../../types/auto";
 import type { AiSpeakerSnapshot } from "../../types/aiChat/speaker";
 import type { TelegramVisionSource } from "../../types/media";
 
@@ -26,8 +24,7 @@ export function handleStickerMessage(context: MessageTriggerContext): boolean {
     return replyToUnresolvableMedia({ context, speaker, text: fallbackText });
   }
 
-  const randomTrigger: RandomMediaTrigger = claimRandomMediaTrigger(context, speaker.id);
-  recordChatMedia(buildAiRecordMediaMessage({
+  return dispatchAiMediaRecord({
     context,
     speaker,
     kind: "sticker",
@@ -36,9 +33,7 @@ export function handleStickerMessage(context: MessageTriggerContext): boolean {
     fileUniqueId: visionSource.fileUniqueId,
     width: visionSource.width,
     height: visionSource.height,
-    replyTelegramBackpressured: mediaReplyBackpressurePlaceholder(context, randomTrigger),
     stickerFallbackText: fallbackText,
     voiceMime: undefined,
-  }));
-  return mediaTriggerHandled(context, randomTrigger);
+  });
 }

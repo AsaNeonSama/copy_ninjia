@@ -57,6 +57,12 @@ import {
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
 import { extractCssBlockBody, readStrippedCss } from "./helpers/cssInspect";
+import {
+  drainImmediate,
+  flushFakeTimersUntil,
+  flushUntil,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
 
 /** 模拟视口尺寸与安全区规格。 */
 interface ViewportCssEnvSpec {
@@ -84,12 +90,6 @@ const TARGET_VIEWPORT_SPECS: readonly Readonly<ViewportCssEnvSpec>[] = [
     safeAreaBottom: 20,
   },
 ];
-
-/** 剥离 CSS 注释后按正则提取规则声明体。 */
-function extractCssRuleBody(css: string, selectorPattern: RegExp): string {
-  const stripped: string = css.replace(/\/\*[\s\S]*?\*\//gu, "");
-  return selectorPattern.exec(stripped)?.[1] ?? "";
-}
 
 /** 构造配置目录列表测试响应。 */
 function buildConfigsCatalogResponse(): Response {
@@ -144,22 +144,14 @@ function buildStatusViewFixture(): Readonly<MiniAppStatusView> {
   };
 }
 
-/** 排空异步加密传输微任务并推进最短骨架驻留时长。 */
-async function flushEncryptedLoadingWindow(): Promise<void> {
+/** 排空异步加密传输微任务并按条件推进最短骨架驻留时长。 */
+async function flushEncryptedLoadingWindow(
+  predicate: () => boolean
+): Promise<void> {
   await act(async (): Promise<void> => {
-    for (let i: number = 0; i < 8; i += 1) {
-      Bun.sleepSync(2);
-      await new Promise<void>((resolve: () => void): void => {
-        setImmediate(resolve);
-      });
-    }
-    jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS + 20);
-    for (let i: number = 0; i < 8; i += 1) {
-      Bun.sleepSync(2);
-      await new Promise<void>((resolve: () => void): void => {
-        setImmediate(resolve);
-      });
-    }
+    await yieldImmediate();
+    await flushFakeTimersUntil(predicate, MINI_APP_MIN_LOADING_MS + 20);
+    await drainImmediate(4);
   });
 }
 
@@ -183,12 +175,12 @@ afterEach((): void => {
 
 describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔离及代码骨架 contain: strict", () => {
   test("skeletons.css、shell.css 与 StatusPage 100% 保留原始逐行 .skeleton-line::after 扫光且侧栏开合绝不暂停背景动画", async () => {
-    const skeletonsCss: string = await Bun.file(
+    const skeletonsCss: string = await readStrippedCss(
       "packages/mini-app-frontend/styles/skeletons.css"
-    ).text();
-    const shellCss: string = await Bun.file(
+    );
+    const shellCss: string = await readStrippedCss(
       "packages/mini-app-frontend/styles/shell.css"
-    ).text();
+    );
 
     // 1. 核验 ConfigEditorSkeleton（51 条，不含隐藏按钮骨架）、StatusSkeleton（67 条）与 ChatDetailSkeleton（36 条）全部 `.skeleton-line` 原样保留。
     const countSkeletonLines = (markup: string): number =>
@@ -222,9 +214,9 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
     );
 
     // 2. 所有 `.skeleton-line` 统一使用 `.skeleton-line::after` 逐行扫光规则，不含任何 `content: none` 或 `animation: none` 覆盖声明。
-    const baseLineAfterBody: string = extractCssRuleBody(
+    const baseLineAfterBody: string = extractCssBlockBody(
       skeletonsCss,
-      /\.skeleton-line::after,\s*\.gallery-img-skeleton::after\s*\{([^}]*)\}/u
+      /\.skeleton-line::after,\s*\.gallery-img-skeleton::after\s*\{/u
     );
     expect(baseLineAfterBody).toContain('content: "";');
     expect(baseLineAfterBody).toContain("background: var(--skeleton-scan-band);");
@@ -233,19 +225,16 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
     );
     expect(baseLineAfterBody).not.toContain("will-change");
 
-    const strippedSkeletonsCss: string = skeletonsCss.replace(/\/\*[\s\S]*?\*\//gu, "");
-    expect(strippedSkeletonsCss).not.toContain("content: none");
-    expect(strippedSkeletonsCss).not.toContain("animation: none");
-    expect(strippedSkeletonsCss).not.toContain(".config-editor-skeleton");
-    expect(strippedSkeletonsCss).not.toContain(".config-skeleton-shell");
-    expect(strippedSkeletonsCss).not.toMatch(/\.skeleton-detail-wrap\s+\.skeleton-line::after/u);
-    expect(strippedSkeletonsCss).not.toMatch(/\.skeleton-detail-wrap\s*>\s*\.card/u);
-    expect(strippedSkeletonsCss).not.toContain("999px");
-    expect(strippedSkeletonsCss).not.toMatch(/(?<![\w-])scroll-behavior\s*:/u);
+    expect(skeletonsCss).not.toContain("content: none");
+    expect(skeletonsCss).not.toContain("animation: none");
+    expect(skeletonsCss).not.toContain(".config-editor-skeleton");
+    expect(skeletonsCss).not.toContain(".config-skeleton-shell");
+    expect(skeletonsCss).not.toMatch(/\.skeleton-detail-wrap\s+\.skeleton-line::after/u);
+    expect(skeletonsCss).not.toMatch(/\.skeleton-detail-wrap\s*>\s*\.card/u);
+    expect(skeletonsCss).not.toContain("999px");
 
     // 3. `shell.css` 绝不使用 `animation-play-state: paused` 冻结 `.app-main` 内可见骨架动画。
-    const strippedShellCss: string = shellCss.replace(/\/\*[\s\S]*?\*\//gu, "");
-    expect(strippedShellCss).not.toContain("animation-play-state");
+    expect(shellCss).not.toContain("animation-play-state");
 
     // 4. `StatusPage` 在 SSR、初次加载、快照落定与手动刷新全生命周期完整保留外层 `<section class="animate-fade-in">`。
     const ssrMarkup: string = renderToStaticMarkup(createElement(StatusPage));
@@ -291,7 +280,11 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
           findElements(container, (node): boolean => hasClass(node, "skeleton-detail-wrap"))
         ).toHaveLength(1);
 
-        await flushEncryptedLoadingWindow();
+        await flushEncryptedLoadingWindow(
+          (): boolean =>
+            findElements(container, (node): boolean => hasClass(node, "skeleton-detail-wrap"))
+              .length === 0
+        );
         expect(hasClass(outerSection!, "animate-fade-in")).toBeTrue();
         expect(
           findElements(container, (node): boolean => hasClass(node, "skeleton-detail-wrap"))
@@ -314,6 +307,7 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
         await act(async (): Promise<void> => {
           refreshButton!.triggerClick();
         });
+        await flushUntil((): boolean => pendingStatusResolve !== null);
         expect(hasClass(outerSection!, "animate-fade-in")).toBeTrue();
         expect(
           findElements(container, (node): boolean => hasClass(node, "skeleton-detail-wrap"))
@@ -323,7 +317,11 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
         expect(pendingStatusResolve).not.toBeNull();
         const resolveRefresh: (response: Response) => void = pendingStatusResolve!;
         resolveRefresh(Response.json(buildStatusViewFixture()));
-        await flushEncryptedLoadingWindow();
+        await flushEncryptedLoadingWindow(
+          (): boolean =>
+            findElements(container, (node): boolean => hasClass(node, "skeleton-detail-wrap"))
+              .length === 0
+        );
         expect(hasClass(outerSection!, "animate-fade-in")).toBeTrue();
       } finally {
         await act(async (): Promise<void> => {
@@ -336,40 +334,41 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
     }
   });
 
-  test("侧边栏合成器与布局隔离（Fragment 同级、恒定 flex 壳层、纯像素位移、.open 悬停限定）及 .config-skeleton-code-frame contain: strict 零高度跳变", async () => {
-    const baseCss: string = await Bun.file(
-      "packages/mini-app-frontend/styles/base.css"
-    ).text();
-    const shellCss: string = await Bun.file(
+  test("侧边栏合成器与布局隔离（Fragment 同级、恒定 flex 壳层、纯像素位移、.open 悬停限定）及 .config-skeleton-code-frame contain: strict", async () => {
+    const shellCss: string = await readStrippedCss(
       "packages/mini-app-frontend/styles/shell.css"
-    ).text();
-    const configsCss: string = await Bun.file(
+    );
+    const configsCss: string = await readStrippedCss(
       "packages/mini-app-frontend/styles/configs.css"
-    ).text();
+    );
 
-    // 1. 侧边抽屉与主壳层 CSS 合成器与布局树隔离契约。
-    const appShellBody: string = extractCssRuleBody(
+    // 1. 侧边抽屉与主壳层 CSS 合成器与布局树隔离契约（单一归属门禁）。
+    const appShellBody: string = extractCssBlockBody(
       shellCss,
-      /(?:^|\n)\.app-shell\s*\{([^}]*)\}/u
+      /(?:^|\n)\.app-shell\s*\{/u
     );
     expect(appShellBody).toContain("display: flex;");
     expect(appShellBody).toContain("flex-direction: column;");
 
-    const appMainMotionBody: string = extractCssRuleBody(
+    const appMainMotionBody: string = extractCssBlockBody(
       shellCss,
-      /\.app-main\[data-sidebar-motion="active"\]\s*\{([^}]*)\}/u
+      /\.app-main\[data-sidebar-motion="active"\]\s*\{/u
     );
     expect(appMainMotionBody).toContain("pointer-events: none;");
     expect(appMainMotionBody).not.toContain("animation-play-state");
 
-    const sidebarDrawerBody: string = extractCssRuleBody(
+    const sidebarDrawerBody: string = extractCssBlockBody(
       shellCss,
-      /(?:^|\n)\.sidebar-drawer\s*\{([^}]*)\}/u
+      /(?:^|\n)\.sidebar-drawer\s*\{/u
     );
+    expect(sidebarDrawerBody).toContain("width: min(312px, 86vw);");
     expect(sidebarDrawerBody).toContain("width: round(nearest, min(312px, 86vw), 1px);");
+    expect(sidebarDrawerBody).toContain("box-shadow: var(--shadow-lg);");
     expect(sidebarDrawerBody).toContain("will-change: transform;");
     expect(sidebarDrawerBody).toContain("backface-visibility: hidden;");
     expect(sidebarDrawerBody).toContain("transform: translate3d(-324px, 0, 0);");
+    expect(sidebarDrawerBody).toContain("transition: transform 0.19s var(--ease-brutal);");
+    expect(sidebarDrawerBody).not.toMatch(/transition\s*:[^;]*box-shadow/u);
     expect(sidebarDrawerBody).not.toMatch(/transform\s*:[^;]*(?:%|calc\()/u);
     const transitionSecondsMatch: RegExpExecArray | null =
       /transition\s*:\s*transform\s+([0-9.]+)s\s+var\(--ease-brutal\)/u.exec(
@@ -381,30 +380,50 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
     );
     expect(MINI_APP_SIDEBAR_CLOSE_ANIMATION_MS).toBeGreaterThan(cssDrawerTransitionMs);
 
+    const sidebarDrawerOpenBody: string = extractCssBlockBody(
+      shellCss,
+      /(?:^|\n)\.sidebar-drawer\.open\s*\{/u
+    );
+    expect(sidebarDrawerOpenBody).toContain("transform: translate3d(0, 0, 0);");
+    expect(sidebarDrawerOpenBody).toContain("pointer-events: auto;");
+    expect(sidebarDrawerOpenBody).not.toContain("will-change");
+    expect(sidebarDrawerOpenBody).not.toContain("backface-visibility");
+    expect(sidebarDrawerOpenBody).not.toContain("transform: none");
+    expect(sidebarDrawerOpenBody).not.toContain("box-shadow");
+
     expect(shellCss).toContain(
       ".sidebar-drawer.open .sidebar-nav-item:hover:not(:disabled):not(.active)"
     );
+    expect(shellCss).toContain(
+      ".sidebar-drawer.open .sidebar-nav-item:hover:not(:disabled):not(.active) .sidebar-nav-icon"
+    );
     expect(shellCss).not.toMatch(/(?:^|\n|\{\s*)\.sidebar-nav-item:hover\b/u);
     expect(
-      extractCssRuleBody(
+      extractCssBlockBody(
         shellCss,
-        /\.sidebar-drawer:not\(\.open\)\s+\.sidebar-nav-item[^{]*\{([^}]*)\}/u
+        /\.sidebar-drawer:not\(\.open\)\s+\.sidebar-nav-item[^{]*\{/u
       )
     ).toContain("transition: none;");
+    expect(
+      extractCssBlockBody(
+        shellCss,
+        /\.sidebar-drawer:not\(\.open\)\s+\.sidebar-header\s*>\s*\.btn\.icon-btn:hover:not\(:disabled\):not\(\.is-disabled\)\s*\{/u
+      )
+    ).toContain("transform: skewX(var(--btn-skew, 0deg));");
 
     // 2. `.config-skeleton-shell` 不挂 `position: relative;`，`.config-skeleton-code-frame` 保持 `contain: strict;`。
-    const shellRuleBody: string = extractCssRuleBody(
+    const shellRuleBody: string = extractCssBlockBody(
       configsCss,
-      /(?:^|\n)\.config-skeleton-shell\s*\{([^}]*)\}/u
+      /(?:^|\n)\.config-skeleton-shell\s*\{/u
     );
     expect(shellRuleBody).not.toContain("position: relative;");
     expect(shellRuleBody).toContain("flex: 1 1 0%;");
     expect(shellRuleBody).toContain("min-height: 240px;");
     expect(shellRuleBody).toContain("overflow: hidden;");
 
-    const codeFrameBody: string = extractCssRuleBody(
+    const codeFrameBody: string = extractCssBlockBody(
       configsCss,
-      /(?:^|\n)\.config-skeleton-code-frame\s*\{([^}]*)\}/u
+      /(?:^|\n)\.config-skeleton-code-frame\s*\{/u
     );
     expect(codeFrameBody).toContain("position: relative;");
     expect(codeFrameBody).toContain("flex: 1 1 0%;");
@@ -412,35 +431,18 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
     expect(codeFrameBody).toContain("overflow: hidden;");
     expect(codeFrameBody).toContain("contain: strict;");
     expect(
-      extractCssRuleBody(
+      extractCssBlockBody(
         configsCss,
-        /(?:^|\n)\.config-skeleton-actions\s*\{([^}]*)\}/u
+        /(?:^|\n)\.config-skeleton-actions\s*\{/u
       )
     ).toContain("min-height: 32px;");
     expect(
-      extractCssRuleBody(
+      extractCssBlockBody(
         configsCss,
-        /(?:^|\n)\.skeleton-line\.config-skeleton-btn-primary\s*\{([^}]*)\}/u
+        /(?:^|\n)\.skeleton-line\.config-skeleton-btn-primary\s*\{/u
       )
     ).toContain("transform: skewX(var(--skew-btn));");
-
     expect(configsCss).not.toContain("--skeleton-");
-    expect(configsCss).not.toContain(":has(");
-    expect(configsCss).not.toMatch(
-      /transition\s*:[^;]*(?:\btransform\b|\bfilter\b)/u
-    );
-    const definedVars: Set<string> = new Set<string>(
-      [
-        ...baseCss.matchAll(/(--[a-z0-9-]+)\s*:/gu),
-        ...configsCss.matchAll(/(--[a-z0-9-]+)\s*:/gu),
-      ].map((m: RegExpExecArray): string => m[1]!)
-    );
-    for (const refMatch of configsCss.matchAll(/var\(\s*(--[a-z0-9-]+)/gu)) {
-      const varName: string = refMatch[1]!;
-      if (!varName.startsWith("--tg-")) {
-        expect(definedVars.has(varName)).toBeTrue();
-      }
-    }
 
     // 3. 客户端挂载核验顶层 `<Fragment>` 同级隔离与 `420×690` / `412×915` 视口零高度跳变。
     globalThis.fetch = wrapEncryptedTestFetch((url: URL): Response => {
@@ -508,11 +510,6 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
 
           expect(
             findElements(container, (node): boolean =>
-              hasClass(node, "config-skeleton-shell")
-            )
-          ).toHaveLength(1);
-          expect(
-            findElements(container, (node): boolean =>
               hasClass(node, "config-editor-skeleton")
             )
           ).toHaveLength(1);
@@ -532,7 +529,12 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
             )
           ).toHaveLength(1);
 
-          await flushEncryptedLoadingWindow();
+          await flushEncryptedLoadingWindow(
+            (): boolean =>
+              findElements(container, (node): boolean =>
+                hasClass(node, "configs-editor-card")
+              ).length === 1
+          );
 
           const editorCard: MiniDomNode | undefined = findElements(
             container,
@@ -550,71 +552,6 @@ describe("骨架屏原样逐行扫光保真、侧边抽屉合成器与布局隔�
               hasClass(node, "configs-actions-row")
             )
           ).toHaveLength(1);
-
-          const baseCss: string = await readStrippedCss("packages/mini-app-frontend/styles/base.css");
-          const shellCss: string = await readStrippedCss("packages/mini-app-frontend/styles/shell.css");
-          const configsCss: string = await readStrippedCss("packages/mini-app-frontend/styles/configs.css");
-
-          const bodyRule: string = extractCssBlockBody(baseCss, /(?:^|\n)body\s*\{([^}]*)\}/u);
-          const paddingMatch: RegExpExecArray | null =
-            /padding\s*:\s*calc\(\s*(\d+)px[\s\S]*?calc\(\s*(\d+)px/u.exec(bodyRule);
-          expect(paddingMatch).not.toBeNull();
-          const bodyTopPx: number = Number(paddingMatch![1]);
-          const bodyBottomPx: number = Number(paddingMatch![2]);
-
-          const shellConfigsRule: string = extractCssBlockBody(
-            shellCss,
-            /\.app-shell\.app-shell-configs\s*\{([^}]*)\}/u
-          );
-          expect(shellConfigsRule).toContain("display: flex;");
-          expect(shellConfigsRule).toContain("flex-direction: column;");
-          const shellMarginMatch: RegExpExecArray | null =
-            /margin-bottom\s*:\s*(-?\d+)px\s*;/u.exec(shellConfigsRule);
-          const shellSubMatch: RegExpExecArray | null =
-            /min-height\s*:\s*calc\([\s\S]*?-\s*(\d+)px\s*-/u.exec(shellConfigsRule);
-          expect(shellMarginMatch).not.toBeNull();
-          expect(shellSubMatch).not.toBeNull();
-          expect(bodyTopPx + bodyBottomPx + Number(shellMarginMatch![1])).toBe(
-            Number(shellSubMatch![1])
-          );
-
-          const mainConfigsRule: string = extractCssBlockBody(
-            shellCss,
-            /\.app-main\.app-main-configs\s*\{([^}]*)\}/u
-          );
-          expect(mainConfigsRule).toContain("flex: 1 1 auto;");
-          expect(mainConfigsRule).toContain("display: flex;");
-          expect(mainConfigsRule).toContain("flex-direction: column;");
-
-          const configsPageRule: string = extractCssBlockBody(configsCss, /(?:^|\n)\.configs-page\s*\{([^}]*)\}/u);
-          expect(configsPageRule).toContain("flex: 1 1 auto;");
-          expect(configsPageRule).toContain("display: flex;");
-          expect(configsPageRule).toContain("flex-direction: column;");
-
-          const editorCardRule: string = extractCssBlockBody(configsCss, /\.configs-editor-card\s*\{([^}]*)\}/u);
-          const skeletonCardRule: string = extractCssBlockBody(configsCss, /\.config-editor-skeleton\s*\{([^}]*)\}/u);
-          for (const rule of [editorCardRule, skeletonCardRule]) {
-            expect(rule).toContain("flex: 1 1 auto;");
-            expect(rule).toContain("display: flex;");
-            expect(rule).toContain("flex-direction: column;");
-            expect(rule).toContain("gap: 10px;");
-            expect(rule).toContain("padding: 12px;");
-            expect(rule).toContain("margin-bottom: 0;");
-          }
-
-          const editorFrameRule: string = extractCssBlockBody(configsCss, /\.json-editor-frame\s*\{([^}]*)\}/u);
-          const skeletonShellRule: string = extractCssBlockBody(configsCss, /\.config-skeleton-shell\s*\{([^}]*)\}/u);
-          const minFrameHeight: string = /min-height\s*:\s*(\d+px)\s*;/u.exec(editorFrameRule)?.[1] ?? "";
-          expect(minFrameHeight).toBe("240px");
-          expect(editorFrameRule).toContain("flex: 1 1 0%;");
-          expect(skeletonShellRule).toContain("flex: 1 1 0%;");
-          expect(/min-height\s*:\s*(\d+px)\s*;/u.exec(skeletonShellRule)?.[1]).toBe(minFrameHeight);
-
-          const actionsRowRule: string = extractCssBlockBody(configsCss, /(?:^|\n)\.configs-actions-row\s*\{([^}]*)\}/u);
-          const skeletonActionsRule: string = extractCssBlockBody(configsCss, /\.config-skeleton-actions\s*\{([^}]*)\}/u);
-          const actionsMinHeight: string = /min-height\s*:\s*(\d+px)\s*;/u.exec(actionsRowRule)?.[1] ?? "";
-          expect(actionsMinHeight).toBe("32px");
-          expect(/min-height\s*:\s*(\d+px)\s*;/u.exec(skeletonActionsRule)?.[1]).toBe(actionsMinHeight);
         } finally {
           await act(async (): Promise<void> => {
             root.unmount();

@@ -142,6 +142,77 @@ export interface MiniAppConfigsTranslations {
   readonly fileDescriptions: Readonly<Record<MiniAppConfigFileName, string>>;
 }
 
+/** 受管群管理、目标清单与批量清理页面的多语言文案结构。 */
+export interface MiniAppChatsTranslations {
+  readonly sectionTitle: (count: number) => string;
+  readonly refreshButton: string;
+  readonly emptyChatsHint: string;
+  readonly lockdownBadge: string;
+  readonly chatCardMeta: (chatId: number, hotCount: number, qaCount: number) => string;
+  readonly detailSectionTitle: string;
+  readonly viewMessagesButton: string;
+  readonly targetsMenuButton: string;
+  readonly targetsKindLabel: Readonly<Record<MiniAppChatTargetKind, string>>;
+  readonly targetsModalSubtitle: (
+    chatTitle: string,
+    count: number,
+    maxCount: number
+  ) => string;
+  readonly targetsCloseButton: string;
+  readonly targetsRefreshButton: string;
+  readonly qaOpenEditorButton: string;
+  readonly qaCancelEditButton: string;
+  readonly qaQuestionLabel: string;
+  readonly qaQuestionPlaceholder: (maxChars: number) => string;
+  /** 「填入编辑」后问题被改动时，提示保存将新增另一条问答对、原问答对保留（参数为截短后的原问题）。 */
+  readonly qaRenameKeepsOriginalHint: (original: string) => string;
+  readonly qaAnswerLabel: string;
+  readonly qaAnswerPlaceholder: (maxChars: number) => string;
+  readonly qaSaveButton: string;
+  readonly qaSavingButton: string;
+  readonly qaEditButton: string;
+  readonly qaDeleteButton: string;
+  readonly confirmDeleteQa: (q: string) => string;
+  readonly qaEmptyHint: string;
+  readonly deleteTargetInputPlaceholder: string;
+  readonly deleteTargetAddButton: string;
+  readonly deleteTargetAddingButton: string;
+  readonly deleteTargetRemoveButton: string;
+  readonly confirmRemoveDeleteTarget: (displayName: string, id: number) => string;
+  readonly deleteTargetEmptyHint: string;
+  readonly translateTargetInputPlaceholder: string;
+  readonly translateLanguageLabels: Readonly<Record<MiniAppTranslateLanguage, string>>;
+  readonly translateTargetAddButton: string;
+  readonly translateTargetAddingButton: string;
+  readonly translateTargetRemoveButton: string;
+  readonly confirmRemoveTranslateTarget: (displayName: string, id: number) => string;
+  readonly translateTargetEmptyHint: string;
+  readonly closeDetailButton: string;
+  readonly botPermProbing: string;
+  readonly botPermNone: string;
+  readonly botPermGrantedTitle: (count: number) => string;
+  readonly botPermLabel: (rawLabel: string) => string;
+  readonly detailStatsLine: (detail: Readonly<MiniAppChatDetail>) => string;
+  readonly joinCleanSectionTitle: string;
+  readonly batchKickRunningBadge: string;
+  readonly windowJoinedLabel: string;
+  readonly windowJoinedSub: (hours: number) => string;
+  readonly windowJoinedValue: (count: number) => string;
+  readonly batchKickWindowLabel: string;
+  readonly batchKickHourPill: (hours: number) => string;
+  readonly batchKickDecreaseAria: string;
+  readonly batchKickIncreaseAria: string;
+  readonly batchKickTriggerButton: (hours: number) => string;
+  readonly batchKickRunningButton: string;
+  readonly batchKickCompletedSummary: (
+    completion: Readonly<MiniAppBatchKickCompletion>
+  ) => string;
+  readonly confirmBatchKick: (hours: number) => string;
+  readonly featuresSectionTitle: string;
+  readonly confirmDisableInit: string;
+  readonly featureMeta: Readonly<Record<MiniAppFeatureKey, Readonly<MiniAppFeatureDisplayMeta>>>;
+}
+
 /** Mini App 界面三语言（中/日/英）杂鱼语气文案结构定义。 */
 export interface MiniAppTranslations {
   readonly languageLabel: string;
@@ -151,6 +222,7 @@ export interface MiniAppTranslations {
   readonly lockButton: string;
   readonly lockSessionToast: string;
   readonly sessionExpiredToast: string;
+  readonly toastCloseAria: string;
   readonly themeLightLabel: string;
   readonly themeDarkLabel: string;
   readonly sidebarTitle: string;
@@ -268,75 +340,7 @@ export interface MiniAppTranslations {
     ) => Readonly<MiniAppCapabilityDetailItem>;
   }>;
 
-  readonly chats: Readonly<{
-    readonly sectionTitle: (count: number) => string;
-    readonly refreshButton: string;
-    readonly emptyChatsHint: string;
-    readonly lockdownBadge: string;
-    readonly chatCardMeta: (chatId: number, hotCount: number, qaCount: number) => string;
-    readonly detailSectionTitle: string;
-    readonly viewMessagesButton: string;
-    readonly targetsMenuButton: string;
-    readonly targetsKindLabel: Readonly<Record<MiniAppChatTargetKind, string>>;
-    readonly targetsModalSubtitle: (
-      chatTitle: string,
-      count: number,
-      maxCount: number
-    ) => string;
-    readonly targetsCloseButton: string;
-    readonly targetsRefreshButton: string;
-    readonly qaOpenEditorButton: string;
-    readonly qaCancelEditButton: string;
-    readonly qaQuestionLabel: string;
-    readonly qaQuestionPlaceholder: (maxChars: number) => string;
-    /** 「填入编辑」后问题被改动时，提示保存将新增另一条问答对、原问答对保留（参数为截短后的原问题）。 */
-    readonly qaRenameKeepsOriginalHint: (original: string) => string;
-    readonly qaAnswerLabel: string;
-    readonly qaAnswerPlaceholder: (maxChars: number) => string;
-    readonly qaSaveButton: string;
-    readonly qaSavingButton: string;
-    readonly qaEditButton: string;
-    readonly qaDeleteButton: string;
-    readonly confirmDeleteQa: (q: string) => string;
-    readonly qaEmptyHint: string;
-    readonly deleteTargetInputPlaceholder: string;
-    readonly deleteTargetAddButton: string;
-    readonly deleteTargetAddingButton: string;
-    readonly deleteTargetRemoveButton: string;
-    readonly confirmRemoveDeleteTarget: (displayName: string, id: number) => string;
-    readonly deleteTargetEmptyHint: string;
-    readonly translateTargetInputPlaceholder: string;
-    readonly translateLanguageLabels: Readonly<Record<MiniAppTranslateLanguage, string>>;
-    readonly translateTargetAddButton: string;
-    readonly translateTargetAddingButton: string;
-    readonly translateTargetRemoveButton: string;
-    readonly confirmRemoveTranslateTarget: (displayName: string, id: number) => string;
-    readonly translateTargetEmptyHint: string;
-    readonly closeDetailButton: string;
-    readonly botPermProbing: string;
-    readonly botPermNone: string;
-    readonly botPermGrantedTitle: (count: number) => string;
-    readonly botPermLabel: (rawLabel: string) => string;
-    readonly detailStatsLine: (detail: Readonly<MiniAppChatDetail>) => string;
-    readonly joinCleanSectionTitle: string;
-    readonly batchKickRunningBadge: string;
-    readonly windowJoinedLabel: string;
-    readonly windowJoinedSub: (hours: number) => string;
-    readonly windowJoinedValue: (count: number) => string;
-    readonly batchKickWindowLabel: string;
-    readonly batchKickHourPill: (hours: number) => string;
-    readonly batchKickDecreaseAria: string;
-    readonly batchKickIncreaseAria: string;
-    readonly batchKickTriggerButton: (hours: number) => string;
-    readonly batchKickRunningButton: string;
-    readonly batchKickCompletedSummary: (
-      completion: Readonly<MiniAppBatchKickCompletion>
-    ) => string;
-    readonly confirmBatchKick: (hours: number) => string;
-    readonly featuresSectionTitle: string;
-    readonly confirmDisableInit: string;
-    readonly featureMeta: Readonly<Record<MiniAppFeatureKey, Readonly<MiniAppFeatureDisplayMeta>>>;
-  }>;
+  readonly chats: Readonly<MiniAppChatsTranslations>;
 
   readonly messages: Readonly<{
     readonly backButton: string;

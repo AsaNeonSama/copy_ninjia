@@ -138,12 +138,14 @@ function createGalleryImageUrlsController(
 }
 
 /**
- * 释放控制器持有的全部在途请求、`blob:` 对象 URL 与状态集合，解除图库缓存钉住并递增代际号使滞后微任务与回调失效。
+ * 释放控制器持有的全部在途请求、`blob:` 对象 URL 与状态集合，清空 React 对象 URL 快照、解除图库缓存钉住并递增代际号使滞后微任务与回调失效。
  *
  * @param ctrl 图库图片 URL 控制器实例
+ * @param setImageObjectUrls 更新 React 状态快照的派发器
  */
 function disposeGalleryImageUrlsController(
-  ctrl: GalleryImageUrlsController
+  ctrl: GalleryImageUrlsController,
+  setImageObjectUrls: SetImageObjectUrls
 ): void {
   ctrl.mounted = false;
   ctrl.generation += 1;
@@ -162,6 +164,10 @@ function disposeGalleryImageUrlsController(
   syncPinnedMiniAppGalleryImages(ctrl.visibleSet);
   ctrl.failedPreviewKey = null;
   ctrl.prevDeletingFileName = null;
+  setImageObjectUrls(
+    (prev: Readonly<Record<string, string>>): Readonly<Record<string, string>> =>
+      Object.keys(prev).length === 0 ? prev : {}
+  );
 }
 
 /**
@@ -242,18 +248,15 @@ function startGalleryImageFetch(
       if (isCurrentInFlight) {
         ctrl.inFlight.delete(fileName);
       }
+      notifyMiniAppIfAuthError(error);
       if (
         !ctrl.mounted ||
         ctrl.generation !== fetchGeneration ||
         abortCtrl.signal.aborted ||
         !isCurrentInFlight
       ) {
-        if (ctrl.mounted && !abortCtrl.signal.aborted) {
-          notifyMiniAppIfAuthError(error);
-        }
         return;
       }
-      notifyMiniAppIfAuthError(error);
       if (ctrl.itemSet.has(fileName)) {
         if (ctrl.failedThumbEpoch === ctrl.batchEpoch) {
           ctrl.failedThumbSet.add(fileName);
@@ -306,7 +309,7 @@ export function useGalleryImageUrls({
     ctrl.mounted = true;
     ctrl.generation += 1;
     return (): void => {
-      disposeGalleryImageUrlsController(ctrl);
+      disposeGalleryImageUrlsController(ctrl, setImageObjectUrls);
     };
   }, []);
 
@@ -348,6 +351,7 @@ export function useGalleryImageUrls({
     ctrl.onMarkThumbLoaded = onMarkThumbLoaded;
     ctrl.onMarkPreviewLoaded = onMarkPreviewLoaded;
 
+    let cacheChanged: boolean = false;
     const prevDeletingFileName: string | null = ctrl.prevDeletingFileName;
     ctrl.prevDeletingFileName = deletingFileName;
     if (
@@ -360,8 +364,7 @@ export function useGalleryImageUrls({
       if (deletedUrl !== undefined) {
         URL.revokeObjectURL(deletedUrl);
         ctrl.cache.delete(prevDeletingFileName);
-        ctrl.snapshotFlushScheduled = false;
-        setImageObjectUrls(snapshotBlobUrlRecord(ctrl.cache));
+        cacheChanged = true;
       }
     }
 
@@ -391,6 +394,19 @@ export function useGalleryImageUrls({
         continue;
       }
       startGalleryImageFetch(ctrl, fileName, setImageObjectUrls);
+    }
+
+    if (ctrl.cache.size > MINI_APP_GALLERY_BLOB_CACHE_MAX) {
+      const sizeBeforeEviction: number = ctrl.cache.size;
+      evictOldestNonVisibleBlobUrls(ctrl.cache, ctrl.visibleSet);
+      if (ctrl.cache.size !== sizeBeforeEviction) {
+        cacheChanged = true;
+      }
+    }
+
+    if (cacheChanged) {
+      ctrl.snapshotFlushScheduled = false;
+      setImageObjectUrls(snapshotBlobUrlRecord(ctrl.cache));
     }
   }, [
     batchEpoch,

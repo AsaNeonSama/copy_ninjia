@@ -98,4 +98,34 @@ describe("源码声明门禁：静态 console.* 与聚合类型桶后缀", () =>
       "scripts/perf/fullSuite/example.ts:5 scripts must import from a domain type module instead of the test-only barrel ../../../packages/types",
     ]);
   });
+
+  test("globalThis.console、下标访问、解构与非 logger 动态 console[...] 均被拦截", (): void => {
+    expect(declarationProblems(
+      "packages/infra/example.ts",
+      'globalThis.console.log("a");\n' +
+      'console["warn"]("b");\n' +
+      "const { info } = console;\n" +
+      'const method: "log" = "log";\n' +
+      'console[method]("c");\n'
+    )).toEqual([
+      "packages/infra/example.ts:1 direct console.log is forbidden in packages/; use logger instead",
+      "packages/infra/example.ts:2 direct console.warn is forbidden in packages/; use logger instead",
+      "packages/infra/example.ts:3 direct console.info is forbidden in packages/; use logger instead",
+      "packages/infra/example.ts:5 direct console[...] access is forbidden in packages/; use logger instead",
+    ]);
+  });
+
+  test("export from、import() 类型节点与动态 import() 引用测试专用类型桶同样被拦截", (): void => {
+    const problems: readonly string[] = declarationProblems(
+      "packages/infra/example.ts",
+      'export type { A } from "../types/diskIO";\n' +
+      'type B = import("../types/antiRaid").X;\n' +
+      'async function load(): Promise<unknown> { return await import("../types/miniApp"); }\n'
+    );
+    expect(problems).toEqual([
+      "packages/infra/example.ts:1 production code must import from a domain type module instead of the test-only barrel ../types/diskIO",
+      "packages/infra/example.ts:2 production code must import from a domain type module instead of the test-only barrel ../types/antiRaid",
+      "packages/infra/example.ts:3 production code must import from a domain type module instead of the test-only barrel ../types/miniApp",
+    ]);
+  });
 });

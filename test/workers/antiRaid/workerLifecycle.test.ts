@@ -132,6 +132,13 @@ const {
   linkedChannelFetches,
   linkedChannels,
 } = await import("../../../packages/cache/workers/antiRaid/linkedChannels");
+const { fetchChatHasLinkedChannel } = await import(
+  "../../../packages/workers/antiRaid/linkedChannel"
+);
+const {
+  recentChannelComments,
+  recentCommentsMinObservedAt,
+} = await import("../../../packages/cache/workers/antiRaid/recentComments");
 const { getOrCreateKeyedTask } = await import("../../../packages/libs/keyedTask");
 const { verificationRevisions } = await import("../../../packages/cache/workers/antiRaid/verification");
 const {
@@ -169,6 +176,8 @@ beforeEach(() => {
   chatAdmins.clear();
   linkedChannelFetches.clear();
   linkedChannels.clear();
+  recentChannelComments.clear();
+  recentCommentsMinObservedAt.current = Number.POSITIVE_INFINITY;
   verificationRevisions.clear();
 });
 
@@ -236,9 +245,17 @@ describe("Anti-Raid Worker lifecycle", () => {
     expect(calls).toEqual(["left"]);
   });
 
-  test("显式停管会走提醒清理状态机并清除该群管理员快照，失权停管只清本地验证 owner 与管理员快照", () => {
+  test("显式停管会走提醒清理状态机并清除该群管理员、关联频道与评论暂存缓存，失权停管只清本地验证 owner 与上述群级缓存", () => {
     chatAdmins.set(-1001, { adminIds: new Set([42]), fetchedAt: Date.now() });
     chatAdmins.set(-1002, { adminIds: new Set([7]), fetchedAt: Date.now() });
+    linkedChannels.set(-1001, { hasLinked: true, fetchedAt: Date.now() });
+    linkedChannels.set(-1002, { hasLinked: false, fetchedAt: Date.now() });
+    linkedChannelFetches.set(-1001, Promise.resolve());
+    linkedChannelFetches.set(-1002, Promise.resolve());
+    recentChannelComments.set("-1001:42", { messageId: 101, observedAt: 1_000 });
+    recentChannelComments.set("-1001:43", { messageId: 102, observedAt: 1_200 });
+    recentChannelComments.set("-1002:7", { messageId: 201, observedAt: 2_500 });
+    recentCommentsMinObservedAt.current = 1_000;
     worker.handleAntiRaidWorkerMessage({
       type: "deactivateChat",
       chatId: -1001,
@@ -248,6 +265,14 @@ describe("Anti-Raid Worker lifecycle", () => {
     expect(calls[0]).toBe("disableJoinGuard");
     expect(chatAdmins.has(-1001)).toBeFalse();
     expect(chatAdmins.has(-1002)).toBeTrue();
+    expect(linkedChannels.has(-1001)).toBeFalse();
+    expect(linkedChannels.has(-1002)).toBeTrue();
+    expect(linkedChannelFetches.has(-1001)).toBeFalse();
+    expect(linkedChannelFetches.has(-1002)).toBeTrue();
+    expect(recentChannelComments.has("-1001:42")).toBeFalse();
+    expect(recentChannelComments.has("-1001:43")).toBeFalse();
+    expect(recentChannelComments.has("-1002:7")).toBeTrue();
+    expect(recentCommentsMinObservedAt.current).toBe(2_500);
 
     calls.length = 0;
     worker.handleAntiRaidWorkerMessage({
@@ -257,6 +282,83 @@ describe("Anti-Raid Worker lifecycle", () => {
       abandonLockdown: false,
     });
     expect(calls[0]).toBe("deactivateVerification");
+  });
+
+  test("deactivateChat 后在途 fetchChatHasLinkedChannel 迟到回包不得写回 linkedChannels 或破坏重连后的新查询", async () => {
+    worker.startAntiRaidWorker();
+
+    // 场景 1：仅停管该群，在途 getChat 之后才返回，结果必须返回 undefined 且 linkedChannels 保持干净。
+    const staleOnly: Promise<boolean | undefined> = fetchChatHasLinkedChannel(-1001);
+    const firstOutbound = workerEvents.at(-1) as unknown as {
+      readonly __duplex?: string;
+      readonly requestId?: number;
+    };
+    expect(firstOutbound.__duplex).toBe("request");
+    expect(linkedChannelFetches.has(-1001)).toBeTrue();
+
+    worker.handleAntiRaidWorkerMessage({
+      type: "deactivateChat",
+      chatId: -1001,
+      cleanupVerificationMessages: false,
+      abandonLockdown: false,
+    });
+    expect(linkedChannels.has(-1001)).toBeFalse();
+    expect(linkedChannelFetches.has(-1001)).toBeFalse();
+
+    workerSelf.onmessage!({
+      data: {
+        __duplex: "response",
+        requestId: firstOutbound.requestId!,
+        ok: true,
+        value: { id: -1001, type: "supergroup", linked_chat_id: -2001 },
+        error: undefined,
+      },
+    } as unknown as MessageEvent<AntiRaidWorkerMessage>);
+    expect(await staleOnly).toBeUndefined();
+    expect(linkedChannels.has(-1001)).toBeFalse();
+    expect(linkedChannelFetches.has(-1001)).toBeFalse();
+
+    // 场景 2：停管后重新启用并启动新查询，旧查询迟到既不能污染缓存，也不能删掉新槽位。
+    const staleBeforeReactivate: Promise<boolean | undefined> = fetchChatHasLinkedChannel(-1001);
+    const staleOutbound = workerEvents.at(-1) as unknown as { readonly requestId: number };
+    worker.handleAntiRaidWorkerMessage({
+      type: "deactivateChat",
+      chatId: -1001,
+      cleanupVerificationMessages: false,
+      abandonLockdown: false,
+    });
+    const freshAfterReactivate: Promise<boolean | undefined> = fetchChatHasLinkedChannel(-1001);
+    const freshOutbound = workerEvents.at(-1) as unknown as { readonly requestId: number };
+    const freshSlot: Promise<void> | undefined = linkedChannelFetches.get(-1001);
+    expect(freshSlot).toBeDefined();
+
+    workerSelf.onmessage!({
+      data: {
+        __duplex: "response",
+        requestId: staleOutbound.requestId,
+        ok: true,
+        value: { id: -1001, type: "supergroup", linked_chat_id: -2001 },
+        error: undefined,
+      },
+    } as unknown as MessageEvent<AntiRaidWorkerMessage>);
+    expect(await staleBeforeReactivate).toBeUndefined();
+    expect(linkedChannels.has(-1001)).toBeFalse();
+    expect(linkedChannelFetches.get(-1001)).toBe(freshSlot!);
+
+    workerSelf.onmessage!({
+      data: {
+        __duplex: "response",
+        requestId: freshOutbound.requestId,
+        ok: true,
+        value: { id: -1001, type: "supergroup" },
+        error: undefined,
+      },
+    } as unknown as MessageEvent<AntiRaidWorkerMessage>);
+    expect(await freshAfterReactivate).toBeFalse();
+    expect(linkedChannels.get(-1001)?.hasLinked).toBeFalse();
+    expect(linkedChannelFetches.has(-1001)).toBeFalse();
+
+    worker.stopAntiRaidWorker();
   });
 
   test("群已不存在时放弃私密模式，不走可恢复解锁", () => {

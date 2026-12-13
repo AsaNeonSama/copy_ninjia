@@ -11,7 +11,7 @@ import { answerRejectionOf, questionRejectionOf } from "../../../commands/qa/fie
 import { SUPER_ADMIN_USER_ID } from "../../../config/bot";
 import { translateConfigReadiness } from "../../../config/readiness";
 import { DELETE_MESSAGE_CHAT_TARGET_MAX } from "../../../consts/deleteMessage";
-import { MINI_APP_TRANSLATE_LANGUAGES } from "../../../consts/miniApp";
+import { MINI_APP_TRANSLATE_LANGUAGES } from "../../../consts/miniApp/features";
 import {
   CHAT_QA_ANSWER_MAX_CHARS,
   CHAT_QA_MAX_PER_CHAT,

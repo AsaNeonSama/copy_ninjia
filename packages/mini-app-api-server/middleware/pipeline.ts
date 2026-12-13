@@ -9,16 +9,16 @@ import type {
   MiniAppRouteContext,
   MiniAppRouteHandler,
 } from "../../types/miniApp/server";
-import {
-  attachRefreshedSessionHeaders,
-  commitMiniAppSessionAccess,
-  revokeMiniAppAuthSessionByLineage,
-} from "../auth/session";
+import { commitMiniAppSessionAccess } from "../auth/sessionCommit";
 import type {
   CommitMiniAppSessionAccessResult,
   CommittedMiniAppSessionState,
-  LookedUpMiniAppSessionState,
-} from "../auth/session";
+} from "../auth/sessionCommit";
+import {
+  attachRefreshedSessionHeaders,
+  revokeMiniAppAuthSessionByLineage,
+} from "../auth/sessionLifecycle";
+import type { LookedUpMiniAppSessionState } from "../auth/sessionLookup";
 import { buildMiniAppEnvelopeAad } from "../libs/crypto";
 import { extractSessionToken } from "../libs/request";
 import {
@@ -198,7 +198,8 @@ export async function runMiniAppAuthorized(
     sessionState !== null ? await sessionState.matchedCryptoKey : null;
 
   let effectiveUrl: URL = ctx.url;
-  let effectiveRequest: Request = ctx.request;
+  let decryptedBodyText: string | undefined;
+  let decryptedBodyBytes: Uint8Array | undefined;
   let consumedIvs: readonly string[] = [];
 
   if (policy.encryptRequest) {
@@ -238,7 +239,8 @@ export async function runMiniAppAuthorized(
       });
     }
     effectiveUrl = unwrapped.url;
-    effectiveRequest = unwrapped.request;
+    decryptedBodyText = unwrapped.decryptedBodyText;
+    decryptedBodyBytes = unwrapped.decryptedBodyBytes;
     consumedIvs = unwrapped.consumedIvs;
   }
 
@@ -282,10 +284,12 @@ export async function runMiniAppAuthorized(
       ? await resolveRotationResponseHeaders(committed)
       : null;
   const rawResponse: Response = await handler({
-    request: effectiveRequest,
+    request: ctx.request,
     url: effectiveUrl,
     method: ctx.method,
     sessionLineageId: committed?.session.lineageId,
+    decryptedBodyText,
+    decryptedBodyBytes,
   });
   return finalizeAuthorizedResponse({
     rawResponse,

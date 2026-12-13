@@ -23,9 +23,8 @@ import type {
   IdentityStoragePersistedReply,
 } from "../types/diskIO/replies";
 import * as diskIO from "./diskIO";
-import { describeFlushFailure, postWithTransport } from "./diskIO/businessWrite";
+import { describeFlushFailure, postWithTransport, sortByRevisionAsc } from "./diskIO/businessWrite";
 import { logger } from "./logger";
-import { assertAdPackBlacklistTarget } from "./adPackBlacklistStorage/read";
 import {
   addAdPackBlacklistEntry,
   removeAdPackBlacklistEntry,
@@ -37,8 +36,6 @@ export {
   getAdPackBlacklistCount,
   getAdPackBlacklistCounts,
   hydrateAdPackBlacklistCounts,
-  peekCachedAdPackBlacklist,
-  readAdPackBlacklistStates,
   registerAdPackBlacklistObserver,
 } from "./adPackBlacklistStorage/read";
 export type {
@@ -48,11 +45,8 @@ export type {
 export {
   listAdPackBlacklistPage,
 } from "./adPackBlacklistStorage/page";
-export type { AddAdPackBlacklistBatchOptions } from "./adPackBlacklistStorage/write";
 export {
   addAdPackBlacklistBatch,
-  addAdPackBlacklistEntry,
-  removeAdPackBlacklistEntry,
 } from "./adPackBlacklistStorage/write";
 
 /** 待按 revision 升序重放或复核的未确认广告包黑名单写入条目。 */
@@ -63,6 +57,65 @@ interface QueuedAdPackBlacklistWrite {
   readonly pack: string;
   /** 本条写入分配的单调递增 revision。 */
   readonly revision: number;
+}
+
+/**
+ * 刷新 `"adPackBlacklist"` 落盘领域并核验指定 `(kind, packs)` 在调用时刻的未确认写入均已收到精确 revision ACK；
+ * 仅核对传入目标，不受其它种类或无关包的残留未确认写入影响。刷盘失败、超时或任一目标未获 ACK 时记录错误日志。
+ *
+ * @param kind 黑名单种类（`"sticker"` 或 `"emoji"`）。
+ * @param packs 本次变更或补投的目标包名列表。
+ * @returns 无待确认目标或全部目标 revision 均已确认落盘时返回 `true`，否则返回 `false`。
+ */
+export async function confirmAdPackBlacklistWritesPersisted(
+  kind: AdPackBlacklistKind,
+  packs: readonly string[]
+): Promise<boolean> {
+  const pendingByKind: Map<string, UnacknowledgedAdPackBlacklistWrite> =
+    unacknowledgedAdPackBlacklistWrites[kind];
+  const seen: Set<string> = new Set<string>();
+  const pendingTargets: QueuedAdPackBlacklistWrite[] = [];
+  for (const pack of packs) {
+    if (seen.has(pack)) continue;
+    seen.add(pack);
+    const pending: UnacknowledgedAdPackBlacklistWrite | undefined = pendingByKind.get(pack);
+    if (pending !== undefined) {
+      pendingTargets.push({ kind, pack, revision: pending.revision });
+    }
+  }
+  if (pendingTargets.length === 0) return true;
+  const outcome: DomainFlushOutcome = await diskIO.flushDiskIODomain("adPackBlacklist");
+  if (outcome.result !== "flushed") {
+    logger.error(
+      "Ad pack blacklist write was not persisted to disk.",
+      {
+        kind,
+        packs: pendingTargets.map((target: QueuedAdPackBlacklistWrite): string => target.pack),
+        revisions: pendingTargets.map((target: QueuedAdPackBlacklistWrite): number => target.revision),
+        result: outcome.result,
+        detail: describeFlushFailure(outcome),
+      }
+    );
+    return false;
+  }
+  const unacknowledged: QueuedAdPackBlacklistWrite[] = [];
+  for (const target of pendingTargets) {
+    if (pendingByKind.get(target.pack)?.revision === target.revision) {
+      unacknowledged.push(target);
+    }
+  }
+  if (unacknowledged.length > 0) {
+    logger.error(
+      "Persistence Worker did not acknowledge ad pack blacklist write.",
+      {
+        kind,
+        packs: unacknowledged.map((target: QueuedAdPackBlacklistWrite): string => target.pack),
+        revisions: unacknowledged.map((target: QueuedAdPackBlacklistWrite): number => target.revision),
+      }
+    );
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -82,45 +135,7 @@ async function confirmValidatedAdPackBlacklistPersisted(
     unacknowledgedAdPackBlacklistWrites[kind].get(pack);
   if (pending === undefined) return true;
   if (retryUnacknowledged) requeueUnacknowledgedAdPackBlacklistWrite(kind, pack);
-  const outcome: DomainFlushOutcome = await diskIO.flushDiskIODomain("adPackBlacklist");
-  if (outcome.result !== "flushed") {
-    logger.error(
-      "Ad pack blacklist write was not persisted to disk.",
-      {
-        kind,
-        pack,
-        revision: pending.revision,
-        result: outcome.result,
-        detail: describeFlushFailure(outcome),
-      }
-    );
-    return false;
-  }
-  if (unacknowledgedAdPackBlacklistWrites[kind].get(pack)?.revision === pending.revision) {
-    logger.error(
-      "Persistence Worker did not acknowledge ad pack blacklist write.",
-      { kind, pack, revision: pending.revision }
-    );
-    return false;
-  }
-  return true;
-}
-
-/**
- * 等待指定 `(kind, pack)` 当前未确认的最终值写入 SQLite 并收到精确 revision ACK。
- *
- * @param kind 黑名单种类（`"sticker"` 或 `"emoji"`）。
- * @param pack 目标包名 short name。
- * @param retryUnacknowledged 为 `true` 时先向 Disk I/O Worker 补投尚未确认的同一 revision。
- * @returns 无未确认写入或已确认落盘返回 `true`，刷盘失败或未收到 ACK 时记录错误日志并返回 `false`。
- */
-export async function confirmAdPackBlacklistPersisted(
-  kind: AdPackBlacklistKind,
-  pack: string,
-  retryUnacknowledged: boolean = false
-): Promise<boolean> {
-  assertAdPackBlacklistTarget(kind, pack);
-  return await confirmValidatedAdPackBlacklistPersisted(kind, pack, retryUnacknowledged);
+  return await confirmAdPackBlacklistWritesPersisted(kind, [pack]);
 }
 
 /**
@@ -214,10 +229,7 @@ function replayAdPackBlacklistWrites(transport: DiskIORecoveryTransport): boolea
       writes.push({ kind, pack, revision: pending.revision });
     }
   }
-  writes.sort(
-    (left: QueuedAdPackBlacklistWrite, right: QueuedAdPackBlacklistWrite): number =>
-      left.revision - right.revision
-  );
+  sortByRevisionAsc(writes, (item: QueuedAdPackBlacklistWrite): number => item.revision);
   for (const write of writes) {
     const current: UnacknowledgedAdPackBlacklistWrite | undefined =
       unacknowledgedAdPackBlacklistWrites[write.kind].get(write.pack);

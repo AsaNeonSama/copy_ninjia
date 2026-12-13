@@ -1,11 +1,9 @@
 import type { Voice } from "grammy/types";
-import { recordChatMedia } from "../../aiChat";
 import { VOICE_MAX_DOWNLOAD_BYTES, VOICE_MAX_DURATION_SECONDS } from "../../consts/aiChat/voice";
 import { resolveSpeaker } from "./facts";
-import { buildAiRecordMediaMessage, mediaReplyBackpressurePlaceholder } from "./recordContext";
+import { dispatchAiMediaRecord } from "./mediaDispatch";
 import { replyToUnresolvableMedia } from "./mediaFallback";
-import type { MessageTriggerContext, RandomMediaTrigger } from "../../types/auto";
-import { claimRandomMediaTrigger, mediaTriggerHandled } from "./triggerPolicy";
+import type { MessageTriggerContext } from "../../types/auto";
 import type { AiSpeakerSnapshot } from "../../types/aiChat/speaker";
 import { voiceDurationPlaceholder } from "../../consts/auto";
 import { composeMediaText } from "../../libs/text";
@@ -47,22 +45,18 @@ export function handleVoiceMessage(context: MessageTriggerContext): boolean {
     });
   }
 
-  const randomTrigger: RandomMediaTrigger = claimRandomMediaTrigger(context, speaker.id);
-  recordChatMedia(buildAiRecordMediaMessage({
+  // 语音没有画幅，两个尺寸字段为 0，形状约束见 types/aiChat/protocol.ts；
+  // 直接回复/@ 只开放重媒体工具资格，语音不作为生图参考素材（imageGenerationReferenceFor 只认图片和贴纸）。
+  return dispatchAiMediaRecord({
     context,
     speaker,
     kind: "voice",
     caption,
     fileId: voice.file_id,
     fileUniqueId: voice.file_unique_id,
-    // 语音没有画幅，两个尺寸字段为 0，形状约束见 types/aiChat/protocol.ts。
     width: 0,
     height: 0,
-    replyTelegramBackpressured: mediaReplyBackpressurePlaceholder(context, randomTrigger),
-    // 直接回复/@ 只开放重媒体工具资格，具体调用由模型判断；语音不作为
-    // 生图参考素材（imageGenerationReferenceFor 只认图片和贴纸）。
     stickerFallbackText: undefined,
     voiceMime: voice.mime_type,
-  }));
-  return mediaTriggerHandled(context, randomTrigger);
+  });
 }

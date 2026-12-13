@@ -65,7 +65,7 @@ export function diskIOReplyStub(captures: DiskIOReplyCaptures): typeof diskIO.on
  * revision 回执给 listeners（生产里这份回执先于同批 flush 结果到达）。
  * @param postedCalls postDiskIO 替身的 `mock.calls`。
  */
-export function acknowledgeIdentityPolicyWrites(
+function acknowledgeIdentityPolicyWrites(
   postedCalls: readonly (readonly unknown[])[],
   listeners: readonly ((reply: IdentityStoragePersistedReply) => void)[]
 ): void {

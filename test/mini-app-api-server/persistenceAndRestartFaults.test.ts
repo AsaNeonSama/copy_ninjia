@@ -91,10 +91,12 @@ const { ASSET_PATH_OR_URL_GROUP } = await import(
 const { logger } = await import("../../packages/infra/logger");
 const { generateMiniAppTotpCodeAt } = await import("../../packages/libs/miniAppTotp");
 const {
-  issueMiniAppAuthSession,
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   createPendingMiniAppTotpSetup,
   resetMiniAppTotpMemoryCache,

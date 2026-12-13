@@ -4,6 +4,7 @@ import type {
   MiniAppIconProps,
   MiniAppLanguage,
 } from "../../types/miniApp/ui";
+import { SvgIconShell } from "./SvgIconShell";
 
 /**
  * 渲染亮色主题（太阳）SVG 图标。
@@ -16,18 +17,7 @@ export function SunSvgIcon({
   className = "",
 }: MiniAppIconProps): React.JSX.Element {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
+    <SvgIconShell size={size} className={className}>
       <circle cx="12" cy="12" r="4" />
       <path d="M12 2v2" />
       <path d="M12 20v2" />
@@ -37,7 +27,7 @@ export function SunSvgIcon({
       <path d="M20 12h2" />
       <path d="m6.34 17.66-1.41 1.41" />
       <path d="m19.07 4.93-1.41 1.41" />
-    </svg>
+    </SvgIconShell>
   );
 }
 
@@ -52,20 +42,9 @@ export function MoonSvgIcon({
   className = "",
 }: MiniAppIconProps): React.JSX.Element {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
+    <SvgIconShell size={size} className={className}>
       <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" />
-    </svg>
+    </SvgIconShell>
   );
 }
 
@@ -98,22 +77,11 @@ export function GlobeSvgIcon({
   className = "",
 }: MiniAppGlobeIconProps): React.JSX.Element {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
+    <SvgIconShell size={size} className={className}>
       <path d="M9.2 18.16A8 8 0 1 1 17.73 12.27" />
       <line x1="2" y1="10.2" x2="18" y2="10.2" />
       <path d="M9.5 18.1A12.2 12.2 0 0 1 6.8 10.2 12.2 12.2 0 0 1 10 2.2a12.2 12.2 0 0 1 3 10.3" />
       <path d={resolveGlobeBadgePath(language)} strokeWidth="1.85" />
-    </svg>
+    </SvgIconShell>
   );
 }

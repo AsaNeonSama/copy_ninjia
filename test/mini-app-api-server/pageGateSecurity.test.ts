@@ -58,11 +58,15 @@ const {
   readMiniAppPageGateCookie,
 } = await import("../../packages/mini-app-api-server/auth/pageGate");
 const {
-  handleMiniAppHttpRequest,
-  issueMiniAppAuthSession,
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
+const { handleMiniAppHttpRequest } = await import(
+  "../../packages/mini-app-api-server/server/register"
+);
 const {
   dispatchMiniAppTestRequest,
   performMiniAppTestEcdhLogin,

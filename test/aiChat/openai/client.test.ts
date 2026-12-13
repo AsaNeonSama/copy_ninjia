@@ -102,6 +102,7 @@ describe("客户端构造", () => {
     expect(createdOptions).toHaveLength(2);
     expect(createdOptions[0]).toEqual({
       apiKey: "summary-key",
+      adminAPIKey: null,
       baseURL: "https://gateway.invalid/v1",
       organization: null,
       project: null,
@@ -112,6 +113,7 @@ describe("客户端构造", () => {
     });
     expect(createdOptions[1]).toEqual({
       apiKey: "media-key",
+      adminAPIKey: null,
       baseURL: "https://gateway.invalid/v1",
       organization: null,
       project: null,

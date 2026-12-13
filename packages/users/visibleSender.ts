@@ -52,3 +52,23 @@ export function userIdentity(fromUser: User): CachedUser {
     last_name: fromUser.last_name,
   };
 }
+
+/**
+ * 解析消息对外可见的 `CachedUser` 身份：
+ * - 若消息带有可见频道或群组会话身份（`sender_chat` 或 `channel_post` 的 `chat`），返回频道身份；
+ * - 否则按 `fromFallback ?? message.from` 返回真实用户身份；
+ * - 两者均缺失时返回 `undefined`。
+ * 供消息发送者解析（`users/senderIdentity.ts`）与命令发起人解析（`commands/commandActor.ts`）共用。
+ * @param message 待解析可见身份的 Telegram 消息。
+ * @param fromFallback 可选的用户回退对象（如命令上下文中 `ctx.from`）。
+ * @returns 解析出的用户或频道身份；均缺失时返回 `undefined`。
+ */
+export function resolveVisibleIdentity(
+  message: Message,
+  fromFallback?: User
+): CachedUser | undefined {
+  const senderChat: Chat | undefined = visibleSenderChat(message);
+  if (senderChat !== undefined) return channelIdentity(senderChat);
+  const fromUser: User | undefined = fromFallback ?? message.from ?? undefined;
+  return fromUser === undefined ? undefined : userIdentity(fromUser);
+}

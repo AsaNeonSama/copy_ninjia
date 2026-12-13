@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from "react";
 import type React from "react";
 import {
   MINI_APP_JSON_EDITOR_CORNER_CLEARANCE_PX,
@@ -7,6 +7,21 @@ import {
   MINI_APP_JSON_INDENT_TEXT,
 } from "../consts/miniAppConfig";
 import { encodeUtf8Bytes } from "../libs/crypto";
+import {
+  computeAxisScrollbarThumbMetrics,
+  computeScrollbarPointerScrollOffset,
+  engageScrollbarDragCapture,
+  releaseScrollbarDragCapture,
+  resolveScrollbarDragGrab,
+} from "../libs/customScrollbar";
+import type {
+  AxisScrollbarThumbMetrics,
+  AxisScrollbarThumbMetricsInput,
+  CustomScrollbarAxis,
+  CustomScrollbarThumbNode,
+  CustomScrollbarTrackNode,
+  ResolvedScrollbarDragGrab,
+} from "../libs/customScrollbar";
 import { readEventTargetValue } from "../libs/formatters";
 import {
   tokenizeJsonForHighlight,
@@ -58,50 +73,10 @@ interface EditorCanvasNode {
   readonly style?: Record<string, string>;
 }
 
-/** 视口二维矩形最小接口。 */
-interface EditorBoundingRect {
-  /** 元素左侧视口横坐标。 */
-  readonly left: number;
-  /** 元素顶部视口纵坐标。 */
-  readonly top: number;
-  /** 元素外盒像素宽度。 */
-  readonly width: number;
-  /** 元素外盒像素高度。 */
-  readonly height: number;
-}
-
-/** 自定义平行四边形滑条轨道节点最小接口。 */
-interface EditorScrollbarTrackNode {
-  /** 行内样式表（直接控制显隐与右下角互让间距，避免滚动重渲染）。 */
-  readonly style?: Record<string, string>;
-  /** 读取轨道当前视口矩形。 */
-  readonly getBoundingClientRect?: () => EditorBoundingRect;
-  /** 捕获指定指针 ID。 */
-  readonly setPointerCapture?: (pointerId: number) => void;
-  /** 释放已捕获指针 ID。 */
-  readonly releasePointerCapture?: (pointerId: number) => void;
-}
-
-/** 自定义平行四边形滑条滑块节点最小接口。 */
-interface EditorScrollbarThumbNode {
-  /** 行内样式表（直接同步滑块百分比跨度与偏移）。 */
-  readonly style?: Record<string, string>;
-  /** 读取滑块当前视口矩形。 */
-  readonly getBoundingClientRect?: () => EditorBoundingRect;
-  /** 类名列表（拖拽期间切换 `.dragging` 强调色）。 */
-  readonly classList?: Readonly<{
-    readonly add?: (token: string) => void;
-    readonly remove?: (token: string) => void;
-  }>;
-}
-
-/** 滑条拖拽轴向（纵向 `"v"` 或横向 `"h"`）。 */
-type EditorScrollbarAxis = "v" | "h";
-
 /** 正在进行中的滑条指针拖拽会话。 */
 interface ActiveScrollbarDragState {
   /** 拖拽所属轴向。 */
-  readonly axis: EditorScrollbarAxis;
+  readonly axis: CustomScrollbarAxis;
   /** 捕获的指针 ID。 */
   readonly pointerId: number;
   /** 按下点相对滑块起点的像素抓取偏移。 */
@@ -130,28 +105,9 @@ interface EditorResizeHost {
   readonly ResizeObserver?: EditorResizeObserverConstructor;
 }
 
-/** `computeJsonEditorScrollbarThumbMetrics` 计算单轴滑块几何比例的入参。 */
-export interface JsonEditorAxisScrollMetricsInput {
-  /** 当前轴向滚动偏移像素（`scrollTop` 或 `scrollLeft`）。 */
-  readonly scrollOffset: number;
-  /** 当前轴向内容总像素长度（`scrollHeight` 或 `scrollWidth`）。 */
-  readonly scrollSize: number;
-  /** 当前轴向可视窗口像素长度（`clientHeight` 或 `clientWidth`）。 */
-  readonly clientSize: number;
-}
-
-/** JSON 代码编辑器单轴平行四边形滑条的溢出状态与滑块百分比尺寸。 */
-export interface JsonEditorAxisScrollMetrics {
-  /** 内容是否超出可视窗口（为 `true` 时显示该轴滑条）。 */
-  readonly overflow: boolean;
-  /** 滑块占轨道总长度的百分比（`MINI_APP_JSON_EDITOR_MIN_THUMB_PERCENT`–`100`）。 */
-  readonly sizePercent: number;
-  /** 滑块起点占轨道总长度的百分比偏移（`0`–`100 - sizePercent`）。 */
-  readonly offsetPercent: number;
-}
-
 /**
- * 计算 JSON 编辑器单轴平行四边形滑条的显隐状态、滑块百分比跨度与百分比偏移。
+ * 按 `MINI_APP_JSON_EDITOR_MIN_THUMB_PERCENT` 最小滑块比例与 1 像素溢出容差，计算 JSON 编辑器单轴平行四边形滑条的
+ * 显隐状态、滑块百分比跨度与百分比偏移。
  *
  * @param input 单轴滚动偏移、内容总跨度与可视跨度
  * @returns 溢出标记与滑块百分比几何
@@ -160,28 +116,53 @@ export function computeJsonEditorScrollbarThumbMetrics({
   scrollOffset,
   scrollSize,
   clientSize,
-}: JsonEditorAxisScrollMetricsInput): Readonly<JsonEditorAxisScrollMetrics> {
-  if (clientSize <= 0 || scrollSize <= clientSize + 1) {
-    return {
-      overflow: false,
-      sizePercent: 100,
-      offsetPercent: 0,
-    };
-  }
-  const sizePercent: number = Math.min(
-    100,
-    Math.max(
-      MINI_APP_JSON_EDITOR_MIN_THUMB_PERCENT,
-      (clientSize / scrollSize) * 100
-    )
-  );
-  const maxScroll: number = scrollSize - clientSize;
-  const clampedRatio: number = Math.min(1, Math.max(0, scrollOffset / maxScroll));
-  return {
-    overflow: true,
-    sizePercent,
-    offsetPercent: clampedRatio * (100 - sizePercent),
-  };
+}: Pick<
+  AxisScrollbarThumbMetricsInput,
+  "scrollOffset" | "scrollSize" | "clientSize"
+>): Readonly<AxisScrollbarThumbMetrics> {
+  return computeAxisScrollbarThumbMetrics({
+    scrollOffset,
+    scrollSize,
+    clientSize,
+    minThumbPercent: MINI_APP_JSON_EDITOR_MIN_THUMB_PERCENT,
+    overflowTolerancePx: 1,
+  });
+}
+
+/** 最近一次成功应用到编辑层与自定义滑条的滚动度量及样式快照，用于跳过无变化的 DOM 样式覆写。 */
+interface AppliedScrollSyncSnapshot {
+  /** 上次同步时的纵向滚动偏移（像素）。 */
+  readonly scrollTop: number;
+  /** 上次同步时的横向滚动偏移（像素）。 */
+  readonly scrollLeft: number;
+  /** 上次同步时的内容总高度（像素）。 */
+  readonly scrollHeight: number;
+  /** 上次同步时的内容总宽度（像素）。 */
+  readonly scrollWidth: number;
+  /** 上次同步时的可视高度（像素）。 */
+  readonly clientHeight: number;
+  /** 上次同步时的可视宽度（像素）。 */
+  readonly clientWidth: number;
+  /** 上次同步时的外盒高度（像素）。 */
+  readonly offsetHeight: number;
+  /** 上次同步时的外盒宽度（像素）。 */
+  readonly offsetWidth: number;
+  /** 上次同步时的原生纵向滚动条宽度（像素）。 */
+  readonly sbW: number;
+  /** 上次同步时的原生横向滚动条高度（像素）。 */
+  readonly sbH: number;
+  /** 上次同步时是否启用右侧自定义平行四边形滑条通道。 */
+  readonly useCustomRightLane: boolean;
+  /** 上次同步时是否启用底部自定义平行四边形滑条通道。 */
+  readonly useCustomBottomLane: boolean;
+  /** 上次同步时的纵向滑块高度百分比文本。 */
+  readonly vSizeText: string;
+  /** 上次同步时的纵向滑块起点偏移百分比文本。 */
+  readonly vOffsetText: string;
+  /** 上次同步时的横向滑块宽度百分比文本。 */
+  readonly hSizeText: string;
+  /** 上次同步时的横向滑块起点偏移百分比文本。 */
+  readonly hOffsetText: string;
 }
 
 /** `JsonCodeEditor` 双层同步 JSON 语法高亮编辑器的属性参数。 */
@@ -209,7 +190,7 @@ export interface JsonCodeEditorProps {
  * @param props 组件属性
  * @returns React 节点
  */
-export function JsonCodeEditor({
+function JsonCodeEditorView({
   fileName,
   value,
   fileExists,
@@ -229,16 +210,18 @@ export function JsonCodeEditor({
     useRef<EditorCanvasNode | null>(null);
   const hLaneRef: React.RefObject<EditorCanvasNode | null> =
     useRef<EditorCanvasNode | null>(null);
-  const vTrackRef: React.RefObject<EditorScrollbarTrackNode | null> =
-    useRef<EditorScrollbarTrackNode | null>(null);
-  const vThumbRef: React.RefObject<EditorScrollbarThumbNode | null> =
-    useRef<EditorScrollbarThumbNode | null>(null);
-  const hTrackRef: React.RefObject<EditorScrollbarTrackNode | null> =
-    useRef<EditorScrollbarTrackNode | null>(null);
-  const hThumbRef: React.RefObject<EditorScrollbarThumbNode | null> =
-    useRef<EditorScrollbarThumbNode | null>(null);
+  const vTrackRef: React.RefObject<CustomScrollbarTrackNode | null> =
+    useRef<CustomScrollbarTrackNode | null>(null);
+  const vThumbRef: React.RefObject<CustomScrollbarThumbNode | null> =
+    useRef<CustomScrollbarThumbNode | null>(null);
+  const hTrackRef: React.RefObject<CustomScrollbarTrackNode | null> =
+    useRef<CustomScrollbarTrackNode | null>(null);
+  const hThumbRef: React.RefObject<CustomScrollbarThumbNode | null> =
+    useRef<CustomScrollbarThumbNode | null>(null);
   const activeDragRef: React.RefObject<ActiveScrollbarDragState | null> =
     useRef<ActiveScrollbarDragState | null>(null);
+  const lastScrollSyncRef: React.RefObject<Readonly<AppliedScrollSyncSnapshot> | null> =
+    useRef<Readonly<AppliedScrollSyncSnapshot> | null>(null);
   const prevFileNameRef: React.RefObject<MiniAppConfigFileName> =
     useRef<MiniAppConfigFileName>(fileName);
   const caretFrameRef: React.RefObject<number | null> =
@@ -255,7 +238,11 @@ export function JsonCodeEditor({
   }, []);
   const setTextareaNode: (el: unknown) => void = useCallback(
     (el: unknown): void => {
-      textareaRef.current = el as EditableTextareaNode | null;
+      const nextNode: EditableTextareaNode | null = el as EditableTextareaNode | null;
+      if (textareaRef.current !== nextNode) {
+        lastScrollSyncRef.current = null;
+      }
+      textareaRef.current = nextNode;
     },
     []
   );
@@ -266,67 +253,110 @@ export function JsonCodeEditor({
     hLaneRef.current = el as EditorCanvasNode | null;
   }, []);
   const setVTrackNode: (el: unknown) => void = useCallback((el: unknown): void => {
-    vTrackRef.current = el as EditorScrollbarTrackNode | null;
+    vTrackRef.current = el as CustomScrollbarTrackNode | null;
   }, []);
   const setVThumbNode: (el: unknown) => void = useCallback((el: unknown): void => {
-    vThumbRef.current = el as EditorScrollbarThumbNode | null;
+    vThumbRef.current = el as CustomScrollbarThumbNode | null;
   }, []);
   const setHTrackNode: (el: unknown) => void = useCallback((el: unknown): void => {
-    hTrackRef.current = el as EditorScrollbarTrackNode | null;
+    hTrackRef.current = el as CustomScrollbarTrackNode | null;
   }, []);
   const setHThumbNode: (el: unknown) => void = useCallback((el: unknown): void => {
-    hThumbRef.current = el as EditorScrollbarThumbNode | null;
+    hThumbRef.current = el as CustomScrollbarThumbNode | null;
   }, []);
 
   const syncScrollOffsets: () => void = useCallback((): void => {
     const textarea: EditableTextareaNode | null = textareaRef.current;
     if (textarea === null) return;
-    const rawSbW: number =
-      (textarea.offsetWidth ?? 0) - (textarea.clientWidth ?? 0);
-    const rawSbH: number =
-      (textarea.offsetHeight ?? 0) - (textarea.clientHeight ?? 0);
+    const scrollTop: number = textarea.scrollTop;
+    const scrollLeft: number = textarea.scrollLeft;
+    const scrollHeight: number = textarea.scrollHeight ?? 0;
+    const scrollWidth: number = textarea.scrollWidth ?? 0;
+    const clientHeight: number = textarea.clientHeight ?? 0;
+    const clientWidth: number = textarea.clientWidth ?? 0;
+    const offsetHeight: number = textarea.offsetHeight ?? 0;
+    const offsetWidth: number = textarea.offsetWidth ?? 0;
+
+    const prev: Readonly<AppliedScrollSyncSnapshot> | null = lastScrollSyncRef.current;
+    if (
+      prev !== null &&
+      prev.scrollTop === scrollTop &&
+      prev.scrollLeft === scrollLeft &&
+      prev.scrollHeight === scrollHeight &&
+      prev.scrollWidth === scrollWidth &&
+      prev.clientHeight === clientHeight &&
+      prev.clientWidth === clientWidth &&
+      prev.offsetHeight === offsetHeight &&
+      prev.offsetWidth === offsetWidth
+    ) {
+      return;
+    }
+
+    const rawSbW: number = offsetWidth - clientWidth;
+    const rawSbH: number = offsetHeight - clientHeight;
     const sbW: number = rawSbW > 0 ? rawSbW : 0;
     const sbH: number = rawSbH > 0 ? rawSbH : 0;
 
-    const vMetrics: Readonly<JsonEditorAxisScrollMetrics> =
+    const vMetrics: Readonly<AxisScrollbarThumbMetrics> =
       computeJsonEditorScrollbarThumbMetrics({
-        scrollOffset: textarea.scrollTop,
-        scrollSize: textarea.scrollHeight ?? 0,
-        clientSize: textarea.clientHeight ?? 0,
+        scrollOffset: scrollTop,
+        scrollSize: scrollHeight,
+        clientSize: clientHeight,
       });
-    const hMetrics: Readonly<JsonEditorAxisScrollMetrics> =
+    const hMetrics: Readonly<AxisScrollbarThumbMetrics> =
       computeJsonEditorScrollbarThumbMetrics({
-        scrollOffset: textarea.scrollLeft,
-        scrollSize: textarea.scrollWidth ?? 0,
-        clientSize: textarea.clientWidth ?? 0,
+        scrollOffset: scrollLeft,
+        scrollSize: scrollWidth,
+        clientSize: clientWidth,
       });
 
     const useCustomRightLane: boolean = sbW === 0 && vMetrics.overflow;
     const useCustomBottomLane: boolean = sbH === 0 && hMetrics.overflow;
+    const vSizeText: string = `${vMetrics.sizePercent.toFixed(2)}%`;
+    const vOffsetText: string = `${vMetrics.offsetPercent.toFixed(2)}%`;
+    const hSizeText: string = `${hMetrics.sizePercent.toFixed(2)}%`;
+    const hOffsetText: string = `${hMetrics.offsetPercent.toFixed(2)}%`;
+
+    const rightLaneChanged: boolean =
+      prev?.useCustomRightLane !== useCustomRightLane;
+    const bottomLaneChanged: boolean =
+      prev?.useCustomBottomLane !== useCustomBottomLane;
 
     const canvas: EditorCanvasNode | null = canvasRef.current;
     if (canvas?.style !== undefined) {
-      canvas.style.right = useCustomRightLane
-        ? `${MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX}px`
-        : "0px";
-      canvas.style.bottom = useCustomBottomLane
-        ? `${MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX}px`
-        : "0px";
+      if (rightLaneChanged) {
+        canvas.style.right = useCustomRightLane
+          ? `${MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX}px`
+          : "0px";
+      }
+      if (bottomLaneChanged) {
+        canvas.style.bottom = useCustomBottomLane
+          ? `${MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX}px`
+          : "0px";
+      }
     }
 
     const pre: ScrollSyncNode | null = preRef.current;
     if (pre !== null) {
       if (pre.style !== undefined) {
-        pre.style.right = `${sbW}px`;
-        pre.style.bottom = `${sbH}px`;
+        if (prev?.sbW !== sbW) {
+          pre.style.right = `${sbW}px`;
+        }
+        if (prev?.sbH !== sbH) {
+          pre.style.bottom = `${sbH}px`;
+        }
       }
-      pre.scrollTop = textarea.scrollTop;
-      pre.scrollLeft = textarea.scrollLeft;
+      if (prev?.scrollTop !== scrollTop) {
+        pre.scrollTop = scrollTop;
+      }
+      if (prev?.scrollLeft !== scrollLeft) {
+        pre.scrollLeft = scrollLeft;
+      }
     }
 
     const gutter: ScrollSyncNode | null = gutterRef.current;
     if (gutter !== null) {
-      if (gutter.style !== undefined) {
+      if (gutter.style !== undefined && (prev?.sbH !== sbH || bottomLaneChanged)) {
         const gutterBottomPx: number =
           sbH > 0
             ? sbH
@@ -335,37 +365,70 @@ export function JsonCodeEditor({
               : 0;
         gutter.style.bottom = `${gutterBottomPx}px`;
       }
-      gutter.scrollTop = textarea.scrollTop;
+      if (prev?.scrollTop !== scrollTop) {
+        gutter.scrollTop = scrollTop;
+      }
     }
 
     const vLane: EditorCanvasNode | null = vLaneRef.current;
-    if (vLane?.style !== undefined) {
+    if (vLane?.style !== undefined && rightLaneChanged) {
       vLane.style.display = useCustomRightLane ? "block" : "none";
     }
-    const vTrack: EditorScrollbarTrackNode | null = vTrackRef.current;
-    if (vTrack?.style !== undefined) {
+    const vTrack: CustomScrollbarTrackNode | null = vTrackRef.current;
+    if (vTrack?.style !== undefined && bottomLaneChanged) {
       vTrack.style.bottom = useCustomBottomLane
         ? `${MINI_APP_JSON_EDITOR_CORNER_CLEARANCE_PX}px`
         : "6px";
     }
-    const vThumb: EditorScrollbarThumbNode | null = vThumbRef.current;
+    const vThumb: CustomScrollbarThumbNode | null = vThumbRef.current;
     if (vThumb?.style !== undefined) {
-      vThumb.style.height = `${vMetrics.sizePercent.toFixed(2)}%`;
-      vThumb.style.top = `${vMetrics.offsetPercent.toFixed(2)}%`;
+      if (prev?.vSizeText !== vSizeText) {
+        vThumb.style.height = vSizeText;
+      }
+      if (prev?.vOffsetText !== vOffsetText) {
+        vThumb.style.top = vOffsetText;
+      }
     }
 
     const hLane: EditorCanvasNode | null = hLaneRef.current;
     if (hLane?.style !== undefined) {
-      hLane.style.display = useCustomBottomLane ? "block" : "none";
-      hLane.style.right = useCustomRightLane
-        ? `${MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX}px`
-        : "0px";
+      if (bottomLaneChanged) {
+        hLane.style.display = useCustomBottomLane ? "block" : "none";
+      }
+      if (rightLaneChanged) {
+        hLane.style.right = useCustomRightLane
+          ? `${MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX}px`
+          : "0px";
+      }
     }
-    const hThumb: EditorScrollbarThumbNode | null = hThumbRef.current;
+    const hThumb: CustomScrollbarThumbNode | null = hThumbRef.current;
     if (hThumb?.style !== undefined) {
-      hThumb.style.width = `${hMetrics.sizePercent.toFixed(2)}%`;
-      hThumb.style.left = `${hMetrics.offsetPercent.toFixed(2)}%`;
+      if (prev?.hSizeText !== hSizeText) {
+        hThumb.style.width = hSizeText;
+      }
+      if (prev?.hOffsetText !== hOffsetText) {
+        hThumb.style.left = hOffsetText;
+      }
     }
+
+    lastScrollSyncRef.current = {
+      scrollTop,
+      scrollLeft,
+      scrollHeight,
+      scrollWidth,
+      clientHeight,
+      clientWidth,
+      offsetHeight,
+      offsetWidth,
+      sbW,
+      sbH,
+      useCustomRightLane,
+      useCustomBottomLane,
+      vSizeText,
+      vOffsetText,
+      hSizeText,
+      hOffsetText,
+    };
   }, []);
 
   useEffect((): void => {
@@ -402,63 +465,41 @@ export function JsonCodeEditor({
   }, [syncScrollOffsets]);
 
   const applyScrollbarPointer: (
-    axis: EditorScrollbarAxis,
+    axis: CustomScrollbarAxis,
     clientCoord: number,
     grabOffsetPx: number
   ) => void = useCallback(
     (
-      axis: EditorScrollbarAxis,
+      axis: CustomScrollbarAxis,
       clientCoord: number,
       grabOffsetPx: number
     ): void => {
       const textarea: EditableTextareaNode | null = textareaRef.current;
-      const track: EditorScrollbarTrackNode | null =
-        axis === "v" ? vTrackRef.current : hTrackRef.current;
-      const thumb: EditorScrollbarThumbNode | null =
-        axis === "v" ? vThumbRef.current : hThumbRef.current;
-      if (textarea === null || track?.getBoundingClientRect === undefined) {
+      if (textarea === null) {
         return;
       }
-      const scrollSize: number =
-        axis === "v"
-          ? (textarea.scrollHeight ?? 0)
-          : (textarea.scrollWidth ?? 0);
-      const clientSize: number =
-        axis === "v"
-          ? (textarea.clientHeight ?? 0)
-          : (textarea.clientWidth ?? 0);
-      if (scrollSize <= clientSize || clientSize <= 0) {
-        return;
-      }
-      const trackRect: EditorBoundingRect = track.getBoundingClientRect();
-      const trackSpanPx: number =
-        axis === "v" ? trackRect.height : trackRect.width;
-      const trackOriginPx: number =
-        axis === "v" ? trackRect.top : trackRect.left;
-      if (trackSpanPx <= 0) {
-        return;
-      }
-      const metrics: Readonly<JsonEditorAxisScrollMetrics> =
-        computeJsonEditorScrollbarThumbMetrics({
+      const nextScrollOffset: number | null =
+        computeScrollbarPointerScrollOffset({
+          axis,
+          clientCoord,
+          grabOffsetPx,
+          track: axis === "v" ? vTrackRef.current : hTrackRef.current,
+          thumb: axis === "v" ? vThumbRef.current : hThumbRef.current,
           scrollOffset: axis === "v" ? textarea.scrollTop : textarea.scrollLeft,
-          scrollSize,
-          clientSize,
+          scrollSize:
+            axis === "v"
+              ? (textarea.scrollHeight ?? 0)
+              : (textarea.scrollWidth ?? 0),
+          clientSize:
+            axis === "v"
+              ? (textarea.clientHeight ?? 0)
+              : (textarea.clientWidth ?? 0),
+          minThumbPercent: MINI_APP_JSON_EDITOR_MIN_THUMB_PERCENT,
+          overflowTolerancePx: 1,
         });
-      const thumbRect: EditorBoundingRect | undefined =
-        thumb?.getBoundingClientRect?.();
-      const measuredThumbSpan: number =
-        axis === "v" ? (thumbRect?.height ?? 0) : (thumbRect?.width ?? 0);
-      const thumbSpanPx: number =
-        measuredThumbSpan > 0
-          ? measuredThumbSpan
-          : (trackSpanPx * metrics.sizePercent) / 100;
-      const movableSpanPx: number = Math.max(1, trackSpanPx - thumbSpanPx);
-      const desiredOffsetPx: number = Math.min(
-        movableSpanPx,
-        Math.max(0, clientCoord - trackOriginPx - grabOffsetPx)
-      );
-      const nextScrollOffset: number =
-        (desiredOffsetPx / movableSpanPx) * (scrollSize - clientSize);
+      if (nextScrollOffset === null) {
+        return;
+      }
       if (axis === "v") {
         textarea.scrollTop = nextScrollOffset;
       } else {
@@ -470,11 +511,11 @@ export function JsonCodeEditor({
   );
 
   const startScrollbarDrag: (
-    axis: EditorScrollbarAxis,
+    axis: CustomScrollbarAxis,
     event: React.PointerEvent<HTMLDivElement>
   ) => void = useCallback(
     (
-      axis: EditorScrollbarAxis,
+      axis: CustomScrollbarAxis,
       event: React.PointerEvent<HTMLDivElement>
     ): void => {
       if (disabled) {
@@ -482,35 +523,23 @@ export function JsonCodeEditor({
       }
       event.preventDefault();
       event.stopPropagation();
-      const track: EditorScrollbarTrackNode | null =
+      const track: CustomScrollbarTrackNode | null =
         axis === "v" ? vTrackRef.current : hTrackRef.current;
-      const thumb: EditorScrollbarThumbNode | null =
+      const thumb: CustomScrollbarThumbNode | null =
         axis === "v" ? vThumbRef.current : hThumbRef.current;
-      const thumbRect: EditorBoundingRect | undefined =
-        thumb?.getBoundingClientRect?.();
       const clientCoord: number = axis === "v" ? event.clientY : event.clientX;
-      const thumbStart: number =
-        axis === "v" ? (thumbRect?.top ?? 0) : (thumbRect?.left ?? 0);
-      const thumbSpan: number =
-        axis === "v" ? (thumbRect?.height ?? 0) : (thumbRect?.width ?? 0);
-      let grabOffsetPx: number = thumbSpan / 2;
-      let clickedThumbDirectly: boolean = false;
-      if (
-        thumbRect !== undefined &&
-        thumbSpan > 0 &&
-        clientCoord >= thumbStart &&
-        clientCoord <= thumbStart + thumbSpan
-      ) {
-        grabOffsetPx = clientCoord - thumbStart;
-        clickedThumbDirectly = true;
-      }
+      const { grabOffsetPx, clickedThumbDirectly }: Readonly<ResolvedScrollbarDragGrab> =
+        resolveScrollbarDragGrab({
+          clientCoord,
+          thumbRect: thumb?.getBoundingClientRect?.(),
+          axis,
+        });
       activeDragRef.current = {
         axis,
         pointerId: event.pointerId,
         grabOffsetPx,
       };
-      track?.setPointerCapture?.(event.pointerId);
-      thumb?.classList?.add?.("dragging");
+      engageScrollbarDragCapture(track, thumb, event.pointerId);
       if (!clickedThumbDirectly) {
         applyScrollbarPointer(axis, clientCoord, grabOffsetPx);
       }
@@ -524,20 +553,19 @@ export function JsonCodeEditor({
     }
     const drag: ActiveScrollbarDragState = activeDragRef.current;
     activeDragRef.current = null;
-    const track: EditorScrollbarTrackNode | null =
+    const track: CustomScrollbarTrackNode | null =
       drag.axis === "v" ? vTrackRef.current : hTrackRef.current;
-    const thumb: EditorScrollbarThumbNode | null =
+    const thumb: CustomScrollbarThumbNode | null =
       drag.axis === "v" ? vThumbRef.current : hThumbRef.current;
-    track?.releasePointerCapture?.(drag.pointerId);
-    thumb?.classList?.remove?.("dragging");
+    releaseScrollbarDragCapture(track, thumb, drag.pointerId);
   }, [disabled]);
 
   const moveScrollbarDrag: (
-    axis: EditorScrollbarAxis,
+    axis: CustomScrollbarAxis,
     event: React.PointerEvent<HTMLDivElement>
   ) => void = useCallback(
     (
-      axis: EditorScrollbarAxis,
+      axis: CustomScrollbarAxis,
       event: React.PointerEvent<HTMLDivElement>
     ): void => {
       if (disabled) {
@@ -555,11 +583,11 @@ export function JsonCodeEditor({
   );
 
   const endScrollbarDrag: (
-    axis: EditorScrollbarAxis,
+    axis: CustomScrollbarAxis,
     event: React.PointerEvent<HTMLDivElement>
   ) => void = useCallback(
     (
-      axis: EditorScrollbarAxis,
+      axis: CustomScrollbarAxis,
       event: React.PointerEvent<HTMLDivElement>
     ): void => {
       const drag: ActiveScrollbarDragState | null = activeDragRef.current;
@@ -567,12 +595,11 @@ export function JsonCodeEditor({
         return;
       }
       activeDragRef.current = null;
-      const track: EditorScrollbarTrackNode | null =
+      const track: CustomScrollbarTrackNode | null =
         axis === "v" ? vTrackRef.current : hTrackRef.current;
-      const thumb: EditorScrollbarThumbNode | null =
+      const thumb: CustomScrollbarThumbNode | null =
         axis === "v" ? vThumbRef.current : hThumbRef.current;
-      track?.releasePointerCapture?.(event.pointerId);
-      thumb?.classList?.remove?.("dragging");
+      releaseScrollbarDragCapture(track, thumb, event.pointerId);
     },
     []
   );
@@ -646,10 +673,10 @@ export function JsonCodeEditor({
 
   const lineCount: number = useMemo((): number => {
     let count: number = 1;
-    for (let i: number = 0; i < value.length; i += 1) {
-      if (value.charCodeAt(i) === 0x0a) {
-        count += 1;
-      }
+    let pos: number = value.indexOf("\n");
+    while (pos !== -1) {
+      count += 1;
+      pos = value.indexOf("\n", pos + 1);
     }
     return count;
   }, [value]);
@@ -842,3 +869,8 @@ export function JsonCodeEditor({
     </div>
   );
 }
+
+/** 按属性浅比较跳过重渲染的主题自适应 JSON 语法高亮代码编辑器组件。 */
+export const JsonCodeEditor: React.MemoExoticComponent<
+  typeof JsonCodeEditorView
+> = memo(JsonCodeEditorView);

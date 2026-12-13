@@ -1,6 +1,6 @@
 /** `migrate:ad-pack-blacklists` 冷迁移脚本的正常迁移、可选配置缺省、格式/谱系/符号链接/重叠拒绝、源不可变与 CLI 入口测试。 */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, lstatSync, mkdirSync, symlinkSync } from "node:fs";
+import { chmodSync, cpSync, lstatSync, mkdirSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
@@ -25,7 +25,10 @@ import {
   runAdPackBlacklistsMigrationCli,
 } from "../../scripts/migrateAdPackBlacklists";
 import type { AdPackBlacklistsMigrationResult } from "../../scripts/migrateAdPackBlacklists";
-import { AD_PACK_BLACKLISTS_SOURCE_SCHEMA_VERSION } from "../../scripts/migrations/adPackBlacklists/database";
+import {
+  AD_PACK_BLACKLISTS_SOURCE_SCHEMA_VERSION,
+  applyAdPackBlacklistsDatabaseMigration,
+} from "../../scripts/migrations/adPackBlacklists/database";
 import { runCapturedCommand } from "../../scripts/fixtures/subprocess";
 import type { CapturedCommandResult } from "../../scripts/fixtures/subprocess";
 import { readStoredAdPackBlacklists } from "../helpers/storageDatabase";
@@ -414,6 +417,162 @@ test("符号链接、非普通文件、缺失显式 --config-root 与重叠 --ou
   symlinkSync(join(source, "database"), join(symlinkDbSource, "database"));
   await expect(prepareAdPackBlacklistsMigration({ sourceRoot: symlinkDbSource, outputRoot: join(root, "symlink-db-out") }))
     .rejects.toThrow("a directory without symbolic links");
+
+  // 显式 --config-root 为符号链接或普通文件时拒绝。
+  const symlinkConfigRoot: string = join(root, "symlink-config-root");
+  symlinkSync(separateConfig, symlinkConfigRoot);
+  await expect(prepareAdPackBlacklistsMigration({
+    sourceRoot: source,
+    configRoot: symlinkConfigRoot,
+    outputRoot: join(root, "symlink-explicit-cfg-out"),
+  })).rejects.toThrow("a directory without symbolic links");
+
+  const fileConfigRoot: string = join(root, "file-config-root");
+  await Bun.write(fileConfigRoot, "not-a-directory");
+  await expect(prepareAdPackBlacklistsMigration({
+    sourceRoot: source,
+    configRoot: fileConfigRoot,
+    outputRoot: join(root, "file-explicit-cfg-out"),
+  })).rejects.toThrow("a directory without symbolic links");
+
+  // 缺省 <source>/config 为符号链接或普通文件时拒绝。
+  const symlinkDefaultCfgSource: string = join(root, "symlink-default-cfg-source");
+  await seedV13Database({ targetSource: symlinkDefaultCfgSource });
+  symlinkSync(separateConfig, join(symlinkDefaultCfgSource, "config"));
+  await expect(prepareAdPackBlacklistsMigration({
+    sourceRoot: symlinkDefaultCfgSource,
+    outputRoot: join(root, "symlink-default-cfg-out"),
+  })).rejects.toThrow("a directory without symbolic links");
+
+  const fileDefaultCfgSource: string = join(root, "file-default-cfg-source");
+  await seedV13Database({ targetSource: fileDefaultCfgSource });
+  await Bun.write(join(fileDefaultCfgSource, "config"), "not-a-directory");
+  await expect(prepareAdPackBlacklistsMigration({
+    sourceRoot: fileDefaultCfgSource,
+    outputRoot: join(root, "file-default-cfg-out"),
+  })).rejects.toThrow("a directory without symbolic links");
+});
+
+test("缺省 --config-root 迁移中途出现 <source>/config 目录或符号链接时由后置快照 TOCTOU 拦截", async () => {
+  // 场景 1：初始快照时 <source>/config 不存在，迁移途中出现真实目录与 ad_detect.json -> 后置快照发现源集变化拒绝。
+  const toctouDirSource: string = join(root, "toctou-dir-source");
+  await seedV13Database({ targetSource: toctouDirSource });
+  const stagedConfig: string = join(root, "staged-toctou-config");
+  mkdirSync(join(stagedConfig, DYNAMIC_CONFIG_DIR_NAME), { recursive: true });
+  await Bun.write(
+    join(stagedConfig, DYNAMIC_CONFIG_DIR_NAME, "ad_detect.json"),
+    `${JSON.stringify(legacyAdDetectFixture(), null, 2)}\n`
+  );
+  const originalParse: typeof JSON.parse = JSON.parse;
+  let injectedDir: boolean = false;
+  const dirParseSpy = spyOn(JSON, "parse").mockImplementation((text: string, reviver?: unknown): unknown => {
+    const parsed: unknown = originalParse(text, reviver as never);
+    if (!injectedDir && typeof parsed === "object" && parsed !== null && "timeZone" in parsed) {
+      injectedDir = true;
+      cpSync(stagedConfig, join(toctouDirSource, "config"), { recursive: true });
+    }
+    return parsed;
+  });
+  const toctouDirOut: string = join(root, "toctou-dir-out");
+  try {
+    await expect(prepareAdPackBlacklistsMigration({
+      sourceRoot: toctouDirSource,
+      outputRoot: toctouDirOut,
+    })).rejects.toThrow("an unchanged cold backup including metadata and SQLite sidecars");
+  } finally {
+    dirParseSpy.mockRestore();
+  }
+  expect(injectedDir).toBeTrue();
+  expect(await Bun.file(join(toctouDirOut, "ready.json")).exists()).toBeFalse();
+  expect(await Bun.file(join(toctouDirOut, "incomplete.json")).exists()).toBeTrue();
+
+  // 场景 2：初始快照时 <source>/config 不存在，迁移途中出现指向外部目录的符号链接 -> 后置快照直接按符号链接拒绝。
+  const toctouSymlinkSource: string = join(root, "toctou-symlink-source");
+  await seedV13Database({ targetSource: toctouSymlinkSource });
+  const realExternalConfig: string = join(root, "real-external-config");
+  mkdirSync(join(realExternalConfig, DYNAMIC_CONFIG_DIR_NAME), { recursive: true });
+  let injectedSymlink: boolean = false;
+  const symlinkParseSpy = spyOn(JSON, "parse").mockImplementation((text: string, reviver?: unknown): unknown => {
+    const parsed: unknown = originalParse(text, reviver as never);
+    if (!injectedSymlink && typeof parsed === "object" && parsed !== null && "timeZone" in parsed) {
+      injectedSymlink = true;
+      symlinkSync(realExternalConfig, join(toctouSymlinkSource, "config"));
+    }
+    return parsed;
+  });
+  const toctouSymlinkOut: string = join(root, "toctou-symlink-out");
+  try {
+    await expect(prepareAdPackBlacklistsMigration({
+      sourceRoot: toctouSymlinkSource,
+      outputRoot: toctouSymlinkOut,
+    })).rejects.toThrow("a directory without symbolic links");
+  } finally {
+    symlinkParseSpy.mockRestore();
+  }
+  expect(injectedSymlink).toBeTrue();
+  expect(await Bun.file(join(toctouSymlinkOut, "ready.json")).exists()).toBeFalse();
+  expect(await Bun.file(join(toctouSymlinkOut, "incomplete.json")).exists()).toBeTrue();
+});
+
+test("畸形或非规范 storage_metadata.time-zone 与被阻塞的 PRAGMA wal_checkpoint(TRUNCATE) 均被拒绝", async () => {
+  // 畸形 time-zone 元数据 JSON（非纯对象 / 字段集合不匹配）时拒绝。
+  for (const [label, rawJson] of [
+    ["wrong-keys", JSON.stringify({ tz: "America/New_York" })],
+    ["array-json", JSON.stringify(["America/New_York"])],
+  ] as const) {
+    const malformedSource: string = join(root, `malformed-tz-${label}`);
+    const dbPath: string = await seedV13Database({ targetSource: malformedSource, timeZone: null });
+    const client: Database = new Database(dbPath);
+    try {
+      client.run("INSERT INTO storage_metadata VALUES ('time-zone', jsonb(?))", [rawJson]);
+    } finally {
+      client.close(true);
+    }
+    await expect(prepareAdPackBlacklistsMigration({
+      sourceRoot: malformedSource,
+      outputRoot: join(root, `malformed-tz-out-${label}`),
+    })).rejects.toThrow("$.timeZone must be a canonical IANA time zone name.");
+  }
+
+  // 非规范 time-zone（大小写未规范化 / 首尾空白）时拒绝。
+  for (const [label, nonCanonicalTz] of [
+    ["lowercase", "america/new_york"],
+    ["padded", " America/New_York "],
+  ] as const) {
+    const nonCanonicalSource: string = join(root, `non-canonical-tz-${label}`);
+    await seedV13Database({ targetSource: nonCanonicalSource, timeZone: nonCanonicalTz });
+    await expect(prepareAdPackBlacklistsMigration({
+      sourceRoot: nonCanonicalSource,
+      outputRoot: join(root, `non-canonical-tz-out-${label}`),
+    })).rejects.toThrow("$.timeZone must be a canonical IANA time zone name.");
+  }
+
+  // 并发读事务钉住旧 WAL 快照时 PRAGMA wal_checkpoint(TRUNCATE) 返回 busy=1，必须拒绝。
+  const busyWalSource: string = join(root, "busy-wal-source");
+  const busyDbPath: string = await seedV13Database({
+    targetSource: busyWalSource,
+    timeZone: "America/New_York",
+    withUncheckpointedWal: true,
+  });
+  const writerDb: StorageDatabase = openStorageDatabase({ path: busyDbPath });
+  const readerClient: Database = new Database(busyDbPath, { readonly: true });
+  try {
+    readerClient.run("BEGIN");
+    expect(readerClient.query("SELECT key FROM storage_metadata LIMIT 1").get()).not.toBeNull();
+    expect((): void => {
+      applyAdPackBlacklistsDatabaseMigration({
+        database: writerDb,
+        source: busyDbPath,
+        timeZone: "America/New_York",
+        stickerBlackList: ["BusyCheckpointPack"],
+        emojiBlackList: [],
+      });
+    }).toThrow("wal_checkpoint must be a complete checkpoint without busy readers or writers.");
+  } finally {
+    readerClient.run("ROLLBACK");
+    readerClient.close(true);
+    closeStorageDatabase(writerDb);
+  }
 });
 
 test("不覆盖既有输出，中断保留 incomplete.json 后在新目录重跑成功，且拦截迁移途中源备份篡改", async () => {

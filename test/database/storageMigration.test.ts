@@ -3,14 +3,16 @@
  * 覆盖；`__drizzle_migrations` 里的时间戳或哈希形态不对时按未知历史拒绝。
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeStorageDatabase, openStorageDatabase } from "../../packages/database/interact/connection";
+import { bootstrapStorageDatabase } from "../../packages/database/interact/initialization";
 import {
   createStorageDatabase,
   readStorageDatabaseMigrationJournal,
+  removePartialStorageDatabaseFiles,
 } from "../../packages/database/interact/migration";
 import type { StorageDatabase, StorageDatabaseMigrationJournalEntry } from "../../packages/types/storageDatabase";
 
@@ -49,6 +51,34 @@ describe("createStorageDatabase", () => {
 
     expect(() => createStorageDatabase(path)).toThrow(`${path}: target already exists; refusing to overwrite it.`);
     expect(await Bun.file(path).text()).toBe("existing");
+  });
+
+  test("bootstrapStorageDatabase 与 removePartialStorageDatabaseFiles 在中途失败时清理不完整主库及 journal/WAL/SHM", async () => {
+    const path: string = join(tempRoot(), "partial.sqlite");
+    await Bun.write(path, "partial");
+    await Bun.write(`${path}-journal`, "journal");
+    await Bun.write(`${path}-wal`, "wal");
+    await Bun.write(`${path}-shm`, "shm");
+
+    removePartialStorageDatabaseFiles(path);
+    expect(existsSync(path)).toBeFalse();
+    expect(existsSync(`${path}-journal`)).toBeFalse();
+    expect(existsSync(`${path}-wal`)).toBeFalse();
+    expect(existsSync(`${path}-shm`)).toBeFalse();
+
+    const failingPath: string = join(tempRoot(), "bootstrap-fail.sqlite");
+    const stringifySpy = spyOn(JSON, "stringify").mockImplementationOnce((): string => {
+      throw new Error("simulated metadata init failure");
+    });
+    try {
+      expect(() => bootstrapStorageDatabase(failingPath, "Asia/Tokyo")).toThrow("simulated metadata init failure");
+    } finally {
+      stringifySpy.mockRestore();
+    }
+    expect(existsSync(failingPath)).toBeFalse();
+    expect(existsSync(`${failingPath}-journal`)).toBeFalse();
+    expect(existsSync(`${failingPath}-wal`)).toBeFalse();
+    expect(existsSync(`${failingPath}-shm`)).toBeFalse();
   });
 });
 

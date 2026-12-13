@@ -98,9 +98,14 @@ test("规则缓存与系统事实独立，Schema 直接透传；复用客户端�
   expect(await requestAnthropicAdDetectJson(REQUEST)).toEqual({ status: "ok", body: '{"ad":false,"reason":"闲聊"}' });
   await requestAnthropicAdDetectJson(REQUEST);
   expect(constructions).toStrictEqual([{
-    apiKey: "test-key", baseURL: "https://test.invalid", logLevel: ANTHROPIC_SDK_LOG_LEVEL,
+    apiKey: "test-key",
+    baseURL: "https://test.invalid",
+    webhookKey: null,
+    openTelemetry: { traces: false, propagation: false },
+    logLevel: ANTHROPIC_SDK_LOG_LEVEL,
     timeout: AD_DETECT_ANTHROPIC_REQUEST_TIMEOUT_MS,
-    maxRetries: AD_DETECT_ANTHROPIC_REQUEST_MAX_RETRIES, middleware: undefined,
+    maxRetries: AD_DETECT_ANTHROPIC_REQUEST_MAX_RETRIES,
+    middleware: undefined,
   }]);
   const body: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming =
     create.mock.calls[0]![0] as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;

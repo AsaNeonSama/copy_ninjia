@@ -70,8 +70,9 @@ export interface MiniAppAdBlacklistsStoreState
   /**
    * 按当前子标签、页码、每页条数与防抖关键字拉取黑名单分页，只采纳最后一次请求结果并在服务端夹紧页码时同步页码；
    * 传 `silent = true` 时不置 `loadingList: true`，保留现有列表原位刷新。
+   * 成功提交或命中去重跳过时返回 `true`，被后发请求覆盖或失败时返回 `false`。
    */
-  readonly loadCurrentList: (silent?: boolean) => Promise<void>;
+  readonly loadCurrentList: (silent?: boolean) => Promise<boolean>;
   /** 切换贴纸包 / 自定义表情包子标签并清除页内提示横幅。 */
   readonly selectKind: (kind: MiniAppAdBlacklistKind) => void;
   /** 更新搜索输入框草稿。 */
@@ -160,7 +161,7 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
         originKind: MiniAppAdBlacklistKind,
         targetKind: MiniAppAdBlacklistKind,
         sameOriginPatch: Partial<MiniAppAdBlacklistsStoreState>
-      ): Promise<void> => {
+      ): Promise<boolean> => {
         const latestState: MiniAppAdBlacklistsStoreState = get();
         const stayedOnOrigin: boolean = latestState.kind === originKind;
         const willSwitchKind: boolean =
@@ -183,12 +184,12 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
         }
         // 变更后的主动刷新绝不与先前的页码夹紧跳过键抵消。
         followUpSkipKey = null;
-        const loadPromise: Promise<void> = get().loadCurrentList(silentRefresh);
+        const loadPromise: Promise<boolean> = get().loadCurrentList(silentRefresh);
         if (willSwitchKind) {
           // 同步登记一次去重键，避免 React 订阅 kind 切换后的 useEffect 紧随再发一次重复 GET。
           followUpSkipKey = buildCurrentListKey(get());
         }
-        await loadPromise;
+        return await loadPromise;
       };
 
       const previewSlice: MiniAppAdBlacklistsPreviewSlice =
@@ -226,7 +227,7 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
         stickerTotal: 0,
         emojiTotal: 0,
 
-        loadCurrentList: async (silent: boolean = false): Promise<void> => {
+        loadCurrentList: async (silent: boolean = false): Promise<boolean> => {
           const snapshot: MiniAppAdBlacklistsStoreState = get();
           const {
             kind,
@@ -245,7 +246,7 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
             const skipKey: string = followUpSkipKey;
             followUpSkipKey = null;
             if (skipKey === currentKey) {
-              return;
+              return true;
             }
           }
           const reqId: number = ++requestSeq;
@@ -265,7 +266,7 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
               await waitMinimumLoadingDuration(startedAt);
             }
             if (reqId !== requestSeq) {
-              return;
+              return false;
             }
             const pagePatch: Partial<MiniAppAdBlacklistsStoreState> =
               kind === "sticker"
@@ -290,15 +291,17 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
               stickerTotal: page.stickerTotal,
               emojiTotal: page.emojiTotal,
             });
+            return true;
           } catch (error: unknown) {
             if (!silent) {
               await waitMinimumLoadingDuration(startedAt);
             }
             if (reqId !== requestSeq) {
               notifyMiniAppIfAuthError(error);
-              return;
+              return false;
             }
             notify(errorMessage(error), "danger", error);
+            return false;
           } finally {
             if (reqId === requestSeq && get().loadingList) {
               set({ loadingList: false });

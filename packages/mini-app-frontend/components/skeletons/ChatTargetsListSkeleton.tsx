@@ -1,5 +1,5 @@
 import type React from "react";
-import { MINI_APP_TARGETS_SKELETON_ROW_INDICES } from "../../consts/miniApp";
+import { MINI_APP_TARGETS_SKELETON_ROW_INDICES } from "../../consts/miniApp/chats";
 
 /**
  * 渲染受管群目标管理弹窗内底部数据条目列表的加载骨架屏（3 行标题条、副标题条与操作按钮占位）。

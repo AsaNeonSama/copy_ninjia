@@ -1,6 +1,6 @@
 /** `migrate:wed-member-window` 冷迁移脚本的正常滑窗截断、中断保留、篡改拦截与 CLI 入口测试。 */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, utimesSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { STATE_MANAGED_CHAT_LIMIT } from "../../packages/consts/storage";
@@ -180,6 +180,21 @@ test("迁移途中源目录元数据发生变动时拒绝生成 ready.json 并�
   }
   expect(await Bun.file(join(output, "ready.json")).exists()).toBeFalse();
   expect(await Bun.file(join(output, "incomplete.json")).exists()).toBeTrue();
+
+  // 内容与权限不变、仅 mtimeMs 发生变动时同样拒绝。
+  const mtimeSpy = spyOn(Date, "now").mockImplementationOnce((): number => {
+    utimesSync(memberFile, new Date(1_700_000_000_000), new Date(1_700_000_000_000));
+    return realNow();
+  });
+  const mtimeOutput: string = join(root, "tampered-mtime");
+  try {
+    await expect(prepareWedMemberWindowMigration({ sourceRoot: source, outputRoot: mtimeOutput }))
+      .rejects.toThrow("$snapshot must be an unchanged cold backup including metadata.");
+  } finally {
+    mtimeSpy.mockRestore();
+  }
+  expect(await Bun.file(join(mtimeOutput, "ready.json")).exists()).toBeFalse();
+  expect(await Bun.file(join(mtimeOutput, "incomplete.json")).exists()).toBeTrue();
 });
 
 test("CLI 入口覆盖 --help、正常迁移输出、InputValidationError 与非校验错误退出码", async () => {

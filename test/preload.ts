@@ -21,9 +21,9 @@ import {
 import {
   adoptAdDetectAgentConfig,
   adoptAgentDeploymentConfig,
-  parseAdDetectAgentConfig,
   parseAgentDeploymentConfig,
 } from "../packages/config/agent";
+import { parseAdDetectAgentConfig } from "../packages/config/agentCapability";
 import { adoptAdDetectConfig, parseAdDetectConfig } from "../packages/config/adDetectConfig";
 import { adoptMoodConfig, parseMoodConfig } from "../packages/config/mood";
 import { adoptPersona } from "../packages/config/persona";

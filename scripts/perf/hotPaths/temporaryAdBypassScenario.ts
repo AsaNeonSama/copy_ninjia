@@ -1,5 +1,6 @@
 import { TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD } from
   "../../../packages/consts/temporaryAdBypass";
+import { resolveLocalDayIndices } from "../../../packages/libs/time";
 import { advanceTemporaryAdBypassActivity } from
   "../../../packages/states/temporaryAdBypass";
 import type { TemporaryAdBypassActivity } from
@@ -50,11 +51,15 @@ export function createTemporaryAdBypassActivityScenario(): Scenario {
         const current: Readonly<TemporaryAdBypassActivity> =
           slot === 0 ? grantEdge : slot === 1 ? steady : qualified;
         const next: Readonly<TemporaryAdBypassActivity> =
-          advanceTemporaryAdBypassActivity(current, now);
+          advanceTemporaryAdBypassActivity(
+            current,
+            now,
+            resolveLocalDayIndices(now, current.countedAt, current.qualifiedAt)
+          );
         checksum += next.sendCount + (next.adBypass ? 1 : 0);
       }
       return checksum;
     },
-    probes: { advanceTemporaryAdBypassActivity },
+    probes: { advanceTemporaryAdBypassActivity, resolveLocalDayIndices },
   };
 }

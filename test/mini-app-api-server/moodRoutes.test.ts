@@ -2,7 +2,7 @@
  * Mini App 心情路由 `GET /api/mood` 与 `POST /api/mood/switch`：AI Worker、AI 闲聊配置或心情配置
  * 任一不可用时不发请求；查询失败回 `ok: false`，重抽失败回 503 `MOOD_SWITCH_FAILED`。
  */
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import type { MiniAppMoodMutationResult, MiniAppMoodView } from "../../packages/types/miniApp/server";
 
 /**
@@ -21,6 +21,7 @@ mock.module("../../packages/aiChat", () => ({ requestAiMood }));
 const { aiChatWorkerState } = await import("../../packages/cache/main/aiChat");
 const { aiChatConfigReadinessCache } = await import("../../packages/cache/main/configReadiness");
 const { defaultMoodConfigCache } = await import("../../packages/cache/perThread/config");
+const { logger } = await import("../../packages/infra/logger");
 const { handleGetMoodRoute, handlePostMoodSwitchRoute } = await import(
   "../../packages/mini-app-api-server/handlers/status"
 );
@@ -42,7 +43,7 @@ afterEach((): void => {
   requestAiMood.mockImplementation(answerMood);
 });
 
-/** 让 AI 闲聊配置或心情表不可用的两种做法；Worker 不可用只影响查询路由。 */
+/** 让 AI 闲聊配置或心情表不可用的两种做法。 */
 const BREAK_PRECONDITION: readonly (() => void)[] = [
   (): void => {
     aiChatConfigReadinessCache.current = {
@@ -86,7 +87,7 @@ describe("Mini App 心情路由", () => {
     expect(await response.json()).toEqual({ ok: false, available: false, currentMood: null });
   });
 
-  test("POST /api/mood/switch 重抽成功回 MOOD_SWITCHED；配置或心情表不可用回 400，重抽失败回 503", async () => {
+  test("POST /api/mood/switch 重抽成功回 MOOD_SWITCHED；配置或心情表不可用回 400，AI Worker 不可用直接回 503 且不记错，重抽失败回 503", async () => {
     const switched: Response = await handlePostMoodSwitchRoute();
     expect(switched.status).toBe(200);
     expect((await switched.json()) as MiniAppMoodMutationResult).toEqual({
@@ -105,6 +106,31 @@ describe("Mini App 心情路由", () => {
       expect(((await broken.json()) as MiniAppMoodMutationResult).message).toBe("MOOD_SWITCH_FAILED");
       expect(requestAiMood).not.toHaveBeenCalled();
       restorePreconditions();
+    }
+
+    const errorSpy = spyOn(logger, "error").mockImplementation((): void => {});
+    const operationSpy = spyOn(logger, "operation").mockImplementation((): void => {});
+    try {
+      requestAiMood.mockClear();
+      aiChatWorkerState.available = false;
+      const workerDown: Response = await handlePostMoodSwitchRoute();
+      expect(workerDown.status).toBe(503);
+      expect((await workerDown.json()) as MiniAppMoodMutationResult).toEqual({
+        ok: false,
+        available: false,
+        currentMood: null,
+        message: "MOOD_SWITCH_FAILED",
+      });
+      expect(requestAiMood).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(operationSpy).toHaveBeenCalledWith("[MiniApp] mood.switch", {
+        ok: false,
+        currentMood: null,
+      });
+      restorePreconditions();
+    } finally {
+      errorSpy.mockRestore();
+      operationSpy.mockRestore();
     }
 
     requestAiMood.mockImplementationOnce(async (): Promise<never> => {

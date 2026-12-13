@@ -3,7 +3,7 @@ import type React from "react";
 import {
   MINI_APP_STATUS_SKELETON_CAPABILITY_INDICES,
   MINI_APP_STATUS_SKELETON_MEMORY_INDICES,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/ui";
 import { DEFAULT_STATUS_QUAD_MOSAIC, generateStatusQuadMosaic } from "../../libs/statusQuadMosaic";
 import type { StatusQuadMosaicLayout } from "../../types/statusMosaic";
 

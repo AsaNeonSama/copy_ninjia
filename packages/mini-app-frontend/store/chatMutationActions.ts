@@ -15,7 +15,7 @@ import type {
   MiniAppFeatureKey,
   MiniAppFeatureToggleResult,
 } from "../types/miniApp/chats";
-import { notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
+import { isMiniAppGateClosed, notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
 import type { MiniAppUiStoreState } from "./app";
 import type { MiniAppChatsStoreState } from "./chats";
 
@@ -109,6 +109,8 @@ export function createChatMutationActions({
     }
   };
 
+  let batchKickPollInFlightKey: string | null = null;
+
   const actions: MiniAppChatMutationActions = {
     toggleFeature: async (
       feature: MiniAppFeatureKey,
@@ -138,6 +140,7 @@ export function createChatMutationActions({
           enabled
         );
         await waitMinimumLoadingDuration(startedAt);
+        let reloadedList: boolean = true;
         if (get().selectedChatId !== chatId) {
           set({ togglingFeature: null });
           if (
@@ -148,16 +151,20 @@ export function createChatMutationActions({
           }
         } else if (result.removedFromList || result.detail === null) {
           resetRemovedChat({ togglingFeature: null });
-          await get().loadChatList();
+          reloadedList = await get().loadChatList();
         } else {
           applyMutationDetail(result.detail);
           set({ togglingFeature: null });
         }
-        useMiniAppStore.getState().notify(
-          result.message,
-          result.ok ? "info" : "warning",
-          result
-        );
+        if (reloadedList) {
+          if (!isMiniAppGateClosed()) {
+            useMiniAppStore.getState().notify(
+              result.message,
+              result.ok ? "info" : "warning",
+              result
+            );
+          }
+        }
       } catch (error: unknown) {
         await waitMinimumLoadingDuration(startedAt);
         set({ togglingFeature: null });
@@ -261,6 +268,11 @@ export function createChatMutationActions({
         return;
       }
       const detailEpoch: number = currentDetailReqSeq();
+      const pollKey: string = `${selectedChatId}:${detailEpoch}`;
+      if (batchKickPollInFlightKey === pollKey) {
+        return;
+      }
+      batchKickPollInFlightKey = pollKey;
       try {
         const nextDetail: Readonly<MiniAppChatDetail> =
           await fetchMiniAppChatDetail(selectedChatId);
@@ -284,6 +296,10 @@ export function createChatMutationActions({
       } catch (error: unknown) {
         // 会话失效或锁定时立即通知根仓库锁定控制台，其余后台轮询瞬时异常静默等待下一轮。
         notifyMiniAppIfAuthError(error);
+      } finally {
+        if (batchKickPollInFlightKey === pollKey) {
+          batchKickPollInFlightKey = null;
+        }
       }
     },
   };

@@ -1,6 +1,6 @@
 import { Fragment, memo } from "react";
 import type React from "react";
-import { MINI_APP_FEATURE_KEYS } from "../consts/miniApp";
+import { MINI_APP_FEATURE_KEYS } from "../consts/miniApp/chats";
 import { getMiniAppTranslations } from "../i18n";
 import { readEventTargetChecked } from "../libs/formatters";
 import type {

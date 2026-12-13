@@ -85,7 +85,6 @@ import {
   collectStatesPurityProblems,
   collectConstsPurityProblems,
   CONSTS_ROOT_PREFIXES,
-  STATES_CLOSURE_OPAQUE_MODULES,
 } from "./conventions/moduleBoundaries";
 import { decodeUtf8 } from "./utf8";
 
@@ -174,9 +173,6 @@ async function runProjectConventionCheck(): Promise<number> {
   for (const problem of await collectColdMigrationProblems(PROJECT_ROOT)) {
     failures.push(`cold migration: ${problem}`);
   }
-  for (const problem of await collectFaultInjectionSuiteProblems(PROJECT_ROOT)) {
-    failures.push(`fault injection suite: ${problem}`);
-  }
 
   for (const problem of await collectPerformanceRecordProblems(PROJECT_ROOT)) {
     failures.push(`performance record: ${problem}`);
@@ -227,6 +223,9 @@ async function runProjectConventionCheck(): Promise<number> {
     fileTexts.set(result.item, result.value);
   }
   failures.push(...await collectCoverageMetricProblems(PROJECT_ROOT, fileTexts));
+  for (const problem of await collectFaultInjectionSuiteProblems(PROJECT_ROOT, undefined, fileTexts)) {
+    failures.push(`fault injection suite: ${problem}`);
+  }
 
   const repositoryPaths: ReadonlySet<string> = collectRepositoryPaths(tracked);
   failures.push(...await collectMiniAppFrontendBoundaryProblems(PROJECT_ROOT, tracked, fileTexts));
@@ -269,15 +268,6 @@ async function runProjectConventionCheck(): Promise<number> {
   }
 
   const moduleGraph: ModuleGraphReader = createModuleGraphReader(fileTexts);
-  const statesOpaqueModules: ReadonlySet<string> = new Set(
-    STATES_CLOSURE_OPAQUE_MODULES.map((module: string): string => join(PROJECT_ROOT, module))
-  );
-  for (const module of STATES_CLOSURE_OPAQUE_MODULES) {
-    const modulePath: string = join(PROJECT_ROOT, module);
-    if (!trackedAbsolutePaths.has(modulePath) && !(await Bun.file(modulePath).exists())) {
-      failures.push(`STATES_CLOSURE_OPAQUE_MODULES lists ${module}, which no longer exists`);
-    }
-  }
   const threadClosures: Map<string, Map<string, string[]>> = new Map();
   for (const [thread, entry] of Object.entries(THREAD_ENTRIES)) {
     threadClosures.set(thread, await moduleGraph.threadModuleClosure(entry));
@@ -376,7 +366,7 @@ async function runProjectConventionCheck(): Promise<number> {
     if (path.startsWith(STATES_ROOT + "/")) {
       failures.push(...collectStatesPurityProblems({
         ...params,
-        closure: await moduleGraph.boundedModuleClosure(path, statesOpaqueModules),
+        closure: await moduleGraph.threadModuleClosure(path),
       }));
     }
     if (constsSourceFiles.has(path)) {

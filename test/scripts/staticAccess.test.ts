@@ -6,7 +6,9 @@ import type { ModuleBoundaryParams } from "../../scripts/conventions/moduleBound
 import { collectNodeCompatibilityProblems } from "../../scripts/conventions/nodeCompatibility";
 import {
   globalPropertyName,
+  importMetaPropertyName,
   isGlobalReference,
+  isImportMeta,
   isInsideTypeNode,
   staticPropertyName,
   unwrapExpression,
@@ -109,32 +111,56 @@ describe("环境变量读取的静态访问", () => {
     }
   }
 
+  for (const access of [".env", '["env"]', "[`env`]"]) {
+    test(`import.meta${access} 读取仍受边界约束`, (): void => {
+      expect(collectEnvironmentAccessProblems(params(`import.meta${access}.HOME;`)))
+        .toEqual([expect.stringContaining("reads import.meta.env")]);
+    });
+  }
+
+  for (const statement of [
+    "const { env } = import.meta;",
+    "const { env: values } = import.meta;",
+    'const { "env": values } = import.meta;',
+    "const { [`env`]: values } = (import.meta as ImportMeta);",
+    "const { env: { HOME } } = import.meta;",
+    "function take({ env } = import.meta) {}",
+    "({ env } = import.meta);",
+    "({ [`env`]: values } = import.meta);",
+  ]) {
+    test(`import.meta 具名环境解构：${statement}`, (): void => {
+      expect(collectEnvironmentAccessProblems(params(statement)))
+        .toEqual([expect.stringContaining("reads import.meta.env")]);
+    });
+  }
+
   test("括号与类型断言中的 env 访问仍受边界约束", (): void => {
     expect(collectEnvironmentAccessProblems(params(
-      "((globalThis).process as Process)[`env`]; (Bun satisfies BunType).env; (<Process>process).env;"
+      "((globalThis).process as Process)[`env`]; (Bun satisfies BunType).env; (<Process>process).env; (import.meta as ImportMeta).env;"
     ))).toEqual([
       expect.stringContaining("reads process.env"),
       expect.stringContaining("reads Bun.env"),
       expect.stringContaining("reads process.env"),
+      expect.stringContaining("reads import.meta.env"),
     ]);
   });
 
   test("两个合法环境边界放行全部直接访问与解构语法", (): void => {
     const text: string =
-      "process[`env`]; globalThis.process.env; Bun[\"env\"]; " +
-      "const { env } = globalThis.Bun; ({ env } = globalThis[`process`]);";
+      "process[`env`]; globalThis.process.env; Bun[\"env\"]; import.meta.env; import.meta[\"env\"]; " +
+      "const { env } = globalThis.Bun; const { env: metaEnv } = import.meta; ({ env } = globalThis[`process`]);";
     for (const relativePath of ["packages/consts/paths.ts", "packages/consts/environment.ts"]) {
       expect(collectEnvironmentAccessProblems(params(text, `${PROJECT_ROOT}/${relativePath}`))).toEqual([]);
     }
   });
 
-  test("普通对象、类型查询、动态属性与非 env 全局属性不误报", (): void => {
+  test("普通对象、类型查询、动态属性与非 env 全局/元属性不误报", (): void => {
     expect(collectEnvironmentAccessProblems(params(
-      "options.env.HOME; options.process.env; options.Bun[`env`]; const { env } = options; " +
+      "options.env.HOME; options.process.env; options.Bun[`env`]; options.meta.env; const { env } = options; " +
       "({ env } = options); const config = { env: {} }; function take({ env } = options) {} " +
-      "type ProcessEnv = typeof globalThis.process.env; type BunEnv = typeof Bun.env; " +
-      "type Shape = { process: { env: string } }; process.cwd(); Bun.argv; process[key]; " +
-      "Bun[`en${suffix}`]; const { ...rest } = Bun; const { [key]: dynamic } = process;"
+      "type ProcessEnv = typeof globalThis.process.env; type BunEnv = typeof Bun.env; type MetaEnv = typeof import.meta.env; " +
+      "type Shape = { process: { env: string } }; process.cwd(); Bun.argv; import.meta.main; import.meta.url; process[key]; " +
+      "import.meta[key]; Bun[`en${suffix}`]; const { ...rest } = Bun; const { ...metaRest } = import.meta; const { [key]: dynamic } = process;"
     ))).toEqual([]);
   });
 });
@@ -206,5 +232,18 @@ describe("staticAccess AST 辅助函数", () => {
     expect(isInsideTypeNode(runtimeEnv!)).toBe(false);
     expect(globalPropertyName(runtimeEnv!, "process")).toBe("env");
     expect(globalPropertyName(sf, "process")).toBeUndefined();
+
+    const metaSf: ts.SourceFile = parseTs("const e = (import.meta as ImportMeta).env; function C() { return new.target; }");
+    const metaAccess: ts.Node | undefined = findFirstNode(
+      metaSf,
+      (node: ts.Node): boolean => ts.isPropertyAccessExpression(node) && node.name.text === "env"
+    );
+    expect(isImportMeta((metaAccess as ts.PropertyAccessExpression).expression)).toBe(true);
+    expect(importMetaPropertyName(metaAccess!)).toBe("env");
+    const newTarget: ts.Node | undefined = findFirstNode(
+      metaSf,
+      (node: ts.Node): boolean => ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword
+    );
+    expect(isImportMeta(newTarget!)).toBe(false);
   });
 });

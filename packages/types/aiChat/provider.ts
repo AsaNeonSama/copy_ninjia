@@ -52,7 +52,7 @@ export interface AiToolOutput {
  * 只有能对「这个 media 端点还能不能处理这种输入」下结论的失败才带上它；单份
  * 媒体自己的问题（下载不到、格式不合、正文被安全策略清空）一律不带，媒体探测
  * 状态机据此区分「这一份不行」与「这一类都不行」，见
- * cache/workers/aiChat/mediaInputSupport.ts。
+ * states/mediaInputSupport.ts。
  */
 export type MediaInputFailure =
   /** 供应商明确拒绝这种输入模态；阻止新请求，同配置代次的在途成功可恢复支持结论。 */

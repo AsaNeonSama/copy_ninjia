@@ -237,7 +237,7 @@ export class StateStore {
   }
 
   /**
-   * 登记一个等待者，revision（或更新的 revision）落盘时 resolve，进入 fatal 或 quiesce 后的写失败时 reject。
+   * 登记一个等待者，revision（或更新的 revision）落盘时 resolve，进入 fatal、quiesce 后的写失败或零预算 quiesce flush 放弃重试时 reject。
    *
    * @param revision 需要等待落盘的目标版本号。
    * @returns 在目标版本落盘后兑现的 Promise。
@@ -368,7 +368,7 @@ export class StateStore {
    * 在 timeoutMs 非负有限预算内等待最新值落盘。quiesce 为 true 时此后不再接受写入，并取消重试退避，
    * 预算为正时立即做最后一次写出；非 quiesce 时若失败重试已排期，等重试 timer 按退避写出，不提前投递、
    * 不额外消耗重试次数。无脏值且无在途写入时直接返回 `"flushed"`；零预算且存在未落盘写入或在途写入时
-   * 不新投递，立即返回 `"timedOut"`。
+   * 不新投递，立即返回 `"timedOut"`（quiesce 为 true 且无在途写入时同时拒绝已挂起的持久化等待者）。
    *
    * @param timeoutMs 最大等待超时时间（非负有限毫秒数）。
    * @param quiesce 是否进入静默停机态并拒绝后续新写入。
@@ -386,7 +386,14 @@ export class StateStore {
     this.clearBackgroundTimer();
     const write: StateWrite | null = this.dirtyWrite;
     if (write === null && this.observedWriterPromise === null) return Promise.resolve("flushed");
-    if (timeoutMs === 0) return Promise.resolve("timedOut");
+    if (timeoutMs === 0) {
+      if (quiesce && this.observedWriterPromise === null && this.persistenceWaiters.length > 0) {
+        this.rejectPersistenceWaiters(
+          new Error("StateStore quiesced with zero flush budget before pending writes could persist.")
+        );
+      }
+      return Promise.resolve("timedOut");
+    }
     // 最新值已在 writer 中排队或正在写：等它结算，不重复投递。
     const alreadyQueued: boolean = write !== null && write === this.pushedWrite && this.observedWriterPromise !== null;
     const run: Promise<void> | null = write === null || alreadyQueued

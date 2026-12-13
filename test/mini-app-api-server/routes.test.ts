@@ -59,10 +59,10 @@ const {
 const { chatAtmosphere } = await import("../../packages/infra/atmosphere");
 const { telegramApiState } = await import("../../packages/cache/perThread/telegramApi");
 const { getOrCreateChatState } = await import("../../packages/infra/chatStateStorage");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const { ensureMiniAppRuntimeSigningKeyPair } = await import(
   "../../packages/mini-app-api-server/auth/handshake"
 );

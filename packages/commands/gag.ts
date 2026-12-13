@@ -36,8 +36,6 @@ import {
   commitGagNotices,
   failGagNotice,
   finishGag,
-  recordGagPublicNotice,
-  recordGagSpeakNotice,
   requestGagCleanupRetry,
   reserveGagSession,
 } from "./gag/runtime";
@@ -209,10 +207,10 @@ export async function handleGagCommand(ctx: CommandContext<Context>): Promise<vo
   // commitGagNotices 之间时，会话仍是「已发出、可删除」的状态，由停机排空按 ending
   // 路径删除；发送返回的 id 与登记的是同一个，只用来判定发送是否成功。
   const recordPublicNotice = (sentMessageId: number): void => {
-    recordGagPublicNotice(session, sentMessageId);
+    session.publicNoticeMessageId = sentMessageId;
   };
   const recordSpeakNotice = (sentMessageId: number): void => {
-    recordGagSpeakNotice(session, sentMessageId);
+    session.speakNoticeMessageId = sentMessageId;
   };
   try {
     if (target.isChannel === true) {

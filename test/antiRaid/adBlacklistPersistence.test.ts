@@ -117,6 +117,7 @@ const {
   adPackBlacklistCache,
   adPackBlacklistObserver,
   resetAdPackBlacklistCache,
+  unacknowledgedAdPackBlacklistWrites,
 } = await import("../../packages/cache/main/adPackBlacklist");
 const { diskIORuntime } = await import("../../packages/cache/main/diskIO");
 const { defaultStickerConfigCache } = await import("../../packages/cache/perThread/config");
@@ -124,9 +125,14 @@ const { adoptStickerConfig } = await import("../../packages/config/stickers");
 const {
   getAdPackBlacklistCounts,
   hydrateAdPackBlacklistCounts,
-  peekCachedAdPackBlacklist,
   registerAdPackBlacklistObserver,
 } = await import("../../packages/infra/adPackBlacklistStorage");
+
+function peekMemoryBlacklistState(kind: AdPackBlacklistKind, pack: string): boolean | undefined {
+  const pending = unacknowledgedAdPackBlacklistWrites[kind].get(pack);
+  if (pending !== undefined) return pending.blacklisted;
+  return adPackBlacklistCache.peek(`${kind}:${pack}`);
+}
 
 const observedCounts: AdPackBlacklistCounts[] = [];
 let savedStickerCache: StickerConfig | null = null;
@@ -281,8 +287,8 @@ describe("persistAutoBlacklistedAdPacks", () => {
     });
 
     expect(getAdPackBlacklistCounts()).toEqual({ sticker: 1, emoji: 1 });
-    expect(peekCachedAdPackBlacklist("sticker", "MemoryOnlyPack_1")).toBeTrue();
-    expect(peekCachedAdPackBlacklist("emoji", "MemoryOnlyEmoji_1")).toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "MemoryOnlyPack_1")).toBeTrue();
+    expect(peekMemoryBlacklistState("emoji", "MemoryOnlyEmoji_1")).toBeTrue();
     expect(observedCounts).toEqual([{ sticker: 1, emoji: 1 }]);
     expect(warnLogs).toHaveLength(1);
     expect(infoLogs).toEqual([[
@@ -320,8 +326,8 @@ describe("persistAutoBlacklistedAdPacks", () => {
     });
 
     expect(getAdPackBlacklistCounts()).toEqual({ sticker: 1, emoji: 1 });
-    expect(peekCachedAdPackBlacklist("sticker", "ThrowFlushSticker")).toBeTrue();
-    expect(peekCachedAdPackBlacklist("emoji", "ThrowFlushEmoji")).toBeTrue();
+    expect(peekMemoryBlacklistState("sticker", "ThrowFlushSticker")).toBeTrue();
+    expect(peekMemoryBlacklistState("emoji", "ThrowFlushEmoji")).toBeTrue();
     expect(observedCounts).toEqual([{ sticker: 1, emoji: 1 }]);
     expect(warnLogs).toEqual([[
       "Ad detection failed to flush auto-blacklisted packs to SQLite; retaining in memory for replay.",

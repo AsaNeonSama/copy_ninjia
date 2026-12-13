@@ -31,6 +31,7 @@ import { hasUserMessageContent } from "../users/messageContent";
 import { isActiveVerificationUser } from "../cache/main/antiRaid/verificationMirror";
 import { adCandidatePostRejected } from "../cache/main/antiRaid/proxy";
 import { getChatState } from "../infra/chatStateStorage";
+import { isWhitelisted } from "../infra/identityPolicy/whitelist";
 import { updateNow } from "../infra/updateContext";
 import { adDetectionSenderId, buildAdCandidate } from "./adCandidate";
 import { visibleSenderChat } from "../users/visibleSender";
@@ -44,7 +45,7 @@ import {
   isInviterExemptAdmin,
   pickMember,
 } from "./memberFacts";
-import { postAntiRaidDurably } from "./durableDelivery";
+import { postAntiRaidMessagesDurably } from "./durableDelivery";
 import { parseUserIdArgument } from "../libs/telegramId";
 import { postAntiRaid } from "./workerBridge/controller";
 import { recordEligibleTemporaryAdBypassActivity } from "./temporaryAdBypass";
@@ -131,7 +132,7 @@ export async function handleChatMemberUpdate(ctx: Context): Promise<void> {
     messages.push({ type: "left", chatId, userId: user.id });
   }
   if (messages.length > 0) {
-    await postAntiRaidDurably(messages, replacedJoins);
+    await postAntiRaidMessagesDurably(messages, replacedJoins);
   }
 }
 
@@ -265,14 +266,14 @@ function ingestAdmittedMessage(
       if (joinMessage !== undefined) messages.push(joinMessage);
     }
     if (messages.length > 0) {
-      return postAntiRaidDurably(messages, replacedJoins).then((): boolean => true);
+      return postAntiRaidMessagesDurably(messages, replacedJoins).then((): boolean => true);
     }
     return true;
   }
 
   if (message.left_chat_member) {
     if (chatState.isAntiRaidEnabled === true) {
-      return postAntiRaidDurably([{
+      return postAntiRaidMessagesDurably([{
         type: "left",
         chatId: message.chat.id,
         userId: message.left_chat_member.id,
@@ -286,7 +287,8 @@ function ingestAdmittedMessage(
   if (chatState.isAdDetectEnabled === true) {
     const senderChat: Chat | undefined = visibleSenderChat(message);
     const adSenderId: number | undefined = adDetectionSenderId(message, botId, senderChat);
-    if (adSenderId !== undefined) {
+    // 仅对永久白名单前置短路以跳过上下文分配；非永久白名单必须先记录临时免检累计再构建候选，确保达标边沿不读旧态。
+    if (adSenderId !== undefined && !isWhitelisted(adSenderId)) {
       const adContext: AdDetectionMessageContext = {
         message,
         botId,
@@ -335,7 +337,7 @@ function ingestAdmittedMessage(
       message.reply_to_message?.is_automatic_forward === true,
     isThreadReply: isCommentThreadReply,
   };
-  if (senderPending) return postAntiRaidDurably([workerMessage]).then((): boolean => false);
+  if (senderPending) return postAntiRaidMessagesDurably([workerMessage]).then((): boolean => false);
   postAntiRaid(workerMessage);
   return false;
 }
@@ -421,5 +423,5 @@ export async function handleVerificationCallback(
     return;
   }
 
-  await postAntiRaidDurably([message]);
+  await postAntiRaidMessagesDurably([message]);
 }

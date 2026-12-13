@@ -105,8 +105,8 @@ function answerVerdictOf(
 }
 
 /**
- * 本人作答同步比对缓存题目后转移；代点查询有界受理，回投前同时核验 Worker 代际与验证实例。
- * 普通 pending 字段原地更新保持实例有效；leave/rejoin、adopt、停管或 stop 使旧结果失效。
+ * 本人作答同步比对缓存题目后转移；代点查询有界受理，回投前同时核验 Worker 代际与执行令牌（`tokenId`）。
+ * 普通 pending 字段同代 CoW 更新保持 `tokenId` 不变；leave/rejoin、adopt、停管或 stop 使旧结果失效。
  * @param message 主线程转发的验证内联按钮点击消息。
  * @param dispatchVerification 验证状态机派发函数。
  */
@@ -123,6 +123,7 @@ export function handleVerificationCallbackEvent(
   const targetUserId: number = message.targetUserId;
   const key: string = verificationKey(chatId, targetUserId);
   const expectedEntry: VerificationEntry | undefined = verificationEntries.get(key);
+  const expectedTokenId: number | undefined = expectedEntry?.state.tokenId;
   const generation: number = verificationGeneration.current;
   const isSelf: boolean = message.from.id === targetUserId;
   const needsAdminCheck: boolean = message.action === "approve" && !isSelf && expectedEntry?.state.kind === "pending";
@@ -154,7 +155,10 @@ export function handleVerificationCallbackEvent(
   void trackAntiRaidTask({
     task: isChatAdmin(chatId, message.from.id, "verification approver")
       .then((isAdmin: boolean | undefined): void | Promise<void> => {
-        if (generation !== verificationGeneration.current || verificationEntries.get(key) !== expectedEntry) {
+        if (
+          generation !== verificationGeneration.current ||
+          verificationEntries.get(key)?.state.tokenId !== expectedTokenId
+        ) {
           return answerVerificationCallback({ callbackQueryId: message.callbackQueryId, reply: "invalid" });
         }
         dispatchVerification(chatId, targetUserId, {

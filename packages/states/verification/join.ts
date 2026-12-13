@@ -14,6 +14,7 @@ import type {
   VerificationEffect,
   VerificationExpelState,
   VerificationState,
+  VerificationTokenAllocator,
   VerificationTransition,
 } from "../../types/states/verification";
 import { exemptOf, kickPendingOf, pendingUpdated, remindersOf } from "./shared";
@@ -72,21 +73,32 @@ export function joinCreatesNewRecord(
 /** 除处置终态外、可被一次入群直接改写的记录状态（含尚未结算的秒踢）。 */
 type JoinableState = Exclude<VerificationState, VerificationExpelState>;
 
+/** joinExempt 的入参。 */
+interface JoinExemptParams {
+  /** 当前成员的可入群改写状态，未记录时为 undefined。 */
+  readonly state: JoinableState | undefined;
+  /** 入群事件载荷。 */
+  readonly event: JoinEvent;
+  /** 豁免是否来自关联频道评论区活动。 */
+  readonly viaChannelComment: boolean;
+  /** 分配新状态执行令牌的回调函数。 */
+  readonly allocateTokenId: VerificationTokenAllocator;
+}
+
 /**
  * 处理豁免成立的入群：保留已有豁免占位、已发出请求的秒踢或宽限期内已完成的踢人；对宽限期外
  * 重新入群的已踢占位与尚未发出请求的秒踢新建豁免占位（未开始执行效果的旧秒踢删除旧公告，
  * 不撤回上一轮入群计数）；对同一次入群的未发出秒踢替换为豁免占位并按需撤回已计入的入群计数；
  * 对已开的验证窗口撤销计数并删提醒；豁免成立且来自关联频道评论区活动时另发欢迎消息。
- * @param state 当前成员的可入群改写状态，未记录时为 undefined。
- * @param event 入群事件载荷。
- * @param viaChannelComment 豁免是否来自关联频道评论区活动。
+ * @param params 豁免入群处理参数。
  * @returns 豁免后的状态转移结果及相应清理、撤回计数、诊断或欢迎副作用。
  */
-function joinExempt(
-  state: JoinableState | undefined,
-  event: JoinEvent,
-  viaChannelComment: boolean
-): VerificationTransition {
+function joinExempt({
+  state,
+  event,
+  viaChannelComment,
+  allocateTokenId,
+}: JoinExemptParams): VerificationTransition {
   if (state?.kind === "exempt") return { next: state, effects: NO_VERIFICATION_EFFECTS };
   if (state?.kind === "kickPending" && state.executionStarted === true) {
     return {
@@ -123,27 +135,38 @@ function joinExempt(
     });
   }
   return {
-    next: exemptOf(event.label, event.isBot),
+    next: exemptOf(allocateTokenId(), event.label, event.isBot),
     effects: effects.length === 0 ? NO_VERIFICATION_EFFECTS : effects,
   };
 }
 
+/** joinDuplicateDelivery 的入参。 */
+interface JoinDuplicateDeliveryParams {
+  /** 当前成员已有的可入群改写状态。 */
+  readonly state: JoinableState;
+  /** 入群事件载荷。 */
+  readonly event: JoinEvent;
+  /** 由其他成员邀请入群时的拉人者 ID；自主入群或未知时为 undefined。 */
+  readonly inviterId: number | undefined;
+  /** 分配新状态执行令牌的回调函数。 */
+  readonly allocateTokenId: VerificationTokenAllocator;
+}
+
 /**
- * 处理已有记录时到达的补充投递：补齐公告与拉人者，不重置计时器、不重发提醒。
- * 秒踢记录之后的重新入群（见 isKickRejoin）按新一次入群交给 joinCreate，并删除尚未进入
+ * 处理已有记录时到达的补充投递：按 Copy-on-Write 补齐公告与拉人者并保持原 `tokenId`，不重置计时器、不重发提醒。
+ * 秒踢记录之后的重新入群（见 isKickRejoin）按新一次入群交给 joinCreate 分配新 `tokenId`，并删除尚未进入
  * 踢人动作的旧记录所持公告。
- * @param state 当前成员已有的可入群改写状态。
- * @param event 入群事件载荷。
- * @param inviterId 由其他成员邀请入群时的拉人者 ID；自主入群或未知时为 undefined。
+ * @param params 补充投递处理参数。
  * @returns 补充投递更新后或重新入群重建后的状态转移结果。
  */
-function joinDuplicateDelivery(
-  state: JoinableState,
-  event: JoinEvent,
-  inviterId: number | undefined
-): VerificationTransition {
+function joinDuplicateDelivery({
+  state,
+  event,
+  inviterId,
+  allocateTokenId,
+}: JoinDuplicateDeliveryParams): VerificationTransition {
   if (isKickRejoin(state, event)) {
-    const created: VerificationTransition = joinCreate(event, inviterId);
+    const created: VerificationTransition = joinCreate(event, inviterId, allocateTokenId);
     if (
       state.kind !== "kickPending" ||
       state.effectStarted ||
@@ -155,6 +178,10 @@ function joinDuplicateDelivery(
     };
   }
   const effects: VerificationEffect[] = [];
+  let nextAnnouncementMessageId: number | undefined =
+    state.kind === "pending" ? state.announcementMessageId : undefined;
+  let nextInvitedBy: number | undefined =
+    state.kind === "pending" ? state.invitedBy : undefined;
   let snapshotChanged: boolean = false;
   if (event.announcementMessageId !== undefined) {
     if (
@@ -164,7 +191,7 @@ function joinDuplicateDelivery(
     ) {
       effects.push({ kind: "deleteMessage", messageId: event.announcementMessageId });
     } else if (state.kind === "pending" && state.announcementMessageId === undefined) {
-      state.announcementMessageId = event.announcementMessageId;
+      nextAnnouncementMessageId = event.announcementMessageId;
       snapshotChanged = true;
     } else if (
       state.kind === "pending" &&
@@ -175,27 +202,41 @@ function joinDuplicateDelivery(
   }
   if (state.kind === "pending" && inviterId !== undefined) {
     if (state.invitedBy === undefined) {
-      state.invitedBy = inviterId;
+      nextInvitedBy = inviterId;
       snapshotChanged = true;
     }
     if (!event.adminCacheFresh) {
       effects.push({ kind: "startAdminCheck", actorId: inviterId });
     }
   }
-  if (state.kind === "pending" && snapshotChanged) return pendingUpdated(state, effects);
-  return { next: state, effects };
+  if (state.kind === "pending" && snapshotChanged) {
+    const next: PendingState = {
+      ...state,
+      announcementMessageId: nextAnnouncementMessageId,
+      invitedBy: nextInvitedBy,
+    };
+    return pendingUpdated(next, effects.length === 0 ? NO_VERIFICATION_EFFECTS : effects);
+  }
+  return { next: state, effects: effects.length === 0 ? NO_VERIFICATION_EFFECTS : effects };
 }
 
 /**
  * 处理新一次物理入群：私密模式期间进入 kickPending，否则开启验证窗口并发送提醒。
  * @param event 入群事件载荷。
  * @param inviterId 由其他成员邀请入群时的拉人者 ID；自主入群或未知时为 undefined。
+ * @param allocateTokenId 分配新状态执行令牌的回调函数。
  * @returns 新建的 kickPending 或 pending 状态转移结果。
  */
-function joinCreate(event: JoinEvent, inviterId: number | undefined): VerificationTransition {
+function joinCreate(
+  event: JoinEvent,
+  inviterId: number | undefined,
+  allocateTokenId: VerificationTokenAllocator
+): VerificationTransition {
+  const tokenId: number = allocateTokenId();
   if (event.lockdownActive) {
     return {
       next: kickPendingOf({
+        tokenId,
         label: event.label,
         isBot: event.isBot,
         requestedAt: event.now,
@@ -207,6 +248,7 @@ function joinCreate(event: JoinEvent, inviterId: number | undefined): Verificati
   }
   const pending: PendingState = {
     kind: "pending",
+    tokenId,
     label: event.label,
     isBot: event.isBot,
     announcementMessageId: event.announcementMessageId,
@@ -227,19 +269,21 @@ function joinCreate(event: JoinEvent, inviterId: number | undefined): Verificati
 }
 
 /**
- * 处理入群投递、豁免、私密模式秒踢及验证窗口创建。对象同一性作为解释器的执行 token：
- * 同一次入群的补充投递原地修改记录；豁免替换秒踢、重新入群与替换终态时返回新状态对象，
- * 使在途旧副作用在同一性复核时失效。
+ * 处理入群投递、豁免、私密模式秒踢及验证窗口创建。单调 `tokenId` 作为解释器的执行令牌：
+ * 同一次入群的补充投递按 Copy-on-Write 返回保持原 `tokenId` 的新状态对象；豁免替换秒踢、
+ * 重新入群与替换终态时分配新 `tokenId`，使在途旧副作用在令牌复核时失效。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param event 入群事件载荷。
+ * @param allocateTokenId 分配新状态执行令牌的回调函数。
  * @returns 入群事件处理后的状态转移结果。
  */
 export function handleJoin(
   state: VerificationState | undefined,
-  event: JoinEvent
+  event: JoinEvent,
+  allocateTokenId: VerificationTokenAllocator
 ): VerificationTransition {
   if (state?.kind === "checkingInviter" || state?.kind === "expelling") {
-    const replaced: VerificationTransition = handleJoin(undefined, event);
+    const replaced: VerificationTransition = handleJoin(undefined, event, allocateTokenId);
     return {
       ...replaced,
       effects: [remindersOf(state.snapshot), ...replaced.effects],
@@ -250,9 +294,13 @@ export function handleJoin(
     event.actorId !== undefined && event.actorId !== event.memberId
       ? event.actorId
       : undefined;
-  if (exempt) return joinExempt(state, event, viaChannelComment);
-  if (state !== undefined) return joinDuplicateDelivery(state, event, inviterId);
-  return joinCreate(event, inviterId);
+  if (exempt) {
+    return joinExempt({ state, event, viaChannelComment, allocateTokenId });
+  }
+  if (state !== undefined) {
+    return joinDuplicateDelivery({ state, event, inviterId, allocateTokenId });
+  }
+  return joinCreate(event, inviterId, allocateTokenId);
 }
 
 /**

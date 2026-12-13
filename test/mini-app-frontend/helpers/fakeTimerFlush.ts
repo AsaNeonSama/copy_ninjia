@@ -4,6 +4,7 @@
  */
 
 import { expect, jest } from "bun:test";
+import { act } from "react";
 import { MINI_APP_MIN_LOADING_MS } from "../../../packages/mini-app-frontend/consts/miniApp";
 
 /** 纯 `setImmediate` 快速排空轮数上限；超过后按 1ms 真实时间步进等待 WebCrypto 线程池结算。 */
@@ -92,4 +93,53 @@ export async function resolveWithFakeTimers<T>(
   );
   await flushFakeTimersUntil((): boolean => settled, stepMs);
   return await pending;
+}
+
+/**
+ * 在 React 渲染场景下交替通过 `act` 提交渲染/副作用并等待异步条件成立（不推进假时钟）。
+ * @param predicate 待满足的观测条件。
+ */
+export async function flushActUntil(predicate: () => boolean): Promise<void> {
+  for (let turn: number = 0; turn < FAST_IMMEDIATE_TURNS && !predicate(); turn += 1) {
+    await act(async (): Promise<void> => {
+      await yieldImmediate();
+    });
+  }
+  for (let turn: number = 0; turn < SLOW_SYNC_TURNS && !predicate(); turn += 1) {
+    Bun.sleepSync(1);
+    await act(async (): Promise<void> => {
+      await yieldImmediate();
+    });
+  }
+  expect(predicate()).toBeTrue();
+}
+
+/**
+ * 在 React 渲染与假定时器场景下逐轮通过 `act` 提交 DOM/副作用并按需推进假时钟，直到条件成立。
+ * @param predicate 待满足的观测条件。
+ * @param stepMs 每次推进的假时钟毫秒数。
+ */
+export async function flushActFakeTimersUntil(
+  predicate: () => boolean,
+  stepMs: number = MINI_APP_MIN_LOADING_MS
+): Promise<void> {
+  const step = async (): Promise<void> => {
+    await act(async (): Promise<void> => {
+      await yieldImmediate();
+    });
+    if (!predicate() && jest.getTimerCount() > 0) {
+      await act(async (): Promise<void> => {
+        jest.advanceTimersByTime(stepMs);
+        await yieldImmediate();
+      });
+    }
+  };
+  for (let turn: number = 0; turn < FAST_IMMEDIATE_TURNS && !predicate(); turn += 1) {
+    await step();
+  }
+  for (let turn: number = 0; turn < SLOW_SYNC_TURNS && !predicate(); turn += 1) {
+    Bun.sleepSync(1);
+    await step();
+  }
+  expect(predicate()).toBeTrue();
 }

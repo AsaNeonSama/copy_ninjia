@@ -3,7 +3,7 @@ import type { Message, User, Chat } from "grammy/types";
 import { identityById, senderUsernameCache, userCache } from "../cache/main/senderIdentity";
 import { USER_CACHE_MAX } from "../consts/senderIdentity";
 import { explicitReplyTo } from "../libs/forumTopic";
-import { channelIdentity, userIdentity, visibleSenderChat } from "./visibleSender";
+import { resolveVisibleIdentity, visibleSenderChat } from "./visibleSender";
 
 /**
  * 消息发送者身份解析与双向缓存维护。
@@ -21,16 +21,7 @@ import { channelIdentity, userIdentity, visibleSenderChat } from "./visibleSende
  * @returns 解析出的用户或频道身份；消息无可用发送者信息时返回 undefined。
  */
 export function resolveSenderIdentity(message: Message): CachedUser | undefined {
-  const fromUser: User | undefined = message.from;
-  const senderChat: Chat | undefined = visibleSenderChat(message);
-
-  if (senderChat) {
-    return channelIdentity(senderChat);
-  } else if (fromUser) {
-    return userIdentity(fromUser);
-  }
-
-  return undefined;
+  return resolveVisibleIdentity(message);
 }
 
 /**

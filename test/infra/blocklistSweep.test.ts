@@ -14,6 +14,7 @@ const {
   lastRemovalId,
   loggerError,
   loggerLog,
+  postDiskIO,
   readIdentityIdPage,
   remover,
   setBlocklistIdReads,
@@ -810,5 +811,48 @@ describe("黑名单清扫", () => {
     // 到达退避截止后才重新发起补扫。
     await sweepBlockedMembers(-1001, replayedRetryAt);
     expect(remover).toHaveBeenCalledTimes(1);
+  });
+
+  test("结算销账时若 queueBlocklistRemovalWrite 无法投递至 Disk I/O，记录错误日志但仍完成本地状态更新", () => {
+    blockedUserIds.set(7, { isBlocked: true, blockedAt: "2026/07/26 00:00:00" });
+
+    // 1. 缺权限拒收的指名批次（probeMembership: false）在销账入队返回 false 时记录错误并置位权限闩锁。
+    const forbiddenBatch = trackBlockedRemoval({ chatId: -1001, userIds: [7], probeMembership: false });
+    loggerError.mockClear();
+    postDiskIO.mockImplementation((): boolean => false);
+    settleBlockedRemoval({
+      type: "blockedMembersRemoved",
+      chatId: -1001,
+      removalId: forbiddenBatch.removalId,
+      complete: false,
+      permissionDenied: true,
+      participantInvalidUserIds: [],
+      settledUserIds: [],
+    });
+    expect(pendingBlockedRemovals.has(forbiddenBatch.removalId)).toBeFalse();
+    expect(blocklistSweepState.get(-1001)?.permissionBlocked).toBeTrue();
+    expect(loggerError).toHaveBeenCalledWith(
+      "Failed to queue permission-blocked blocklist removal cleanup.",
+      { removalId: forbiddenBatch.removalId, chatId: -1001 }
+    );
+
+    // 2. 已完成批次（complete: true）在销账入队返回 false 时记录错误日志并从本地待踢表移除。
+    postDiskIO.mockImplementation((): boolean => true);
+    const completedBatch = trackBlockedRemoval({ chatId: -1002, userIds: [7], probeMembership: false });
+    loggerError.mockClear();
+    postDiskIO.mockImplementation((): boolean => false);
+    settleBlockedRemoval({
+      type: "blockedMembersRemoved",
+      chatId: -1002,
+      removalId: completedBatch.removalId,
+      complete: true,
+      participantInvalidUserIds: [],
+      settledUserIds: [7],
+    });
+    expect(pendingBlockedRemovals.has(completedBatch.removalId)).toBeFalse();
+    expect(loggerError).toHaveBeenCalledWith(
+      "Failed to queue completed blocklist removal cleanup.",
+      { removalId: completedBatch.removalId, chatId: -1002 }
+    );
   });
 });

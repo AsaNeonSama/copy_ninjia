@@ -4,6 +4,7 @@ import {
   calledFunction,
   collectResetFunctions,
   isInResetFunction,
+  lifecycleHookName,
   mockSymbols,
 } from "./testMockShared";
 import { collectTopLevelSpyRestoreProblems } from "./testSpyRestore";
@@ -69,7 +70,7 @@ export function collectMockResetProblems({ projectRoot, program, testFiles }: Mo
     if (source === undefined) continue;
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node)) {
-        if (ts.isIdentifier(node.expression) && HOOK_FUNCTIONS.has(node.expression.text)) {
+        if (lifecycleHookName(node, HOOK_FUNCTIONS) !== undefined) {
           for (const argument of node.arguments) {
             const hook: ts.FunctionLikeDeclaration | null = calledFunction(checker, argument);
             if (hook !== null) hookRoots.push(hook);

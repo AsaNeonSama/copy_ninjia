@@ -63,13 +63,19 @@ function parseIdentityPageQuery(url: URL): Readonly<ListIdentityPageParams> {
 
 /**
  * 读取并校验白名单或黑名单成员变更的 JSON 请求体（要求非零安全整数 `id` 与布尔 `enabled`）。
- * @param request HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns 校验通过的 `{ id, enabled }`；非对象或字段非法时返回 `null`。
  */
 async function parseIdentityMembershipBody(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Readonly<IdentityMembershipBody> | null> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   if (
     body === null ||
     typeof body.id !== "number" ||
@@ -96,12 +102,16 @@ export async function handleGetWhitelistRoute(url: URL): Promise<Response> {
 
 /**
  * 处理 `POST /api/identities/whitelist`：按 ID 添加或移出白名单。
- * @param request HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
-export async function handlePostWhitelistRoute(request: Request): Promise<Response> {
+export async function handlePostWhitelistRoute(
+  request: Request,
+  decryptedBodyText?: string
+): Promise<Response> {
   const params: Readonly<IdentityMembershipBody> | null =
-    await parseIdentityMembershipBody(request);
+    await parseIdentityMembershipBody(request, decryptedBodyText);
   if (params === null) {
     return jsonResponse(
       { error: "INVALID_IDENTITY_PARAMS" },
@@ -130,12 +140,16 @@ export async function handleGetBlocklistRoute(url: URL): Promise<Response> {
 
 /**
  * 处理 `POST /api/identities/blocklist`：按 ID 拉黑或解除拉黑。
- * @param request HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
-export async function handlePostBlocklistRoute(request: Request): Promise<Response> {
+export async function handlePostBlocklistRoute(
+  request: Request,
+  decryptedBodyText?: string
+): Promise<Response> {
   const params: Readonly<IdentityMembershipBody> | null =
-    await parseIdentityMembershipBody(request);
+    await parseIdentityMembershipBody(request, decryptedBodyText);
   if (params === null) {
     return jsonResponse(
       { error: "INVALID_IDENTITY_PARAMS" },
@@ -155,11 +169,19 @@ export async function handlePostBlocklistRoute(request: Request): Promise<Respon
 
 /**
  * 处理 `POST /api/identities/permission`：修改白名单单项权限或一键全开。
- * @param request HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
-export async function handlePostPermissionRoute(request: Request): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+export async function handlePostPermissionRoute(
+  request: Request,
+  decryptedBodyText?: string
+): Promise<Response> {
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   if (
     body === null ||
     typeof body.id !== "number" ||
@@ -205,11 +227,19 @@ export async function handlePostPermissionRoute(request: Request): Promise<Respo
 
 /**
  * 处理 `POST /api/picker/prepare`：生成 Telegram 原生好友/联系人或频道选择器预备按钮。
- * @param request HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns JSON 响应。
  */
-export async function handlePostPickerPrepareRoute(request: Request): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+export async function handlePostPickerPrepareRoute(
+  request: Request,
+  decryptedBodyText?: string
+): Promise<Response> {
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   if (
     body === null ||
     typeof body.targetList !== "string" ||

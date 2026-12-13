@@ -1,4 +1,4 @@
-import { MINI_APP_SHA256_HEX_PATTERN } from "../consts/miniApp";
+import { MINI_APP_SHA256_HEX_PATTERN } from "../consts/miniApp/auth";
 import {
   MINI_APP_AES_GCM_IV_BYTES,
   MINI_APP_AES_GCM_TAG_BITS,
@@ -7,7 +7,6 @@ import {
   MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH,
   MINI_APP_SESSION_KEY_BITS,
-  MINI_APP_SESSION_KEY_BYTES,
 } from "../consts/miniAppCrypto";
 import type {
   MiniAppEncryptedEnvelope,
@@ -242,9 +241,6 @@ export async function importMiniAppAesGcmKey(
   }
   const keyBytes: Uint8Array<ArrayBuffer> = hexToBytes(hexKey);
   try {
-    if (keyBytes.byteLength !== MINI_APP_SESSION_KEY_BYTES) {
-      throw new Error(MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE);
-    }
     return await globalThis.crypto.subtle.importKey(
       "raw",
       keyBytes,

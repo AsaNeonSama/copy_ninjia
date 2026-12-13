@@ -340,4 +340,103 @@ describe("主线程紧急恢复收尾时清理本轮封锁公告", () => {
     expect(adopt.lockdowns).toHaveLength(1);
     expect(adopt.lockdowns[0]?.remainingMs).toBe(LOCKDOWN_MS);
   });
+
+  test("stopEmergencyLockdownRecoveries 清除活跃重试定时器且停机后不再触发重试", async () => {
+    jest.useFakeTimers();
+    try {
+      restoreLockdownInvitePermission.mockImplementation(async (): Promise<void> => {
+        throw new Error("temporary failure");
+      });
+      chatStates.set(announcedChatId, { lockdown: announcedLockdown(301, 401) } as ChatState);
+
+      recoverAbandonedLockdowns();
+      const recovery: EmergencyLockdownRecovery = emergencyLockdownRecoveries.get(announcedChatId)!;
+      await recovery.inFlight;
+      expect(recovery.retryTimer).not.toBeNull();
+
+      stopEmergencyLockdownRecoveries();
+
+      expect(recovery.retryTimer).toBeNull();
+      expect(emergencyLockdownRecoveries.size).toBe(0);
+      // 停机后再次触发接管也不启动新恢复（命中 runEmergencyLockdownRecovery 的 stopped 守卫）。
+      recoverAbandonedLockdowns();
+      jest.advanceTimersByTime(RESTORE_RETRY_MS * 3);
+      expect(restoreLockdownInvitePermission).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("意图换代后重新触发接管会取代旧恢复并清掉旧重试定时器", async () => {
+    jest.useFakeTimers();
+    try {
+      let attempt: number = 0;
+      restoreLockdownInvitePermission.mockImplementation(async (): Promise<void> => {
+        attempt++;
+        if (attempt === 1) throw new Error("first intent restore failed");
+      });
+      chatStates.set(announcedChatId, { lockdown: announcedLockdown(311, 411) } as ChatState);
+
+      recoverAbandonedLockdowns();
+      const oldRecovery: EmergencyLockdownRecovery = emergencyLockdownRecoveries.get(announcedChatId)!;
+      await oldRecovery.inFlight;
+      expect(oldRecovery.retryTimer).not.toBeNull();
+
+      // 群状态更新为新一代封锁意图后重新接管：必须终止旧恢复（清旧 timer）并启动新恢复。
+      chatStates.get(announcedChatId)!.lockdown = announcedLockdown(312, 412);
+      recoverAbandonedLockdowns();
+
+      expect(oldRecovery.retryTimer).toBeNull();
+      const newRecovery: EmergencyLockdownRecovery | undefined = emergencyLockdownRecoveries.get(announcedChatId);
+      if (newRecovery?.inFlight !== null && newRecovery?.inFlight !== undefined) {
+        await newRecovery.inFlight;
+      }
+      expect(emergencyLockdownRecoveries.has(announcedChatId)).toBeFalse();
+      expect(chatStates.get(announcedChatId)?.lockdown).toBeUndefined();
+      expect(deleteMessageWithOutcome).toHaveBeenCalledWith(announcedChatId, 412, { kind: "lockdown-iteration-test-api" });
+      expect(restoreLockdownInvitePermission).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("权限恢复抛错时若意图已换代或已停机，直接收尾不记重试错误也不排新定时器", async () => {
+    // 场景一：在途恢复抛错前，意图已换代。
+    const firstReject: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    restoreLockdownInvitePermission.mockImplementationOnce((): Promise<void> => firstReject.promise);
+    chatStates.set(announcedChatId, { lockdown: announcedLockdown(321, 421) } as ChatState);
+
+    recoverAbandonedLockdowns();
+    const firstRecovery: EmergencyLockdownRecovery = emergencyLockdownRecoveries.get(announcedChatId)!;
+    const newer: LockdownRecord = announcedLockdown(322, 422);
+    chatStates.get(announcedChatId)!.lockdown = newer;
+    firstReject.reject(new Error("stale intent failed"));
+    await firstRecovery.inFlight;
+
+    expect(emergencyLockdownRecoveries.has(announcedChatId)).toBeFalse();
+    expect(firstRecovery.retryTimer).toBeNull();
+    expect(chatStates.get(announcedChatId)?.lockdown).toBe(newer);
+    expect(loggerError.mock.calls.some((call: unknown[]): boolean =>
+      String(call[0]).startsWith("Emergency anti-raid permission restore failed")
+    )).toBeFalse();
+
+    // 场景二：在途恢复抛错前，已调用 stopEmergencyLockdownRecoveries()。
+    const secondReject: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    restoreLockdownInvitePermission.mockImplementationOnce((): Promise<void> => secondReject.promise);
+    chatStates.set(silentChatId, { lockdown: lockdown(323) } as ChatState);
+    chatStates.delete(announcedChatId);
+
+    recoverAbandonedLockdowns();
+    const secondRecovery: EmergencyLockdownRecovery = emergencyLockdownRecoveries.get(silentChatId)!;
+    stopEmergencyLockdownRecoveries();
+    secondReject.reject(new Error("stopped recovery failed"));
+    await secondRecovery.inFlight;
+
+    expect(emergencyLockdownRecoveries.size).toBe(0);
+    expect(secondRecovery.retryTimer).toBeNull();
+    expect(chatStates.get(silentChatId)?.lockdown?.intentId).toBe(323);
+    expect(loggerError.mock.calls.some((call: unknown[]): boolean =>
+      String(call[0]).startsWith("Emergency anti-raid permission restore failed")
+    )).toBeFalse();
+  });
 });

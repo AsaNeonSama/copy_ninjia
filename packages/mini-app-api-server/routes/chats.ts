@@ -8,7 +8,7 @@ import {
   handlePostChatFeatureRoute,
   handlePostChatTargetsRoute,
 } from "../handlers/chats";
-import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp";
+import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp/auth";
 import { withMiniAppAuth } from "../middleware/pipeline";
 
 /**
@@ -40,14 +40,14 @@ export const MINI_APP_CHATS_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostChatFeatureRoute(ctx.request)
+        handlePostChatFeatureRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/chats/batch-kick": {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostChatBatchKickRoute(ctx.request)
+        handlePostChatBatchKickRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/chats/targets": {
@@ -59,7 +59,7 @@ export const MINI_APP_CHATS_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostChatTargetsRoute(ctx.request)
+        handlePostChatTargetsRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
 };

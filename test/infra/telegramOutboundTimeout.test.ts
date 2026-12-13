@@ -7,12 +7,14 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { RawApi, Transformer } from "grammy";
 import { telegramOutboundGateState } from "../../packages/cache/main/telegram";
+import { TELEGRAM_429_FALLBACK_RETRY_MS } from "../../packages/consts/telegram";
 import { logger } from "../../packages/infra/logger";
 import {
   runTelegramCategorizedRequest,
   telegramOutboundGate,
 } from "../../packages/infra/telegram/outboundGate";
 import { drainTelegramOutbound } from "../../packages/infra/telegram/outboundLifecycle";
+import { telegramRetryAfterMilliseconds } from "../../packages/infra/telegram/outboundRetryPolicy";
 import { resetTelegramOutboundGateState } from "../helpers/telegramOutboundGate";
 
 type PreviousCall = Parameters<Transformer<RawApi>>[0];
@@ -144,6 +146,47 @@ describe("429 退避留痕", () => {
       await outcomes;
     } finally {
       warn.mockRestore();
+    }
+  });
+
+  test("telegramRetryAfterMilliseconds 正确解析 HTTP-date Retry-After 与缺失/非法 Bot API retry_after", () => {
+    const fixedNow: number = Date.parse("2026-07-16T12:00:00.000Z");
+    const clock = spyOn(Date, "now").mockReturnValue(fixedNow);
+    try {
+      // 合法未来 HTTP-date：按目标时间减去当前时钟换算退避毫秒。
+      const futureDate: string = new Date(fixedNow + 7_000).toUTCString();
+      expect(telegramRetryAfterMilliseconds(
+        new Response(null, { status: 429, headers: { "retry-after": futureDate } })
+      )).toBe(7_000);
+
+      // 已过去的 HTTP-date 与无法解析的 Retry-After 头统一回落到兜底值。
+      const pastDate: string = new Date(fixedNow - 5_000).toUTCString();
+      expect(telegramRetryAfterMilliseconds(
+        new Response(null, { status: 429, headers: { "retry-after": pastDate } })
+      )).toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds(
+        new Response(null, { status: 429, headers: { "retry-after": "not-a-valid-date" } })
+      )).toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds(new Response(null, { status: 429 })))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+
+      // Bot API 429 响应缺少 parameters / retry_after 或 retry_after 非有限/负数时统一回落到兜底值。
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429 }))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429, parameters: null }))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429, parameters: {} }))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429, parameters: { retry_after: "5" } }))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429, parameters: { retry_after: Number.NaN } }))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429, parameters: { retry_after: -3 } }))
+        .toBe(TELEGRAM_429_FALLBACK_RETRY_MS);
+      expect(telegramRetryAfterMilliseconds({ ok: false, error_code: 429, parameters: { retry_after: 2.5 } }))
+        .toBe(2_500);
+    } finally {
+      clock.mockRestore();
     }
   });
 });

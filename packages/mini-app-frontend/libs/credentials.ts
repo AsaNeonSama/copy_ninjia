@@ -2,7 +2,7 @@ import {
   MINI_APP_SESSION_STORAGE_KEY,
   MINI_APP_SESSION_TTL_MS,
   MINI_APP_SHA256_HEX_PATTERN,
-} from "../consts/miniApp";
+} from "../consts/miniApp/auth";
 import type { MiniAppPersistedSessionKey, TelegramWindow } from "../types/miniApp/host";
 import { importMiniAppAesGcmKey, isValidMiniAppHexKey } from "./crypto";
 import { clearPendingMiniAppAuthHandshake } from "./handshakeCrypto";

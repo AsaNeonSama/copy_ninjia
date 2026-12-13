@@ -106,6 +106,11 @@ export function parseOptions(argv: readonly string[]): SuiteOptions {
       );
     }
   }
+  if (writeDoc && rounds !== FULL_SUITE_ROUNDS) {
+    throw new Error(
+      `--write-doc requires the default --rounds (${FULL_SUITE_ROUNDS}); non-default rounds are for local troubleshooting only.`
+    );
+  }
   return { rounds, markdown, writeDoc };
 }
 

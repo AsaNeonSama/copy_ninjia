@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type React from "react";
-import { MINI_APP_PAGINATION_HOVER_DURATION_MS } from "../consts/miniApp";
+import { MINI_APP_PAGINATION_HOVER_DURATION_MS } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { blurEventCurrentTarget } from "../libs/formatters";

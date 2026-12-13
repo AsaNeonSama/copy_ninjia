@@ -1,10 +1,13 @@
 /**
- * Mini App 前端首屏预检安全加固专项测试：
+ * Mini App 前端首屏预检与 ECDH 登录安全加固专项测试：
  * - `#1`：`signatureMismatch` 遇到重启后旧前端包公钥不匹配时触发带 10 秒 `sessionStorage` 防环保护的单一 `location.reload()`；
- * - `#5`：Web Crypto API（`crypto.subtle` / `Ed25519` / `X25519`）缺失或不支持时拒绝重载并归一化为 `WEBCRYPTO_UNSUPPORTED` 三语提示。
+ * - `#5`：Web Crypto API（`crypto.subtle` / `Ed25519` / `X25519`）缺失或不支持时拒绝重载并归一化为 `WEBCRYPTO_UNSUPPORTED` 三语提示；
+ * - `api/authLogin.ts`：热缓存握手复用、预检确认会话有效短路、预检未下发可用握手拒绝（`INVALID_HANDSHAKE`）以及畸形加密 `200` 登录载荷 fail-closed 拒绝（`INVALID_ENCRYPTED_PAYLOAD`）。
+ * 门禁预检序号化与重预检死锁回归见 `precheckGateSequencing.test.ts`。
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { loginMiniAppWithPassword } from "../../packages/mini-app-frontend/api/authLogin";
 import { precheckMiniAppAccess } from "../../packages/mini-app-frontend/api/authPrecheck";
 import {
   MINI_APP_SESSION_TTL_MS,
@@ -12,108 +15,45 @@ import {
   MINI_APP_SIGNING_KEY_RELOAD_WINDOW_MS,
 } from "../../packages/mini-app-frontend/consts/miniApp";
 import {
+  MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_INVALID_HANDSHAKE_CODE,
+  MINI_APP_LOGIN_RESPONSE_AAD,
   MINI_APP_WEBCRYPTO_UNSUPPORTED_CODE,
 } from "../../packages/mini-app-frontend/consts/miniAppCrypto";
 import { getMiniAppTranslations } from "../../packages/mini-app-frontend/i18n";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import {
+  clearMiniAppSessionToken,
+  readMiniAppSessionToken,
+} from "../../packages/mini-app-frontend/libs/credentials";
+import { encryptMiniAppEnvelope } from "../../packages/mini-app-api-server/libs/crypto";
+import {
+  deriveMiniAppHandshakeKeys,
   generateMiniAppEd25519KeyPair,
   generateMiniAppX25519KeyPair,
   signMiniAppHandshakeOffer,
 } from "../../packages/mini-app-api-server/libs/handshakeCrypto";
-import { setMiniAppServerSigningPublicKeyForTest } from "../../packages/mini-app-frontend/libs/signingKey";
-import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
-import type { MiniAppAuthHandshakeOffer } from "../../packages/mini-app-frontend/types/miniApp";
+import { clearPendingMiniAppAuthHandshake } from "../../packages/mini-app-frontend/libs/handshakeCrypto";
+import { useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
+import type {
+  MiniAppAuthHandshakeOffer,
+  MiniAppEncryptedLoginRequest,
+} from "../../packages/mini-app-frontend/types/miniApp";
 import {
-  createInMemoryIdbFactory,
+  seedTestMiniAppSession,
   TEST_RUNTIME_SIGNING_KEY_PAIR,
+  TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  createMemoryStorage,
+  installPrecheckTestEnvironment,
+  precheckTestEnvironment,
+  restorePrecheckTestEnvironment,
+} from "./helpers/precheckTestEnvironment";
+import type { MemoryStorage } from "./helpers/precheckTestEnvironment";
 
-interface MemoryStorage {
-  readonly getItem: (key: string) => string | null;
-  readonly setItem: (key: string, value: string) => void;
-  readonly removeItem: (key: string) => void;
-}
-
-function createMemoryStorage(): MemoryStorage {
-  const map: Map<string, string> = new Map<string, string>();
-  return {
-    getItem: (key: string): string | null => map.get(key) ?? null,
-    setItem: (key: string, value: string): void => {
-      map.set(key, value);
-    },
-    removeItem: (key: string): void => {
-      map.delete(key);
-    },
-  };
-}
-
-const SNAPSHOTTED_KEYS: readonly string[] = [
-  "sessionStorage",
-  "indexedDB",
-  "Telegram",
-  "location",
-  "fetch",
-];
-const savedDescriptors: Map<string, PropertyDescriptor | undefined> = new Map<
-  string,
-  PropertyDescriptor | undefined
->();
-let precheckHandler: (() => Response | Promise<Response>) | null = null;
-let sessionStoreFixture: MemoryStorage = createMemoryStorage();
-
-beforeEach((): void => {
-  savedDescriptors.clear();
-  for (const key of SNAPSHOTTED_KEYS) {
-    savedDescriptors.set(key, Reflect.getOwnPropertyDescriptor(globalThis, key));
-  }
-  precheckHandler = null;
-  sessionStoreFixture = createMemoryStorage();
-  Object.defineProperty(globalThis, "sessionStorage", {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: sessionStoreFixture,
-  });
-  Object.defineProperty(globalThis, "indexedDB", {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: createInMemoryIdbFactory(),
-  });
-  setMiniAppServerSigningPublicKeyForTest(TEST_RUNTIME_SIGNING_KEY_PAIR.publicKeyBase64);
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    enumerable: true,
-    writable: true,
-    value: wrapEncryptedTestFetch((): Response | Promise<Response> => {
-      if (precheckHandler !== null) {
-        return precheckHandler();
-      }
-      return Response.json({ error: "unhandled" }, { status: 404 });
-    }),
-  });
-  clearMiniAppSessionToken();
-  resetMiniAppStoreForTest();
-  useMiniAppStore.getState().setLanguage("zh");
-});
-
-afterEach((): void => {
-  setMiniAppServerSigningPublicKeyForTest(null);
-  resetMiniAppStoreForTest();
-  clearMiniAppSessionToken();
-  for (const key of SNAPSHOTTED_KEYS) {
-    const desc: PropertyDescriptor | undefined = savedDescriptors.get(key);
-    if (desc !== undefined) {
-      Object.defineProperty(globalThis, key, desc);
-    } else {
-      Reflect.deleteProperty(globalThis, key);
-    }
-  }
-  savedDescriptors.clear();
-});
+beforeEach(installPrecheckTestEnvironment);
+afterEach(restorePrecheckTestEnvironment);
 
 describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () => {
   test("#1 precheck 遇到签名公钥不匹配时触发带 10 秒防环的单一 location.reload()；无 sessionStorage 时跳过重载，有效预检后清除防环标记", async () => {
@@ -143,7 +83,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       ...mismatchedOfferWithoutSig,
       signature: await signMiniAppHandshakeOffer(otherServerPair.privateKey, mismatchedOfferWithoutSig),
     };
-    precheckHandler = (): Response =>
+    precheckTestEnvironment.handler = (): Response =>
       Response.json({
         ok: true,
         ttlMs: MINI_APP_SESSION_TTL_MS,
@@ -158,7 +98,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       expect(firstMismatch.diagnostics.code).toBe(MINI_APP_INVALID_HANDSHAKE_CODE);
     }
     expect(reloadCount).toBe(1);
-    expect(sessionStoreFixture.getItem(MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY)).not.toBeNull();
+    expect(precheckTestEnvironment.sessionStore.getItem(MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY)).not.toBeNull();
 
     // 10 秒防环窗口内再次遇到 signatureMismatch 不再重复 reload。
     const secondMismatch = await precheckMiniAppAccess();
@@ -166,7 +106,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
     expect(reloadCount).toBe(1);
 
     // 超过 10 秒防环窗口后再次遇到 signatureMismatch 允许重新触发一次 reload。
-    sessionStoreFixture.setItem(
+    precheckTestEnvironment.sessionStore.setItem(
       MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY,
       String(Date.now() - MINI_APP_SIGNING_KEY_RELOAD_WINDOW_MS - 1)
     );
@@ -176,7 +116,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
 
     // 防环标记为畸形非时间戳字符串或非正数时视作无有效标记，允许重新触发 reload。
     for (const malformedTs of ["not-a-number", "0", "-500", ""]) {
-      sessionStoreFixture.setItem(MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY, malformedTs);
+      precheckTestEnvironment.sessionStore.setItem(MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY, malformedTs);
       const before: number = reloadCount;
       const malformedMismatch = await precheckMiniAppAccess();
       expect(malformedMismatch.ok).toBeFalse();
@@ -195,7 +135,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       configurable: true,
       enumerable: true,
       writable: true,
-      value: sessionStoreFixture,
+      value: precheckTestEnvironment.sessionStore,
     });
     const validOfferWithoutSig: Omit<MiniAppAuthHandshakeOffer, "signature"> = {
       handshakeId: "fedcba9876543210fedcba9876543210",
@@ -206,7 +146,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       ...validOfferWithoutSig,
       signature: await signMiniAppHandshakeOffer(TEST_RUNTIME_SIGNING_KEY_PAIR.privateKey, validOfferWithoutSig),
     };
-    precheckHandler = (): Response =>
+    precheckTestEnvironment.handler = (): Response =>
       Response.json({
         ok: true,
         ttlMs: MINI_APP_SESSION_TTL_MS,
@@ -216,7 +156,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       });
     const recovered = await precheckMiniAppAccess();
     expect(recovered.ok).toBeTrue();
-    expect(sessionStoreFixture.getItem(MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY)).toBeNull();
+    expect(precheckTestEnvironment.sessionStore.getItem(MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY)).toBeNull();
   });
 
   test("#5 Web Crypto API 缺失或抛出 NotSupportedError 时不触发重载并归一化为 WEBCRYPTO_UNSUPPORTED 多语言提示", async () => {
@@ -244,7 +184,7 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       ...unsignedOffer,
       signature: await signMiniAppHandshakeOffer(TEST_RUNTIME_SIGNING_KEY_PAIR.privateKey, unsignedOffer),
     };
-    precheckHandler = (): Response =>
+    precheckTestEnvironment.handler = (): Response =>
       Response.json({
         ok: true,
         ttlMs: MINI_APP_SESSION_TTL_MS,
@@ -310,4 +250,272 @@ describe("Mini App 前端预检签名防环与 Web Crypto 可用性守卫", () =
       expect(notice).not.toBe(MINI_APP_WEBCRYPTO_UNSUPPORTED_CODE);
     }
   });
+
+  test("loginMiniAppWithPassword 覆盖热缓存握手复用、预检已解锁短路、缺失可用握手拒登与畸形加密 200 载荷 fail-closed", async () => {
+    const validSessionToken: string = "d".repeat(64);
+    const futureExpiresAt: number = Date.now() + MINI_APP_SESSION_TTL_MS;
+
+    // 1. 热缓存握手复用：先执行 precheckMiniAppAccess 暂存握手，再调用 loginMiniAppWithPassword 时不再重复请求 precheck。
+    {
+      clearMiniAppSessionToken();
+      clearPendingMiniAppAuthHandshake();
+      let precheckCalls: number = 0;
+      let loginCalls: number = 0;
+      Object.defineProperty(globalThis, "fetch", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: wrapEncryptedTestFetch((url: URL): Response => {
+          if (url.pathname === "/api/auth/precheck") {
+            precheckCalls += 1;
+            return Response.json({
+              ok: true,
+              ttlMs: MINI_APP_SESSION_TTL_MS,
+              totpEnabled: false,
+              authMode: "password",
+              sessionValid: false,
+            });
+          }
+          if (url.pathname === "/api/auth/login") {
+            loginCalls += 1;
+            return Response.json({
+              ok: true,
+              sessionToken: validSessionToken,
+              sessionKey: TEST_SESSION_KEY,
+              expiresAt: futureExpiresAt,
+              ttlMs: MINI_APP_SESSION_TTL_MS,
+            });
+          }
+          return Response.json({ error: "unhandled" }, { status: 404 });
+        }),
+      });
+
+      const precheckRes = await precheckMiniAppAccess();
+      expect(precheckRes.ok).toBeTrue();
+      expect(precheckCalls).toBe(1);
+
+      await loginMiniAppWithPassword("correct-secret", "password");
+      expect(precheckCalls).toBe(1);
+      expect(loginCalls).toBe(1);
+      expect(readMiniAppSessionToken()).toBe(validSessionToken);
+    }
+
+    // 2. 登录中途预检确认 sessionValid: true 时直接短路返回，不发起 POST /api/auth/login。
+    {
+      clearPendingMiniAppAuthHandshake();
+      seedTestMiniAppSession(validSessionToken, futureExpiresAt, TEST_SESSION_KEY);
+      let precheckCalls: number = 0;
+      let loginCalls: number = 0;
+      Object.defineProperty(globalThis, "fetch", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: wrapEncryptedTestFetch((url: URL): Response => {
+          if (url.pathname === "/api/auth/precheck") {
+            precheckCalls += 1;
+            return Response.json({
+              ok: true,
+              ttlMs: MINI_APP_SESSION_TTL_MS,
+              totpEnabled: false,
+              authMode: "password",
+              sessionValid: true,
+              sessionExpiresAt: futureExpiresAt,
+            });
+          }
+          if (url.pathname === "/api/auth/login") {
+            loginCalls += 1;
+            return Response.json({ error: "unexpected login" }, { status: 500 });
+          }
+          return Response.json({ error: "unhandled" }, { status: 404 });
+        }),
+      });
+
+      await loginMiniAppWithPassword("ignored-secret", "password");
+      expect(precheckCalls).toBe(1);
+      expect(loginCalls).toBe(0);
+      expect(readMiniAppSessionToken()).toBe(validSessionToken);
+    }
+
+    // 3. 预检返回 sessionValid: false 但可用握手在取出前已过期失效：抛出 INVALID_HANDSHAKE 且不发起登录请求。
+    {
+      clearMiniAppSessionToken();
+      clearPendingMiniAppAuthHandshake();
+      const baseMs: number = 1_785_000_000_000;
+      setSystemTime(new Date(baseMs));
+      const xPair = await generateMiniAppX25519KeyPair();
+      const expiringOffer: MiniAppAuthHandshakeOffer = {
+        handshakeId: "1234567890abcdef1234567890abcdef",
+        serverPublicKey: xPair.publicKeyBase64,
+        expiresAt: baseMs + 100,
+        signature: await signMiniAppHandshakeOffer(
+          TEST_RUNTIME_SIGNING_KEY_PAIR.privateKey,
+          {
+            handshakeId: "1234567890abcdef1234567890abcdef",
+            serverPublicKey: xPair.publicKeyBase64,
+            expiresAt: baseMs + 100,
+          }
+        ),
+      };
+      const baseStorage: MemoryStorage = createMemoryStorage();
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: {
+          getItem: (key: string): string | null => baseStorage.getItem(key),
+          setItem: (key: string, value: string): void => {
+            baseStorage.setItem(key, value);
+          },
+          removeItem: (key: string): void => {
+            baseStorage.removeItem(key);
+            if (key === MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY) {
+              setSystemTime(new Date(baseMs + 200));
+            }
+          },
+        },
+      });
+      let loginCalls: number = 0;
+      Object.defineProperty(globalThis, "fetch", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: (async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+          const url: URL = new URL(String(input), "https://mini.test/");
+          if (url.pathname === "/api/auth/precheck") {
+            return Response.json({
+              ok: true,
+              ttlMs: MINI_APP_SESSION_TTL_MS,
+              totpEnabled: false,
+              authMode: "password",
+              sessionValid: false,
+              handshake: expiringOffer,
+            });
+          }
+          loginCalls += 1;
+          return Response.json({ error: "unexpected" }, { status: 500 });
+        }) as typeof fetch,
+      });
+
+      await expect(
+        loginMiniAppWithPassword("correct-secret", "password")
+      ).rejects.toThrow(MINI_APP_INVALID_HANDSHAKE_CODE);
+      expect(loginCalls).toBe(0);
+      setSystemTime();
+      Object.defineProperty(globalThis, "sessionStorage", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: precheckTestEnvironment.sessionStore,
+      });
+    }
+
+    // 4. 服务端返回合法 s2cKey 加密的 200 登录响应但内部 JSON 载荷畸形：fail-closed 抛出 INVALID_ENCRYPTED_PAYLOAD 且不写入会话。
+    const malformedBodies: readonly Record<string, unknown>[] = [
+      {
+        ok: false,
+        sessionToken: validSessionToken,
+        sessionKey: TEST_SESSION_KEY,
+        expiresAt: futureExpiresAt,
+        ttlMs: MINI_APP_SESSION_TTL_MS,
+      },
+      {
+        ok: true,
+        sessionToken: "not-64-hex",
+        sessionKey: TEST_SESSION_KEY,
+        expiresAt: futureExpiresAt,
+        ttlMs: MINI_APP_SESSION_TTL_MS,
+      },
+      {
+        ok: true,
+        sessionToken: validSessionToken,
+        sessionKey: "bad-session-key",
+        expiresAt: futureExpiresAt,
+        ttlMs: MINI_APP_SESSION_TTL_MS,
+      },
+      {
+        ok: true,
+        sessionToken: validSessionToken,
+        sessionKey: TEST_SESSION_KEY,
+        expiresAt: 0,
+        ttlMs: MINI_APP_SESSION_TTL_MS,
+      },
+      {
+        ok: true,
+        sessionToken: validSessionToken,
+        sessionKey: TEST_SESSION_KEY,
+        expiresAt: futureExpiresAt,
+        ttlMs: 0,
+      },
+    ];
+    const loginResponseAad: Uint8Array<ArrayBuffer> = new TextEncoder().encode(
+      MINI_APP_LOGIN_RESPONSE_AAD
+    );
+    for (let idx: number = 0; idx < malformedBodies.length; idx += 1) {
+      clearMiniAppSessionToken();
+      clearPendingMiniAppAuthHandshake();
+      const serverX25519 = await generateMiniAppX25519KeyPair();
+      const handshakeId: string = idx.toString(16).padStart(32, "a");
+      const offerExpiresAt: number = Date.now() + 60_000;
+      const offer: MiniAppAuthHandshakeOffer = {
+        handshakeId,
+        serverPublicKey: serverX25519.publicKeyBase64,
+        expiresAt: offerExpiresAt,
+        signature: await signMiniAppHandshakeOffer(
+          TEST_RUNTIME_SIGNING_KEY_PAIR.privateKey,
+          {
+            handshakeId,
+            serverPublicKey: serverX25519.publicKeyBase64,
+            expiresAt: offerExpiresAt,
+          }
+        ),
+      };
+      const malformedPayload: Record<string, unknown> = malformedBodies[idx]!;
+      Object.defineProperty(globalThis, "fetch", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: (async (
+          input: Parameters<typeof fetch>[0],
+          init?: RequestInit
+        ): Promise<Response> => {
+          const url: URL = new URL(String(input), "https://mini.test/");
+          if (url.pathname === "/api/auth/precheck") {
+            return Response.json({
+              ok: true,
+              ttlMs: MINI_APP_SESSION_TTL_MS,
+              totpEnabled: false,
+              authMode: "password",
+              sessionValid: false,
+              handshake: offer,
+            });
+          }
+          if (url.pathname === "/api/auth/login") {
+            const reqBody: MiniAppEncryptedLoginRequest = JSON.parse(
+              String(init?.body ?? "{}")
+            ) as MiniAppEncryptedLoginRequest;
+            const derived = await deriveMiniAppHandshakeKeys({
+              serverPrivateKey: serverX25519.privateKey,
+              handshakeId: reqBody.handshakeId,
+              serverPublicKeyBase64: serverX25519.publicKeyBase64,
+              clientPublicKeyBase64: reqBody.clientPublicKey,
+            });
+            expect(derived).not.toBeNull();
+            const encryptedRes = await encryptMiniAppEnvelope(
+              derived!.s2cKey,
+              JSON.stringify(malformedPayload),
+              loginResponseAad
+            );
+            return Response.json(encryptedRes, { status: 200 });
+          }
+          return Response.json({ error: "unhandled" }, { status: 404 });
+        }) as typeof fetch,
+      });
+
+      await expect(
+        loginMiniAppWithPassword("correct-secret", "password")
+      ).rejects.toThrow(MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE);
+      expect(readMiniAppSessionToken()).toBe("");
+    }
+  });
+
 });

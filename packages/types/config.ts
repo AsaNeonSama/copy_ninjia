@@ -446,4 +446,6 @@ export interface ConfigUrlPolicy {
   readonly rejectUserInfo: boolean;
   /** 为 true 时拒绝携带 `#fragment` 的 URL。 */
   readonly rejectFragment: boolean;
+  /** 为 true 时拒绝携带 `?query` 查询串的 URL。 */
+  readonly rejectQuery: boolean;
 }

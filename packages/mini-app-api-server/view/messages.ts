@@ -3,7 +3,7 @@ import { VERBATIM_CONTEXT_MAX } from "../../consts/aiChat/memory";
 import {
   MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE,
   MINI_APP_MESSAGES_MAX_PAGE_SIZE,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/features";
 import { getChatState } from "../../infra/chatStateStorage";
 import {
   clampPageSize,

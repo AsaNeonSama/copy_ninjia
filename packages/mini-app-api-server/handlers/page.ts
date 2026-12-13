@@ -4,7 +4,7 @@ import {
   miniAppRejectHtmlHolder,
   miniAppRuntimeSigningKeyHolder,
 } from "../../cache/main/miniApp";
-import { MINI_APP_REJECT_HTML_BODY_TAG } from "../../consts/miniApp";
+import { MINI_APP_REJECT_HTML_BODY_TAG } from "../../consts/miniApp/http";
 import {
   MINI_APP_ED25519_PUBLIC_KEY_BYTES,
   MINI_APP_SERVER_SIGNING_PUBLIC_KEY_PLACEHOLDER,

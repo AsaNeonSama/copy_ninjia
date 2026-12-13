@@ -368,6 +368,48 @@ export async function decodeAndSyncEncryptedMiniAppResponse({
 }
 
 /**
+ * 按大小写不敏感匹配将单个请求头写入目标字典，命中已有同名请求头时保留原大小写键名并覆盖取值。
+ *
+ * @param target 目标请求头字典
+ * @param key 请求头名称
+ * @param value 请求头取值
+ */
+function applyMergedHeaderEntry(
+  target: Record<string, string>,
+  key: string,
+  value: string
+): void {
+  const lowerKey: string = key.toLowerCase();
+  for (const existingKey of Object.keys(target)) {
+    if (existingKey.toLowerCase() === lowerKey) {
+      target[existingKey] = value;
+      return;
+    }
+  }
+  target[key] = value;
+}
+
+/**
+ * 将基础认证请求头与调用方传入的 `RequestInit["headers"]`（`Headers` 实例、键值对数组或普通字典，经 `Headers` 归一化）合并为请求头字典。
+ *
+ * @param baseHeaders 认证与内容类型基础请求头
+ * @param extraHeaders 可选调用方附加请求头
+ * @returns 合并后的请求头键值字典
+ */
+function mergeMiniAppRequestHeaders(
+  baseHeaders: Readonly<Record<string, string>>,
+  extraHeaders?: RequestInit["headers"]
+): Record<string, string> {
+  const merged: Record<string, string> = { ...baseHeaders };
+  if (extraHeaders !== undefined) {
+    new Headers(extraHeaders).forEach((value: string, key: string): void => {
+      applyMergedHeaderEntry(merged, key, value);
+    });
+  }
+  return merged;
+}
+
+/**
  * 调用 Mini App 受会话保护的加密业务 JSON 接口：自动附带 SuperAdmin `initData` 与 45 分钟二次认证会话令牌请求头，
  * 对非空 URL 查询串（`?e=`，AEAD 绑定 `"${method} ${canonicalApiRoutePath}"`）、请求体与响应体执行 AES-256-GCM 会话密钥端到端加解密，
  * 本地缺少会话令牌或密钥时在发出前拦截（认证握手/注销接口由各自模块直接请求，不经过本函数）。
@@ -412,14 +454,14 @@ export async function miniAppFetchJson<T>(
   const response: Response = await fetch(`${prepared.outboundPath}${hashPart}`, {
     ...init,
     ...(outboundBody !== undefined ? { body: outboundBody } : {}),
-    headers: {
-      ...buildMiniAppAuthHeaders(
+    headers: mergeMiniAppRequestHeaders(
+      buildMiniAppAuthHeaders(
         true,
         outboundBody !== undefined ? "application/json" : undefined,
         sentSessionToken
       ),
-      ...(init?.headers as Record<string, string> | undefined),
-    },
+      init?.headers
+    ),
   });
   const payload: unknown = await decodeAndSyncEncryptedMiniAppResponse({
     response,

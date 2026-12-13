@@ -3,6 +3,7 @@
  * 与服务端重合的常量取值保持一致（由 `test/mini-app-frontend/frontendParity.test.ts` 核对）。
  */
 
+import type { JsonHighlightToken } from "../types/miniApp/ui";
 import type {
   MiniAppDynamicConfigFileName,
   MiniAppStaticConfigFileName,
@@ -115,3 +116,63 @@ export const MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX: number = 20;
 
 /** JSON 代码编辑器纵横双向滑条同时可见时纵向滑轨底部为交汇角预留的像素间距。不变量：大于 `MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX` 的正整数。所属模块：`packages/mini-app-frontend/components/JsonCodeEditor.tsx`。 */
 export const MINI_APP_JSON_EDITOR_CORNER_CLEARANCE_PX: number = 24;
+
+/** JSON 词法高亮静态左花括号 Token 常量。不变量：只读对象且 `kind` 为 `"brace"`、`text` 为 `"{"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_LBRACE: Readonly<JsonHighlightToken> = {
+  kind: "brace",
+  text: "{",
+};
+
+/** JSON 词法高亮静态右花括号 Token 常量。不变量：只读对象且 `kind` 为 `"brace"`、`text` 为 `"}"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_RBRACE: Readonly<JsonHighlightToken> = {
+  kind: "brace",
+  text: "}",
+};
+
+/** JSON 词法高亮静态左方括号 Token 常量。不变量：只读对象且 `kind` 为 `"brace"`、`text` 为 `"["`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_LBRACKET: Readonly<JsonHighlightToken> = {
+  kind: "brace",
+  text: "[",
+};
+
+/** JSON 词法高亮静态右方括号 Token 常量。不变量：只读对象且 `kind` 为 `"brace"`、`text` 为 `"]"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_RBRACKET: Readonly<JsonHighlightToken> = {
+  kind: "brace",
+  text: "]",
+};
+
+/** JSON 词法高亮静态冒号 Token 常量。不变量：只读对象且 `kind` 为 `"punct"`、`text` 为 `":"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_COLON: Readonly<JsonHighlightToken> = {
+  kind: "punct",
+  text: ":",
+};
+
+/** JSON 词法高亮静态逗号 Token 常量。不变量：只读对象且 `kind` 为 `"punct"`、`text` 为 `","`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_COMMA: Readonly<JsonHighlightToken> = {
+  kind: "punct",
+  text: ",",
+};
+
+/** JSON 词法高亮静态布尔真字面量 Token 常量。不变量：只读对象且 `kind` 为 `"boolean"`、`text` 为 `"true"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_TRUE: Readonly<JsonHighlightToken> = {
+  kind: "boolean",
+  text: "true",
+};
+
+/** JSON 词法高亮静态布尔假字面量 Token 常量。不变量：只读对象且 `kind` 为 `"boolean"`、`text` 为 `"false"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_FALSE: Readonly<JsonHighlightToken> = {
+  kind: "boolean",
+  text: "false",
+};
+
+/** JSON 词法高亮静态 `null` 字面量 Token 常量。不变量：只读对象且 `kind` 为 `"null"`、`text` 为 `"null"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_NULL: Readonly<JsonHighlightToken> = {
+  kind: "null",
+  text: "null",
+};
+
+/** JSON 词法高亮静态 UTF-8 BOM 非法字符 Token 常量。不变量：只读对象且 `kind` 为 `"invalid"`、`text` 为 `"\ufeff"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
+export const MINI_APP_JSON_TOKEN_BOM: Readonly<JsonHighlightToken> = {
+  kind: "invalid",
+  text: "\ufeff",
+};

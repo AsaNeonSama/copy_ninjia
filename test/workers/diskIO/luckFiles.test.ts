@@ -39,7 +39,7 @@ const {
   LUCK_APPEND_STALL_ALERT_FAILURES,
   LUCK_DEFERRED_DRAW_MAX,
 } = await import("../../../packages/consts/diskIO/appendOnly");
-const { DAILY_LUCK_CACHE_MAX } = await import("../../../packages/consts/luckChallenge");
+const { DAILY_LUCK_CACHE_MAX, LUCK_TIERS } = await import("../../../packages/consts/luckChallenge");
 import type { LuckDrawDiskMessage } from "../../../packages/types/diskIO/messages";
 import type { LuckAppendStalledReply } from "../../../packages/types/diskIO/replies";
 
@@ -600,5 +600,44 @@ describe("diskIO/luckFiles：追加持续失败的停摆诊断", () => {
     await hydrateLuckDay("2026-07-17");
     expect(luckAppendFailures.consecutive).toBe(0);
     expect(luckAppendFailures.alerted).toBeFalse();
+  });
+
+  test("启动恢复严格校验当日运势文件的键名、记录形态、档位名称与概率区间", async () => {
+    mkdirSync(luckDir, { recursive: true });
+    const dayFile: string = join(luckDir, `${DAY}.json`);
+    const tier = LUCK_TIERS[0]!;
+    const [minimum, maximum]: readonly [number, number] = tier.fortunePercentRange;
+
+    // 非规范 luck cache key（含后续合法条目时仍保留首个键错误）
+    await Bun.write(dayFile, JSON.stringify({
+      "bad-key": { label: tier.label, fortunePercent: minimum },
+      "111": { label: tier.label, fortunePercent: minimum },
+    }));
+    await expect(recoverLuckDay(DAY)).rejects.toThrow("$.<key> must be a canonical luck cache key.");
+
+    // 记录结构不符合精确两键 / 数值非有限
+    await Bun.write(dayFile, JSON.stringify({
+      "111": { label: tier.label, fortunePercent: minimum, extra: 1 },
+    }));
+    await expect(recoverLuckDay(DAY)).rejects.toThrow(
+      "$.<record> must be exactly { label: string, fortunePercent: finiteNumber }."
+    );
+
+    // 未知档位名
+    await Bun.write(dayFile, JSON.stringify({
+      "111": { label: "未知档位", fortunePercent: minimum },
+    }));
+    await expect(recoverLuckDay(DAY)).rejects.toThrow("$.<record>.label must be a current luck tier label.");
+
+    // 低于档位下界与高于档位上界
+    await Bun.write(dayFile, JSON.stringify({
+      "111": { label: tier.label, fortunePercent: minimum - 0.01 },
+    }));
+    await expect(recoverLuckDay(DAY)).rejects.toThrow("$.<record>.fortunePercent must be within the selected tier range.");
+
+    await Bun.write(dayFile, JSON.stringify({
+      "111": { label: tier.label, fortunePercent: maximum + 0.01 },
+    }));
+    await expect(recoverLuckDay(DAY)).rejects.toThrow("$.<record>.fortunePercent must be within the selected tier range.");
   });
 });

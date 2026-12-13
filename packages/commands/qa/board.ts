@@ -44,35 +44,54 @@ function renderQaBoardPage(entries: readonly QaEntry[], atmosphere: AtmosphereTe
   };
 }
 
+/** 按页渲染出的单页问答看板结果（含已夹紧页码、总页数与富文本消息）。 */
+export interface RenderedQaBoardPage {
+  /** 夹紧至合法区间后的当前页索引（0 起）。 */
+  readonly page: number;
+  /** 当前条目总数对应的总页数。 */
+  readonly totalPages: number;
+  /** 本页渲染出的带代码块实体富文本消息。 */
+  readonly message: RichTextMessage;
+}
+
 /**
- * 把条目按 QA_QUERY_PAGE_MAX_ENTRIES 条一页装页。
+ * 仅按需渲染指定页（0 起）的问答看板，按 `QA_QUERY_PAGE_MAX_ENTRIES` 切页并只截断与序列化当前页条目。
+ * `entries` 为空时返回 `undefined`；`requestedPage` 超出范围时夹紧至 `[0, totalPages - 1]`。
  *
- * 每页条数与条目长短无关。单页不超出 Telegram 上限的依据见 QA_QUERY_PAGE_MAX_ENTRIES
- * 的 JSDoc。
+ * 每页条数与条目长短无关。单页不超出 Telegram 上限的依据见 QA_QUERY_PAGE_MAX_ENTRIES 的 JSDoc。
  * @param entries 问答条目列表。
+ * @param requestedPage 请求页索引（0 起）。
  * @param atmosphere 语气词表。
- * @returns 分页渲染后的富文本页面数组。
+ * @returns 渲染出的单页结果；条目为空时返回 `undefined`。
  */
-export function buildQaBoardPages(entries: readonly QaEntry[], atmosphere: AtmosphereTexts): readonly RichTextMessage[] {
-  const pages: RichTextMessage[] = [];
-  for (let start: number = 0; start < entries.length; start += QA_QUERY_PAGE_MAX_ENTRIES) {
-    const bucket: QaEntry[] = [];
-    const end: number = Math.min(start + QA_QUERY_PAGE_MAX_ENTRIES, entries.length);
-    for (let index: number = start; index < end; index++) {
-      const entry: QaEntry | undefined = entries[index];
-      if (entry === undefined) continue;
-      bucket.push({
-        q: entry.q,
-        a: truncateWithEllipsis(
-          entry.a,
-          QA_QUERY_ANSWER_PREVIEW_MAX_CHARS,
-          QA_TRUNCATION_MARK
-        ),
-      });
-    }
-    if (bucket.length > 0) pages.push(renderQaBoardPage(bucket, atmosphere));
+export function renderQaBoardPageAt(
+  entries: readonly QaEntry[],
+  requestedPage: number,
+  atmosphere: AtmosphereTexts
+): RenderedQaBoardPage | undefined {
+  if (entries.length === 0) return undefined;
+  const totalPages: number = Math.ceil(entries.length / QA_QUERY_PAGE_MAX_ENTRIES);
+  const page: number = Math.max(0, Math.min(requestedPage, totalPages - 1));
+  const start: number = page * QA_QUERY_PAGE_MAX_ENTRIES;
+  const end: number = Math.min(start + QA_QUERY_PAGE_MAX_ENTRIES, entries.length);
+  const bucket: QaEntry[] = [];
+  for (let index: number = start; index < end; index++) {
+    const entry: QaEntry | undefined = entries[index];
+    if (entry === undefined) continue;
+    bucket.push({
+      q: entry.q,
+      a: truncateWithEllipsis(
+        entry.a,
+        QA_QUERY_ANSWER_PREVIEW_MAX_CHARS,
+        QA_TRUNCATION_MARK
+      ),
+    });
   }
-  return pages;
+  return {
+    page,
+    totalPages,
+    message: renderQaBoardPage(bucket, atmosphere),
+  };
 }
 
 /**
@@ -139,8 +158,8 @@ async function answerClaimedQaBoardCallback(query: CallbackQuery, data: string):
   const entries: QaEntry[] = [];
   if (stored !== undefined) for (const [q, a] of stored) entries.push({ q, a });
   const atmosphere: AtmosphereTexts = chatAtmosphere();
-  const pages: readonly RichTextMessage[] = buildQaBoardPages(entries, atmosphere);
-  if (pages.length === 0) {
+  const rendered: RenderedQaBoardPage | undefined = renderQaBoardPageAt(entries, requested, atmosphere);
+  if (rendered === undefined) {
     // 条目已被删光：就地改成 queryEmpty 并收走翻页条。
     await editMessageText({
       chatId,
@@ -149,16 +168,12 @@ async function answerClaimedQaBoardCallback(query: CallbackQuery, data: string):
     });
     return true;
   }
-  // 页号越界时夹回现有范围。
-  const page: number = Math.min(requested, pages.length - 1);
-  const rendered: RichTextMessage | undefined = pages[page];
-  if (rendered === undefined) return true;
   await editMessageText({
     chatId,
     messageId: boardMessage.message_id,
-    text: rendered.text,
-    entities: rendered.entities,
-    keyboard: buildQaBoardKeyboard(page, pages.length, atmosphere),
+    text: rendered.message.text,
+    entities: rendered.message.entities,
+    keyboard: buildQaBoardKeyboard(rendered.page, rendered.totalPages, atmosphere),
   });
   return true;
 }

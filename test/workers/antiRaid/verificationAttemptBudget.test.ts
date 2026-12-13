@@ -6,7 +6,7 @@ import type { VerificationAttemptPermitResult, VerificationPersistedMessage } fr
 import type { VerificationSnapshot, VerificationSnapshotBase } from "../../../packages/types/antiRaid/verification";
 import type { VerificationEntry } from "../../../packages/types/antiRaid/internal";
 import type { VerificationTerminalState } from "../../../packages/types/states/verification";
-import { isTerminalVerificationState } from "../../../packages/states/verification/shared";
+import { isTerminalVerificationState } from "../../../packages/states/verificationPhase";
 
 const getChatAdministrators: Mock<() => Promise<{ user: { id: number }; is_anonymous: boolean }[]>> = mock(async (): Promise<{ user: { id: number }; is_anonymous: boolean }[]> => []);
 const kickChatMemberWithOutcome: Mock<() => Promise<"kicked">> = mock(async (): Promise<"kicked"> => "kicked");
@@ -313,7 +313,7 @@ describe("Anti-Raid Worker verification attempt budget", (): void => {
       const entry: VerificationEntry = verificationEntries.get(ACK.key)!;
       for (let index: number = 0; index < 2; index++) {
         retryTerminalAttempt({
-          chatId: -1001, userId: 42, state: terminalStateOf(entry), dispatchVerification: runtime.dispatchVerification,
+          chatId: -1001, userId: 42, expectedTokenId: terminalStateOf(entry).tokenId, dispatchVerification: runtime.dispatchVerification,
         });
       }
       const currentTimer: ReturnType<typeof setTimeout> | undefined = entry.timer;
@@ -341,7 +341,7 @@ describe("Anti-Raid Worker verification attempt budget", (): void => {
     });
     const entry: VerificationEntry = verificationEntries.get(ACK.key)!;
     retryTerminalAttempt({
-      chatId: -1001, userId: 42, state: terminalStateOf(entry), dispatchVerification: runtime.dispatchVerification,
+      chatId: -1001, userId: 42, expectedTokenId: terminalStateOf(entry).tokenId, dispatchVerification: runtime.dispatchVerification,
     });
     runtime.handleVerificationPersisted(ACK);
     expect(verificationEntries.has(ACK.key)).toBeFalse();

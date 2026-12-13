@@ -9,8 +9,9 @@ import {
 } from "../../../consts/antiRaid/verification";
 import { cappedExponentialMs } from "../../../libs/backoff";
 import { verificationKey } from "../../../libs/verificationKey";
+import { isTerminalVerificationState } from "../../../states/verificationPhase";
 import type { VerificationDispatcher, VerificationEntry } from "../../../types/antiRaid/internal";
-import type { VerificationEvent, VerificationTerminalState } from "../../../types/states/verification";
+import type { VerificationEvent } from "../../../types/states/verification";
 
 /** `retryTerminalAttempt` 安排入群验证终态动作退避重试的参数。 */
 export interface RetryTerminalAttemptParams {
@@ -18,8 +19,8 @@ export interface RetryTerminalAttemptParams {
   chatId: number;
   /** 目标成员 ID。 */
   userId: number;
-  /** 发起本轮尝试时捕获的终态状态引用；运行态条目状态已变更时跳过重试调度。 */
-  state: VerificationTerminalState;
+  /** 发起本轮尝试时捕获的终态执行令牌编号（`tokenId`）；运行态条目已换代或不再处于终态时跳过重试调度。 */
+  expectedTokenId: number;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
@@ -31,13 +32,22 @@ export interface RetryTerminalAttemptParams {
 export function retryTerminalAttempt({
   chatId,
   userId,
-  state,
+  expectedTokenId,
   dispatchVerification,
 }: RetryTerminalAttemptParams): void {
   const key: string = verificationKey(chatId, userId);
   const entry: VerificationEntry | undefined = verificationEntries.get(key);
-  if (entry?.state !== state) return;
-  dispatchVerification(chatId, userId, { type: "terminalAttemptUnsettled", attemptState: state });
+  if (
+    entry === undefined ||
+    !isTerminalVerificationState(entry.state) ||
+    entry.state.tokenId !== expectedTokenId
+  ) return;
+  const event: Extract<VerificationEvent, { type: "kickRetry" | "terminalPersisted" }> =
+    entry.state.kind === "kickPending" ? { type: "kickRetry" } : { type: "terminalPersisted" };
+  dispatchVerification(chatId, userId, {
+    type: "terminalAttemptUnsettled",
+    attemptTokenId: expectedTokenId,
+  });
   if (entry.timer !== undefined) clearTimeout(entry.timer);
   const delayMs: number = cappedExponentialMs(
     VERIFICATION_TERMINAL_RETRY_MS,
@@ -45,12 +55,10 @@ export function retryTerminalAttempt({
     VERIFICATION_TERMINAL_RETRY_MAX_MS
   );
   entry.terminalRetries += 1;
-  const event: Extract<VerificationEvent, { type: "kickRetry" | "terminalPersisted" }> =
-    state.kind === "kickPending" ? { type: "kickRetry" } : { type: "terminalPersisted" };
   const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
     if (
       verificationEntries.get(key) !== entry ||
-      entry.state !== state ||
+      entry.state.tokenId !== expectedTokenId ||
       entry.timer !== timer
     ) return;
     entry.timer = undefined;

@@ -14,7 +14,7 @@ import type {
   ListAdPackBlacklistPageOptions,
 } from "../../packages/infra/adPackBlacklistStorage";
 import { containsRenderableCommand } from "../../packages/libs/renderableCommand";
-import type { AdPackBlacklistKind, AdPackBlacklistPersistResult } from "../../packages/types/adPackBlacklist";
+import type { AdPackBlacklistKind } from "../../packages/types/adPackBlacklist";
 import type { Atmosphere } from "../../packages/types/atmosphere";
 import { replyCommandNoticeVia } from "../helpers/common";
 import { groupCommandContext } from "../helpers/groupCommandContext";
@@ -30,18 +30,19 @@ const listPageOverride = mock(
   async (options: Readonly<ListAdPackBlacklistPageOptions>): Promise<Readonly<AdPackBlacklistPageSlice>> =>
     defaultListPage(options)
 );
-const persistAddOverride = mock(
-  async (kind: AdPackBlacklistKind, pack: string): Promise<AdPackBlacklistPersistResult> => {
-    if (blacklistStore[kind].has(pack)) return { changed: false, persisted: true };
-    blacklistStore[kind].add(pack);
-    return { changed: true, persisted: true };
-  }
+const addEntryOverride = mock(
+  async (kind: AdPackBlacklistKind, pack: string): Promise<"added" | "exists"> =>
+    defaultAddEntry(kind, pack)
 );
-const persistRemoveOverride = mock(
-  async (kind: AdPackBlacklistKind, pack: string): Promise<AdPackBlacklistPersistResult> => {
-    const deleted = blacklistStore[kind].delete(pack);
-    return { changed: deleted, persisted: true };
-  }
+const removeEntryOverride = mock(
+  async (kind: AdPackBlacklistKind, pack: string): Promise<boolean> =>
+    defaultRemoveEntry(kind, pack)
+);
+const requeueOverride = mock(
+  (_kind: AdPackBlacklistKind, _pack: string): boolean => false
+);
+const confirmWritesOverride = mock(
+  async (_kind: AdPackBlacklistKind, _packs: readonly string[]): Promise<boolean> => true
 );
 
 const delegatedPermissions = new Map<number, Set<string>>();
@@ -87,21 +88,20 @@ function defaultListPage({
   });
 }
 
-function defaultPersistAdd(
+function defaultAddEntry(
   kind: AdPackBlacklistKind,
   pack: string
-): Promise<AdPackBlacklistPersistResult> {
-  if (blacklistStore[kind].has(pack)) return Promise.resolve({ changed: false, persisted: true });
+): Promise<"added" | "exists"> {
+  if (blacklistStore[kind].has(pack)) return Promise.resolve("exists");
   blacklistStore[kind].add(pack);
-  return Promise.resolve({ changed: true, persisted: true });
+  return Promise.resolve("added");
 }
 
-function defaultPersistRemove(
+function defaultRemoveEntry(
   kind: AdPackBlacklistKind,
   pack: string
-): Promise<AdPackBlacklistPersistResult> {
-  const deleted = blacklistStore[kind].delete(pack);
-  return Promise.resolve({ changed: deleted, persisted: true });
+): Promise<boolean> {
+  return Promise.resolve(blacklistStore[kind].delete(pack));
 }
 
 mock.module("../../packages/config/bot", () => ({
@@ -133,10 +133,18 @@ mock.module("../../packages/infra/adPackBlacklistStorage", () => ({
     options: Readonly<ListAdPackBlacklistPageOptions>
   ): Promise<Readonly<AdPackBlacklistPageSlice>> => listPageOverride(options),
   getAdPackBlacklistCount: (kind: AdPackBlacklistKind): number => blacklistStore[kind].size,
-  persistAdPackBlacklistAdd: (kind: AdPackBlacklistKind, pack: string): Promise<AdPackBlacklistPersistResult> =>
-    persistAddOverride(kind, pack),
-  persistAdPackBlacklistRemove: (kind: AdPackBlacklistKind, pack: string): Promise<AdPackBlacklistPersistResult> =>
-    persistRemoveOverride(kind, pack),
+  confirmAdPackBlacklistWritesPersisted: (
+    kind: AdPackBlacklistKind,
+    packs: readonly string[]
+  ): Promise<boolean> => confirmWritesOverride(kind, packs),
+}));
+mock.module("../../packages/infra/adPackBlacklistStorage/write", () => ({
+  addAdPackBlacklistEntry: (kind: AdPackBlacklistKind, pack: string): Promise<"added" | "exists"> =>
+    addEntryOverride(kind, pack),
+  removeAdPackBlacklistEntry: (kind: AdPackBlacklistKind, pack: string): Promise<boolean> =>
+    removeEntryOverride(kind, pack),
+  requeueUnacknowledgedAdPackBlacklistWrite: (kind: AdPackBlacklistKind, pack: string): boolean =>
+    requeueOverride(kind, pack),
 }));
 
 const { handleAdDetectBlacklistCommand } = await import("../../packages/commands/adDetectBlacklist");
@@ -182,10 +190,14 @@ beforeEach(() => {
   getCustomEmojiStickers.mockImplementation(async (): Promise<unknown[]> => []);
   listPageOverride.mockReset();
   listPageOverride.mockImplementation(defaultListPage);
-  persistAddOverride.mockReset();
-  persistAddOverride.mockImplementation(defaultPersistAdd);
-  persistRemoveOverride.mockReset();
-  persistRemoveOverride.mockImplementation(defaultPersistRemove);
+  addEntryOverride.mockReset();
+  addEntryOverride.mockImplementation(defaultAddEntry);
+  removeEntryOverride.mockReset();
+  removeEntryOverride.mockImplementation(defaultRemoveEntry);
+  requeueOverride.mockReset();
+  requeueOverride.mockImplementation((): boolean => false);
+  confirmWritesOverride.mockReset();
+  confirmWritesOverride.mockImplementation(async (): Promise<boolean> => true);
 });
 
 describe("权限校验与基础子命令分派", () => {
@@ -197,8 +209,8 @@ describe("权限校验与基础子命令分派", () => {
     await handleAdDetectBlacklistCommand(blacklistCtx({ userId: 202 }), "emoji", ["remove", "EmojiSpam"]);
 
     expect(blacklistStore.sticker.size).toBe(0);
-    expect(persistAddOverride).not.toHaveBeenCalled();
-    expect(persistRemoveOverride).not.toHaveBeenCalled();
+    expect(addEntryOverride).not.toHaveBeenCalled();
+    expect(removeEntryOverride).not.toHaveBeenCalled();
     expect(loggerOperation).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledTimes(3);
     expect(lastReplyText(sendMessage)).toBe(
@@ -326,7 +338,7 @@ describe("显式 add / remove、去重、大小写保留与全量前置校验", 
       ["AdD", "New_PackA", "Existing_Pack", "New_PackA", "MixedCase_B"]
     );
 
-    expect(persistAddOverride.mock.calls).toEqual([
+    expect(addEntryOverride.mock.calls).toEqual([
       ["sticker", "New_PackA"],
       ["sticker", "Existing_Pack"],
       ["sticker", "MixedCase_B"],
@@ -355,7 +367,7 @@ describe("显式 add / remove、去重、大小写保留与全量前置校验", 
       ["ReMoVe", "New_PackA", "Missing_Pack", "New_PackA"]
     );
 
-    expect(persistRemoveOverride.mock.calls).toEqual([
+    expect(removeEntryOverride.mock.calls).toEqual([
       ["sticker", "New_PackA"],
       ["sticker", "Missing_Pack"],
     ]);
@@ -387,7 +399,7 @@ describe("显式 add / remove、去重、大小写保留与全量前置校验", 
       ["add", "ValidPack_1", "bad-pack!", tooLong]
     );
 
-    expect(persistAddOverride).not.toHaveBeenCalled();
+    expect(addEntryOverride).not.toHaveBeenCalled();
     expect(blacklistStore.sticker.size).toBe(0);
     expect(loggerOperation).not.toHaveBeenCalled();
     expect(lastReplyText(sendMessage)).toBe(
@@ -404,7 +416,7 @@ describe("显式 add / remove、去重、大小写保留与全量前置校验", 
       ["add", "evil\u202epack", "/start", "bad /mute@bot"]
     );
 
-    expect(persistAddOverride).not.toHaveBeenCalled();
+    expect(addEntryOverride).not.toHaveBeenCalled();
     expect(blacklistStore.sticker.size).toBe(0);
     expect(loggerOperation).not.toHaveBeenCalled();
     const reply = lastReplyText(sendMessage);
@@ -439,7 +451,7 @@ describe("回复消息推断（贴纸与自定义表情）", () => {
       "sticker",
       ["add"]
     );
-    expect(persistAddOverride).not.toHaveBeenCalled();
+    expect(addEntryOverride).not.toHaveBeenCalled();
     expect(lastReplyText(sendMessage)).toBe(
       teasingTexts.missingPacks(teasingTexts.kindSticker, "/ad_detect sticker add")
     );
@@ -636,7 +648,7 @@ describe("己方 stickers.json 护栏、落盘警告与存储读写失败", () =
       "sticker",
       ["add", "OtherValidPack", "BotOwnPack"]
     );
-    expect(persistAddOverride).not.toHaveBeenCalled();
+    expect(addEntryOverride).not.toHaveBeenCalled();
     expect(blacklistStore.sticker.size).toBe(0);
     expect(loggerOperation).not.toHaveBeenCalled();
     expect(lastReplyText(sendMessage)).toBe(teasingTexts.ownStickerPacksBlocked("BotOwnPack"));
@@ -646,7 +658,7 @@ describe("己方 stickers.json 护栏、落盘警告与存储读写失败", () =
       "sticker",
       ["add"]
     );
-    expect(persistAddOverride).not.toHaveBeenCalled();
+    expect(addEntryOverride).not.toHaveBeenCalled();
     expect(lastReplyText(sendMessage)).toBe(teasingTexts.ownStickerPacksBlocked("BotOwnPack2"));
 
     // emoji add 允许同名包（stickers.json 仅保护贴纸包）。
@@ -673,13 +685,58 @@ describe("己方 stickers.json 护栏、落盘警告与存储读写失败", () =
     assertAllRepliesAutoDelete();
   });
 
+  test("多包批量变更仅在循环后按本次涉及的目标包执行单次确认，未变化项仅补投未确认条目", async () => {
+    blacklistStore.sticker.add("ExistingUnacked");
+    blacklistStore.sticker.add("ExistingAcked");
+    requeueOverride.mockImplementation(
+      (_kind: AdPackBlacklistKind, pack: string): boolean => pack === "ExistingUnacked"
+    );
+
+    await handleAdDetectBlacklistCommand(
+      blacklistCtx(),
+      "sticker",
+      ["add", "NewPack_1", "NewPack_2", "ExistingUnacked", "ExistingAcked"]
+    );
+
+    expect(addEntryOverride).toHaveBeenCalledTimes(4);
+    expect(requeueOverride).toHaveBeenCalledWith("sticker", "ExistingUnacked");
+    expect(requeueOverride).toHaveBeenCalledWith("sticker", "ExistingAcked");
+    expect(confirmWritesOverride).toHaveBeenCalledTimes(1);
+    expect(confirmWritesOverride).toHaveBeenCalledWith(
+      "sticker",
+      ["NewPack_1", "NewPack_2", "ExistingUnacked"]
+    );
+
+    confirmWritesOverride.mockClear();
+    requeueOverride.mockReset();
+    requeueOverride.mockImplementation((): boolean => false);
+    await handleAdDetectBlacklistCommand(
+      blacklistCtx(),
+      "sticker",
+      ["remove", "NewPack_1", "NewPack_2"]
+    );
+    expect(removeEntryOverride).toHaveBeenCalledTimes(2);
+    expect(confirmWritesOverride).toHaveBeenCalledTimes(1);
+    expect(confirmWritesOverride).toHaveBeenCalledWith("sticker", ["NewPack_1", "NewPack_2"]);
+
+    // 全部未变化且无未确认写入时不触发 flush。
+    confirmWritesOverride.mockClear();
+    await handleAdDetectBlacklistCommand(
+      blacklistCtx(),
+      "sticker",
+      ["remove", "MissingA", "MissingB"]
+    );
+    expect(requeueOverride).toHaveBeenCalledTimes(2);
+    expect(confirmWritesOverride).not.toHaveBeenCalled();
+  });
+
   test("persisted === false 时明确警告落盘未确认并在审计日志标记 persisted: false", async () => {
     const teasingTexts = ATMOSPHERE_TEXTS.teasing.AD_DETECT_BLACKLIST_TEXTS;
-    persistAddOverride.mockResolvedValueOnce({ changed: true, persisted: false });
-    blacklistStore.sticker.add("UnconfirmedPack");
+    confirmWritesOverride.mockResolvedValueOnce(false);
 
     await handleAdDetectBlacklistCommand(blacklistCtx(), "sticker", ["add", "UnconfirmedPack"]);
 
+    expect(confirmWritesOverride).toHaveBeenCalledWith("sticker", ["UnconfirmedPack"]);
     expect(lastReplyText(sendMessage)).toBe(
       [
         teasingTexts.mutationHeader(teasingTexts.kindSticker, 1),
@@ -699,9 +756,46 @@ describe("己方 stickers.json 护栏、落盘警告与存储读写失败", () =
     assertAllRepliesAutoDelete();
   });
 
+  test("刷盘确认抛出异常时记录错误日志、警告落盘未确认并在审计日志标记 persisted: false", async () => {
+    const teasingTexts = ATMOSPHERE_TEXTS.teasing.AD_DETECT_BLACKLIST_TEXTS;
+    const flushError = new Error("disk flush channel closed");
+    confirmWritesOverride.mockRejectedValueOnce(flushError);
+
+    await handleAdDetectBlacklistCommand(blacklistCtx(), "sticker", ["add", "FlushErrorPack"]);
+
+    expect(loggerError).toHaveBeenCalledWith(
+      "Failed to flush ad pack blacklist writes:",
+      {
+        chatId: -1001,
+        actorId: 100,
+        kind: "sticker",
+        action: "add",
+        packs: ["FlushErrorPack"],
+      },
+      flushError
+    );
+    expect(lastReplyText(sendMessage)).toBe(
+      [
+        teasingTexts.mutationHeader(teasingTexts.kindSticker, 1),
+        teasingTexts.addedLine("FlushErrorPack"),
+        teasingTexts.persistUnconfirmedLine,
+      ].join("\n")
+    );
+    expect(loggerOperation).toHaveBeenLastCalledWith("[TelegramCommand] /ad_detect blacklist", {
+      chatId: -1001,
+      actorId: 100,
+      kind: "sticker",
+      action: "add",
+      packs: ["FlushErrorPack"],
+      changed: ["FlushErrorPack"],
+      persisted: false,
+    });
+    assertAllRepliesAutoDelete();
+  });
+
   test("非容量存储异常记录错误日志、回报失败且发出 persisted: false 审计", async () => {
     const storageError = new Error("disk queue refused");
-    persistRemoveOverride.mockRejectedValueOnce(storageError);
+    removeEntryOverride.mockRejectedValueOnce(storageError);
 
     await handleAdDetectBlacklistCommand(blacklistCtx(), "emoji", ["remove", "BrokenPack"]);
 

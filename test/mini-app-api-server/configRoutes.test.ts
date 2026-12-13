@@ -97,10 +97,10 @@ const {
   storeRandomImage,
 } = await import("../../packages/infra/imageGallery");
 const { logger } = await import("../../packages/infra/logger");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   buildMiniAppEnvelopeAad,
   decryptMiniAppText,

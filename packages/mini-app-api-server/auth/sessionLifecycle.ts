@@ -1,5 +1,4 @@
 import {
-  miniAppAuthHandshakes,
   miniAppAuthSessions,
   miniAppAuthSessionWatermark,
   miniAppInFlightHandshakeIds,
@@ -29,6 +28,7 @@ import {
   clearAllMiniAppGalleryDownloadTickets,
   revokeMiniAppGalleryDownloadTicketsForSession,
 } from "./downloadTicket";
+import { clearMiniAppAuthHandshakes } from "./handshake";
 import {
   findLiveMiniAppSessionByLineage,
   findMiniAppAuthSessionMatch,
@@ -79,7 +79,7 @@ export function clearPendingMiniAppSessionKey(sessionToken: string): void {
 export function clearAllMiniAppAuthSessions(): void {
   miniAppAuthSessions.clear();
   miniAppAuthSessionWatermark.nextPurgeAt = Number.POSITIVE_INFINITY;
-  miniAppAuthHandshakes.clear();
+  clearMiniAppAuthHandshakes();
   miniAppInFlightHandshakeIds.clear();
   clearAllMiniAppGalleryDownloadTickets();
 }
@@ -138,7 +138,7 @@ export function revokeOtherMiniAppAuthSessions(
   keepLineageId: string,
   nowMs: number = Date.now()
 ): void {
-  miniAppAuthHandshakes.clear();
+  clearMiniAppAuthHandshakes();
   purgeExpiredAuthSessions(nowMs);
   miniAppAuthSessions.forEach(
     (session: Readonly<MiniAppAuthSession>, token: string): void => {

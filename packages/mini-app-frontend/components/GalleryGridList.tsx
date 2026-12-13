@@ -1,6 +1,6 @@
 import { Fragment, memo, useRef, useState } from "react";
 import type React from "react";
-import { MINI_APP_HOVER_SUPPRESS_RELEASE_DELTA_PX } from "../consts/miniApp";
+import { MINI_APP_HOVER_SUPPRESS_RELEASE_DELTA_PX } from "../consts/miniApp/ui";
 import {
   blurEventCurrentTarget,
   formatGalleryFileSize,

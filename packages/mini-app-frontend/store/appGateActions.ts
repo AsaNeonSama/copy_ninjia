@@ -79,6 +79,7 @@ export function createAppGateActions({
   clearActiveSessionState,
 }: CreateAppGateActionsOptions): MiniAppGateActions {
   let accessRecheckPending: boolean = false;
+  let precheckSeq: number = 0;
 
   const CLOSED_GATE_UI_RESET: Readonly<
     Pick<
@@ -115,6 +116,10 @@ export function createAppGateActions({
       const authAction: MiniAppAuthErrorAction | null =
         classifyMiniAppAuthError(message, metaSource);
       if (authAction === "accessDenied") {
+        // 已处于 checking 时在途预检即为本次重预检，不得作废；其余状态作废旧预检，由 checking 订阅重新发起。
+        if (get().gateState !== "checking") {
+          precheckSeq += 1;
+        }
         accessRecheckPending = true;
         clearToastTimer();
         clearActiveSessionState();
@@ -148,6 +153,7 @@ export function createAppGateActions({
     },
 
     lockSession: (reason: string): void => {
+      precheckSeq += 1;
       accessRecheckPending = false;
       clearActiveSessionState();
       const localizedReason: string = getMiniAppTranslations(
@@ -178,8 +184,12 @@ export function createAppGateActions({
     },
 
     runAccessPrecheck: async (): Promise<void> => {
+      const reqId: number = ++precheckSeq;
       try {
         const result: MiniAppPrecheckResult = await precheckMiniAppAccess();
+        if (reqId !== precheckSeq) {
+          return;
+        }
         accessRecheckPending = false;
         if (!result.ok) {
           set({ deniedDiag: result.diagnostics, gateState: "denied" });
@@ -201,6 +211,9 @@ export function createAppGateActions({
         }
         set({ gateState: "password" });
       } catch (error: unknown) {
+        if (reqId !== precheckSeq) {
+          return;
+        }
         accessRecheckPending = false;
         clearMiniAppSessionToken();
         const message: string = errorMessage(error);
@@ -222,11 +235,15 @@ export function createAppGateActions({
         set({ passwordError: t.gate.passwordEmptyHint });
         return;
       }
+      precheckSeq += 1;
       const startedAt: number = Date.now();
       set({ passwordBusy: true, passwordError: null, langMenuOpen: false });
       try {
         await loginMiniAppWithPassword(trimmed, authMode);
         await waitMinimumLoadingDuration(startedAt);
+        // 登录在途期间因一层拒绝发起的重预检携带的是登录前的会话状态，由本次登录结果取代。
+        precheckSeq += 1;
+        accessRecheckPending = false;
         const localExpiresAt: number = readMiniAppSessionExpiresAt();
         scheduleSessionExpiry(localExpiresAt);
         set({
@@ -285,6 +302,7 @@ export function createAppGateActions({
     },
 
     clearTimers: (): void => {
+      precheckSeq += 1;
       accessRecheckPending = false;
       clearToastTimer();
       clearSessionTimer();

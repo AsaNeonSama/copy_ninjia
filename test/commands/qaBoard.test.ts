@@ -26,7 +26,7 @@ mock.module("../../packages/infra/telegram", () => ({
 
 const {
   buildQaBoardKeyboard,
-  buildQaBoardPages,
+  renderQaBoardPageAt,
   handleQaBoardCallback,
 } = await import("../../packages/commands/qa/board");
 const { chatQaEntries, resetChatQaCache } = await import("../../packages/cache/main/qa");
@@ -73,13 +73,16 @@ beforeEach((): void => {
 });
 
 describe("看板装页", () => {
-  test("装得下就是一页，形状恒为数组", () => {
-    const pages = buildQaBoardPages([{ q: "a", a: "1" }, { q: "b", a: "2" }], ATMOSPHERE_TEXTS.teasing);
+  test("装得下就是一页，形状恒为数组；空列表返回 undefined", () => {
+    expect(renderQaBoardPageAt([], 0, ATMOSPHERE_TEXTS.teasing)).toBeUndefined();
 
-    expect(pages).toHaveLength(1);
-    expect(parsePage(pages[0]!.text, pages[0]!.entities[0]!))
+    const page = renderQaBoardPageAt([{ q: "a", a: "1" }, { q: "b", a: "2" }], 0, ATMOSPHERE_TEXTS.teasing);
+
+    expect(page?.page).toBe(0);
+    expect(page?.totalPages).toBe(1);
+    expect(parsePage(page!.message.text, page!.message.entities[0]!))
       .toEqual([{ q: "a", a: "1" }, { q: "b", a: "2" }]);
-    expect(pages[0]!.entities[0]).toMatchObject({ type: "pre", language: "json" });
+    expect(page!.message.entities[0]).toMatchObject({ type: "pre", language: "json" });
   });
 
   test("超过每页条数就分页，短问答也照样分", () => {
@@ -90,26 +93,31 @@ describe("看板装页", () => {
       a: `答案${index}`,
     }));
 
-    const pages = buildQaBoardPages(entries, ATMOSPHERE_TEXTS.teasing);
+    const first = renderQaBoardPageAt(entries, 0, ATMOSPHERE_TEXTS.teasing)!;
+    const second = renderQaBoardPageAt(entries, 1, ATMOSPHERE_TEXTS.teasing)!;
 
-    expect(pages).toHaveLength(2);
-    expect(parsePage(pages[0]!.text, pages[0]!.entities[0]!) as unknown[])
+    expect(first.totalPages).toBe(2);
+    expect(second.totalPages).toBe(2);
+    expect(parsePage(first.message.text, first.message.entities[0]!) as unknown[])
       .toHaveLength(QA_QUERY_PAGE_MAX_ENTRIES);
-    expect(parsePage(pages[1]!.text, pages[1]!.entities[0]!) as unknown[]).toHaveLength(trailingCount);
-    expect(buildQaBoardKeyboard(0, pages.length, ATMOSPHERE_TEXTS.teasing)).toBeDefined();
+    expect(parsePage(second.message.text, second.message.entities[0]!) as unknown[]).toHaveLength(trailingCount);
+    expect(buildQaBoardKeyboard(first.page, first.totalPages, ATMOSPHERE_TEXTS.teasing)).toBeDefined();
   });
 
-  test("每页恰好装满时不留空页", () => {
+  test("每页恰好装满时不留空页，越界页号自动夹紧", () => {
     const entries = Array.from({ length: QA_QUERY_PAGE_MAX_ENTRIES * 2 }, (
       _unused: unknown,
       index: number
     ) => ({ q: `问题${index}`, a: `答案${index}` }));
 
-    const pages = buildQaBoardPages(entries, ATMOSPHERE_TEXTS.teasing);
+    const first = renderQaBoardPageAt(entries, 0, ATMOSPHERE_TEXTS.teasing)!;
+    const second = renderQaBoardPageAt(entries, 1, ATMOSPHERE_TEXTS.teasing)!;
+    const clamped = renderQaBoardPageAt(entries, 9, ATMOSPHERE_TEXTS.teasing)!;
 
-    expect(pages).toHaveLength(2);
-    for (const page of pages) {
-      expect(parsePage(page.text, page.entities[0]!) as unknown[])
+    expect(first.totalPages).toBe(2);
+    expect(clamped.page).toBe(1);
+    for (const rendered of [first, second]) {
+      expect(parsePage(rendered.message.text, rendered.message.entities[0]!) as unknown[])
         .toHaveLength(QA_QUERY_PAGE_MAX_ENTRIES);
     }
   });
@@ -121,10 +129,10 @@ describe("看板装页", () => {
       a: "答".repeat(CHAT_QA_ANSWER_MAX_CHARS),
     }));
 
-    const pages = buildQaBoardPages(entries, ATMOSPHERE_TEXTS.teasing);
+    const rendered = renderQaBoardPageAt(entries, 0, ATMOSPHERE_TEXTS.teasing)!;
 
-    expect(pages).toHaveLength(1);
-    expect(pages[0]!.text.length).toBeLessThanOrEqual(TELEGRAM_MESSAGE_MAX_CHARS);
+    expect(rendered.totalPages).toBe(1);
+    expect(rendered.message.text.length).toBeLessThanOrEqual(TELEGRAM_MESSAGE_MAX_CHARS);
   });
 
   test("分页不得吞条目：各页拼起来与入参等长", () => {
@@ -141,14 +149,14 @@ describe("看板装页", () => {
         a: "长".repeat(QA_QUERY_ANSWER_PREVIEW_MAX_CHARS),
       }));
 
-      const pages = buildQaBoardPages(entries, ATMOSPHERE_TEXTS.teasing);
-
-      expect(pages).toHaveLength(Math.ceil(count / QA_QUERY_PAGE_MAX_ENTRIES));
-      const total: number = pages.reduce(
-        (sum: number, page): number =>
-          sum + (parsePage(page.text, page.entities[0]!) as unknown[]).length,
-        0
-      );
+      const expectedPages: number = Math.ceil(count / QA_QUERY_PAGE_MAX_ENTRIES);
+      let total: number = 0;
+      for (let pageIndex: number = 0; pageIndex < expectedPages; pageIndex++) {
+        const rendered = renderQaBoardPageAt(entries, pageIndex, ATMOSPHERE_TEXTS.teasing)!;
+        expect(rendered.page).toBe(pageIndex);
+        expect(rendered.totalPages).toBe(expectedPages);
+        total += (parsePage(rendered.message.text, rendered.message.entities[0]!) as unknown[]).length;
+      }
       expect(total).toBe(count);
     }
   });
@@ -157,8 +165,8 @@ describe("看板装页", () => {
     const question: string = "问".repeat(200);
     const answer: string = "答".repeat(QA_QUERY_ANSWER_PREVIEW_MAX_CHARS + 100);
 
-    const pages = buildQaBoardPages([{ q: question, a: answer }], ATMOSPHERE_TEXTS.teasing);
-    const parsed = parsePage(pages[0]!.text, pages[0]!.entities[0]!) as { q: string; a: string }[];
+    const rendered = renderQaBoardPageAt([{ q: question, a: answer }], 0, ATMOSPHERE_TEXTS.teasing)!;
+    const parsed = parsePage(rendered.message.text, rendered.message.entities[0]!) as { q: string; a: string }[];
 
     // 问题是 /qa remove 的入参，看板里的问题一字不改。
     expect(parsed[0]!.q).toBe(question);
@@ -167,15 +175,15 @@ describe("看板装页", () => {
   });
 
   test("没到上限的答案原样保留，不补省略号", () => {
-    const pages = buildQaBoardPages([{ q: "a", a: "点置顶" }], ATMOSPHERE_TEXTS.teasing);
-    const parsed = parsePage(pages[0]!.text, pages[0]!.entities[0]!) as { a: string }[];
+    const rendered = renderQaBoardPageAt([{ q: "a", a: "点置顶" }], 0, ATMOSPHERE_TEXTS.teasing)!;
+    const parsed = parsePage(rendered.message.text, rendered.message.entities[0]!) as { a: string }[];
 
     expect(parsed[0]!.a).toBe("点置顶");
   });
 
   test("代码块答案在看板上按字面围栏显示", () => {
-    const pages = buildQaBoardPages([{ q: "a", a: "```json\n[]\n```" }], ATMOSPHERE_TEXTS.teasing);
-    const parsed = parsePage(pages[0]!.text, pages[0]!.entities[0]!) as { a: string }[];
+    const rendered = renderQaBoardPageAt([{ q: "a", a: "```json\n[]\n```" }], 0, ATMOSPHERE_TEXTS.teasing)!;
+    const parsed = parsePage(rendered.message.text, rendered.message.entities[0]!) as { a: string }[];
 
     expect(parsed[0]!.a).toBe("```json\n[]\n```");
   });

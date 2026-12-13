@@ -1,6 +1,7 @@
 /**
- * Mini App 前端凭据水合、IndexedDB 故障回退、预检竞态边界与临时 ECDH/Ed25519 密钥错误分支测试：
- * - `libs/sessionKeyStorage.ts`：IndexedDB 缺省、`open` 抛错/报错/阻塞、`transaction` 抛错、事务中断、`db.close()` 异常与损坏记录容错；
+ * Mini App 前端凭据水合、IndexedDB 故障回退、基础编解码/密钥校验、预检竞态边界与临时 ECDH/Ed25519 密钥错误分支测试：
+ * - `libs/sessionKeyStorage.ts`：IndexedDB 缺省、`indexedDB` getter 抛错拒绝不污染串行队列、`open` 抛错/报错/阻塞、`transaction` 抛错、事务中断、`db.close()` 异常与损坏记录容错；
+ * - `libs/crypto.ts`：纯 JS Base64 回退第 4 六位非法拒绝、非法十六进制密钥导入拒绝、有效 AES-GCM 解封出非 64 位十六进制明文 fail-closed 拒绝；
  * - `libs/credentials.ts`：Web Storage 读写抛错、非法令牌/密钥、密钥导入失败、并发水合单飞与世代切变作废；
  * - `api/authPrecheck.ts`：诊断字段解析、存储异常防循环守卫、在途被新会话取代与过期握手拒绝；
  * - `libs/handshakeCrypto.ts` & `libs/signingKey.ts`：低阶全零共享密钥、WebCrypto 缺失/`NotSupportedError` 与各类畸形入参拒绝。
@@ -19,6 +20,7 @@ import {
   MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY,
 } from "../../packages/mini-app-frontend/consts/miniApp";
 import {
+  MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_INVALID_HANDSHAKE_CODE,
   MINI_APP_WEBCRYPTO_UNSUPPORTED_CODE,
 } from "../../packages/mini-app-frontend/consts/miniAppCrypto";
@@ -32,8 +34,12 @@ import {
   setMiniAppSessionToken,
 } from "../../packages/mini-app-frontend/libs/credentials";
 import {
+  base64ToBytes,
   bytesToBase64,
+  encodeUtf8Bytes,
+  encryptMiniAppPayload,
   importMiniAppAesGcmKey,
+  unsealRotatedSessionKey,
 } from "../../packages/mini-app-frontend/libs/crypto";
 import {
   deriveClientMiniAppHandshakeKeys,
@@ -753,5 +759,78 @@ describe("Mini App 前端预检与握手加密边界分支", () => {
         Reflect.deleteProperty(globalThis, "crypto");
       }
     }
+  });
+
+  test("crypto.ts 纯 JS Base64 第 4 六位非法、非法十六进制密钥导入与解封非 64 位十六进制密钥均 fail-closed 拒绝", async () => {
+    // 1. 纯 JS Base64 回退路径遇到第 4 个六位字符非法（前 3 字符均合法）抛出 INVALID_ENCRYPTED_PAYLOAD。
+    const origFromBase64: PropertyDescriptor | undefined = Reflect.getOwnPropertyDescriptor(
+      Uint8Array,
+      "fromBase64"
+    );
+    try {
+      Object.defineProperty(Uint8Array, "fromBase64", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      expect((): Uint8Array => base64ToBytes("AAA!")).toThrow(
+        MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE
+      );
+      expect((): Uint8Array => base64ToBytes("AAAA123?")).toThrow(
+        MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE
+      );
+    } finally {
+      if (origFromBase64 !== undefined) {
+        Object.defineProperty(Uint8Array, "fromBase64", origFromBase64);
+      } else {
+        Reflect.deleteProperty(Uint8Array, "fromBase64");
+      }
+    }
+
+    // 2. importMiniAppAesGcmKey 拒绝长度不符或含非十六进制字符的密钥文本。
+    for (const badHexKey of ["", "abcd", "g".repeat(64), `${TEST_SESSION_KEY}00`]) {
+      await expect(importMiniAppAesGcmKey(badHexKey)).rejects.toThrow(
+        MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE
+      );
+    }
+
+    // 3. unsealRotatedSessionKey 经合法 AES-GCM 解密并通过 AAD 认证后，若明文不是合法 64 位十六进制密钥仍 fail-closed 拒绝。
+    const currentKey: CryptoKey = await importMiniAppAesGcmKey(TEST_SESSION_KEY);
+    const refreshedToken: string = "c".repeat(64);
+    const nonHexEncrypted = await encryptMiniAppPayload(
+      currentKey,
+      "not-a-valid-64-hex-rotated-key!!",
+      encodeUtf8Bytes(refreshedToken)
+    );
+    const malformedSealedHeader: string = `${nonHexEncrypted.iv}.${nonHexEncrypted.payload}`;
+    await expect(
+      unsealRotatedSessionKey(currentKey, malformedSealedHeader, refreshedToken)
+    ).rejects.toThrow(MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE);
+  });
+
+  test("sessionKeyStorage 在 indexedDB 访问直接抛出异常拒绝时安全返回回退值且不污染后续串行队列", async () => {
+    const validToken: string = "d".repeat(64);
+    const cryptoKey: CryptoKey = await importMiniAppAesGcmKey(TEST_SESSION_KEY);
+
+    // 模拟受限沙箱 iframe 访问 globalThis.indexedDB 直接抛 SecurityError，使 withSessionKeyObjectStore 返回 rejected Promise。
+    Object.defineProperty(globalThis, "indexedDB", {
+      configurable: true,
+      enumerable: true,
+      get(): never {
+        throw new DOMException("Access to indexedDB denied", "SecurityError");
+      },
+    });
+
+    expect(await loadPersistedMiniAppSessionKey()).toBeNull();
+    await expect(persistMiniAppSessionKey(validToken, cryptoKey)).resolves.toBeUndefined();
+    await expect(clearPersistedMiniAppSessionKey()).resolves.toBeUndefined();
+
+    // 恢复正常 IndexedDB 后，串行链 sessionKeyStorageChain 仍保持健康，可正常落盘并读回同代配对。
+    setGlobal("indexedDB", createInMemoryIdbFactory());
+    await persistMiniAppSessionKey(validToken, cryptoKey);
+    const persisted = await loadPersistedMiniAppSessionKey();
+    expect(persisted).not.toBeNull();
+    expect(persisted?.token).toBe(validToken);
+    expect(persisted?.cryptoKey).toBe(cryptoKey);
   });
 });

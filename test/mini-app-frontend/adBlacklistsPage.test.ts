@@ -35,7 +35,14 @@ import {
 import { formatEnAdBlacklistServerNotice } from "../../packages/mini-app-frontend/i18n/adBlacklists/en";
 import { formatJaAdBlacklistServerNotice } from "../../packages/mini-app-frontend/i18n/adBlacklists/ja";
 import { formatZhAdBlacklistServerNotice } from "../../packages/mini-app-frontend/i18n/adBlacklists/zh";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
+import {
+  clearMiniAppSessionToken,
+} from "../../packages/mini-app-frontend/libs/credentials";
+import {
+  flushActFakeTimersUntil,
+  flushUntil,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
 import {
   AdBlacklistsPage,
   buildAdBlacklistPackUrl,
@@ -139,15 +146,6 @@ function mockMutationRes(
   );
 }
 
-async function flushIo(): Promise<void> {
-  for (let i: number = 0; i < 8; i += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-}
-
 async function withMountedAdBlacklistsPage(
   store: MiniAppAdBlacklistsStore,
   run: (
@@ -163,16 +161,22 @@ async function withMountedAdBlacklistsPage(
 
     const settle = async (extraMs: number = 0): Promise<void> => {
       await act(async (): Promise<void> => {
-        await flushIo();
-        jest.advanceTimersByTime(
-          Math.max(
-            MINI_APP_MIN_LOADING_MS,
-            MINI_APP_CONFIRM_CLOSE_ANIMATION_MS,
-            extraMs
-          ) + 20
-        );
-        await flushIo();
+        await yieldImmediate();
       });
+      await flushActFakeTimersUntil(
+        (): boolean => {
+          const state = store.getState();
+          const confirmSettled: boolean =
+            useMiniAppStore.getState().confirmModal !== null ||
+            findElements(container, (node): boolean => hasClass(node, "confirm-dialog")).length === 0;
+          return !state.loadingList && !state.busyAction && confirmSettled;
+        },
+        Math.max(
+          MINI_APP_MIN_LOADING_MS,
+          MINI_APP_CONFIRM_CLOSE_ANIMATION_MS,
+          extraMs
+        ) + 20
+      );
     };
 
     try {
@@ -683,19 +687,25 @@ describe("AdBlacklistsPage 挂载交互、防抖搜索、校验添加、确认�
 
     // 乱序请求：先发起的慢请求携带 401，被新请求覆盖时仍触发门禁锁定。
     useMiniAppStore.setState({ gateState: "unlocked" });
+    const staleEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     const staleGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
     let seq: number = 0;
     route("GET /api/ad-blacklists", (): Response | Promise<Response> => {
       seq += 1;
-      return seq === 1 ? staleGate.promise : mockListRes(["fresh_pack"]);
+      if (seq === 1) {
+        staleEntered.resolve();
+        return staleGate.promise;
+      }
+      return mockListRes(["fresh_pack"]);
     });
 
-    const stalePromise: Promise<void> = store.getState().loadCurrentList(true);
-    const freshPromise: Promise<void> = store.getState().loadCurrentList(true);
-    await freshPromise;
+    const stalePromise: Promise<boolean> = store.getState().loadCurrentList(true);
+    await staleEntered.promise;
+    const freshPromise: Promise<boolean> = store.getState().loadCurrentList(true);
+    expect(await freshPromise).toBeTrue();
     expect(store.getState().stickerPage?.items[0]?.pack).toBe("fresh_pack");
     staleGate.resolve(jsonRes({ code: "PASSWORD_REQUIRED", error: "expired" }, 401));
-    await stalePromise;
+    expect(await stalePromise).toBeFalse();
     expect(useMiniAppStore.getState().gateState).toBe("password");
   });
 
@@ -804,7 +814,7 @@ describe("AdBlacklistsPage 挂载交互、防抖搜索、校验添加、确认�
 
     useMiniAppStore.getState().resolveConfirm(true);
     await removePromise;
-    await flushIo();
+    await flushUntil((): boolean => postBodies.length === 1);
     expect(postBodies).toEqual([
       { kind: "sticker", pack: "concurrent_pack", enabled: true },
     ]);

@@ -23,7 +23,7 @@ import {
 import {
   createMiniAppBunRoutes,
   handleMiniAppHttpRequest,
-} from "../../packages/mini-app-api-server";
+} from "../../packages/mini-app-api-server/server/register";
 import { ensureMiniAppRuntimeSigningKeyPair } from "../../packages/mini-app-api-server/auth/handshake";
 import { extractSessionToken } from "../../packages/mini-app-api-server/libs/request";
 import { normalizeRoutePathname } from "../../packages/mini-app-api-server/libs/routePath";

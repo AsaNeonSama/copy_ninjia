@@ -68,7 +68,7 @@ import {
   replayBotPermissions,
   replayChatKinds,
 } from "./replay";
-import { isTerminalVerificationPhase } from "../../states/verification/shared";
+import { isTerminalVerificationPhase } from "../../states/verificationPhase";
 
 /**
  * Anti-Raid 专属进程级许可与 Telegram 能力共用既有双工边界；
@@ -138,7 +138,7 @@ const {
     url: ANTI_RAID_WORKER_URL,
     label: "Anti-raid guard Worker",
     giveUpConsequence:
-      "join verification and anti-raid features will silently stay disabled until the process restarts.",
+      "stopping the process for a supervised restart so join verification and anti-raid features can recover.",
     handleRequest: handleAntiRaidWorkerRequest,
     responseTransfer: antiRaidWorkerResponseTransfer,
     onEvent: (event: AntiRaidWorkerEvent): void => {

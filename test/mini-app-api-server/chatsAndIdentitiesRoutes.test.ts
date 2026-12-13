@@ -74,10 +74,10 @@ const {
   CHAT_QA_QUESTION_MAX_CHARS,
 } = await import("../../packages/consts/qa");
 const { getOrCreateChatState } = await import("../../packages/infra/chatStateStorage");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   createSuperAdminHeaders,
   dispatchMiniAppTestRequest: handleMiniAppHttpRequest,

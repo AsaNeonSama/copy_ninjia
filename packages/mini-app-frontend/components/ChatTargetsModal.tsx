@@ -3,14 +3,17 @@ import type React from "react";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import {
+  MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS,
+  MINI_APP_TARGETS_MODAL_CLOSE_MS,
+} from "../consts/miniApp/animation";
+import {
   CHAT_QA_MAX_PER_CHAT,
   DELETE_MESSAGE_CHAT_TARGET_MAX,
   MINI_APP_CHAT_TARGET_KINDS,
-  MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS,
-  MINI_APP_TARGETS_MODAL_CLOSE_MS,
   TRANSLATE_CHAT_USER_LIMIT,
-} from "../consts/miniApp";
+} from "../consts/miniApp/chats";
 import { getMiniAppTranslations } from "../i18n";
+import { useModalEscapeKey } from "../libs/useModalEscapeKey";
 import { CloseSvgIcon, PlusSvgIcon, RefreshSvgIcon } from "../resource";
 import { useMiniAppStore } from "../store/app";
 import type { MiniAppUiStoreState } from "../store/app";
@@ -34,7 +37,6 @@ import {
   readElementBodyHeight,
   scrollModalBodyToTop,
   TabHeightSizer,
-  useModalBodyScrollLock,
 } from "./animations/TabHeightSizer";
 import type {
   MeasurableBodyElement,
@@ -739,7 +741,7 @@ function ChatTargetsModalDialog({
 
 /**
  * 渲染受管群详情页的「目标与问答」管理弹窗，支持查看、新增与删除问答对、删发言目标和翻译目标。
- * 外框消费 `ChatTargetsModalShellSlice`，顶部表单与列表子面板各自按切片订阅 `store`；关闭弹窗、离开详情或切群时保留快照完成退场动画，翻译语言下拉的外部点击遮罩与弹窗面板同级挂载于遮罩层内。
+ * 外框消费 `ChatTargetsModalShellSlice`，顶部表单与列表子面板各自按切片订阅 `store`；关闭弹窗、离开详情或切群时保留快照完成退场动画，支持按下 `Escape` 键收起展开的语言下拉或关闭弹窗（确认弹窗打开或变更进行中时忽略），翻译语言下拉的外部点击遮罩与弹窗面板同级挂载于遮罩层内。
  *
  * @param props 组件属性
  * @returns React 节点或 `null`
@@ -807,7 +809,22 @@ export function ChatTargetsModal({
 
   const isModalOpen: boolean =
     displayModalKind !== null && displayChatDetail !== null;
-  useModalBodyScrollLock(isModalOpen);
+  const handleEscape: () => boolean = useCallback((): boolean => {
+    if (
+      useMiniAppStore.getState().confirmModal !== null ||
+      store.getState().mutatingTargets
+    ) {
+      return false;
+    }
+    const currentState: MiniAppChatsStoreState = store.getState();
+    if (currentState.translateLangMenuOpen) {
+      currentState.closeTranslateLangMenu();
+      return true;
+    }
+    currentState.closeTargetsModal();
+    return true;
+  }, [store]);
+  useModalEscapeKey(isModalActive, handleEscape);
   useEffect((): void => {
     syncChatTargetsModalCloseReset({
       isModalOpen,

@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type React from "react";
 import {
   MINI_APP_ANIMATION_FRAME_STEP_MS,
-  MINI_APP_BATCH_KICK_MAX_HOURS,
-  MINI_APP_BATCH_KICK_MIN_HOURS,
   MINI_APP_BATCH_KICK_RANGE_ANIMATION_MS,
   MINI_APP_FLIP_COLLAPSE_EASING_POINTS,
   MINI_APP_RANGE_ADVANCE_REMAINING_THRESHOLD,
@@ -16,7 +14,11 @@ import {
   MINI_APP_RANGE_SPRING_BOUNDARY_DAMPING,
   MINI_APP_RANGE_SPRING_SPLIT_PROGRESS,
   MINI_APP_RANGE_VALUE_EPSILON,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/animation";
+import {
+  MINI_APP_BATCH_KICK_MAX_HOURS,
+  MINI_APP_BATCH_KICK_MIN_HOURS,
+} from "../../consts/miniApp/chats";
 import { evaluateCubicBezierEase, getFrameMotionHost } from "./frameMotion";
 import type { FrameMotionHost } from "./frameMotion";
 

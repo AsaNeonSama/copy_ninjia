@@ -46,6 +46,11 @@ import {
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  flushActFakeTimersUntil,
+  flushActUntil,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
 
 type RouteHandler = (
   url: URL,
@@ -82,15 +87,6 @@ function findByClass(root: MiniDomNode, className: string): MiniDomNode {
   return findElements(root, (node): boolean => hasClass(node, className))[0]!;
 }
 
-async function flushIo(): Promise<void> {
-  for (let i: number = 0; i < 8; i += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-}
-
 async function withMountedPage(
   store: MiniAppAdBlacklistsStore,
   run: (
@@ -105,15 +101,29 @@ async function withMountedPage(
     const root: Root = createRoot(container as unknown as Element);
 
     const settle = async (extraMs: number = 0): Promise<void> => {
-      for (let round: number = 0; round < 2; round += 1) {
-        await act(async (): Promise<void> => {
-          await flushIo();
-          jest.advanceTimersByTime(
-            Math.max(MINI_APP_MIN_LOADING_MS, MINI_APP_TARGETS_MODAL_CLOSE_MS, extraMs) + 40
+      await act(async (): Promise<void> => {
+        await yieldImmediate();
+      });
+      await flushActFakeTimersUntil(
+        (): boolean => {
+          const state = store.getState();
+          const modalSettled: boolean =
+            state.previewTarget !== null ||
+            findElements(
+              container,
+              (node): boolean => hasClass(node, "ad-blacklist-preview-modal")
+            ).length === 0;
+          return (
+            !state.loadingList &&
+            !state.busyAction &&
+            !state.previewLoadingMeta &&
+            !state.previewLoadingImages &&
+            !state.previewLoadingMore &&
+            modalSettled
           );
-          await flushIo();
-        });
-      }
+        },
+        Math.max(MINI_APP_MIN_LOADING_MS, MINI_APP_TARGETS_MODAL_CLOSE_MS, extraMs) + 40
+      );
     };
 
     try {
@@ -239,9 +249,7 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
         act((): void => {
           packButton.triggerClick();
         });
-        await act(async (): Promise<void> => {
-          await flushIo();
-        });
+        await flushActUntil((): boolean => previewRequests.length === 1);
         expect(findElements(container, (node): boolean => hasClass(node, "ad-blacklist-preview-modal"))).toHaveLength(1);
         expect(findElements(container, (node): boolean => hasClass(node, "ad-blacklist-preview-meta-loading"))).toHaveLength(1);
         expect(findElements(container, (node): boolean => hasClass(node, "loading-dots-wave"))).toHaveLength(1);
@@ -279,9 +287,12 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
           } satisfies MiniAppAdBlacklistPreviewResponse)
         );
         pendingMetaGate = null;
-        await act(async (): Promise<void> => {
-          await flushIo();
-        });
+        await flushActUntil(
+          (): boolean =>
+            !store.getState().previewLoadingMeta &&
+            store.getState().previewLoadingImages &&
+            previewRequests.length === 2
+        );
 
         expect(store.getState().previewLoadingMeta).toBeFalse();
         expect(store.getState().previewLoadingImages).toBeTrue();
@@ -343,9 +354,9 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
         act((): void => {
           findByClass(container, "ad-blacklist-preview-more-btn").triggerClick();
         });
-        await act(async (): Promise<void> => {
-          await flushIo();
-        });
+        await flushActUntil(
+          (): boolean => store.getState().previewLoadingMore && previewRequests.length === 3
+        );
         expect(findElements(container, (node): boolean => hasClass(node, "gallery-img-skeleton"))).toHaveLength(2);
         expect(findElements(container, (node): boolean => hasClass(node, "ad-blacklist-preview-tile"))).toHaveLength(4);
 
@@ -396,9 +407,11 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
         act((): void => {
           findButtonByText(container, zh.adBlacklists.previewCopyLinkButton)?.triggerClick();
         });
-        await act(async (): Promise<void> => {
-          await flushIo();
-        });
+        await flushActUntil(
+          (): boolean =>
+            copiedTexts.length === 1 &&
+            useMiniAppStore.getState().toastText === zh.adBlacklists.previewLinkCopiedToast
+        );
         expect(copiedTexts).toEqual(["https://t.me/addemoji/gfedfsedaff"]);
         expect(useMiniAppStore.getState().toastText).toBe(zh.adBlacklists.previewLinkCopiedToast);
 
@@ -517,9 +530,7 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
       act((): void => {
         slowPromise = store.getState().openPreview("pack_slow");
       });
-      await act(async (): Promise<void> => {
-        await flushIo();
-      });
+      await flushActUntil((): boolean => staleGates.length === 1);
       const slowSignal: AbortSignal | undefined = observedSignals.at(-1);
       expect(slowSignal?.aborted).toBeFalse();
 
@@ -551,9 +562,7 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
       act((): void => {
         unmountPromise = store.getState().openPreview("pack_slow");
       });
-      await act(async (): Promise<void> => {
-        await flushIo();
-      });
+      await flushActUntil((): boolean => observedSignals.length === prevSignalCount + 1);
       expect(observedSignals.length).toBe(prevSignalCount + 1);
       unmountSignal = observedSignals.at(-1);
       expect(unmountSignal?.aborted).toBeFalse();
@@ -580,5 +589,64 @@ describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", ()
       expect(t.adBlacklists.previewCopyLinkButton.length).toBeGreaterThan(0);
       expect(t.adBlacklists.previewOpenTelegramButton.length).toBeGreaterThan(0);
     }
+  });
+
+  test("AdBlacklistPreviewModal 叠加 ConfirmModal 时 Escape 优先关闭确认弹窗，再按 Escape 关闭预览弹窗", async () => {
+    route("GET /api/ad-blacklists", (): Response => mockListRes(["pack_esc"]));
+    route("GET /api/ad-blacklists/preview", (): Response =>
+      jsonRes({
+        kind: "sticker",
+        pack: "pack_esc",
+        title: "Escape Priority Pack",
+        stickerType: "regular",
+        totalCount: 0,
+        offset: 0,
+        hasMore: false,
+        nextOffset: 0,
+        items: [],
+      } satisfies MiniAppAdBlacklistPreviewResponse));
+
+    const store: MiniAppAdBlacklistsStore = createAdBlacklistsStore();
+    await withMountedPage(store, async (container, settle): Promise<void> => {
+      await settle();
+
+      let openPromise!: Promise<void>;
+      act((): void => {
+        openPromise = store.getState().openPreview("pack_esc");
+      });
+      await settle();
+      await openPromise;
+      expect(store.getState().previewTarget?.pack).toBe("pack_esc");
+
+      const dispatchEscape = async (): Promise<void> => {
+        let defaultPrevented: boolean = false;
+        const event = {
+          key: "Escape",
+          get defaultPrevented(): boolean {
+            return defaultPrevented;
+          },
+          preventDefault: (): void => {
+            defaultPrevented = true;
+          },
+        };
+        await act(async (): Promise<void> => {
+          container.ownerDocument.dispatchListeners("keydown", event);
+        });
+      };
+
+      // 1. 叠加打开 ConfirmModal 时，按下 Escape 仅取消确认弹窗，预览弹窗保持打开。
+      let confirmPromise: Promise<boolean> = Promise.resolve(true);
+      await act(async (): Promise<void> => {
+        confirmPromise = useMiniAppStore.getState().requestConfirm("confirm?");
+      });
+      await dispatchEscape();
+      expect(await confirmPromise).toBeFalse();
+      expect(useMiniAppStore.getState().confirmModal).toBeNull();
+      expect(store.getState().previewTarget?.pack).toBe("pack_esc");
+
+      // 2. 确认弹窗关闭后再次按下 Escape，正常关闭预览弹窗。
+      await dispatchEscape();
+      expect(store.getState().previewTarget).toBeNull();
+    });
   });
 });

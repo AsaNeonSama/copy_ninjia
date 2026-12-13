@@ -1,4 +1,4 @@
-import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp";
+import { MINI_APP_API_AUTH_POLICY } from "../../consts/miniApp/auth";
 import { MINI_APP_CONFIG_SAVE_AUTH_POLICY } from "../../consts/miniAppCrypto";
 import type {
   MiniAppBunRouteTable,
@@ -20,7 +20,7 @@ export const MINI_APP_CONFIGS_BUN_ROUTES: MiniAppBunRouteTable = {
   "/api/configs": {
     GET: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
-      (): Promise<Response> => handleGetConfigsRoute()
+      handleGetConfigsRoute
     ),
   },
   "/api/configs/file": {
@@ -34,13 +34,13 @@ export const MINI_APP_CONFIGS_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_CONFIG_SAVE_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostConfigSaveRoute(ctx.request)
+        handlePostConfigSaveRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/configs/restart": {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
-      (): Promise<Response> => handlePostConfigRestartRoute()
+      handlePostConfigRestartRoute
     ),
   },
 };

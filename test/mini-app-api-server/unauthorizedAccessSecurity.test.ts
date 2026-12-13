@@ -76,14 +76,24 @@ const { getOrCreateChatState } = await import("../../packages/infra/chatStateSto
 const { generateMiniAppTotpCodeAt } = await import("../../packages/libs/miniAppTotp");
 const { sealMiniAppQuery } = await import("../../packages/mini-app-frontend/libs/crypto");
 const {
-  createMiniAppBunRoutes,
-  getMiniAppPickerResult,
-  handleMiniAppSharedMessage,
-  issueMiniAppAuthSession,
-  prepareMiniAppPicker,
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
+const { prepareMiniAppPicker } = await import(
+  "../../packages/mini-app-api-server/picker/prepare"
+);
+const { getMiniAppPickerResult } = await import(
+  "../../packages/mini-app-api-server/picker/sessions"
+);
+const { handleMiniAppSharedMessage } = await import(
+  "../../packages/mini-app-api-server/picker/sharedMessage"
+);
+const { createMiniAppBunRoutes } = await import(
+  "../../packages/mini-app-api-server/server/register"
+);
 const { revokeOtherMiniAppAuthSessions } = await import(
   "../../packages/mini-app-api-server/auth/session"
 );
@@ -912,6 +922,19 @@ describe("Mini App 服务端未授权访问全路由安全矩阵", () => {
     const encodedApiRes: Response = await sendSecurityRequest({ path: "/%61pi/status", headers: freshAdminHeaders });
     expect(encodedApiRes.status).toBe(404);
     expect(await encodedApiRes.json()).toEqual({ error: "Not found" });
+
+    // 受保护图片后缀路径（含 DELETE）一律经 MINI_APP_PROTECTED_ASSET_AUTH_POLICY 鉴权：未认证 401，已认证 404 Resource not found。
+    for (const protectedAssetPath of ["/secret.png", "/nested/vector.svg"]) {
+      await assertBlockedDiagnostics(await sendSecurityRequest({ path: protectedAssetPath, method: "DELETE" }), 401, "MISSING_INIT_DATA");
+      await assertBlockedDiagnostics(
+        await sendSecurityRequest({ path: protectedAssetPath, method: "DELETE", headers: { [MINI_APP_INIT_DATA_HEADER]: validInitData } }),
+        401,
+        "PASSWORD_REQUIRED"
+      );
+      const authDeleteAssetRes: Response = await sendSecurityRequest({ path: protectedAssetPath, method: "DELETE", headers: freshAdminHeaders });
+      expect(authDeleteAssetRes.status).toBe(404);
+      expect(await authDeleteAssetRes.json()).toEqual({ error: "Resource not found" });
+    }
 
     const oversizedPayload: Uint8Array = new TextEncoder().encode(
       JSON.stringify({ action: "add", id: 777_888, pad: "x".repeat(MINI_APP_MAX_JSON_BODY_BYTES + 128) })

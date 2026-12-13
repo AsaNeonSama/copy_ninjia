@@ -31,7 +31,6 @@
   --brutal-yellow-ink: #141413;
   --brutal-cyan: #22d3ee;
   --brutal-lime: #a3e635;
-  --brutal-violet: #a855f7;
   --electric-cyan: #06b6d4;
   --electric-yellow: #eab308;
   --btn-bg: #fffdf7;
@@ -129,7 +128,6 @@
   --brutal-yellow-ink: #07080c;
   --brutal-cyan: #22d3ee;
   --brutal-lime: #a3e635;
-  --brutal-violet: #a855f7;
   --electric-cyan: #22d3ee;
   --electric-yellow: #facc15;
   --btn-bg: #353e5e;
@@ -218,7 +216,6 @@
   --clip-dogear-inner: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 5px 100%, 0 calc(100% - 5px));
   --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
   --ease-brutal: cubic-bezier(0.2, 0.9, 0.25, 1);
-  --ease-snap: cubic-bezier(0.16, 1, 0.3, 1);
   --press-duration: 90ms;
 }
 
@@ -244,8 +241,8 @@ html, body {
   overflow-x: hidden;
 }
 
-html:has(.chat-targets-backdrop),
-body:has(.chat-targets-backdrop) {
+html:has(.confirm-backdrop),
+body:has(.confirm-backdrop) {
   overflow: hidden !important;
   overscroll-behavior: none;
 }

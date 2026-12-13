@@ -16,10 +16,8 @@ import { logger } from "../../packages/infra/logger";
 import { telegramApi } from "../../packages/infra/telegram/client";
 import { bot } from "../../packages/infra/telegram/mainClient";
 import type { HydratedTelegramFile } from "../../packages/infra/telegram/mainClient";
-import {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} from "../../packages/mini-app-api-server";
+import { stopMiniAppServer } from "../../packages/mini-app-api-server";
+import { issueMiniAppAuthSession } from "../../packages/mini-app-api-server/auth/sessionLifecycle";
 import type { MiniAppAdBlacklistPreviewResponse } from "../../packages/types/miniApp/adBlacklists";
 import {
   createSuperAdminHeaders,

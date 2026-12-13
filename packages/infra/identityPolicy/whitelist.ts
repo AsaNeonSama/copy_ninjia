@@ -11,6 +11,7 @@ import {
   cachedWhitelistEntry,
   queueIdentityPolicyWrite,
 } from "../identityStorage";
+import { resolveLocalDayIndices } from "../../libs/time";
 import { isTemporaryAdBypassActive } from "../../states/temporaryAdBypass";
 import type {
   TelegramIdentityMetadata,
@@ -95,7 +96,11 @@ function effectiveWhitelistPermissionsFromEntry(
   const activity: Readonly<TemporaryAdBypassActivity> | null | undefined =
     entry.temporaryAdBypass;
   if (!activity?.adBypass) return undefined;
-  return isTemporaryAdBypassActive(activity, now ?? Date.now())
+  const effectiveNow: number = now ?? Date.now();
+  return isTemporaryAdBypassActive(
+    activity,
+    resolveLocalDayIndices(effectiveNow, activity.countedAt, activity.qualifiedAt)
+  )
     ? TEMPORARY_AD_BYPASS_PERMISSIONS
     : undefined;
 }

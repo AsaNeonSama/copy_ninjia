@@ -17,6 +17,7 @@ import {
   waitForMiniAppPickerResult,
 } from "../../packages/mini-app-frontend/api/pickerResult";
 import {
+  decodeMiniAppJsonResponse,
   miniAppFetchJson,
   resolveMiniAppSessionCryptoSnapshot,
   toLocalEpochMs,
@@ -44,10 +45,13 @@ import {
   setMiniAppSessionToken,
 } from "../../packages/mini-app-frontend/libs/credentials";
 import {
+  buildMiniAppEnvelopeAad,
+  encryptMiniAppEnvelope,
   importMiniAppAesGcmKey,
   sealMiniAppQuery,
 } from "../../packages/mini-app-frontend/libs/crypto";
 import { buildMiniAppGalleryDownloadFileName } from "../../packages/mini-app-frontend/libs/formatters";
+import { clearMiniAppGalleryImageCacheForTest } from "../../packages/mini-app-frontend/libs/galleryImageCache";
 import {
   createInMemoryIdbFactory,
   seedTestMiniAppSession,
@@ -91,7 +95,8 @@ beforeEach((): void => {
   });
 });
 
-afterEach((): void => {
+afterEach(async (): Promise<void> => {
+  await clearMiniAppGalleryImageCacheForTest();
   globalThis.fetch = originalFetch;
   if (originalIndexedDb === undefined) {
     Reflect.deleteProperty(globalThis, "indexedDB");
@@ -101,8 +106,6 @@ afterEach((): void => {
   (globalThis as { Telegram?: unknown }).Telegram = undefined;
   (globalThis as { document?: unknown }).document = undefined;
   (globalThis as { caches?: unknown }).caches = undefined;
-  (globalThis as { __copyNinjaGalleryBinaryCache?: unknown }).__copyNinjaGalleryBinaryCache = undefined;
-  (globalThis as { __copyNinjaGalleryCachePrunePromise?: unknown }).__copyNinjaGalleryCachePrunePromise = undefined;
   clearMiniAppSessionToken();
 });
 
@@ -758,4 +761,40 @@ describe("会话与传输", () => {
     expect(isSuppressedStaleMiniAppAuthError(missing.message, missing)).toBeFalse();
   });
 
+  test("有效 AES-GCM 加密信封解密出非 JSON 文本时 fail-closed 抛出 INVALID_ENCRYPTED_PAYLOAD 并清理匹配会话", async () => {
+    const key: CryptoKey = await importMiniAppAesGcmKey(TEST_SESSION_KEY);
+    const responseAad: Uint8Array<ArrayBuffer> = buildMiniAppEnvelopeAad(
+      "GET",
+      "/api/status",
+      "res"
+    );
+    const nonJsonEnvelope = await encryptMiniAppEnvelope(
+      key,
+      "<<<not-valid-json",
+      responseAad
+    );
+
+    // 1. decodeMiniAppJsonResponse 直接解码合法密文中的非 JSON 明文 -> 抛出 INVALID_ENCRYPTED_PAYLOAD。
+    await expect(
+      decodeMiniAppJsonResponse(
+        Response.json(nonJsonEnvelope, { status: 200 }),
+        key,
+        { requireEncryptedSuccess: true, additionalData: responseAad }
+      )
+    ).rejects.toThrow(MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE);
+
+    // 2. 经 miniAppFetchJson 端到端收到该响应时，按发包令牌一致清理会话并归一化为 [PASSWORD_REQUIRED] INVALID_ENCRYPTED_PAYLOAD。
+    seedTestMiniAppSession(session, Date.now() + 60_000, TEST_SESSION_KEY);
+    const prevFetch: typeof fetch = globalThis.fetch;
+    globalThis.fetch = (async (): Promise<Response> =>
+      Response.json(nonJsonEnvelope, { status: 200 })) as unknown as typeof fetch;
+    try {
+      await expect(miniAppFetchJson("./api/status")).rejects.toThrow(
+        `[PASSWORD_REQUIRED] ${MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE}`
+      );
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+    expect(readMiniAppSessionToken()).toBe("");
+  });
 });

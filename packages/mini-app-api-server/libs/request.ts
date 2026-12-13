@@ -1,9 +1,13 @@
+import { MINI_APP_SESSION_HEADER } from "../../consts/miniApp/auth";
 import {
-  MINI_APP_MAX_JSON_BODY_BYTES, MINI_APP_PORT_MAX,
-  MINI_APP_PORT_MIN, MINI_APP_POSITIVE_INTEGER_PATTERN, MINI_APP_SESSION_HEADER,
+  MINI_APP_MAX_JSON_BODY_BYTES,
+  MINI_APP_PORT_MAX,
+  MINI_APP_PORT_MIN,
+  MINI_APP_POSITIVE_INTEGER_PATTERN,
   MINI_APP_SIGNED_INTEGER_PATTERN,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/http";
 import { readBoundedResponseText } from "../../libs/boundedResponse";
+import { jsonTextSerializedBytes } from "../../libs/jsonBytes";
 import { isPlainRecord } from "../../libs/record";
 
 /**
@@ -105,15 +109,46 @@ export function extractSessionToken(request: Request): string {
 }
 
 /**
- * 流式有界读取并严格解析 JSON 请求体对象。
+ * 校验明文 JSON 文本的 UTF-8 字节上限并严格解析为普通对象。
+ * @param text 待解析的 JSON 文本。
+ * @param maxBytes 允许的最大 UTF-8 字节数（须为非负安全整数）。
+ * @returns 解析成功时返回普通对象，超出体积上限、上限非法或非对象 JSON 时返回 `null`。
+ */
+function parseBoundedJsonObjectText(
+  text: string,
+  maxBytes: number
+): Record<string, unknown> | null {
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 0 ||
+    jsonTextSerializedBytes(text) > maxBytes
+  ) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch (_error: unknown) {
+    return null;
+  }
+}
+
+/**
+ * 读取并严格解析 JSON 请求体对象：提供 `decryptedBodyText` 时直接按 UTF-8 字节上限校验并解析，
+ * 缺省时对 `request` 执行流式有界读取与解析。
  * @param request HTTP 请求。
  * @param maxBytes 允许读取的最大 UTF-8 字节数（缺省为 `MINI_APP_MAX_JSON_BODY_BYTES`）。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns 解析成功时返回普通对象，超出体积上限或非对象 JSON 时返回 `null`。
  */
 export async function readJsonObjectBody(
   request: Request,
-  maxBytes: number = MINI_APP_MAX_JSON_BODY_BYTES
+  maxBytes: number = MINI_APP_MAX_JSON_BODY_BYTES,
+  decryptedBodyText?: string
 ): Promise<Record<string, unknown> | null> {
+  if (decryptedBodyText !== undefined) {
+    return parseBoundedJsonObjectText(decryptedBodyText, maxBytes);
+  }
   try {
     const text: string | null = await readBoundedResponseText(
       request,
@@ -150,11 +185,7 @@ export function parseStrictSingleQueryParam(
   url: URL,
   paramName: string
 ): string | null {
-  if (
-    url.search.includes("&") ||
-    url.searchParams.size !== 1 ||
-    url.searchParams.getAll(paramName).length !== 1
-  ) {
+  if (url.search.includes("&") || url.searchParams.size !== 1) {
     return null;
   }
   return url.searchParams.get(paramName);

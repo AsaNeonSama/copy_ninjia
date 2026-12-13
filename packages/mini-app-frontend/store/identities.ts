@@ -19,7 +19,7 @@ import type {
   MiniAppWhitelistPage,
   PrepareMiniAppPickerResult,
 } from "../types/miniApp/identities";
-import { notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
+import { isMiniAppGateClosed, notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
 import { createIdentitiesMutations } from "./identitiesMutations";
 import {
   createMiniAppNativePickerController,
@@ -74,8 +74,9 @@ export interface MiniAppIdentitiesStoreState {
   /**
    * 按当前子标签、页码、每页条数与防抖关键字拉取列表，只采纳最后一次请求结果并在服务端夹紧页码时同步页码。
    * 传 `silent = true` 时不置 `loadingList: true`，保留现有列表与展开抽屉原位更新。
+   * 成功提交或命中夹紧去重跳过时返回 `true`，被后发请求覆盖或失败时返回 `false`。
    */
-  readonly loadCurrentList: (silent?: boolean) => Promise<void>;
+  readonly loadCurrentList: (silent?: boolean) => Promise<boolean>;
   /** 切换子标签并收起权限抽屉与重复拦截横幅；若正处于原生选择器预备期则同步中止预备。 */
   readonly selectSubTab: (tab: MiniAppIdentitySubTabKey) => void;
   /** 更新搜索输入框。 */
@@ -99,9 +100,9 @@ export interface MiniAppIdentitiesStoreState {
    * 新增成功时关闭添加面板并静默刷新列表（白名单新增后同步展开该条目的权限抽屉）。
    */
   readonly addById: () => Promise<void>;
-  /** 确认后将条目移出白名单（已有分页数据时静默刷新列表并收起对应权限抽屉）。 */
+  /** 确认后将条目移出白名单（服务端拒绝时仅报错，不刷新也不收起抽屉；成功时已有分页数据则静默刷新列表并收起对应权限抽屉，仅在刷新成功且鉴权门禁未关闭时提示结果）。 */
   readonly removeWhitelist: (entry: Readonly<MiniAppWhitelistEntryView>) => Promise<void>;
-  /** 确认后将条目移出黑名单（已有分页数据时静默刷新列表）。 */
+  /** 确认后将条目移出黑名单（服务端拒绝时仅报错，不刷新；成功时已有分页数据则静默刷新列表，仅在刷新成功且鉴权门禁未关闭时提示结果）。 */
   readonly removeBlocklist: (entry: Readonly<MiniAppBlocklistEntryView>) => Promise<void>;
   /** 展开或收起指定白名单条目的权限抽屉。 */
   readonly togglePermissionDrawer: (entryId: number) => void;
@@ -165,12 +166,22 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         outcome: Readonly<MiniAppPickerResultEvent>,
         list: MiniAppIdentitySubTabKey
       ): Promise<void> => {
+        const isOnTargetList: boolean = get().subTab === list;
         set(
           list === "whitelist"
-            ? { whitelistPage: null, loadingList: true }
-            : { blocklistPage: null, loadingList: true }
+            ? { whitelistPage: null, ...(isOnTargetList ? { loadingList: true } : {}) }
+            : { blocklistPage: null, ...(isOnTargetList ? { loadingList: true } : {}) }
         );
-        await get().loadCurrentList();
+        if (isOnTargetList) {
+          clampedFollowUpKey = null;
+          const reloaded: boolean = await get().loadCurrentList();
+          if (!reloaded) {
+            return;
+          }
+          if (isMiniAppGateClosed()) {
+            return;
+          }
+        }
         const addedCount: number = outcome.addedIds?.length ?? 0;
         if (
           addedCount === 0 &&
@@ -179,12 +190,17 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
           (outcome.summary === "PICKER_IMPORT_DUPLICATE" ||
             outcome.summary === "dup")
         ) {
-          triggerDuplicateNotice(
-            getMiniAppTranslations(useMiniAppStore.getState().language).identities.duplicateToast(
-              outcome.duplicateIds.map((dupId: number): string => `ID ${dupId}`).join(", "),
-              list
-            )
+          const duplicateText: string = getMiniAppTranslations(
+            useMiniAppStore.getState().language
+          ).identities.duplicateToast(
+            outcome.duplicateIds.map((dupId: number): string => `ID ${dupId}`).join(", "),
+            list
           );
+          if (get().subTab === list) {
+            triggerDuplicateNotice(duplicateText);
+          } else {
+            notify(duplicateText, "warning");
+          }
         } else {
           notify(
             outcome.summary,
@@ -252,7 +268,7 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         whitelistTotal: 0,
         blocklistTotal: 0,
 
-        loadCurrentList: async (silent: boolean = false): Promise<void> => {
+        loadCurrentList: async (silent: boolean = false): Promise<boolean> => {
           const {
             subTab,
             debouncedQuery,
@@ -270,7 +286,7 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
             const skipKey: string = clampedFollowUpKey;
             clampedFollowUpKey = null;
             if (skipKey === currentKey) {
-              return;
+              return true;
             }
           }
           const reqId: number = ++requestSeq;
@@ -289,7 +305,7 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
                 await waitMinimumLoadingDuration(startedAt);
               }
               if (reqId !== requestSeq) {
-                return;
+                return false;
               }
               if (page.page !== whitelistPageNumber) {
                 clampedFollowUpKey = `whitelist:${page.page}:${whitelistPageSize}:${debouncedQuery}`;
@@ -316,7 +332,7 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
                 await waitMinimumLoadingDuration(startedAt);
               }
               if (reqId !== requestSeq) {
-                return;
+                return false;
               }
               if (page.page !== blocklistPageNumber) {
                 clampedFollowUpKey = `blocklist:${page.page}:${blocklistPageSize}:${debouncedQuery}`;
@@ -334,15 +350,17 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
                 });
               }
             }
+            return true;
           } catch (error: unknown) {
             if (!silent) {
               await waitMinimumLoadingDuration(startedAt);
             }
             if (reqId !== requestSeq) {
               notifyMiniAppIfAuthError(error);
-              return;
+              return false;
             }
             notify(errorMessage(error), undefined, error);
+            return false;
           } finally {
             if (reqId === requestSeq && get().loadingList) {
               set({ loadingList: false });
@@ -426,6 +444,9 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
           get,
           notify,
           triggerDuplicateNotice,
+          clearClampedFollowUpKey: (): void => {
+            clampedFollowUpKey = null;
+          },
         }),
 
         togglePermissionDrawer: (entryId: number): void => {

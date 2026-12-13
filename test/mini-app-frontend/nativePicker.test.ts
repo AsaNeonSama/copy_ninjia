@@ -21,7 +21,10 @@ import { IdentitiesPage } from "../../packages/mini-app-frontend/pages/Identitie
 import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
 import { createChatsStore } from "../../packages/mini-app-frontend/store/chats";
 import { createIdentitiesStore } from "../../packages/mini-app-frontend/store/identities";
-import { resolveNativePickerWebApp } from "../../packages/mini-app-frontend/store/nativePicker";
+import {
+  createMiniAppNativePickerController,
+  resolveNativePickerWebApp,
+} from "../../packages/mini-app-frontend/store/nativePicker";
 import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types/miniAppI18n";
 import { collectNodeText, findElements, installMiniDom } from "../helpers/miniAppDom";
 import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
@@ -29,6 +32,12 @@ import {
   seedTestMiniAppSession,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  drainImmediate,
+  flushFakeTimersUntil,
+  flushUntil,
+  resolveWithFakeTimers,
+} from "./helpers/fakeTimerFlush";
 
 type RouteHandler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
 
@@ -45,26 +54,19 @@ function json(payload: unknown, status: number = 200): Response {
   return Response.json(payload, { status });
 }
 
-async function flushAsyncTicks(ticks: number = 6): Promise<void> {
-  for (let i: number = 0; i < ticks; i += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-}
-
 async function advancePickerTimeout(
   readPollCount: () => number
 ): Promise<void> {
   for (let attempt: number = 0; attempt < MINI_APP_PICKER_POLL_MAX_ATTEMPTS; attempt += 1) {
     const before: number = readPollCount();
-    jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-    for (let spin: number = 0; spin < 40 && readPollCount() === before; spin += 1) {
-      await flushAsyncTicks(1);
-    }
-    await flushAsyncTicks(4);
+    await flushFakeTimersUntil(
+      (): boolean => readPollCount() > before,
+      MINI_APP_PICKER_POLL_INTERVAL_MS
+    );
   }
+  await flushUntil(
+    (): boolean => useMiniAppStore.getState().toastText === zh.identities.pickerTimeoutToast
+  );
 }
 
 function findButtonByText(container: MiniDomNode, text: string): MiniDomNode | null {
@@ -127,17 +129,19 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
     const identitiesStore = createIdentitiesStore();
     const chatsStore = createChatsStore();
     try {
+      let prepareEntered: boolean = false;
       const prepareGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
       route("POST /api/picker/prepare", async (): Promise<Response> => {
+        prepareEntered = true;
         await prepareGate.promise;
         prepareSeq += 1;
         return json({ ok: true, requestId: prepareSeq, preparedButtonId: `btn-${prepareSeq}` });
       });
       identitiesStore.getState().selectAddMode("users");
-      await flushAsyncTicks(3);
+      await flushUntil((): boolean => prepareEntered);
       identitiesStore.getState().cancelPendingPicker();
       prepareGate.resolve();
-      await flushAsyncTicks();
+      await flushUntil((): boolean => !identitiesStore.getState().busyAction);
       expect(requestChatCalls).toHaveLength(0);
 
       route("POST /api/picker/prepare", (): Response => {
@@ -145,7 +149,7 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         return json({ ok: true, requestId: prepareSeq, preparedButtonId: `btn-${prepareSeq}` });
       });
       identitiesStore.getState().selectAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === 1);
       expect(requestChatCalls).toHaveLength(1);
       requestChatCalls[0]!.cb(true);
       expect(useMiniAppStore.getState().toastText).toBe(zh.identities.pickerWaitingToast);
@@ -154,19 +158,19 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
       clearMiniAppSessionToken();
       identitiesStore.getState().cancelPendingPicker();
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS * 3);
-      await flushAsyncTicks();
+      await drainImmediate(12);
       expect(resultPollCount).toBe(0);
       expect(useMiniAppStore.getState().toastText).toBe("");
 
       requestChatCalls[0]!.cb(true);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS * 2);
-      await flushAsyncTicks();
+      await drainImmediate(12);
       expect(resultPollCount).toBe(0);
       expect(useMiniAppStore.getState().toastText).toBe("");
 
       seedTestMiniAppSession("0".repeat(64), Date.now() + 600_000);
       identitiesStore.getState().selectAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === 2);
       expect(requestChatCalls).toHaveLength(2);
       requestChatCalls[1]!.cb(true);
       await advancePickerTimeout((): number => resultPollCount);
@@ -187,22 +191,22 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
       const resultCallsBeforeChats: number = resultPollCount;
 
       chatsStore.getState().selectTargetAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === 3);
       expect(requestChatCalls).toHaveLength(3);
       requestChatCalls[2]!.cb(true);
       useMiniAppStore.getState().clearToast();
       chatsStore.getState().cancelPendingRefresh();
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS * 3);
-      await flushAsyncTicks();
+      await drainImmediate(12);
       expect(resultPollCount).toBe(resultCallsBeforeChats);
       expect(useMiniAppStore.getState().toastText).toBe("");
 
       chatsStore.getState().selectTargetAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === 4);
       expect(requestChatCalls).toHaveLength(4);
       requestChatCalls[3]!.cb(true);
       chatsStore.getState().selectTargetAddMode("channel");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === 5);
       expect(requestChatCalls).toHaveLength(5);
       requestChatCalls[4]!.cb(true);
       await advancePickerTimeout((): number => resultPollCount);
@@ -254,9 +258,10 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         root.render(createElement(IdentitiesPage));
       });
       await act(async (): Promise<void> => {
-        await flushAsyncTicks();
-        jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-        await flushAsyncTicks();
+        await flushFakeTimersUntil(
+          (): boolean => findButtonByText(container, zh.identities.addFoldButton) !== null,
+          MINI_APP_MIN_LOADING_MS
+        );
       });
 
       const foldBtn: MiniDomNode | null = findButtonByText(container, zh.identities.addFoldButton);
@@ -268,7 +273,7 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
       expect(pickUsersBtn).not.toBeNull();
       await act(async (): Promise<void> => {
         pickUsersBtn!.triggerClick();
-        await flushAsyncTicks();
+        await flushUntil((): boolean => activeCallbacks.length === 1);
       });
       expect(activeCallbacks).toHaveLength(1);
       await act(async (): Promise<void> => {
@@ -282,7 +287,7 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         root.unmount();
       });
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS * 3);
-      await flushAsyncTicks();
+      await drainImmediate(12);
       expect(resultPollsAfterUnmount).toBe(0);
       expect(useMiniAppStore.getState().toastText).toBe("");
     } finally {
@@ -315,36 +320,38 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
       });
       identitiesStore.getState().toggleAddMenu();
       identitiesStore.getState().selectAddMode("users");
-      await flushAsyncTicks(2);
+      await flushUntil((): boolean => prepareCalls === 1);
       expect(identitiesStore.getState().busyAction).toBeTrue();
       expect(identitiesStore.getState().preparingPickerMode).toBe("users");
       identitiesStore.getState().selectAddMode("channel");
-      await flushAsyncTicks(2);
+      await drainImmediate(12);
       expect(prepareCalls).toBe(1);
 
       // 预备期切换子标签中止预备，响应到达后不唤起 requestChat 且不误关已打开的添加菜单。
       identitiesStore.getState().selectSubTab("blocklist");
       expect(identitiesStore.getState().preparingPickerMode).toBeNull();
       firstGate.resolve();
-      await flushAsyncTicks();
+      await flushUntil((): boolean => !identitiesStore.getState().busyAction);
       expect(requestChatCalls).toHaveLength(0);
       expect(identitiesStore.getState().busyAction).toBeFalse();
       expect(identitiesStore.getState().addMenuOpen).toBeTrue();
 
       // 预备期收起添加菜单同样中止预备，且预备失败时不弹出过期错误提示。
+      let failPrepareEntered: boolean = false;
       const failGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
       route("POST /api/picker/prepare", async (): Promise<Response> => {
+        failPrepareEntered = true;
         await failGate.promise;
         return json({ error: "stale prepare fail" }, 500);
       });
       useMiniAppStore.getState().clearToast();
       identitiesStore.getState().selectAddMode("users");
-      await flushAsyncTicks(2);
+      await flushUntil((): boolean => failPrepareEntered);
       identitiesStore.getState().toggleAddMenu();
       expect(identitiesStore.getState().addMenuOpen).toBeFalse();
       expect(identitiesStore.getState().preparingPickerMode).toBeNull();
       failGate.resolve();
-      await flushAsyncTicks();
+      await flushUntil((): boolean => !identitiesStore.getState().busyAction);
       expect(identitiesStore.getState().busyAction).toBeFalse();
       expect(useMiniAppStore.getState().toastText).toBe("");
 
@@ -368,17 +375,19 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         json({ page: 1, items: [], whitelistTotal: 1, blocklistTotal: 0 })
       );
       identitiesStore.getState().selectAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === 1);
       expect(requestChatCalls).toHaveLength(1);
       expect(identitiesStore.getState().preparingPickerMode).toBeNull();
       requestChatCalls[0]!.cb(true);
       identitiesStore.getState().selectSubTab("whitelist");
+      await flushUntil((): boolean => jest.getTimerCount() > 0);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-      await flushAsyncTicks();
+      await flushUntil((): boolean => identitiesPolls === 1);
+      await flushUntil((): boolean => jest.getTimerCount() > 0);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-      await flushAsyncTicks();
-      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-      await flushAsyncTicks();
+      await flushFakeTimersUntil(
+        (): boolean => identitiesPolls === 2 && useMiniAppStore.getState().toastText === "bg-identities-ok"
+      );
       expect(identitiesPolls).toBe(2);
       expect(useMiniAppStore.getState().toastText).toBe("bg-identities-ok");
 
@@ -436,18 +445,20 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
             botPermissions: { canDeleteMessages: true, grantedLabels: [] } as never,
           } as never,
         });
+        let gateEntered: boolean = false;
         const gate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
         route("POST /api/picker/prepare", async (): Promise<Response> => {
+          gateEntered = true;
           await gate.promise;
           return json({ ok: true, requestId: 400, preparedButtonId: `btn-${action.name}` });
         });
         chatsStore.getState().selectTargetAddMode("users");
-        await flushAsyncTicks(2);
+        await flushUntil((): boolean => gateEntered);
         expect(chatsStore.getState().preparingPickerMode).toBe("users");
         action.trigger();
         expect(chatsStore.getState().preparingPickerMode).toBeNull();
         gate.resolve();
-        await flushAsyncTicks();
+        await flushUntil((): boolean => !chatsStore.getState().mutatingTargets);
         expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix);
         expect(chatsStore.getState().mutatingTargets).toBeFalse();
       }
@@ -466,8 +477,10 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
           botPermissions: { canDeleteMessages: true, grantedLabels: [] } as never,
         } as never,
       });
+      let removedChatPrepareEntered: boolean = false;
       const removedChatPrepareGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
       route("POST /api/picker/prepare", async (): Promise<Response> => {
+        removedChatPrepareEntered = true;
         await removedChatPrepareGate.promise;
         return json({ ok: true, requestId: 404, preparedButtonId: "btn-removed-chat" });
       });
@@ -475,21 +488,16 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         json({ ok: true, message: "init-off", removedFromList: true, detail: null })
       );
       chatsStore.getState().selectTargetAddMode("users");
-      await flushAsyncTicks(2);
+      await flushUntil((): boolean => removedChatPrepareEntered);
       expect(chatsStore.getState().preparingPickerMode).toBe("users");
       expect(chatsStore.getState().mutatingTargets).toBeTrue();
       const disableInit: Promise<void> = chatsStore.getState().toggleFeature("init", false);
       useMiniAppStore.getState().resolveConfirm(true);
-      await flushAsyncTicks(2);
-      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-      await flushAsyncTicks();
-      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-      await flushAsyncTicks();
-      await disableInit;
+      await resolveWithFakeTimers(disableInit);
       expect(chatsStore.getState().preparingPickerMode).toBeNull();
       expect(chatsStore.getState().mutatingTargets).toBeTrue();
       removedChatPrepareGate.resolve();
-      await flushAsyncTicks();
+      await flushUntil((): boolean => !chatsStore.getState().mutatingTargets);
       expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix);
       expect(chatsStore.getState().mutatingTargets).toBeFalse();
 
@@ -520,7 +528,7 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         });
       });
       chatsStore.getState().selectTargetAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === requestCountBeforeCancelMatrix + 1);
       expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix + 1);
       expect(chatsStore.getState().preparingPickerMode).toBeNull();
       requestChatCalls[requestCountBeforeCancelMatrix]!.cb(true);
@@ -530,12 +538,14 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
       chatsStore.getState().closeTargetsModal();
       chatsStore.getState().closeTargetAddMenu();
       chatsStore.getState().openMessages();
+      await flushUntil((): boolean => jest.getTimerCount() > 0);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-      await flushAsyncTicks();
+      await flushUntil((): boolean => chatPickerPolls === 1);
+      await flushUntil((): boolean => jest.getTimerCount() > 0);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-      await flushAsyncTicks();
-      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-      await flushAsyncTicks();
+      await flushFakeTimersUntil(
+        (): boolean => chatPickerPolls === 2 && useMiniAppStore.getState().toastText === "bg-chat-ok"
+      );
       expect(chatPickerPolls).toBe(2);
       expect(useMiniAppStore.getState().toastText).toBe("bg-chat-ok");
 
@@ -566,20 +576,97 @@ describe("Mini App 原生选择器共享生命周期控制器", () => {
         });
       });
       chatsStore.getState().selectTargetAddMode("users");
-      await flushAsyncTicks();
+      await flushUntil((): boolean => requestChatCalls.length === requestCountBeforeCancelMatrix + 2);
       expect(requestChatCalls).toHaveLength(requestCountBeforeCancelMatrix + 2);
       requestChatCalls[requestCountBeforeCancelMatrix + 1]!.cb(true);
       chatsStore.getState().closeDetail();
       chatsStore.getState().selectChat(-200);
+      await flushUntil((): boolean => jest.getTimerCount() > 0);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-      await flushAsyncTicks();
+      await flushUntil((): boolean => crossChatPolls === 1);
+      await flushUntil((): boolean => jest.getTimerCount() > 0);
       jest.advanceTimersByTime(MINI_APP_PICKER_POLL_INTERVAL_MS);
-      await flushAsyncTicks();
+      await flushFakeTimersUntil(
+        (): boolean =>
+          crossChatPolls === 2 && useMiniAppStore.getState().toastText === "bg-chat-cross-ok"
+      );
       expect(crossChatPolls).toBe(2);
       expect(useMiniAppStore.getState().toastText).toBe("bg-chat-cross-ok");
     } finally {
       identitiesStore.getState().cancelPendingPicker();
       chatsStore.getState().cancelPendingRefresh();
+    }
+  });
+
+  test("pollSession 捕获 onResult 同步抛错与异步拒绝并经 notify 警告提示，不产生未处理拒绝", async () => {
+    jest.useFakeTimers();
+    const unhandledErrors: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandledErrors.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+
+    const controller = createMiniAppNativePickerController();
+    try {
+      route("GET /api/picker/result", (): Response =>
+        json({
+          result: {
+            requestId: 501,
+            summary: "PICKER_IMPORT_ADDED",
+            addedIds: [42],
+            duplicateIds: [],
+          },
+        })
+      );
+
+      // 1. onResult 异步拒绝：被 pollSession 捕获并走 notify(..., "warning", error)。
+      let asyncCb: ((accepted: boolean) => void) | undefined;
+      controller.launch({
+        webApp: {
+          requestChat: (_id: string, cb?: (accepted: boolean) => void): void => {
+            asyncCb = cb;
+          },
+        },
+        preparedButtonId: "btn-err-async",
+        requestId: 501,
+        onResult: async (): Promise<void> => {
+          throw new Error("PICKER_CALLBACK_ASYNC_BOOM");
+        },
+      });
+      asyncCb!(true);
+      await flushFakeTimersUntil(
+        (): boolean => useMiniAppStore.getState().toastText === "PICKER_CALLBACK_ASYNC_BOOM",
+        MINI_APP_PICKER_POLL_INTERVAL_MS
+      );
+      expect(useMiniAppStore.getState().toastTone).toBe("warning");
+
+      // 2. onResult 同步抛错：同样被 pollSession 捕获并走 notify(..., "warning", error)。
+      useMiniAppStore.getState().clearToast();
+      let syncCb: ((accepted: boolean) => void) | undefined;
+      controller.launch({
+        webApp: {
+          requestChat: (_id: string, cb?: (accepted: boolean) => void): void => {
+            syncCb = cb;
+          },
+        },
+        preparedButtonId: "btn-err-sync",
+        requestId: 501,
+        onResult: (): void => {
+          throw new Error("PICKER_CALLBACK_SYNC_BOOM");
+        },
+      });
+      syncCb!(true);
+      await flushFakeTimersUntil(
+        (): boolean => useMiniAppStore.getState().toastText === "PICKER_CALLBACK_SYNC_BOOM",
+        MINI_APP_PICKER_POLL_INTERVAL_MS
+      );
+      expect(useMiniAppStore.getState().toastTone).toBe("warning");
+
+      await drainImmediate(12);
+      expect(unhandledErrors).toHaveLength(0);
+    } finally {
+      controller.cancel();
+      process.off("unhandledRejection", onUnhandled);
     }
   });
 });

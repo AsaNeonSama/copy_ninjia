@@ -13,7 +13,7 @@ import { assertTemporaryAdBypassActivity } from
 import {
   deleteStaleTemporaryAdBypassActivities,
 } from "../../../database/interact/temporaryAdBypass";
-import { getDayStartTimestamp } from "../../../libs/time";
+import { getDayStartTimestamp, resolveLocalDayIndices } from "../../../libs/time";
 import { isTemporaryAdBypassActivityRetained } from
   "../../../states/temporaryAdBypass";
 import type {
@@ -42,7 +42,12 @@ export function handleTemporaryAdBypassWrite(
   let activity: TemporaryAdBypassWriteDiskMessage["activity"] = message.activity;
   if (activity !== null) {
     assertTemporaryAdBypassActivity(activity, source);
-    if (!isTemporaryAdBypassActivityRetained(activity, Date.now())) {
+    if (
+      !isTemporaryAdBypassActivityRetained(
+        activity,
+        resolveLocalDayIndices(Date.now(), activity.countedAt, activity.qualifiedAt)
+      )
+    ) {
       activity = null;
     }
   }

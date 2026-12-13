@@ -859,4 +859,66 @@ describe("应用启动失败与退出清理", () => {
     );
   });
 
+  test("refreshAllChatTitles 拒绝、wait 停 Mini App 抛错与 dispose 停 Mini App/runner/fatal 句柄抛错均记日志且不中断收尾", async () => {
+    const titleError: Error = new Error("chat title refresh rejected");
+    const miniAppWaitError: Error = new Error("mini app stop failed in wait");
+    const miniAppDisposeError: Error = new Error("mini app stop failed in dispose");
+    const runnerStopError: Error = new Error("runner stop failed in dispose");
+    const fatalTeardownError: Error = new Error("fatal handler teardown threw");
+
+    // 1. wait() 路径：标题刷新拒绝与 wait 阶段停止 Mini App 抛错都被捕获记录，仍正常完成收尾。
+    let stopMiniAppCalls: number = 0;
+    const waitLifecycle = new ApplicationLifecycle({
+      ...testDependencies,
+      refreshAllChatTitles: async (): Promise<void> => {
+        throw titleError;
+      },
+      stopMiniAppServer: async (): Promise<void> => {
+        stopMiniAppCalls++;
+        if (stopMiniAppCalls === 1) throw miniAppWaitError;
+      },
+    });
+    await waitLifecycle.init();
+    await waitLifecycle.wait();
+    await waitLifecycle.dispose();
+
+    expect(loggerError).toHaveBeenCalledWith("Failed to complete chat title refresh:", titleError);
+    expect(loggerError).toHaveBeenCalledWith("Error stopping Mini App server during wait:", miniAppWaitError);
+    expect(releaseSingleInstanceLock).toHaveBeenCalledTimes(1);
+
+    // 2. dispose() 路径（runnerTask 尚未结算）：stopMiniAppServer、runner.stop 与 fatal-handler 卸载抛错均记日志并继续收尾。
+    loggerError.mockClear();
+    releaseSingleInstanceLock.mockClear();
+    const disposeLifecycle = new ApplicationLifecycle({
+      ...testDependencies,
+      stopMiniAppServer: async (): Promise<void> => {
+        throw miniAppDisposeError;
+      },
+      runAcknowledgedUpdateBatches: () => ({
+        stop: async (): Promise<void> => {
+          throw runnerStopError;
+        },
+        task: (): Promise<void> => new Promise<void>((): void => {}),
+        activeTask: (): Promise<void> | null => null,
+        size: (): number => 0,
+        abortActive: (): number => 0,
+        hasFailedUpdate: (): boolean => false,
+      }),
+      setBusinessWorkerFatalHandler: (handler?: (error: Error) => void): void => {
+        if (handler === undefined) throw fatalTeardownError;
+      },
+    });
+    await disposeLifecycle.init();
+    await disposeLifecycle.dispose();
+
+    expect(loggerError).toHaveBeenCalledWith("Error stopping Mini App server during disposal:", miniAppDisposeError);
+    expect(loggerError).toHaveBeenCalledWith("Error stopping runner during disposal:", runnerStopError);
+    expect(loggerError).toHaveBeenCalledWith(
+      "Shutdown owner fatal-handler teardown threw during disposal:",
+      fatalTeardownError
+    );
+    expect(terminateDiskIO).toHaveBeenCalled();
+    expect(releaseSingleInstanceLock).toHaveBeenCalledTimes(1);
+  });
+
 });

@@ -5,10 +5,13 @@ import { expellingOf } from "../../../packages/states/verification/shared";
 
 import type {
   ExpelSnapshot,
+  ExpellingState,
+  KickPendingState,
   VerificationEffect,
   VerificationEvent,
   VerificationState,
 } from "../../../packages/types/states/verification";
+import type { PersistedExpelNotices } from "../../../packages/states/verification/shared";
 import type { VerificationAttemptPermitResult } from "../../../packages/types/antiRaid/protocol";
 import { ATMOSPHERE_TEXTS } from "../../../packages/consts/atmosphere";
 import { expectTemplateRendered, longestTemplatePart } from "../../helpers/templateText";
@@ -16,6 +19,7 @@ import { expectTemplateRendered, longestTemplatePart } from "../../helpers/templ
 const {
   CHAT_ID,
   KEY,
+  allocateFixtureTokenId,
   applyInPlaceEvent,
   USER_ID,
   autoDeleted,
@@ -82,11 +86,29 @@ installVerificationEffectsHooks({
   resetWorkerChatKind,
 });
 
+function liveExpellingState(): ExpellingState {
+  const current: VerificationState | undefined = verificationEntries.get(KEY)?.state;
+  if (current?.kind !== "expelling") throw new Error("expected live expelling state");
+  return current;
+}
+
+function liveKickPendingState(): KickPendingState {
+  const current: VerificationState | undefined = verificationEntries.get(KEY)?.state;
+  if (current?.kind !== "kickPending") throw new Error("expected live kickPending state");
+  return current;
+}
+
 describe("踢人失败时的权限告警", () => {
   function expellingState(
-    snapshotOverrides: Partial<ExpelSnapshot> = {}
-  ): VerificationState & { kind: "expelling" } {
-    return expellingOf("timeout", snapshot(snapshotOverrides));
+    snapshotOverrides: Partial<ExpelSnapshot> = {},
+    persisted?: PersistedExpelNotices
+  ): ExpellingState {
+    return expellingOf({
+      tokenId: allocateFixtureTokenId(),
+      reason: "timeout",
+      snapshot: snapshot(snapshotOverrides),
+      persisted,
+    });
   }
 
   test("已有镜像直接使用；冷启动未知时 getChat 确证普通群或超级群", async () => {
@@ -185,7 +207,9 @@ describe("踢人失败时的权限告警", () => {
 
     expect(kickedUserIds).toEqual([]);
     expect(sentTexts[0]).toContain("没能确认");
-    expect(state.unconfirmedNoticeSent).toBeTrue();
+    expect(liveExpellingState().tokenId).toBe(state.tokenId);
+    expect(liveExpellingState().unconfirmedNoticeSent).toBeTrue();
+    expect(state.unconfirmedNoticeSent).toBeUndefined();
     expect(testState.publishedChanges).toBe(1);
     expect(dispatched).not.toContainEqual({ userId: USER_ID, event: { type: "expelSettled" } });
     expect(verificationEntries.has(KEY)).toBeTrue();
@@ -218,9 +242,10 @@ describe("踢人失败时的权限告警", () => {
       expect(deletedMessageIds).toEqual([20, 21, 22]);
       expect(sentTexts).toHaveLength(1);
       expect(sentTexts[0]).toContain("封禁权限");
-      expect(state.failureNoticeSent).toBeTrue();
+      expect(liveExpellingState().tokenId).toBe(state.tokenId);
+      expect(liveExpellingState().failureNoticeSent).toBeTrue();
       expect(loggedErrors.some((line: string): boolean => line.includes("can_restrict_members"))).toBeTrue();
-      expect(state.executionStarted).toBeFalse();
+      expect(liveExpellingState().executionStarted).toBeFalse();
       expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
       expect(delays).toEqual([VERIFICATION_TERMINAL_RETRY_MS]);
 
@@ -314,8 +339,7 @@ describe("踢人失败时的权限告警", () => {
     const restoreTimeouts: () => void = recordScheduledDelays(delays);
     try {
       applyBotPermissionsChange(CHAT_ID, { canRestrictMembers: false, canDeleteMessages: true });
-      const state = expellingState();
-      state.failureNoticeSent = true;
+      const state = expellingState({}, { failureNoticeSent: true });
       setState(state);
       verificationEntries.get(KEY)!.cleanupSettled = true;
 
@@ -346,9 +370,7 @@ describe("踢人失败时的权限告警", () => {
     const restoreTimeouts: () => void = recordScheduledDelays(delays);
     try {
       applyBotPermissionsChange(CHAT_ID, { canRestrictMembers: false, canDeleteMessages: true });
-      const state = expellingState();
-      state.failureNoticeSent = true;
-      state.removalConfirmed = true;
+      const state = expellingState({}, { failureNoticeSent: true, removalConfirmed: true });
       setState(state);
       verificationEntries.get(KEY)!.cleanupSettled = true;
       testState.membershipPresent = false;
@@ -364,7 +386,9 @@ describe("踢人失败时的权限告警", () => {
         sentTexts[0]!,
         (label: string): string => ATMOSPHERE_TEXTS.teasing.NOTICE_TEXTS.verificationMemberTimeout(label, timeout)
       );
-      expect(state.successNoticeSent).toBeTrue();
+      expect(liveExpellingState().tokenId).toBe(state.tokenId);
+      expect(liveExpellingState().successNoticeSent).toBeTrue();
+      expect(state.successNoticeSent).toBeUndefined();
       expect(dispatched).toEqual([]);
       expect(delays).toEqual([]);
     } finally {
@@ -396,7 +420,7 @@ describe("踢人失败时的权限告警", () => {
     await run([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }]);
 
     expectTemplateRendered(sentTexts[0]!, ATMOSPHERE_TEXTS.teasing.NOTICE_TEXTS.verificationTimeoutKickFailed);
-    expect(state.failureNoticeSent).toBeTrue();
+    expect(liveExpellingState().failureNoticeSent).toBeTrue();
     expect(testState.publishedChanges).toBe(1);
   });
 
@@ -500,7 +524,7 @@ describe("踢人失败时的权限告警", () => {
     await run([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }]);
 
     expect(sentTexts).toHaveLength(1);
-    expect(state.failureNoticeSent).toBeUndefined();
+    expect(liveExpellingState().failureNoticeSent).toBeUndefined();
     expect(testState.publishedChanges).toBe(0);
   });
 
@@ -513,8 +537,8 @@ describe("踢人失败时的权限告警", () => {
     await run([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }]);
 
     expect(kickedUserIds).toEqual([USER_ID]);
-    expect(state.removalConfirmed).toBeTrue();
-    expect(state.successNoticeSent).toBeUndefined();
+    expect(liveExpellingState().removalConfirmed).toBeTrue();
+    expect(liveExpellingState().successNoticeSent).toBeUndefined();
     expect(testState.publishedChanges).toBe(1);
     expect(dispatched).not.toContainEqual({ userId: USER_ID, event: { type: "expelSettled" } });
 
@@ -527,7 +551,7 @@ describe("踢人失败时的权限告警", () => {
     expect(kickedUserIds).toEqual([USER_ID]);
     expect(sentTexts).toHaveLength(1);
     expect(sentTexts[0]).toContain("踢出去啦");
-    expect(state.successNoticeSent).toBeTrue();
+    expect(liveExpellingState().successNoticeSent).toBeTrue();
     expect(autoDeleted.at(-1)?.messageId).toBe(901);
     expect(testState.publishedChanges).toBe(2);
 
@@ -540,16 +564,16 @@ describe("踢人失败时的权限告警", () => {
     const restoreTimeouts: () => void = recordScheduledDelays(delays);
     try {
       testState.sendRejects = true;
-      const state = expellingState();
+      const state: ExpellingState = { ...expellingState(), executionStarted: true };
       setState(state);
-      state.executionStarted = true;
 
       await run([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }]);
 
       expect(kickedUserIds).toEqual([USER_ID]);
-      expect(state.removalConfirmed).toBeTrue();
-      expect(state.successNoticeSent).toBeUndefined();
-      expect(state.executionStarted).toBeFalse();
+      expect(liveExpellingState().tokenId).toBe(state.tokenId);
+      expect(liveExpellingState().removalConfirmed).toBeTrue();
+      expect(liveExpellingState().successNoticeSent).toBeUndefined();
+      expect(liveExpellingState().executionStarted).toBeFalse();
       expect(delays).toEqual([VERIFICATION_TERMINAL_RETRY_MS]);
       expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
       expect(dispatched).toEqual([]);
@@ -562,26 +586,25 @@ describe("踢人失败时的权限告警", () => {
     const delays: number[] = [];
     const restoreTimeouts: () => void = recordScheduledDelays(delays);
     try {
-      const expelling = expellingState();
+      const expelling: ExpellingState = { ...expellingState(), executionStarted: true };
       setState(expelling);
-      expelling.executionStarted = true;
       probeChatMembership.mockImplementationOnce(async (): Promise<boolean | undefined> => {
         throw new Error("Main-thread capability request failed.");
       });
       await expect(run([{ kind: "expel", reason: expelling.reason, snapshot: expelling.snapshot }])).rejects.toThrow("Main-thread capability request failed.");
-      expect(verificationEntries.get(KEY)?.state).toBe(expelling);
-      expect(expelling.executionStarted).toBeFalse();
+      expect(liveExpellingState().tokenId).toBe(expelling.tokenId);
+      expect(liveExpellingState().executionStarted).toBeFalse();
       expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
 
-      const kickPending = kickPendingState();
+      const kickPending: KickPendingState = { ...kickPendingState(), effectStarted: true };
       setState(kickPending);
-      kickPending.effectStarted = true;
       probeChatMembership.mockImplementationOnce(async (): Promise<boolean | undefined> => {
         throw new Error("Main-thread capability request failed.");
       });
       await expect(run([{ kind: "kickMember" }])).rejects.toThrow("Main-thread capability request failed.");
-      expect(kickPending.effectStarted).toBeFalse();
-      expect(kickPending.executionStarted).toBeFalse();
+      expect(liveKickPendingState().tokenId).toBe(kickPending.tokenId);
+      expect(liveKickPendingState().effectStarted).toBeFalse();
+      expect(liveKickPendingState().executionStarted).toBeFalse();
       expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
       expect(delays).toEqual([VERIFICATION_TERMINAL_RETRY_MS, VERIFICATION_TERMINAL_RETRY_MS]);
       expect(kickedUserIds).toEqual([]);
@@ -600,7 +623,7 @@ describe("踢人失败时的权限告警", () => {
     await run([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }]);
 
     expect(deletedMessageIds).toEqual([20]);
-    expect(state.failureNoticeSent).toBeTrue();
+    expect(liveExpellingState().failureNoticeSent).toBeTrue();
     expect(verificationEntries.get(KEY)?.cleanupSettled).toBeFalse();
 
     // 第二轮：告警闩住了不再重发，公告仍然要重试删除。
@@ -625,14 +648,13 @@ describe("踢人失败时的权限告警", () => {
 
   test("本来就已发过时保持不变，不重复打扰", async () => {
     testState.kickSucceeds = false;
-    const state = expellingState();
-    state.failureNoticeSent = true;
+    const state = expellingState({}, { failureNoticeSent: true });
     setState(state);
 
     await run([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }]);
 
     expect(sentTexts).toHaveLength(0);
-    expect(state.failureNoticeSent).toBeTrue();
+    expect(liveExpellingState().failureNoticeSent).toBeTrue();
     expect(testState.publishedChanges).toBe(0);
   });
 
@@ -727,7 +749,11 @@ describe("验证终态进程级尝试预算", () => {
 
   test("第 15 次许可内踢出并发出成功战报、正在等落盘回执时不判耗尽", async () => {
     // 等落盘回执期间不判耗尽，记录保留到回执到达。
-    const state = expellingOf("timeout", snapshot());
+    const state = expellingOf({
+      tokenId: allocateFixtureTokenId(),
+      reason: "timeout",
+      snapshot: snapshot(),
+    });
     setState(state);
 
     await runPublishingRevisions([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }], {
@@ -736,15 +762,19 @@ describe("验证终态进程级尝试预算", () => {
     });
 
     expect(kickedUserIds).toEqual([USER_ID]);
-    expect(state.successNoticeSent).toBeTrue();
+    expect(liveExpellingState().successNoticeSent).toBeTrue();
     expect(testState.publishedChanges).toBe(1);
     expect(budgetExhaustedDispatched()).toBeFalse();
-    expect(verificationEntries.get(KEY)?.state).toBe(state);
+    expect(liveExpellingState().tokenId).toBe(state.tokenId);
   });
 
   test("第 15 次许可内踢出成功但战报没发出、已落账 removalConfirmed 时同样不就地判耗尽", async () => {
     testState.nextSentMessageId = undefined;
-    const state = expellingOf("timeout", snapshot());
+    const state = expellingOf({
+      tokenId: allocateFixtureTokenId(),
+      reason: "timeout",
+      snapshot: snapshot(),
+    });
     setState(state);
 
     await runPublishingRevisions([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }], {
@@ -752,7 +782,7 @@ describe("验证终态进程级尝试预算", () => {
       attempt: VERIFICATION_TERMINAL_MAX_ATTEMPTS_PER_PROCESS,
     });
 
-    expect(state.removalConfirmed).toBeTrue();
+    expect(liveExpellingState().removalConfirmed).toBeTrue();
     expect(testState.publishedChanges).toBe(1);
     // 该 revision 的落盘回执会再申请许可，届时由主线程按预算判 exhausted。
     expect(budgetExhaustedDispatched()).toBeFalse();
@@ -762,9 +792,13 @@ describe("验证终态进程级尝试预算", () => {
 
   test("第 15 次许可内没有任何新落账的处置失败仍立即判耗尽", async () => {
     testState.kickSucceeds = false;
-    const state = expellingOf("timeout", snapshot());
+    const state = expellingOf({
+      tokenId: allocateFixtureTokenId(),
+      reason: "timeout",
+      snapshot: snapshot(),
+      persisted: { failureNoticeSent: true },
+    });
     // 权限告警在更早的轮次已经发过：本轮只剩一次失败的踢人，没有新 revision。
-    state.failureNoticeSent = true;
     setState(state);
 
     await runPublishingRevisions([{ kind: "expel", reason: state.reason, snapshot: state.snapshot }], {

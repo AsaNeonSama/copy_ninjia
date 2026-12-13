@@ -5,7 +5,7 @@ import {
 } from "../../consts/identityStorage";
 import { storageMetadata } from "../schema/metadata";
 import { closeStorageDatabase, openStorageDatabase } from "./connection";
-import { createStorageDatabase } from "./migration";
+import { createStorageDatabase, removePartialStorageDatabaseFiles } from "./migration";
 import type {
   StorageDatabase,
   StorageTimeZoneMetadata,
@@ -48,17 +48,30 @@ export function initializeStorageDatabase(
 }
 
 /**
- * 创建新共享 SQLite 数据库、写入初始元数据并启用 WAL 模式。
+ * 创建新共享 SQLite 数据库、写入初始元数据并启用 WAL 模式；
+ * 中途失败时关闭连接并清理不完整的数据库主文件与 `-journal`/`-wal`/`-shm` 旁路文件。
  * @param path 新数据库文件的目标路径。
  * @param timeZone 绑定到该数据库的规范化 IANA 时区名称。
  */
 export function bootstrapStorageDatabase(path: string, timeZone: string): void {
   createStorageDatabase(path);
-  const database: StorageDatabase = openStorageDatabase({ path });
+  let database: StorageDatabase | null = null;
   try {
+    database = openStorageDatabase({ path });
     initializeStorageDatabase(database, timeZone);
     database.$client.run("PRAGMA journal_mode = WAL;");
+  } catch (error: unknown) {
+    if (database !== null) {
+      try {
+        closeStorageDatabase(database);
+      } catch {
+        // 保留原始初始化异常，继续清理残留文件。
+      }
+      database = null;
+    }
+    removePartialStorageDatabaseFiles(path);
+    throw error;
   } finally {
-    closeStorageDatabase(database);
+    if (database !== null) closeStorageDatabase(database);
   }
 }

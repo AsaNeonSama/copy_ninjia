@@ -39,7 +39,15 @@ import {
 import { STATUS_QUAD_OVERLAP_X_PX, STATUS_QUAD_OVERLAP_Y_PX } from "../../packages/mini-app-frontend/consts/statusMosaic";
 import { WHITELIST_PERMISSION_KEYS } from "../../packages/mini-app-frontend/consts/whitelist";
 import { getMiniAppTranslations } from "../../packages/mini-app-frontend/i18n";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
+import {
+  clearMiniAppSessionToken,
+} from "../../packages/mini-app-frontend/libs/credentials";
+import {
+  drainImmediate,
+  flushFakeTimersUntil,
+  flushUntil,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
 import { IdentitiesPage } from "../../packages/mini-app-frontend/pages/IdentitiesPage";
 import { StatusPage } from "../../packages/mini-app-frontend/pages/StatusPage";
 import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
@@ -94,7 +102,10 @@ function jsonResponse(payload: unknown, status: number = 200): Response {
 
 async function withMountedElement(
   element: React.JSX.Element,
-  run: (container: MiniDomNode, flushMinLoading: () => Promise<void>) => Promise<void>
+  run: (
+    container: MiniDomNode,
+    flushMinLoading: (predicate: () => boolean) => Promise<void>
+  ) => Promise<void>
 ): Promise<void> {
   jest.useFakeTimers();
   const environment: MiniDomEnvironment = installMiniDom();
@@ -102,21 +113,11 @@ async function withMountedElement(
     const container: MiniDomNode = environment.document.createElement("div");
     const root: Root = createRoot(container as unknown as Element);
 
-    const flushMinLoading = async (): Promise<void> => {
+    const flushMinLoading = async (predicate: () => boolean): Promise<void> => {
       await act(async (): Promise<void> => {
-        for (let tick: number = 0; tick < 6; tick += 1) {
-          Bun.sleepSync(2);
-          await new Promise<void>((resolve: () => void): void => {
-            setImmediate(resolve);
-          });
-        }
-        jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-        for (let tick: number = 0; tick < 6; tick += 1) {
-          Bun.sleepSync(2);
-          await new Promise<void>((resolve: () => void): void => {
-            setImmediate(resolve);
-          });
-        }
+        await yieldImmediate();
+        await flushFakeTimersUntil(predicate, MINI_APP_MIN_LOADING_MS);
+        await drainImmediate(4);
       });
     };
 
@@ -249,7 +250,7 @@ describe("Mini App 页面与面板组件", () => {
     }));
 
     await withMountedElement(createElement(IdentitiesPage), async (container, flushMinLoading): Promise<void> => {
-      await flushMinLoading();
+      await flushMinLoading((): boolean => collectNodeText(container).includes("Alice"));
       expect(collectNodeText(container)).toContain("Alice");
 
       const blocklistButton: MiniDomNode | null = findButtonByText(container, zh.identities.blocklistTab);
@@ -257,7 +258,9 @@ describe("Mini App 页面与面板组件", () => {
       await act(async (): Promise<void> => {
         blocklistButton!.triggerClick();
       });
-      await flushMinLoading();
+      await flushMinLoading(
+        (): boolean => collectNodeText(container).includes(zh.identities.emptyListHint("blocklist"))
+      );
       expect(collectNodeText(container)).toContain(zh.identities.emptyListHint("blocklist"));
     });
   });
@@ -271,11 +274,15 @@ describe("Mini App 页面与面板组件", () => {
     route("GET /api/mood", (): Response => jsonResponse({ ok: true, available: true, currentMood: "happy" }));
     route("GET /api/status", (): Response => jsonResponse(sampleStatusView()));
 
-    await withMountedElement(createElement(StatusPage), async (container: MiniDomNode, flushMinLoading: () => Promise<void>): Promise<void> => {
+    await withMountedElement(createElement(StatusPage), async (container, flushMinLoading): Promise<void> => {
       assertQuadMosaicStructure(container, true);
       expect(findElements(container, (node: MiniDomNode): boolean => hasClass(node, "card"))).toHaveLength(2);
       expect(findElements(container, (node: MiniDomNode): boolean => hasClass(node, "status-caps-card"))).toHaveLength(0);
-      await flushMinLoading();
+      await flushMinLoading(
+        (): boolean =>
+          collectNodeText(container).includes(zh.status.capabilitiesSectionTitle) &&
+          collectNodeText(container).includes("happy")
+      );
       assertQuadMosaicStructure(container, false);
       expect(findElements(container, (node: MiniDomNode): boolean => hasClass(node, "card"))).toHaveLength(2);
       for (const removed of ["status-caps-card", "cap-ready", "cap-warn"]) expect(findElements(container, (node: MiniDomNode): boolean => hasClass(node, removed))).toHaveLength(0);
@@ -285,8 +292,8 @@ describe("Mini App 页面与面板组件", () => {
     });
 
     route("GET /api/status", (): Response => jsonResponse({ error: "status unavailable" }, 500));
-    await withMountedElement(createElement(StatusPage), async (container: MiniDomNode, flushMinLoading: () => Promise<void>): Promise<void> => {
-      await flushMinLoading();
+    await withMountedElement(createElement(StatusPage), async (container, flushMinLoading): Promise<void> => {
+      await flushMinLoading((): boolean => collectNodeText(container).includes("status unavailable"));
       expect(collectNodeText(container)).toContain("status unavailable");
     });
   });
@@ -529,7 +536,7 @@ describe("Mini App 页面与面板组件", () => {
     await withMountedElement(
       createElement(MessagesView, { chatId: -1001, onBack: (): void => {} }),
       async (container, flushMinLoading): Promise<void> => {
-        await flushMinLoading();
+        await flushMinLoading((): boolean => collectNodeText(container).includes("Ddoro@doro_bot"));
         const text: string = collectNodeText(container);
         expect(text).toContain("Ddoro@doro_bot");
         expect(text).toContain("NewsChannel");
@@ -555,7 +562,7 @@ describe("Mini App 页面与面板组件", () => {
     await withMountedElement(
       createElement(MessagesView, { chatId: -1001, onBack: (): void => {} }),
       async (container, flushMinLoading): Promise<void> => {
-        await flushMinLoading();
+        await flushMinLoading((): boolean => collectNodeText(container).includes(zh.messages.emptyHint));
         expect(collectNodeText(container)).toContain(zh.messages.emptyHint);
       }
     );
@@ -685,14 +692,9 @@ describe("Mini App 页面与面板组件", () => {
   });
 
   test("IdentitiesPage 与 ChatTargetsModal 点击按联系人/按频道准备选择器期间，全部模式按钮禁用且仅被点击项播放三点加载动画", async () => {
-    const drainAsync = async (): Promise<void> => {
+    const drainUntil = async (predicate: () => boolean): Promise<void> => {
       await act(async (): Promise<void> => {
-        for (let tick: number = 0; tick < 8; tick += 1) {
-          Bun.sleepSync(2);
-          await new Promise<void>((resolve: () => void): void => {
-            setImmediate(resolve);
-          });
-        }
+        await flushUntil(predicate);
       });
     };
 
@@ -761,7 +763,9 @@ describe("Mini App 页面与面板组件", () => {
     );
 
     await withMountedElement(createElement(IdentitiesPage), async (container, flushMinLoading): Promise<void> => {
-      await flushMinLoading();
+      await flushMinLoading(
+        (): boolean => findButtonByText(container, zh.identities.addFoldButton) !== null
+      );
       const foldTrigger: MiniDomNode | null = findButtonByText(container, zh.identities.addFoldButton);
       expect(foldTrigger).not.toBeNull();
       await act(async (): Promise<void> => {
@@ -783,7 +787,10 @@ describe("Mini App 页面与面板组件", () => {
       assertPickerCardLoading(container, zh.identities.addModes.users);
 
       usersGate.resolve();
-      await drainAsync();
+      await drainUntil(
+        (): boolean =>
+          requestedPreparedIds.length === 1 && foldTrigger!.getAttribute("disabled") === null
+      );
       expect(requestedPreparedIds).toEqual(["btn-id-users"]);
       expect(foldTrigger!.getAttribute("disabled")).toBeNull();
 
@@ -806,7 +813,11 @@ describe("Mini App 页面与面板组件", () => {
       assertPickerCardLoading(container, zh.identities.addModes.channel);
 
       channelGate.resolve();
-      await drainAsync();
+      await drainUntil(
+        (): boolean =>
+          findElements(container, (el: MiniDomNode): boolean => hasClass(el, "loading-dot-block"))
+            .length === 0
+      );
       assertPickerCardsIdle(container);
     });
 
@@ -851,7 +862,10 @@ describe("Mini App 页面与面板组件", () => {
         assertPickerCardLoading(container, zh.identities.addModes.users);
 
         chatUsersGate.resolve();
-        await drainAsync();
+        await drainUntil(
+          (): boolean =>
+            requestedPreparedIds.length === 2 && !chatsStore.getState().mutatingTargets
+        );
         expect(requestedPreparedIds).toEqual(["btn-id-users", "btn-chat-users"]);
         expect(chatsStore.getState().preparingPickerMode).toBeNull();
         expect(chatsStore.getState().mutatingTargets).toBeFalse();
@@ -887,7 +901,10 @@ describe("Mini App 页面与面板组件", () => {
         assertPickerCardLoading(container, zh.identities.addModes.channel);
 
         chatChannelGate.resolve();
-        await drainAsync();
+        await drainUntil(
+          (): boolean =>
+            requestedPreparedIds.length === 3 && !chatsStore.getState().mutatingTargets
+        );
         expect(requestedPreparedIds).toEqual(["btn-id-users", "btn-chat-users", "btn-chat-channel"]);
         expect(chatsStore.getState().preparingPickerMode).toBeNull();
         expect(chatsStore.getState().mutatingTargets).toBeFalse();

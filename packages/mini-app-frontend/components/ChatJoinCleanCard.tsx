@@ -6,7 +6,7 @@ import {
   MINI_APP_BATCH_KICK_MAX_HOURS,
   MINI_APP_BATCH_KICK_MIN_HOURS,
   MINI_APP_BATCH_KICK_PRESET_HOURS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/chats";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { readEventTargetValue } from "../libs/formatters";

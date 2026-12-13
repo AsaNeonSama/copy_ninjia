@@ -34,10 +34,10 @@ const {
   MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH,
 } = await import("../../packages/consts/miniAppCrypto");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const {
   dispatchMiniAppTestRequest: handleMiniAppHttpRequest,
   dispatchRawMiniAppTestRequest,

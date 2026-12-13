@@ -13,7 +13,7 @@ import type {
   VerificationState,
   VerificationTerminalState,
 } from "../../types/states/verification";
-import { isTerminalVerificationPhase } from "../../states/verification/shared";
+import { isTerminalVerificationPhase } from "../../states/verificationPhase";
 
 /** 需要跨 Worker 重建持久化的验证阶段。 */
 type PersistedVerificationState = PendingState | VerificationTerminalState;

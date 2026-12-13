@@ -51,11 +51,18 @@ export function formatIdentityDisplayName(
     .replace(BIDI_CONTROL_PATTERN, "")
     .trim();
   if (fullName.length > 0) return fullName;
-  const cleanUsername: string = meta.username
-    .replace(BIDI_CONTROL_PATTERN, "")
-    .trim();
+  const cleanUsername: string = cleanIdentityUsername(meta.username);
   if (cleanUsername.length > 0) return `@${cleanUsername}`;
   return id < 0 ? `频道 ${id}` : `用户 ${id}`;
+}
+
+/**
+ * 剥掉持久化 `@username` 中的双向控制符并去首尾空白，供展示名合成与列表项 `username` 字段共用。
+ * @param username 持久化的用户名（不含 `@`）。
+ * @returns 清洗后的用户名；无可展示内容时为空串。
+ */
+export function cleanIdentityUsername(username: string): string {
+  return username.replace(BIDI_CONTROL_PATTERN, "").trim();
 }
 
 /**

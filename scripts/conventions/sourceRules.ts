@@ -1,5 +1,12 @@
 import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
+import {
+  globalPropertyName,
+  isGlobalReference,
+  isInsideTypeNode,
+  staticPropertyName,
+  staticStringLiteral,
+} from "./staticAccess";
 import { MINI_APP_FRONTEND_CONSTS_ROOT, MINI_APP_FRONTEND_ROOT } from "./miniAppFrontend";
 import {
   collectSharedConstantProblems,
@@ -226,30 +233,45 @@ export function collectTestOnlyTypeBarrelProblems({
   const relativePath: string = relative(projectRoot, path);
   const isScript: boolean = relativePath.startsWith("scripts/");
   const fileDir: string = dirname(path);
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const modulePath: string = statement.moduleSpecifier.text;
-    if (!modulePath.startsWith(".")) continue;
+  const subject: string = isScript ? "scripts" : "production code";
+  const checkSpecifier = (node: ts.Node, modulePath: string | undefined): void => {
+    if (modulePath?.startsWith(".") !== true) return;
     const isForbiddenBarrel: boolean = isScript
       ? ((): boolean => {
         const resolvedTarget: string = relative(projectRoot, resolve(fileDir, modulePath));
         return resolvedTarget.startsWith("packages/") && TEST_ONLY_TYPE_BARREL_PATTERN.test(resolvedTarget);
       })()
       : TEST_ONLY_TYPE_BARREL_PATTERN.test(modulePath);
-    if (!isForbiddenBarrel) continue;
-    const subject: string = isScript ? "scripts" : "production code";
+    if (!isForbiddenBarrel) return;
     problems.push(
       `${relativePath}:` +
-      `${lineOf(source, statement)} ` +
+      `${lineOf(source, node)} ` +
       `${subject} must import from a domain type module instead of the test-only barrel ${modulePath}`
     );
-  }
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      checkSpecifier(node, staticStringLiteral(node.moduleSpecifier));
+    } else if (ts.isImportTypeNode(node)) {
+      const literal: ts.Node | undefined = ts.isLiteralTypeNode(node.argument)
+        ? node.argument.literal
+        : undefined;
+      checkSpecifier(node, staticStringLiteral(literal));
+    } else if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+      checkSpecifier(node, staticStringLiteral(node.arguments[0]));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
   return problems;
 }
 
 /**
- * `packages/` 通用的 AST 判定：领域类型入口、静态 `console.*` 边界、导出函数
- * 返回类型、内联对象参数类型与 catch 绑定标注。
+ * `packages/` 通用的 AST 判定：领域类型入口、静态 `console.*` 与动态 `console[expr]` 边界、
+ * 导出函数返回类型、内联对象参数类型与 catch 绑定标注。
  * @param params 被检查文件及 AST。
  * @returns 声明约定违规列表。
  */
@@ -261,17 +283,13 @@ export function collectDeclarationProblems({
   const problems: string[] = [...collectTestOnlyTypeBarrelProblems({ projectRoot, path, source })];
   const relativePath: string = relative(projectRoot, path);
   /**
-   * 递归扫描语法树，检查静态 `console.*`、导出函数返回类型、内联对象参数与 catch 标注。
+   * 递归扫描语法树，检查静态 `console.*`、动态 `console[expr]`、导出函数返回类型、内联对象参数与 catch 标注。
    * @param node 当前遍历到的 AST 节点。
    */
   function visit(node: ts.Node): void {
-    if (
-      ts.isPropertyAccessExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "console"
-    ) {
-      const memberName: string = node.name.text;
-      if (memberName === "error") {
+    const consoleMember: string | undefined = globalPropertyName(node, "console");
+    if (consoleMember !== undefined) {
+      if (consoleMember === "error") {
         const isDiskIOBoundary: boolean =
           relativePath === "packages/workers/diskIOWorker.ts" ||
           relativePath.startsWith("packages/workers/diskIO/");
@@ -286,9 +304,21 @@ export function collectDeclarationProblems({
         problems.push(
           `${relativePath}:` +
           `${lineOf(source, node)} ` +
-          `direct console.${memberName} is forbidden in packages/; use logger instead`
+          `direct console.${consoleMember} is forbidden in packages/; use logger instead`
         );
       }
+    } else if (
+      relativePath !== "packages/infra/logger.ts" &&
+      ts.isElementAccessExpression(node) &&
+      !isInsideTypeNode(node) &&
+      isGlobalReference(node.expression, "console") &&
+      staticPropertyName(node) === undefined
+    ) {
+      problems.push(
+        `${relativePath}:` +
+        `${lineOf(source, node)} ` +
+        "direct console[...] access is forbidden in packages/; use logger instead"
+      );
     }
     if (
       ts.isFunctionDeclaration(node) &&

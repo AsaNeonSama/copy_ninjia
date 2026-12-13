@@ -14,7 +14,7 @@ import {
   revokeMiniAppGalleryDownloadTicketsForFile,
 } from "../auth/downloadTicket";
 import { checkSuperAdminPasswordLockout } from "../auth/lockout";
-import { hasActiveMiniAppAuthSessionByLineage } from "../auth/session";
+import { hasActiveMiniAppAuthSessionByLineage } from "../auth/sessionLookup";
 import { buildMiniAppGalleryDownloadFileName } from "../libs/downloadFileName";
 import {
   parseOptionalSafeInt,
@@ -95,15 +95,21 @@ function buildGalleryDownloadFileResponse(
 /**
  * 处理 `POST /api/gallery/download-ticket`：在完整双层会话鉴权通过后，校验请求体中的 `fileName` 对应图片存在，
  * 为当前活跃会话谱系签发一枚 60 秒有效的单次消费下载票据 `{ ticket, expiresAt, downloadFileName }`。
- * @param request 已解封外层加密信封的 HTTP 请求。
+ * @param request HTTP 请求对象。
  * @param committedSessionLineageId 鉴权提交阶段确认的当前会话内部谱系标识。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns 下载票据 JSON 响应（`404` 时图片不存在）。
  */
 export async function handlePostGalleryDownloadTicketRoute(
   request: Request,
-  committedSessionLineageId?: string
+  committedSessionLineageId?: string,
+  decryptedBodyText?: string
 ): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   const rawFileName: string =
     typeof body?.fileName === "string" ? body.fileName.trim() : "";
   const resolved: Readonly<ResolvedMiniAppGalleryFile> | null =
@@ -222,26 +228,32 @@ export async function handleDownloadGalleryFileRoute(
 }
 
 /**
- * 处理 `POST /api/gallery/upload`：按现有 `/h_image add` 的字节上限、魔数格式、像素尺寸与 SHA-256 协议将上传的图片写入图库目录（请求体已由鉴权管道校验会话密钥并解密还原为原始图片字节）。
- * @param request 已由鉴权管道解密还原图片原始字节的 HTTP 请求。
+ * 处理 `POST /api/gallery/upload`：按现有 `/h_image add` 的字节上限、魔数格式、像素尺寸与 SHA-256 协议将上传的图片写入图库目录（优先使用鉴权管道直接注入的已解密字节，未注入时回退读取 `request.bytes()`）。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyBytes 可选的已解密图片原始字节（由二进制加密请求中间件注入）。
  * @returns 上传入库结果 JSON 响应。
  */
 export async function handlePostGalleryUploadRoute(
-  request: Request
+  request: Request,
+  decryptedBodyBytes?: Uint8Array
 ): Promise<Response> {
   let bytes: Uint8Array;
-  try {
-    bytes = await request.bytes();
-  } catch (_error: unknown) {
-    logger.operation("[MiniApp] gallery.upload", { outcome: "readFailed", ok: false });
-    return jsonResponse(
-      {
-        ok: false,
-        outcome: "failed",
-        message: "GALLERY_UPLOAD_READ_FAILED",
-      },
-      400
-    );
+  if (decryptedBodyBytes !== undefined) {
+    bytes = decryptedBodyBytes;
+  } else {
+    try {
+      bytes = await request.bytes();
+    } catch (_error: unknown) {
+      logger.operation("[MiniApp] gallery.upload", { outcome: "readFailed", ok: false });
+      return jsonResponse(
+        {
+          ok: false,
+          outcome: "failed",
+          message: "GALLERY_UPLOAD_READ_FAILED",
+        },
+        400
+      );
+    }
   }
   const result: Readonly<MiniAppGalleryUploadResult> =
     await uploadMiniAppGalleryImage(bytes);
@@ -264,13 +276,19 @@ export async function handlePostGalleryUploadRoute(
 
 /**
  * 处理 `POST /api/gallery/delete`：按已解密 JSON 请求体中的 `fileName` 从图库目录删除指定图片文件。
- * @param request HTTP 请求。
+ * @param request HTTP 请求对象。
+ * @param decryptedBodyText 可选的已解密请求体明文文本（由加密请求中间件注入）。
  * @returns 删除结果 JSON 响应。
  */
 export async function handlePostGalleryDeleteRoute(
-  request: Request
+  request: Request,
+  decryptedBodyText?: string
 ): Promise<Response> {
-  const body: Record<string, unknown> | null = await readJsonObjectBody(request);
+  const body: Record<string, unknown> | null = await readJsonObjectBody(
+    request,
+    undefined,
+    decryptedBodyText
+  );
   const fileName: string =
     typeof body?.fileName === "string" ? body.fileName.trim() : "";
   const result: Readonly<MiniAppGalleryDeleteResult> =

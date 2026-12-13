@@ -3,7 +3,7 @@ import type React from "react";
 import {
   CHAT_QA_ANSWER_MAX_CHARS,
   CHAT_QA_QUESTION_MAX_CHARS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/chats";
 import { readEventTargetValue, truncateDisplayText } from "../libs/formatters";
 import { CloseSvgIcon, PlusSvgIcon, TrashSvgIcon } from "../resource";
 import type {

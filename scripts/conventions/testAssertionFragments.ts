@@ -1,6 +1,7 @@
 import { relative } from "node:path";
 import ts from "typescript";
-import { fixtureLiterals, isMatcherCall, isStringLiteralNode } from "./testAssertions";
+import { isStringLiteralNode } from "./staticAccess";
+import { fixtureLiterals, isMatcherCall } from "./testAssertions";
 import type { TestAssertionRuleParams } from "./testAssertions";
 
 /**

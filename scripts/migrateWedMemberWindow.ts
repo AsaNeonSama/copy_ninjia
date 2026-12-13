@@ -8,8 +8,12 @@ import { atomicWriteText, syncDirectory } from "../packages/libs/atomicFile";
 import { InputValidationError, invalidInput, readJsonInput } from "../packages/libs/inputValidation";
 import { parseWedMemberFile, parseWedMemberFileName, serializeWedMemberEntries } from "../packages/libs/wedMemberFile";
 import { parseSourceOutputRoots } from "./migrations/cli";
-import { migrationPathContains, readMigrationFileRecords } from "./migrations/files";
-import type { MigrationFileRecord } from "./migrations/files";
+import {
+  migrationPathContains,
+  readMigrationFileRecordWithMtime,
+  readMigrationFileRecords,
+} from "./migrations/files";
+import type { MigrationFileRecord, MigrationFileRecordWithMtime } from "./migrations/files";
 import { parseWedMemberSourceFile, windowWedMemberEntries } from "./migrations/wedMemberWindow/members";
 
 /** 停机备份与产物中 /wed 成员文件所在的相对目录。 */
@@ -71,11 +75,40 @@ async function sourceMemberPaths(source: string): Promise<readonly string[]> {
   return paths;
 }
 
+/** 停机备份 `memory/wed` 源快照：文件清单与用于复核不可变性的 `mtimeMs` 列表。 */
+interface WedMemberSourceSnapshot {
+  /** 排序后的参与迁移文件相对路径列表。 */
+  readonly paths: readonly string[];
+  /** 参与迁移文件的相对路径、SHA-256 与权限属主清单。 */
+  readonly sourceFiles: readonly MigrationFileRecord[];
+  /** 与 `sourceFiles` 一一对应的单次 `lstat` 修改时间（毫秒）。 */
+  readonly mtimesMs: readonly number[];
+}
+
+/**
+ * 读取停机备份 `memory/wed` 的完整源快照（路径清单、SHA-256、权限属主与 `mtimeMs`）。
+ *
+ * @param source 停机备份源目录的真实绝对路径
+ * @returns 源快照（含路径、文件清单与 `mtimeMs`）
+ */
+async function readSourceMemberSnapshot(source: string): Promise<WedMemberSourceSnapshot> {
+  const paths: readonly string[] = await sourceMemberPaths(source);
+  const sourceFiles: MigrationFileRecord[] = [];
+  const mtimesMs: number[] = [];
+  for (const path of paths) {
+    const { record, mtimeMs }: MigrationFileRecordWithMtime =
+      await readMigrationFileRecordWithMtime(source, path);
+    sourceFiles.push(record);
+    mtimesMs.push(mtimeMs);
+  }
+  return { paths, sourceFiles, mtimesMs };
+}
+
 /**
  * 将停机备份中的成员 ID 数组冷迁移为 `{ id, enteredAt }` 滑窗格式产物：
  * 1. 核对 `outputRoot` 为源目录之外的新建目录，先落盘 `incomplete.json` 记录源清单；
  * 2. 每群按原进入顺序保留末尾至多 `WED_MEMBER_LIMIT` 个 ID，赋予本次迁移开始时刻 `enteredAt`，并按生产读取器回读校验；
- * 3. 复核源目录清单与元数据未发生变动后写入 `ready.json` 并移除 `incomplete.json`；若中途失败则保留现场，重跑须指定新 `outputRoot`。
+ * 3. 复核源目录清单、元数据与 `mtimeMs` 未发生变动后写入 `ready.json` 并移除 `incomplete.json`；若中途失败则保留现场，重跑须指定新 `outputRoot`。
  *
  * @param options 迁移源目录与输出目录选项
  * @returns 迁移汇总统计与源/产物文件清单
@@ -86,8 +119,8 @@ export async function prepareWedMemberWindowMigration({ sourceRoot, outputRoot }
   if (migrationPathContains(source, output) || migrationPathContains(output, source)) {
     return invalidInput(output, "$path", "a new directory outside the source backup");
   }
-  const paths: readonly string[] = await sourceMemberPaths(source);
-  const sourceFiles: readonly MigrationFileRecord[] = await readMigrationFileRecords(source, paths);
+  const initialSnapshot: WedMemberSourceSnapshot = await readSourceMemberSnapshot(source);
+  const { paths, sourceFiles }: WedMemberSourceSnapshot = initialSnapshot;
   await mkdir(output, { mode: STAGING_DIRECTORY_MODE });
   await mkdir(join(output, WED_DIRECTORY), { recursive: true, mode: STAGING_DIRECTORY_MODE });
   await atomicWriteText(join(output, "incomplete.json"), JSON.stringify({ sourceFiles }, null, JSON_INDENT), STAGING_FILE_MODE);
@@ -102,7 +135,11 @@ export async function prepareWedMemberWindowMigration({ sourceRoot, outputRoot }
     keptMembers += kept;
     truncatedMembers += ids.length - kept;
   }
-  if (JSON.stringify(await readMigrationFileRecords(source, await sourceMemberPaths(source))) !== JSON.stringify(sourceFiles)) {
+  const finalSnapshot: WedMemberSourceSnapshot = await readSourceMemberSnapshot(source);
+  if (
+    JSON.stringify(finalSnapshot.sourceFiles) !== JSON.stringify(initialSnapshot.sourceFiles) ||
+    JSON.stringify(finalSnapshot.mtimesMs) !== JSON.stringify(initialSnapshot.mtimesMs)
+  ) {
     return invalidInput(source, "$snapshot", "an unchanged cold backup including metadata");
   }
   const outputFiles: readonly MigrationFileRecord[] = await readMigrationFileRecords(output, paths);

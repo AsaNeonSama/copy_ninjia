@@ -249,40 +249,24 @@ describe("页面 store", () => {
       calls += 1;
       return json({ generatedAt: calls });
     });
-    const drain = async (): Promise<void> => {
-      for (let turn: number = 0; turn < 6; turn += 1) {
-        Bun.sleepSync(2);
-        await new Promise<void>((resolve: () => void): void => {
-          setImmediate(resolve);
-        });
-      }
-    };
-    const advance = async (ms: number): Promise<void> => {
-      jest.advanceTimersByTime(ms);
-      await drain();
-    };
     const store = createStatusStore();
-    const first: Promise<void> = store.getState().loadStatus(false);
-    await drain();
-    await advance(MINI_APP_MIN_LOADING_MS);
-    await first;
+    await resolveWithFakeTimers(store.getState().loadStatus(false));
     expect(store.getState().status?.generatedAt).toBe(1);
 
     store.getState().toggleCapability("mood");
     const second: Promise<void> = store.getState().loadStatus(false);
-    await drain();
+    await flushUntil((): boolean => calls === 2 && jest.getTimerCount() > 0);
     expect(calls).toBe(2);
     expect(store.getState().status?.generatedAt).toBe(1);
-    await advance(MINI_APP_STATUS_SNAPSHOT_HOLD_AFTER_TOGGLE_MS - 1);
+    jest.advanceTimersByTime(MINI_APP_STATUS_SNAPSHOT_HOLD_AFTER_TOGGLE_MS - 1);
+    await drainImmediate(8);
     expect(store.getState().status?.generatedAt).toBe(1);
-    await advance(1);
-    await second;
+    await resolveWithFakeTimers(second, 1);
     expect(store.getState().status?.generatedAt).toBe(2);
     expect(store.getState().loading).toBeFalse();
 
     const third: Promise<void> = store.getState().loadStatus(false);
-    await drain();
-    await third;
+    await resolveWithFakeTimers(third);
     expect(store.getState().status?.generatedAt).toBe(3);
   });
 
@@ -318,61 +302,67 @@ describe("页面 store", () => {
       if (hold) await new Promise<void>((resolve: () => void): void => { release = resolve; });
       return json({ generatedAt: calls });
     });
-    const drain = async (): Promise<void> => {
-      for (let turn: number = 0; turn < 6; turn += 1) {
-        Bun.sleepSync(2);
-        await new Promise<void>((resolve: () => void): void => {
-          setImmediate(resolve);
-        });
-      }
-    };
-    const advance = async (ms: number): Promise<void> => {
-      jest.advanceTimersByTime(ms);
-      await drain();
-    };
     try {
       const store = createStatusStore();
       store.getState().startPolling();
-      await drain();
+      await flushUntil((): boolean => calls === 1 && jest.getTimerCount() > 0);
       expect(calls).toBe(1);
-      await advance(MINI_APP_MIN_LOADING_MS);
+      jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
+      await flushUntil(
+        (): boolean => store.getState().status?.generatedAt === 1 && jest.getTimerCount() > 0
+      );
       expect(store.getState().status?.generatedAt).toBe(1);
-      await advance(MINI_APP_STATUS_POLL_INTERVAL_MS - 1);
+      jest.advanceTimersByTime(MINI_APP_STATUS_POLL_INTERVAL_MS - 1);
+      await drainImmediate(8);
       expect(calls).toBe(1);
 
       hold = true;
-      await advance(1);
+      jest.advanceTimersByTime(1);
+      await flushUntil((): boolean => calls === 2);
       expect(calls).toBe(2);
-      await advance(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      jest.advanceTimersByTime(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      await drainImmediate(8);
       expect(calls).toBe(2);
       hold = false;
       release();
-      await drain();
-      await advance(MINI_APP_STATUS_POLL_INTERVAL_MS);
+      await flushUntil(
+        (): boolean => store.getState().status?.generatedAt === 2 && jest.getTimerCount() > 0
+      );
+      jest.advanceTimersByTime(MINI_APP_STATUS_POLL_INTERVAL_MS);
+      await flushUntil(
+        (): boolean => calls === 3 && store.getState().status?.generatedAt === 3
+      );
       expect(calls).toBe(3);
 
       webApp.isActive = false;
       telegramHandlers.get("deactivated")?.();
-      await advance(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      jest.advanceTimersByTime(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      await drainImmediate(8);
       expect(calls).toBe(3);
       webApp.isActive = true;
       telegramHandlers.get("activated")?.();
-      await drain();
+      await flushUntil(
+        (): boolean => calls === 4 && store.getState().status?.generatedAt === 4
+      );
       expect(calls).toBe(4);
 
       page.visibilityState = "hidden";
       visibility.listener?.();
-      await advance(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      jest.advanceTimersByTime(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      await drainImmediate(8);
       expect(calls).toBe(4);
       page.visibilityState = "visible";
       visibility.listener?.();
-      await drain();
+      await flushUntil(
+        (): boolean => calls === 5 && store.getState().status?.generatedAt === 5
+      );
       expect(calls).toBe(5);
 
       store.getState().stopPolling();
       expect(telegramHandlers.size).toBe(0);
       expect(visibility.listener).toBeNull();
-      await advance(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      jest.advanceTimersByTime(MINI_APP_STATUS_POLL_INTERVAL_MS * 5);
+      await drainImmediate(8);
       expect(calls).toBe(5);
     } finally {
       (globalThis as { document?: unknown }).document = undefined;
@@ -484,7 +474,7 @@ describe("页面 store", () => {
       json({ page: 1, items: [{ id: 7 }], whitelistTotal: 1, blocklistTotal: 0 }));
     await store.getState().loadCurrentList();
     expect(store.getState().loadingList).toBeFalse();
-    const silentLoad: Promise<void> = store.getState().loadCurrentList(true);
+    const silentLoad: Promise<boolean> = store.getState().loadCurrentList(true);
     expect(store.getState().loadingList).toBeFalse();
     await silentLoad;
     route("POST /api/identities/whitelist", (): Response =>

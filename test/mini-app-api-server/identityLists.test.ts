@@ -40,6 +40,9 @@ const {
   resolveUsernameTarget,
   updateCachedIdentity,
 } = await import("../../packages/users/senderIdentity");
+const { listIdentityPolicyPage } = await import(
+  "../../packages/mini-app-api-server/view/identities/page"
+);
 const { listWhitelistEntries } = await import(
   "../../packages/mini-app-api-server/view/identities/whitelist"
 );
@@ -453,5 +456,115 @@ describe("Mini App 名单读取与 Bot 合并身份缓存隔离", () => {
     } finally {
       miniAppTestJoinLogState.onFlushDiskIODomain = undefined;
     }
+  });
+
+  test("搜索分页延迟至切片后仅对当页调用 toView，同时维持总数、页码夹紧与原始顺序", async () => {
+    const baseId: number = 400_000;
+    const matchCount: number = 35;
+    for (let index: number = 1; index <= matchCount; index += 1) {
+      whitelistRows.set(baseId + index, JSON.stringify({
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: { firstName: `SliceTarget${index}`, lastName: "", username: "" },
+      }));
+    }
+    for (let index: number = 1; index <= 5; index += 1) {
+      whitelistRows.set(baseId + 1_000 + index, JSON.stringify({
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: { firstName: `Unrelated${index}`, lastName: "", username: "" },
+      }));
+    }
+
+    const calledIds: number[] = [];
+    const secondPage = await listIdentityPolicyPage({
+      table: "whitelist",
+      params: { query: "SliceTarget", page: 2, pageSize: 10 },
+      toView: (base, entry) => {
+        calledIds.push(base.id);
+        return { ...base, permissions: { ...entry.permissions } };
+      },
+    });
+    expect(secondPage.total).toBe(matchCount);
+    expect(secondPage.totalPages).toBe(4);
+    expect(secondPage.page).toBe(2);
+    expect(secondPage.whitelistTotal).toBe(matchCount + 5);
+    expect(secondPage.nextAfterId).toBeNull();
+    const expectedPage2Ids: number[] = Array.from(
+      { length: 10 },
+      (_unused: unknown, i: number): number => baseId + 11 + i
+    );
+    expect(secondPage.items.map((item) => item.id)).toEqual(expectedPage2Ids);
+    expect(calledIds).toEqual(expectedPage2Ids);
+
+    // 超出总页数时夹紧到末页，且仅对末页 5 条调用 toView。
+    calledIds.length = 0;
+    const clampedPage = await listIdentityPolicyPage({
+      table: "whitelist",
+      params: { query: "SliceTarget", page: 99, pageSize: 10 },
+      toView: (base, entry) => {
+        calledIds.push(base.id);
+        return { ...base, permissions: { ...entry.permissions } };
+      },
+    });
+    expect(clampedPage.total).toBe(matchCount);
+    expect(clampedPage.page).toBe(4);
+    const expectedLastPageIds: number[] = Array.from(
+      { length: 5 },
+      (_unused: unknown, i: number): number => baseId + 31 + i
+    );
+    expect(clampedPage.items.map((item) => item.id)).toEqual(expectedLastPageIds);
+    expect(calledIds).toEqual(expectedLastPageIds);
+
+    // 无命中时不调用 toView。
+    calledIds.length = 0;
+    const emptyPage = await listIdentityPolicyPage({
+      table: "whitelist",
+      params: { query: "NoMatchingIdentity", page: 1, pageSize: 10 },
+      toView: (base, entry) => {
+        calledIds.push(base.id);
+        return { ...base, permissions: { ...entry.permissions } };
+      },
+    });
+    expect(emptyPage.total).toBe(0);
+    expect(emptyPage.totalPages).toBe(1);
+    expect(emptyPage.page).toBe(1);
+    expect(emptyPage.items).toEqual([]);
+    expect(calledIds).toEqual([]);
+  });
+
+  test("名单基础展示字段会剥离 username 中的双向文本控制字符，仅含控制字符时折叠为 undefined", async () => {
+    whitelistRows.set(500_001, JSON.stringify({
+      permissions: DEFAULT_WHITELIST_PERMISSIONS,
+      meta: {
+        firstName: "BidiUser",
+        lastName: "",
+        username: "\u202Eclean_handle\u2066\u200F\u2069",
+      },
+    }));
+    whitelistRows.set(500_002, JSON.stringify({
+      permissions: DEFAULT_WHITELIST_PERMISSIONS,
+      meta: {
+        firstName: "GhostBidi",
+        lastName: "",
+        username: "\u202E \u2066\u2069 ",
+      },
+    }));
+    blocklistRows.set(500_003, JSON.stringify({
+      blockedAt: "2026/11/10 00:00:00",
+      meta: {
+        firstName: "BlockedBidi",
+        lastName: "",
+        username: "\u200Eblocked_alias\u202C",
+      },
+    }));
+
+    const wlPage = await listWhitelistEntries({ page: 1, pageSize: MINI_APP_IDENTITY_MAX_PAGE_SIZE });
+    expect(wlPage.items.find((item) => item.id === 500_001)?.username).toBe("clean_handle");
+    expect(wlPage.items.find((item) => item.id === 500_002)?.username).toBeUndefined();
+
+    const blPage = await listBlocklistEntries({ page: 1, pageSize: MINI_APP_IDENTITY_MAX_PAGE_SIZE });
+    expect(blPage.items.find((item) => item.id === 500_003)?.username).toBe("blocked_alias");
+
+    const searched = await listWhitelistEntries({ query: "@clean_handle" });
+    expect(searched.items.map((item) => item.id)).toEqual([500_001]);
   });
 });

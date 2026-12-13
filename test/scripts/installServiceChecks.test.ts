@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DYNAMIC_CONFIG_DIR_NAME, STATIC_CONFIG_DIR_NAME } from "../../packages/consts/configLayout";
 import { RUNTIME_DATA_ROOT_ENV } from "../../packages/consts/environment";
 import { REQUIRED_BUN_VERSION } from "../../scripts/installIsolation/fixture";
 import type {
@@ -221,5 +222,70 @@ describe("installIsolation/serviceChecks 状态断言路径", () => {
         },
       })
     ).rejects.toThrow("观察必须覆盖两个实际重启间隔");
+  });
+
+  test("checkServiceDataRoot 与 checkServiceProtection 在拒绝分支向 static/ 或 dynamic/ 写入文件或暂存残留时拒绝通过", async () => {
+    const fake = createFakeDependencies();
+    await expect(
+      checkServiceDataRoot({
+        ...fake.dependencies,
+        runInstaller: async (
+          fixture: InstallerFixture,
+          replies: readonly PromptReply[] = [],
+          environment: Readonly<Record<string, string | undefined>> = {}
+        ): Promise<InstallerRunResult> => {
+          const result: InstallerRunResult = await fake.dependencies.runInstaller(fixture, replies, environment);
+          await Bun.write(join(fixture.configRoot, STATIC_CONFIG_DIR_NAME, ".bot.json.install.leak"), "{}");
+          return result;
+        },
+      })
+    ).rejects.toThrow("拒绝时不得创建配置");
+
+    await expect(
+      checkServiceDataRoot({
+        ...fake.dependencies,
+        runInstaller: async (
+          fixture: InstallerFixture,
+          replies: readonly PromptReply[] = [],
+          environment: Readonly<Record<string, string | undefined>> = {}
+        ): Promise<InstallerRunResult> => {
+          const result: InstallerRunResult = await fake.dependencies.runInstaller(fixture, replies, environment);
+          mkdirSync(join(fixture.configRoot, DYNAMIC_CONFIG_DIR_NAME), { recursive: true });
+          await Bun.write(join(fixture.configRoot, DYNAMIC_CONFIG_DIR_NAME, "agent.json"), "{}");
+          return result;
+        },
+      })
+    ).rejects.toThrow("拒绝时不得创建配置");
+
+    await expect(
+      checkServiceProtection({
+        ...fake.dependencies,
+        runInstaller: async (
+          fixture: InstallerFixture,
+          replies: readonly PromptReply[] = [],
+          environment: Readonly<Record<string, string | undefined>> = {}
+        ): Promise<InstallerRunResult> => {
+          const result: InstallerRunResult = await fake.dependencies.runInstaller(fixture, replies, environment);
+          await Bun.write(join(fixture.configRoot, STATIC_CONFIG_DIR_NAME, ".bot.json.install.leak"), "{}");
+          return result;
+        },
+      })
+    ).rejects.toThrow("拒绝时不得创建配置");
+
+    await expect(
+      checkServiceProtection({
+        ...fake.dependencies,
+        runInstaller: async (
+          fixture: InstallerFixture,
+          replies: readonly PromptReply[] = [],
+          environment: Readonly<Record<string, string | undefined>> = {}
+        ): Promise<InstallerRunResult> => {
+          const result: InstallerRunResult = await fake.dependencies.runInstaller(fixture, replies, environment);
+          mkdirSync(join(fixture.configRoot, DYNAMIC_CONFIG_DIR_NAME), { recursive: true });
+          await Bun.write(join(fixture.configRoot, DYNAMIC_CONFIG_DIR_NAME, ".agent.json.install.leak"), "{}");
+          return result;
+        },
+      })
+    ).rejects.toThrow("拒绝时不得创建配置");
   });
 });

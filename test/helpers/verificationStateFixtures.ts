@@ -1,4 +1,22 @@
-import type { JoinEvent, PendingState, VerificationState } from "../../packages/types/states/verification";
+import type {
+  JoinEvent,
+  PendingState,
+  VerificationState,
+  VerificationTokenAllocator,
+} from "../../packages/types/states/verification";
+
+/**
+ * 造一个确定性的单调递增令牌分配器，供纯状态机单元测试注入。
+ * @param start 首次调用返回的令牌编号，默认 1。
+ * @returns 单调递增的令牌分配回调函数。
+ */
+export function createTokenAllocator(start: number = 1): VerificationTokenAllocator {
+  let current: number = start - 1;
+  return (): number => {
+    current += 1;
+    return current;
+  };
+}
 
 /**
  * 造一个 join 事件，默认是「自主入群、无豁免、无锁定」，用覆盖项表达各场景。
@@ -28,7 +46,7 @@ export function joinEvent(overrides: Partial<JoinEvent> = {}): JoinEvent {
 export function kickedState(
   overrides: Partial<VerificationState & { kind: "kicked" }> = {}
 ): VerificationState {
-  return { kind: "kicked", label: "杂鱼A", isBot: false, kickedAt: 0, ...overrides };
+  return { kind: "kicked", tokenId: 1, label: "杂鱼A", isBot: false, kickedAt: 0, ...overrides };
 }
 
 /**
@@ -41,6 +59,7 @@ export function kickPendingState(
 ): VerificationState & { kind: "kickPending" } {
   return {
     kind: "kickPending",
+    tokenId: 1,
     label: "杂鱼A",
     isBot: false,
     requestedAt: 0,
@@ -60,9 +79,11 @@ export function kickPendingState(
 export function pendingState(overrides: Partial<PendingState> = {}): PendingState {
   return {
     kind: "pending",
+    tokenId: 1,
     label: "杂鱼A",
     isBot: false,
     announcementMessageId: undefined,
+    trackedMessageTimes: overrides.trackedMessageTimes ?? [],
     invitedBy: undefined,
     reminderMessageId: undefined,
     replyReminderMessageId: undefined,
@@ -70,7 +91,6 @@ export function pendingState(overrides: Partial<PendingState> = {}): PendingStat
     joinedAt: 0,
     expiresAt: 120_000,
     ...overrides,
-    trackedMessageTimes: overrides.trackedMessageTimes ?? [],
   };
 }
 

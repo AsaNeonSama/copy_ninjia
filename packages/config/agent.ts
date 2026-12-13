@@ -37,8 +37,6 @@ import type {
   AgentWebSearchCapabilityConfig,
 } from "../types/config";
 
-export { parseAdDetectAgentConfig } from "./agentCapability";
-
 /**
  * 严格解码 agent 段；对话必备能力不能缺，其余能力可显式缺省。
  * @param value 待校验的 `$.agent` 字段值。

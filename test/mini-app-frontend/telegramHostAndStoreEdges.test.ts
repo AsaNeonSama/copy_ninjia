@@ -430,4 +430,89 @@ describe("store/adBlacklistsMutations 异常捕获与边缘守卫", (): void => 
     expect(store.getState().noticeBanner).toBeNull();
     expect(store.getState().busyAction).toBeFalse();
   });
+
+  test("addPack 与 removePack 在变更后列表重载失败（含 401 锁定与非鉴权失败）或门禁已锁定时不覆写 Toast", async (): Promise<void> => {
+    const store: MiniAppAdBlacklistsStore = createAdBlacklistsStore();
+    store.setState({
+      loadingList: false,
+      kind: "sticker",
+      stickerPage: emptyBlacklistPage("sticker"),
+      addPackInput: "reload_auth_pack",
+    });
+
+    // 1) addPack 成功后紧随的列表重载返回 401：loadCurrentList 返回 false，保留门禁锁定提示而不覆写成功 Toast。
+    useMiniAppStore.setState({ gateState: "unlocked", toastText: "", toastSeq: 0 });
+    route("POST /api/ad-blacklists", (): Response =>
+      Response.json({
+        ok: true,
+        kind: "sticker",
+        pack: "reload_auth_pack",
+        enabled: true,
+        changed: true,
+        persisted: true,
+        code: "AD_BLACKLIST_ADDED",
+        message: "ADDED_OK",
+      }));
+    route("GET /api/ad-blacklists", (): Response =>
+      Response.json({ code: "PASSWORD_REQUIRED", error: "SESSION_EXPIRED" }, { status: 401 }));
+
+    await store.getState().addPack();
+    expect(useMiniAppStore.getState().gateState).toBe("password");
+    expect(useMiniAppStore.getState().toastText).toBe(zh.serverNotice("SESSION_EXPIRED"));
+    expect(useMiniAppStore.getState().toastTone).toBe("warning");
+    expect(store.getState().busyAction).toBeFalse();
+
+    // 2) removePack 命中 503 部分提交（changed: true）后列表重载返回 401：保留门禁锁定提示，不覆写为部分提交 danger Toast。
+    seedTestMiniAppSession("b".repeat(64), Date.now() + 600_000);
+    useMiniAppStore.setState({ gateState: "unlocked", toastText: "", toastSeq: 0 });
+    route("POST /api/ad-blacklists", (): Response =>
+      Response.json(
+        {
+          ok: false,
+          kind: "sticker",
+          pack: "partial_remove_pack",
+          enabled: false,
+          changed: true,
+          persisted: false,
+          code: "AD_BLACKLIST_STORAGE_UNAVAILABLE",
+          message: "PARTIAL_FAIL",
+        },
+        { status: 503 }
+      ));
+    route("GET /api/ad-blacklists", (): Response =>
+      Response.json({ code: "PASSWORD_REQUIRED", error: "SESSION_EXPIRED" }, { status: 401 }));
+
+    const removePartial: Promise<void> = store.getState().removePack("partial_remove_pack");
+    useMiniAppStore.getState().resolveConfirm(true);
+    await removePartial;
+    expect(useMiniAppStore.getState().gateState).toBe("password");
+    expect(useMiniAppStore.getState().toastText).toBe(zh.serverNotice("SESSION_EXPIRED"));
+    expect(useMiniAppStore.getState().toastTone).toBe("warning");
+
+    // 3) removePack 成功后列表重载成功但并发请求已在重载期间将门禁切换为 password：抑制迟到的变更成功 Toast。
+    seedTestMiniAppSession("c".repeat(64), Date.now() + 600_000);
+    useMiniAppStore.setState({ gateState: "unlocked", toastText: "", toastSeq: 0 });
+    route("POST /api/ad-blacklists", (): Response =>
+      Response.json({
+        ok: true,
+        kind: "sticker",
+        pack: "locked_during_reload_pack",
+        enabled: false,
+        changed: true,
+        persisted: true,
+        code: "AD_BLACKLIST_REMOVED",
+        message: "REMOVED_OK",
+      }));
+    route("GET /api/ad-blacklists", (): Response => {
+      useMiniAppStore.getState().lockSession("SESSION_EXPIRED");
+      return Response.json(emptyBlacklistPage("sticker"));
+    });
+
+    const removeLocked: Promise<void> = store.getState().removePack("locked_during_reload_pack");
+    useMiniAppStore.getState().resolveConfirm(true);
+    await removeLocked;
+    expect(useMiniAppStore.getState().gateState).toBe("password");
+    expect(useMiniAppStore.getState().toastText).toBe(zh.serverNotice("SESSION_EXPIRED"));
+    expect(useMiniAppStore.getState().toastTone).toBe("warning");
+  });
 });

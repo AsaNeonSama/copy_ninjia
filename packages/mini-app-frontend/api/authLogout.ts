@@ -1,4 +1,4 @@
-import { MINI_APP_SESSION_HEADER } from "../consts/miniApp";
+import { MINI_APP_SESSION_HEADER } from "../consts/miniApp/auth";
 import { buildMiniAppAuthHeaders } from "./request";
 
 /**

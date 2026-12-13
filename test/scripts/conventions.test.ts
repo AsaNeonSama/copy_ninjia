@@ -98,7 +98,6 @@ describe("project convention collectors", () => {
     ]);
     const graph: ModuleGraphReader = {
       threadModuleClosure: async (): Promise<Map<string, string[]>> => new Map(),
-      boundedModuleClosure: async (): Promise<Map<string, string[]>> => new Map(),
       externalDependencies: async (): Promise<readonly string[]> => ["grammy", "@grammyjs/types", "openai"],
     };
 
@@ -693,6 +692,15 @@ describe("逐文件源码规则", () => {
       "packages/workers/antiRaidWorker.ts:2 installs a worker setInterval " +
       "without unref(): worker timers must not hold the isolate event loop open",
     ]);
+
+    // globalThis.setTimeout / globalThis["setInterval"] 同样在范围内。
+    expect(collectWorkerTimerProblems(projectRoot, path, source(
+      path,
+      "function scheduleViaGlobalThis(): void {\n" +
+      "  entry.timer = globalThis.setTimeout((): void => { fire(); }, 1000);\n" +
+      '  holder.current = globalThis["setInterval"]((): void => { sweep(); }, 1000);\n' +
+      "}\n"
+    ))).toEqual([message(2, "setTimeout"), message(3, "setInterval")]);
   });
 });
 

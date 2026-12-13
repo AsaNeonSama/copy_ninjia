@@ -3,11 +3,8 @@
  * 与服务端重合的常量取值保持一致（由 `test/mini-app-frontend/frontendParity.test.ts` 核对）。
  */
 
-/** Mini App 会话临时密钥与 ECDH 派生对称密钥的位宽（256 位）。不变量：固定为 `256`，对应 `MINI_APP_SESSION_KEY_BYTES * 8`。所属模块：`packages/mini-app-frontend/libs/crypto.ts`。 */
+/** Mini App 会话临时密钥与 ECDH 派生对称密钥的位宽（256 位，即 32 字节）。不变量：固定为 `256`，与 `packages/consts/miniAppCrypto.ts` 同名常量一致。所属模块：`packages/mini-app-frontend/libs/crypto.ts`。 */
 export const MINI_APP_SESSION_KEY_BITS: number = 256;
-
-/** Mini App 会话临时密钥的原始字节长度（32 字节 = 64 位十六进制字符）。不变量：固定为 `32`。所属模块：`packages/mini-app-frontend/libs/crypto.ts` 与 `packages/mini-app-frontend/libs/credentials.ts`。 */
-export const MINI_APP_SESSION_KEY_BYTES: number = 32;
 
 /** Mini App AES-256-GCM 每次加密随机生成的初始化向量（IV / Nonce）字节数（12 字节 = 96 位）。不变量：固定为 `12`。所属模块：`packages/mini-app-frontend/libs/crypto.ts`。 */
 export const MINI_APP_AES_GCM_IV_BYTES: number = 12;

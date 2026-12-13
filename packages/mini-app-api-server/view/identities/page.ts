@@ -2,7 +2,7 @@ import { unacknowledgedIdentityWrites } from "../../../cache/main/identityStorag
 import {
   MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE,
   MINI_APP_IDENTITY_MAX_PAGE_SIZE,
-} from "../../../consts/miniApp";
+} from "../../../consts/miniApp/features";
 import {
   getIdentityEntryCount,
   readIdentityPolicyEntries,
@@ -17,6 +17,7 @@ import {
 import type { OverlaidCursorPage } from "../../../libs/pagination";
 import { stripLeadingAtSigns } from "../../../libs/text";
 import {
+  cleanIdentityUsername,
   formatIdentityDisplayName,
   syncIdentityMetadataWithBotCache,
 } from "./metadata";
@@ -331,12 +332,12 @@ function toIdentityEntryBaseView(
 ): Readonly<IdentityPolicyEntryBaseView> {
   const effectiveMeta: Readonly<TelegramIdentityMetadata> =
     syncIdentityMetadataWithBotCache(id, meta);
+  const cleanUsername: string = cleanIdentityUsername(effectiveMeta.username);
   return {
     id,
     isChannel: id < 0,
     displayName: formatIdentityDisplayName(id, effectiveMeta),
-    username:
-      effectiveMeta.username.length > 0 ? effectiveMeta.username : undefined,
+    username: cleanUsername.length > 0 ? cleanUsername : undefined,
   };
 }
 
@@ -418,7 +419,8 @@ export async function listIdentityPolicyPage<
     >;
     const searchQuery: Readonly<IdentitySearchQuery> =
       toIdentitySearchQuery(normalizedQuery);
-    const matchedItems: Readonly<TView>[] = [];
+    const matchedBases: Readonly<IdentityPolicyEntryBaseView>[] = [];
+    const matchedEntries: Readonly<IdentityPolicyEntryDataMap[TTable]>[] = [];
     for (const id of allIds) {
       const entry: Readonly<IdentityPolicyEntryDataMap[TTable]> | undefined =
         entries.get(id);
@@ -426,14 +428,20 @@ export async function listIdentityPolicyPage<
       const base: Readonly<IdentityPolicyEntryBaseView> =
         toIdentityEntryBaseView(id, entry.meta);
       if (!matchesIdentitySearchQuery(searchQuery, base)) continue;
-      matchedItems.push(toView(base, entry));
+      matchedBases.push(base);
+      matchedEntries.push(entry);
     }
-    const total: number = matchedItems.length;
+    const total: number = matchedBases.length;
     const totalPages: number = totalPagesFor(total, pageSize);
     const page: number = Math.min(requestedPage, totalPages);
     const offset: number = (page - 1) * pageSize;
+    const end: number = Math.min(offset + pageSize, total);
+    const items: Readonly<TView>[] = [];
+    for (let index: number = offset; index < end; index += 1) {
+      items.push(toView(matchedBases[index]!, matchedEntries[index]!));
+    }
     return {
-      items: matchedItems.slice(offset, offset + pageSize),
+      items,
       page,
       pageSize,
       total,

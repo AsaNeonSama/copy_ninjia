@@ -24,6 +24,12 @@ export interface CoverageMetrics {
   readonly linePercent: number;
 }
 
+/** 同一组指标读数及携带它的位置列表。 */
+interface CoverageMetricsSighting {
+  readonly metrics: CoverageMetrics;
+  readonly places: string[];
+}
+
 /** 携带完整指标组的位置：`test:coverage` 那句话，语言无关。 */
 export const METRIC_SENTENCE_FILES: readonly string[] = [
   "README.md",
@@ -172,7 +178,7 @@ export async function declaredCoverageMetrics(
   fileTexts?: ReadonlyMap<string, string>
 ): Promise<CoverageMetrics | null> {
   const initialProblemCount: number = problems.length;
-  const seen: Map<string, string[]> = new Map();
+  const seen: Map<string, CoverageMetricsSighting> = new Map();
   const loadedTexts: Map<string, string> = new Map();
   const readMetricFileText = async (relativePath: string): Promise<string> => {
     const cachedLocal: string | undefined = loadedTexts.get(relativePath);
@@ -184,9 +190,9 @@ export async function declaredCoverageMetrics(
   };
   const record = (metrics: CoverageMetrics, where: string): void => {
     const key: string = formatMetrics(metrics);
-    const places: string[] | undefined = seen.get(key);
-    if (places === undefined) seen.set(key, [where]);
-    else places.push(where);
+    const entry: CoverageMetricsSighting | undefined = seen.get(key);
+    if (entry === undefined) seen.set(key, { metrics, places: [where] });
+    else entry.places.push(where);
   };
 
   for (const path of METRIC_SENTENCE_FILES) {
@@ -245,11 +251,11 @@ export async function declaredCoverageMetrics(
 
   if (seen.size <= 1) {
     if (problems.length > initialProblemCount) return null;
-    const only: string | undefined = [...seen.keys()][0];
-    return only === undefined ? null : metricsFromSentence(`${COMMAND_MARKER} ${only}`);
+    const only: CoverageMetricsSighting | undefined = [...seen.values()][0];
+    return only === undefined ? null : only.metrics;
   }
   const detail: string = [...seen]
-    .map(([metrics, places]: [string, string[]]): string => `  ${metrics} <- ${places.join(", ")}`)
+    .map(([metrics, entry]: [string, CoverageMetricsSighting]): string => `  ${metrics} <- ${entry.places.join(", ")}`)
     .join("\n");
   problems.push(
     "coverage metrics disagree across the project; every location must be rewritten " +

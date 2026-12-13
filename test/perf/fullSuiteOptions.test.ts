@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { FULL_SUITE_ROUNDS } from "../../scripts/perf/fullSuite/constants";
 import {
   parseOptions,
   writeSuiteDocuments,
@@ -34,7 +35,7 @@ describe("全量基准 CLI 选项", () => {
       ? await writeSuiteDocuments(report, writers)
       : [];
 
-    expect(options).toEqual({ rounds: 3, markdown: false, writeDoc: true });
+    expect(options).toEqual({ rounds: FULL_SUITE_ROUNDS, markdown: false, writeDoc: true });
     expect(paths).toHaveLength(2);
     expect(pageReports).toEqual([report]);
     expect(resultWrites).toEqual([expect.objectContaining({
@@ -49,5 +50,16 @@ describe("全量基准 CLI 选项", () => {
       .toThrow("positive integer");
     expect((): SuiteOptions => parseOptions(["--write-result"]))
       .toThrow("Unknown option");
+  });
+
+  test("非默认 --rounds 搭配 --write-doc fail-closed 拒绝，默认轮数与本地单跑放行", () => {
+    expect((): SuiteOptions => parseOptions(["--rounds", "1", "--write-doc"]))
+      .toThrow(`--write-doc requires the default --rounds (${FULL_SUITE_ROUNDS})`);
+    expect((): SuiteOptions => parseOptions(["--write-doc", "--rounds", String(FULL_SUITE_ROUNDS + 1)]))
+      .toThrow(`--write-doc requires the default --rounds (${FULL_SUITE_ROUNDS})`);
+    expect(parseOptions(["--rounds", String(FULL_SUITE_ROUNDS), "--write-doc"]))
+      .toEqual({ rounds: FULL_SUITE_ROUNDS, markdown: false, writeDoc: true });
+    expect(parseOptions(["--rounds", "1"]))
+      .toEqual({ rounds: 1, markdown: false, writeDoc: false });
   });
 });

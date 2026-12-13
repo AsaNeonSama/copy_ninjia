@@ -94,8 +94,8 @@ export interface MiniAppChatsStoreState {
   /** 群列表每页条数。 */
   readonly chatPageSize: number;
 
-  /** 拉取群列表；只采纳最后一次发起的请求结果。 */
-  readonly loadChatList: () => Promise<void>;
+  /** 拉取群列表；只采纳最后一次发起的请求结果，成功提交返回 `true`，被覆盖或失败返回 `false`。 */
+  readonly loadChatList: () => Promise<boolean>;
   /** 拉取指定群详情；只采纳最后一次发起的请求结果。 */
   readonly loadDetail: (chatId: number) => Promise<void>;
   /** 打开指定群的详情视图并加载详情；处于原生选择器预备期时同步中止预备。 */
@@ -161,6 +161,7 @@ export interface MiniAppChatsStoreState {
   /**
    * 切换当前群的单项功能开关（关闭 `/init` 前先弹出确认，请求期间保持对应功能行骨架屏最短展示时长）。
    * 响应返回时若用户已切到其他群则仅提示结果、不改写当前详情；停在群列表且该群已移出时刷新列表。
+   * 该群移出列表需要重载时，仅在重载成功后提示结果；鉴权门禁已关闭时不提示。
    */
   readonly toggleFeature: (feature: MiniAppFeatureKey, enabled: boolean) => Promise<void>;
   /** 更新 `/batch_kick` 回溯小时数（夹紧在 `1..24` 区间）。 */
@@ -170,7 +171,7 @@ export interface MiniAppChatsStoreState {
    * 响应返回时若用户已切到其他群则仅提示结果、不改写当前详情；停在群列表且该群已移出时刷新列表。
    */
   readonly runBatchKick: () => Promise<void>;
-  /** 在后台 `/batch_kick` 执行期间静默刷新当前群详情，检测服务端完成回调写入的结束状态。 */
+  /** 在后台 `/batch_kick` 执行期间静默刷新当前群详情，检测服务端完成回调写入的结束状态；同一群同一详情代次至多一个在途请求。 */
   readonly pollRunningBatchKick: () => Promise<void>;
   /** 取消防抖中的回溯时间窗口进群人数刷新定时器、作废在途窗口详情请求并中止未完成的原生选择器轮询（供页面卸载清理使用）。 */
   readonly cancelPendingRefresh: () => void;
@@ -307,7 +308,7 @@ export function createChatsStore(): MiniAppChatsStore {
         chatPage: 1,
         chatPageSize: MINI_APP_CHATS_DEFAULT_PAGE_SIZE,
 
-        loadChatList: async (): Promise<void> => {
+        loadChatList: async (): Promise<boolean> => {
           const reqId: number = ++listReqSeq;
           const startedAt: number = Date.now();
           set({ loadingList: true });
@@ -315,18 +316,20 @@ export function createChatsStore(): MiniAppChatsStore {
             const items: readonly Readonly<MiniAppChatSummary>[] = await fetchMiniAppChats();
             await waitMinimumLoadingDuration(startedAt);
             if (reqId !== listReqSeq) {
-              return;
+              return false;
             }
             set({ chats: items, loadingList: false });
+            return true;
           } catch (error: unknown) {
             await waitMinimumLoadingDuration(startedAt);
             if (reqId !== listReqSeq) {
               notifyMiniAppIfAuthError(error);
-              return;
+              return false;
             }
             set({ loadingList: false });
             const message: string = errorMessage(error);
             useMiniAppStore.getState().notify(message, "info", error);
+            return false;
           }
         },
 

@@ -29,11 +29,14 @@ export function createAnthropicClient(
   { timeoutMs, maxRetries }: AnthropicClientOptions
 ): AnthropicClient {
   return {
-    // 显式给出官方默认 baseURL 与日志级别，使 SDK 不回退读取 ANTHROPIC_BASE_URL / ANTHROPIC_LOG 环境变量；
+    // 显式给出官方默认 baseURL 与日志级别，并将 webhookKey 置 null、显式关闭 OpenTelemetry traces/propagation，
+    // 使 SDK 不回退读取 ANTHROPIC_BASE_URL / ANTHROPIC_LOG / ANTHROPIC_WEBHOOK_SIGNING_KEY / ANTHROPIC_OPEN_TELEMETRY* 环境变量；
     // 构造参数关不掉的 ANTHROPIC_CUSTOM_HEADERS 由 consts/paths.ts 在加载时拒绝。
     sdk: new Anthropic({
       apiKey: config.apiKey,
       baseURL: config.baseUrl ?? ANTHROPIC_API_BASE_URL,
+      webhookKey: null,
+      openTelemetry: { traces: false, propagation: false },
       logLevel: ANTHROPIC_SDK_LOG_LEVEL,
       timeout: timeoutMs,
       maxRetries,

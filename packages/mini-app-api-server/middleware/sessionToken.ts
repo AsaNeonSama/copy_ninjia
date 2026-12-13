@@ -1,6 +1,6 @@
-import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp";
-import { lookupMiniAppSessionState } from "../auth/session";
-import type { LookedUpMiniAppSessionState } from "../auth/session";
+import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp/auth";
+import { lookupMiniAppSessionState } from "../auth/sessionLookup";
+import type { LookedUpMiniAppSessionState } from "../auth/sessionLookup";
 import { accessErrorResponse } from "../libs/response";
 
 /** `verifyMiniAppSessionAccess` 校验 45 分钟二次认证会话的入参。 */

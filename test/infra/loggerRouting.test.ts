@@ -988,4 +988,27 @@ describe("main-thread log buffering", () => {
       await stopWritableLogDiskIO(previousLogLevel, restoreWorker);
     }
   });
+
+  test("console 输出抛错时 logger 吞掉异常且仍将日志转投 logRelaySink", () => {
+    const previousLogLevel: LogLevel = getLogLevel();
+    const previousRelaySink: typeof logRelaySink.current = logRelaySink.current;
+    const relayed: LogMessage[] = [];
+    const consoleError = spyOn(console, "error").mockImplementation((): never => {
+      throw new Error("broken console stream");
+    });
+    try {
+      adoptLogLevel("error");
+      logRelaySink.current = (message: LogMessage): boolean => {
+        relayed.push(message);
+        return true;
+      };
+      expect((): void => logger.error("still-relayed")).not.toThrow();
+      expect(relayed).toHaveLength(1);
+      expect(relayed[0]?.args).toEqual(["still-relayed"]);
+    } finally {
+      consoleError.mockRestore();
+      adoptLogLevel(previousLogLevel);
+      logRelaySink.current = previousRelaySink;
+    }
+  });
 });

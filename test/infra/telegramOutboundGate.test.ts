@@ -24,6 +24,7 @@ import {
   initTelegramOutbound,
   telegramOutboundStats,
 } from "../../packages/infra/telegram/outboundLifecycle";
+import { TelegramRetryPreconditionChangedError } from "../../packages/infra/telegram/errors";
 import {
   telegramRetryCategoryFor,
   TelegramRetryQueueFullError,
@@ -917,5 +918,39 @@ describe("Telegram 主线程出站总闸", () => {
       expect(category).not.toBe("kick");
       expect(category).not.toBe("restrict");
     }
+  });
+
+  test("纯踢出重试前成员复核放行 creator/administrator 并对 left 抛出前置条件变化错误", async () => {
+    const transform: Transformer<RawApi> = telegramOutboundGate();
+    for (const status of ["creator", "administrator"] as const) {
+      let unbanAttempts: number = 0;
+      const calledMethods: string[] = [];
+      const previous: PreviousCall = ((method: string): Promise<unknown> => {
+        calledMethods.push(method);
+        if (method === "getChatMember") return Promise.resolve({ ok: true, result: { status } });
+        unbanAttempts++;
+        return Promise.resolve(unbanAttempts === 1
+          ? { ok: false, error_code: 429, description: "Too Many Requests", parameters: { retry_after: 0.001 } }
+          : { ok: true, result: true });
+      }) as PreviousCall;
+      await expect(transform(previous, "unbanChatMember", { chat_id: -1001, user_id: 7 }) as Promise<unknown>)
+        .resolves.toEqual({ ok: true, result: true });
+      expect(calledMethods).toEqual(["unbanChatMember", "getChatMember", "unbanChatMember"]);
+    }
+
+    let leftUnbanAttempts: number = 0;
+    const leftPrevious: PreviousCall = ((method: string): Promise<unknown> => {
+      if (method === "getChatMember") return Promise.resolve({ ok: true, result: { status: "left" } });
+      leftUnbanAttempts++;
+      return Promise.resolve({
+        ok: false,
+        error_code: 429,
+        description: "Too Many Requests",
+        parameters: { retry_after: 0.001 },
+      });
+    }) as PreviousCall;
+    await expect(transform(leftPrevious, "unbanChatMember", { chat_id: -1001, user_id: 7 }) as Promise<unknown>)
+      .rejects.toBeInstanceOf(TelegramRetryPreconditionChangedError);
+    expect(leftUnbanAttempts).toBe(1);
   });
 });

@@ -96,27 +96,43 @@ export async function getMiniAppServerSigningPublicKey(): Promise<CryptoKey> {
     throw new Error(MINI_APP_INVALID_HANDSHAKE_CODE);
   }
 
-  const nextPromise: Promise<CryptoKey> = subtle.importKey(
-    "raw",
-    rawPublicKeyBytes,
-    { name: MINI_APP_ED25519_ALGORITHM },
-    false,
-    ["verify"]
-  );
-  const nextEntry: Readonly<CachedSigningPublicKey> = {
+  let importPromise: Promise<CryptoKey>;
+  try {
+    importPromise = subtle.importKey(
+      "raw",
+      rawPublicKeyBytes,
+      { name: MINI_APP_ED25519_ALGORITHM },
+      false,
+      ["verify"]
+    );
+  } catch (error: unknown) {
+    throw normalizeSigningKeyImportError(error);
+  }
+  // 异步导入失败时清除仍指向本次导入的缓存条目；同步抛错不写入缓存。
+  const nextPromise: Promise<CryptoKey> = importPromise.catch((error: unknown): never => {
+    if (cachedSigningKey?.cryptoKeyPromise === nextPromise) {
+      cachedSigningKey = null;
+    }
+    throw normalizeSigningKeyImportError(error);
+  });
+  cachedSigningKey = {
     publicKeyBase64: effectiveBase64,
     cryptoKeyPromise: nextPromise,
   };
-  cachedSigningKey = nextEntry;
-  try {
-    return await nextPromise;
-  } catch (error: unknown) {
-    if (cachedSigningKey === nextEntry) {
-      cachedSigningKey = null;
-    }
-    if (isMiniAppWebCryptoUnsupportedError(error)) {
-      throw new Error(MINI_APP_WEBCRYPTO_UNSUPPORTED_CODE, { cause: error });
-    }
-    throw new Error(MINI_APP_INVALID_HANDSHAKE_CODE, { cause: error });
-  }
+  return nextPromise;
+}
+
+/**
+ * 将 Ed25519 验签公钥导入失败归一化为 `WEBCRYPTO_UNSUPPORTED`（运行时不支持）或 `INVALID_HANDSHAKE`（其余失败）错误。
+ *
+ * @param error `subtle.importKey` 抛出或拒绝的原始异常
+ * @returns 携带原始异常为 `cause` 的归一化错误
+ */
+function normalizeSigningKeyImportError(error: unknown): Error {
+  return new Error(
+    isMiniAppWebCryptoUnsupportedError(error)
+      ? MINI_APP_WEBCRYPTO_UNSUPPORTED_CODE
+      : MINI_APP_INVALID_HANDSHAKE_CODE,
+    { cause: error }
+  );
 }

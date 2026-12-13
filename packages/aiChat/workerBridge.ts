@@ -106,7 +106,7 @@ function failAllAiChatWaiters(moodReason: string, invalidateReason: string): voi
 const { init: initAiChatWorker, post, terminate: terminateAiChatWorker }: SupervisedWorkerHandle<WorkerDuplexInbound<AiChatWorkerMessage>> = superviseDuplexWorker<AiChatWorkerMessage, AiChatWorkerEvent, TelegramWorkerRequest>({
   url: AI_CHAT_WORKER_URL,
   label: "AI Worker",
-  giveUpConsequence: "AI chat feature will silently stay disabled until the process restarts.",
+  giveUpConsequence: "stopping the process for a supervised restart so AI chat features can recover.",
   handleRequest: handleAiWorkerTelegramRequest,
   responseTransfer: telegramWorkerResponseTransfer,
   onEvent: (event: AiChatWorkerEvent): void => {
@@ -330,6 +330,7 @@ export async function terminateAiChat(): Promise<void> {
     "AI Worker is shutting down before completing chat invalidation."
   );
   aiChatWorkerState.available = false;
+  lastInitState.current = null;
   clearAbuseMarkedUsers();
   purgedAiMemoryChats.clear();
   postPurgeAiMemoryPersistRevisions.clear();

@@ -8,7 +8,7 @@ import {
   MINI_APP_IPV4_HOST_PATTERN,
   MINI_APP_NO_STORE_CACHE_CONTROL,
   MINI_APP_X_FRAME_OPTIONS_VALUE,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/http";
 import type { MiniAppAccessDiagnostics } from "../../types/miniApp/auth";
 import type { MiniAppEncryptedEnvelope } from "../../types/miniApp/configs";
 import type { BundledMiniAppAsset } from "../../types/miniApp/server";

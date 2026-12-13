@@ -75,4 +75,12 @@ test("接管文件时先于容量错误报出追加格式错误，空对象文�
   });
   await Bun.write(path, nonCanonicalOverCapacity);
   await expect(getJoinLogFileCache(-1001, today)).rejects.toThrow(AppendOnlyFileFormatError);
+
+  // 规范多行 JSON 但独立用户数超过容量上限：takeOverJoinLogFile 必须 fail-closed 拒绝接管且不改文件。
+  resetJoinLogCache();
+  const canonicalOverCapacity: string = `{\n${[1, 2, 3].map((userId: number, index: number): string =>
+    serializeJoinLogSnapshotEntry({ userId, joinedAt: baseAt + index + 1 })).join(",\n")}\n}`;
+  await Bun.write(path, canonicalOverCapacity);
+  await expect(getJoinLogFileCache(-1001, today)).rejects.toThrow("at most 2 distinct users per chat day");
+  expect(await Bun.file(path).text()).toBe(canonicalOverCapacity);
 });

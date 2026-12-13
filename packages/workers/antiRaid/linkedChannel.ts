@@ -35,19 +35,20 @@ export function cachedChatHasLinkedChannel(chatId: number): boolean | undefined 
  * 拉取本群是否有关联频道，同群请求复用在途 Promise。查询失败不写缓存并返回
  * undefined，让本次消息保持普通待验证语义；下一条消息仍可重新查询。
  * @param chatId 群组 ID。
- * @returns 查询成功时返回是否绑定关联频道；查询失败或缓存世代已切换时返回 undefined。
+ * @returns 查询成功时返回是否绑定关联频道；查询失败、缓存世代已切换或该群已被停用清理时返回 undefined。
  */
 export function fetchChatHasLinkedChannel(chatId: number): Promise<boolean | undefined> {
   const generation: number = linkedChannelCacheGeneration.current;
-  const task: Promise<boolean | undefined> = getOrCreateKeyedTask(linkedChannelFetches, chatId, (): Promise<void> =>
+  const inFlight: Promise<void> = getOrCreateKeyedTask(linkedChannelFetches, chatId, (): Promise<void> =>
     telegramApi.getChat(chatId, telegramSignal(AbortSignal.timeout(LINKED_CHANNEL_FETCH_TIMEOUT_MS)))
       .then((chat: ChatFullInfo): void => {
-        if (linkedChannelCacheGeneration.current !== generation) return;
+        if (linkedChannelCacheGeneration.current !== generation || linkedChannelFetches.get(chatId) !== inFlight) return;
         cacheLinkedChannel(chatId, "linked_chat_id" in chat && chat.linked_chat_id !== undefined);
       })
       .catch((error: unknown): void => {
         logger.error("Error fetching linked channel info:", { chatId }, error);
       })
-  ).then((): boolean | undefined => cachedChatHasLinkedChannel(chatId));
+  );
+  const task: Promise<boolean | undefined> = inFlight.then((): boolean | undefined => cachedChatHasLinkedChannel(chatId));
   return trackAntiRaidTask({ task });
 }

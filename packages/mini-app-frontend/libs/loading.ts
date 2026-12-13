@@ -1,4 +1,4 @@
-import { MINI_APP_MIN_LOADING_MS } from "../consts/miniApp";
+import { MINI_APP_MIN_LOADING_MS } from "../consts/miniApp/ui";
 
 /**
  * 等待异步加载或骨架屏动画达到最短展示时长（若实际耗时已达标则立即返回），确保加载与闪光动画完整平滑播放。

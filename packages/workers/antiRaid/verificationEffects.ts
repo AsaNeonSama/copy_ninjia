@@ -43,7 +43,7 @@ import type { VerificationAttemptPermitResult } from
 import {
   isTerminalVerificationPhase,
   isTerminalVerificationState,
-} from "../../states/verification/shared";
+} from "../../states/verificationPhase";
 import { antiRaidDispatchAbort } from "../../cache/workers/antiRaid/tasks";
 
 /** 向主线程申请入群验证终态执行许可的异步请求函数类型。 */
@@ -85,10 +85,10 @@ function includesTerminalAttempt(effects: readonly VerificationEffect[]): boolea
   return false;
 }
 
-/** 发起许可申请那一刻的执行 token。 */
+/** 发起许可申请那一刻的执行令牌。 */
 interface TerminalAttemptToken {
-  /** 发起申请时的验证状态对象引用。 */
-  readonly transitionState: VerificationState | undefined;
+  /** 发起申请时的验证状态执行令牌编号（`tokenId`）。 */
+  readonly tokenId: number | undefined;
   /** 发起申请时的 Worker 代际编号。 */
   readonly generation: number;
   /** 发起申请时的验证记录修订号。 */
@@ -96,13 +96,13 @@ interface TerminalAttemptToken {
 }
 
 /**
- * 申请许可时的执行 token 在 await 之后是否仍是当前这一份：状态对象、代际、revision 都没换，也没在停机。
+ * 申请许可时的执行令牌在 await 之后是否仍是当前这一份：`tokenId`、代际、revision 都没换，也没在停机。
  * @param key 待验证键（`chatId:userId`）。
- * @param token 申请许可前捕获的执行 token。
- * @returns 状态对象、代际与修订号均未变化且 Worker 未进入停机取消时返回 true，否则返回 false。
+ * @param token 申请许可前捕获的执行令牌。
+ * @returns `tokenId`、代际与修订号均未变化且 Worker 未进入停机取消时返回 true，否则返回 false。
  */
 function isSameTransition(key: string, token: TerminalAttemptToken): boolean {
-  return verificationEntries.get(key)?.state === token.transitionState &&
+  return verificationEntries.get(key)?.state.tokenId === token.tokenId &&
     verificationGeneration.current === token.generation &&
     verificationRevisions.get(key)?.revision === token.revision &&
     antiRaidDispatchAbort.current?.signal.aborted !== true;
@@ -116,8 +116,8 @@ interface AcquireTerminalAttemptParams {
   readonly userId: number;
   /** 待验证键（`chatId:userId`）。 */
   readonly key: string;
-  /** 触发本批副作用时的验证状态引用。 */
-  readonly transitionState: VerificationState | undefined;
+  /** 触发本批副作用时的验证状态执行令牌编号（`tokenId`）。 */
+  readonly expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   readonly dispatchVerification: VerificationDispatcher;
   /** 向主线程申请终态尝试许可的请求函数。 */
@@ -142,14 +142,14 @@ async function acquireTerminalAttempt({
   chatId,
   userId,
   key,
-  transitionState,
+  expectedTokenId,
   dispatchVerification,
   requestTerminalAttempt,
 }: AcquireTerminalAttemptParams): Promise<GrantedTerminalAttempt | null> {
   const generation: number = verificationGeneration.current;
   const revision: number | undefined = verificationRevisions.get(key)?.revision;
   if (generation <= 0 || revision === undefined) return null;
-  const token: TerminalAttemptToken = { transitionState, generation, revision };
+  const token: TerminalAttemptToken = { tokenId: expectedTokenId, generation, revision };
   let permit: VerificationAttemptPermitResult;
   try {
     permit = await requestTerminalAttempt(key, generation, revision);
@@ -195,16 +195,17 @@ export async function runVerificationEffects({
   requestTerminalAttempt = requestVerificationAttemptPermit,
 }: RunVerificationEffectsParams): Promise<void> {
   const key: string = verificationKey(chatId, userId);
-  // 整批 effect 共享同一个执行 token；前置 await 后不得捕获替换后的新状态。
+  // 整批 effect 共享同一个执行令牌（tokenId）；前置 await 后不得捕获替换后的新状态。
   const transitionState: VerificationState | undefined =
     verificationEntries.get(key)?.state;
+  const transitionTokenId: number | undefined = transitionState?.tokenId;
   let granted: GrantedTerminalAttempt | null = null;
   if (includesTerminalAttempt(effects)) {
     granted = await acquireTerminalAttempt({
       chatId,
       userId,
       key,
-      transitionState,
+      expectedTokenId: transitionTokenId,
       dispatchVerification,
       requestTerminalAttempt,
     });
@@ -220,7 +221,7 @@ export async function runVerificationEffects({
           await runKickMemberEffect({
             chatId,
             userId,
-            transitionState,
+            expectedTokenId: transitionTokenId,
             dispatchVerification,
           });
           break;
@@ -237,6 +238,7 @@ export async function runVerificationEffects({
             chatId,
             userId,
             effect,
+            expectedTokenId: transitionTokenId,
             dispatchVerification,
           });
           break;
@@ -245,6 +247,7 @@ export async function runVerificationEffects({
             chatId,
             userId,
             effect,
+            expectedTokenId: transitionTokenId,
             dispatchVerification,
           });
           break;
@@ -254,7 +257,7 @@ export async function runVerificationEffects({
             userId,
             label: effect.label,
             isBot: effect.isBot,
-            expectedState: transitionState,
+            expectedTokenId: transitionTokenId,
             dispatchVerification,
           });
           break;
@@ -265,7 +268,7 @@ export async function runVerificationEffects({
             label: effect.label,
             isBot: effect.isBot,
             targetMessageId: effect.targetMessageId,
-            expectedState: transitionState,
+            expectedTokenId: transitionTokenId,
             dispatchVerification,
           });
           break;
@@ -295,7 +298,7 @@ export async function runVerificationEffects({
             chatId,
             userId,
             actorId: effect.actorId,
-            expectedState: transitionState,
+            expectedTokenId: transitionTokenId,
             dispatchVerification,
           });
           break;
@@ -312,11 +315,16 @@ export async function runVerificationEffects({
       }
     }
   } catch (error: unknown) {
-    // 取得许可的这批终态动作中途 reject：条目仍是同一终态对象时复位执行门并按退避重试
+    // 取得许可的这批终态动作中途 reject：条目仍是同一终态令牌时复位执行门并按退避重试
     // （kickPending 投递 kickRetry，其余终态投递 terminalPersisted），再把错误交给
     // dispatchVerification 记日志。
     if (granted !== null && isTerminalVerificationState(transitionState)) {
-      retryTerminalAttempt({ chatId, userId, state: transitionState, dispatchVerification });
+      retryTerminalAttempt({
+        chatId,
+        userId,
+        expectedTokenId: transitionState.tokenId,
+        dispatchVerification,
+      });
     }
     throw error;
   }
@@ -344,31 +352,32 @@ interface StartAdminCheckParams {
   userId: number;
   /** 执行拉人操作的用户 ID。 */
   actorId: number;
-  /** 触发本批副作用时的验证状态引用；与当前条目不一致时放弃核查。 */
-  expectedState: VerificationState | undefined;
+  /** 触发本批副作用时的验证状态执行令牌编号；与当前条目不一致时放弃核查。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
 
 /**
- * 异步核查拉人者管理员身份；仅当当前运行态仍指向同一 `expectedState` pending 对象时发起并回投结果。
+ * 异步核查拉人者管理员身份；仅当当前运行态仍匹配同一 `expectedTokenId` 的 pending 状态时发起并回投结果。
  * @param params 管理员邀请豁免异步核查参数。
  */
 function startAdminCheck({
   chatId,
   userId,
   actorId,
-  expectedState,
+  expectedTokenId,
   dispatchVerification,
 }: StartAdminCheckParams): void {
-  if (expectedState?.kind !== "pending") return;
+  if (expectedTokenId === undefined) return;
   const key: string = verificationKey(chatId, userId);
-  if (verificationEntries.get(key)?.state !== expectedState) return;
+  const initialState: VerificationState | undefined = verificationEntries.get(key)?.state;
+  if (initialState?.kind !== "pending" || initialState.tokenId !== expectedTokenId) return;
   void trackAntiRaidTask({
     task: fetchAdminIds(chatId)
       .then((adminIds: Set<number>): void => {
         if (!adminIds.has(actorId)) return;
-        if (verificationEntries.get(key)?.state === expectedState) {
+        if (verificationEntries.get(key)?.state.tokenId === expectedTokenId) {
           dispatchVerification(chatId, userId, { type: "adminCheckResolved" });
         }
       })

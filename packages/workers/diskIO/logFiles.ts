@@ -256,10 +256,11 @@ export function handleLogMessage(msg: LogEnvelope): void {
     message,
     args: structuredArgs,
   };
-  // key 以配置时区的日期时间为前缀，主线程入队时生成的 id 区分重复本地时间与同一
-  // 毫秒内的日志，整批重投时保持不变；由诊断批尾的 flushLogBuffer 落盘。
+  // key 以配置时区的日期时间为前缀（formatLogTimestamp 强制四位年份，前 10 位即配置时区 YYYY-MM-DD），
+  // 主线程入队时生成的 id 区分重复本地时间与同一毫秒内的日志，整批重投时保持不变；由诊断批尾的 flushLogBuffer 落盘。
+  const logTimestamp: string = formatLogTimestamp(msg.timestamp);
   flushBuffer.entries.push({
-    day: getDateKey(msg.timestamp),
-    text: serializeDayFileEntry(`${formatLogTimestamp(msg.timestamp)}_${msg.id}`, record),
+    day: logTimestamp.slice(0, 10),
+    text: serializeDayFileEntry(`${logTimestamp}_${msg.id}`, record),
   });
 }

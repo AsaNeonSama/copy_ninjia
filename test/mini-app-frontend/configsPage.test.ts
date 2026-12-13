@@ -54,6 +54,11 @@ import {
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  flushActFakeTimersUntil,
+  flushUntil,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
 
 type RouteHandler = (
   url: URL,
@@ -171,23 +176,27 @@ async function withMountedConfigsPage(
     const container: MiniDomNode = environment.document.createElement("div");
     const root: Root = createRoot(container as unknown as Element);
 
-    const flushIo = async (): Promise<void> => {
-      for (let i: number = 0; i < 8; i += 1) {
-        Bun.sleepSync(2);
-        await new Promise<void>((resolve: () => void): void => {
-          setImmediate(resolve);
-        });
-      }
-    };
-
     const settle = async (): Promise<void> => {
       await act(async (): Promise<void> => {
-        await flushIo();
-        jest.advanceTimersByTime(
-          Math.max(MINI_APP_MIN_LOADING_MS, MINI_APP_CONFIRM_CLOSE_ANIMATION_MS) + 20
-        );
-        await flushIo();
+        await yieldImmediate();
       });
+      await flushActFakeTimersUntil(
+        (): boolean => {
+          const state = store.getState();
+          const confirmSettled: boolean =
+            useMiniAppStore.getState().confirmModal !== null ||
+            findElements(container, (node): boolean => hasClass(node, "confirm-dialog")).length === 0;
+          return (
+            !state.loading &&
+            !state.saving &&
+            !state.formatting &&
+            !state.resetting &&
+            !state.restarting &&
+            confirmSettled
+          );
+        },
+        Math.max(MINI_APP_MIN_LOADING_MS, MINI_APP_CONFIRM_CLOSE_ANIMATION_MS) + 20
+      );
     };
 
     try {
@@ -576,12 +585,9 @@ describe("配置编辑页面交互、单行子标签与加密保存流", () => {
         saveBtn?.triggerClick();
       });
       await act(async (): Promise<void> => {
-        for (let i: number = 0; i < 6; i += 1) {
-          Bun.sleepSync(2);
-          await new Promise<void>((resolve: () => void): void => {
-            setImmediate(resolve);
-          });
-        }
+        await flushUntil(
+          (): boolean => releasePendingSave !== null && store.getState().saving
+        );
       });
 
       expect(store.getState().saving).toBeTrue();
@@ -914,10 +920,7 @@ describe("配置编辑页面交互、单行子标签与加密保存流", () => {
         secondAcceptBtn?.triggerClick();
       });
       await act(async (): Promise<void> => {
-        for (let i: number = 0; i < 20 && releaseFirstRestart === null; i += 1) {
-          Bun.sleepSync(2);
-          await new Promise<void>((r: () => void): void => { setImmediate(r); });
-        }
+        await flushUntil((): boolean => releaseFirstRestart !== null);
       });
 
       expect(releaseFirstRestart).not.toBeNull();

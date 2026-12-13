@@ -1,4 +1,16 @@
-import { MINI_APP_JSON_INDENT_SPACES } from "../consts/miniAppConfig";
+import {
+  MINI_APP_JSON_INDENT_SPACES,
+  MINI_APP_JSON_TOKEN_BOM,
+  MINI_APP_JSON_TOKEN_COLON,
+  MINI_APP_JSON_TOKEN_COMMA,
+  MINI_APP_JSON_TOKEN_FALSE,
+  MINI_APP_JSON_TOKEN_LBRACE,
+  MINI_APP_JSON_TOKEN_LBRACKET,
+  MINI_APP_JSON_TOKEN_NULL,
+  MINI_APP_JSON_TOKEN_RBRACE,
+  MINI_APP_JSON_TOKEN_RBRACKET,
+  MINI_APP_JSON_TOKEN_TRUE,
+} from "../consts/miniAppConfig";
 import type {
   JsonHighlightToken,
   JsonSyntaxValidationResult,
@@ -43,36 +55,52 @@ interface JsonLineColumn {
 export function tokenizeJsonForHighlight(
   source: string
 ): readonly Readonly<JsonHighlightToken>[] {
-  const tokens: JsonHighlightToken[] = [];
+  const tokens: Readonly<JsonHighlightToken>[] = [];
+  const len: number = source.length;
   let index: number = 0;
-  while (index < source.length) {
+  while (index < len) {
     const code: number = source.charCodeAt(index);
     if (isJsonWhitespaceCode(code)) {
       let end: number = index + 1;
-      while (end < source.length && isJsonWhitespaceCode(source.charCodeAt(end))) {
+      while (end < len && isJsonWhitespaceCode(source.charCodeAt(end))) {
         end += 1;
       }
       tokens.push({ kind: "whitespace", text: source.slice(index, end) });
       index = end;
       continue;
     }
-    if (
-      code === 0x7b ||
-      code === 0x7d ||
-      code === 0x5b ||
-      code === 0x5d
-    ) {
-      tokens.push({ kind: "brace", text: source.slice(index, index + 1) });
+    if (code === 0x7b) {
+      tokens.push(MINI_APP_JSON_TOKEN_LBRACE);
       index += 1;
       continue;
     }
-    if (code === 0x3a || code === 0x2c) {
-      tokens.push({ kind: "punct", text: source.slice(index, index + 1) });
+    if (code === 0x7d) {
+      tokens.push(MINI_APP_JSON_TOKEN_RBRACE);
+      index += 1;
+      continue;
+    }
+    if (code === 0x5b) {
+      tokens.push(MINI_APP_JSON_TOKEN_LBRACKET);
+      index += 1;
+      continue;
+    }
+    if (code === 0x5d) {
+      tokens.push(MINI_APP_JSON_TOKEN_RBRACKET);
+      index += 1;
+      continue;
+    }
+    if (code === 0x3a) {
+      tokens.push(MINI_APP_JSON_TOKEN_COLON);
+      index += 1;
+      continue;
+    }
+    if (code === 0x2c) {
+      tokens.push(MINI_APP_JSON_TOKEN_COMMA);
       index += 1;
       continue;
     }
     if (code === 0xfeff) {
-      tokens.push({ kind: "invalid", text: source.slice(index, index + 1) });
+      tokens.push(MINI_APP_JSON_TOKEN_BOM);
       index += 1;
       continue;
     }
@@ -98,18 +126,48 @@ export function tokenizeJsonForHighlight(
       index = scanned.endIndex;
       continue;
     }
+    if (
+      code === 0x74 &&
+      index + 4 <= len &&
+      source.charCodeAt(index + 1) === 0x72 &&
+      source.charCodeAt(index + 2) === 0x75 &&
+      source.charCodeAt(index + 3) === 0x65 &&
+      (index + 4 === len || isTokenBoundaryCode(source.charCodeAt(index + 4)))
+    ) {
+      tokens.push(MINI_APP_JSON_TOKEN_TRUE);
+      index += 4;
+      continue;
+    }
+    if (
+      code === 0x66 &&
+      index + 5 <= len &&
+      source.charCodeAt(index + 1) === 0x61 &&
+      source.charCodeAt(index + 2) === 0x6c &&
+      source.charCodeAt(index + 3) === 0x73 &&
+      source.charCodeAt(index + 4) === 0x65 &&
+      (index + 5 === len || isTokenBoundaryCode(source.charCodeAt(index + 5)))
+    ) {
+      tokens.push(MINI_APP_JSON_TOKEN_FALSE);
+      index += 5;
+      continue;
+    }
+    if (
+      code === 0x6e &&
+      index + 4 <= len &&
+      source.charCodeAt(index + 1) === 0x75 &&
+      source.charCodeAt(index + 2) === 0x6c &&
+      source.charCodeAt(index + 3) === 0x6c &&
+      (index + 4 === len || isTokenBoundaryCode(source.charCodeAt(index + 4)))
+    ) {
+      tokens.push(MINI_APP_JSON_TOKEN_NULL);
+      index += 4;
+      continue;
+    }
     let end: number = index + 1;
-    while (end < source.length && !isTokenBoundaryCode(source.charCodeAt(end))) {
+    while (end < len && !isTokenBoundaryCode(source.charCodeAt(end))) {
       end += 1;
     }
-    const word: string = source.slice(index, end);
-    if (word === "true" || word === "false") {
-      tokens.push({ kind: "boolean", text: word });
-    } else if (word === "null") {
-      tokens.push({ kind: "null", text: word });
-    } else {
-      tokens.push({ kind: "invalid", text: word });
-    }
+    tokens.push({ kind: "invalid", text: source.slice(index, end) });
     index = end;
   }
   return tokens;

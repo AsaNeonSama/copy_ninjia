@@ -196,6 +196,7 @@ describe("classifyWithOpenAiDecision", () => {
 
     expect(constructions).toEqual([{
       apiKey: "openai-decision-key",
+      adminAPIKey: null,
       baseURL: "https://proxy.example/openai/v1",
       organization: null,
       project: null,

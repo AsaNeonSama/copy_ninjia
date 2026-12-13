@@ -460,6 +460,12 @@ describe("停机排空未完成表单", () => {
     await expect(drainQaForms(0)).resolves.toBe("timedOut");
     expect(deleteMessageWithOutcome).not.toHaveBeenCalled();
   });
+
+  test("入口拒绝负数、NaN 与 Infinity 等非法预算", async () => {
+    await expect(drainQaForms(-1)).rejects.toThrow("QA form drain timeout must be a non-negative finite number.");
+    await expect(drainQaForms(Number.NaN)).rejects.toThrow("non-negative finite");
+    await expect(drainQaForms(Number.POSITIVE_INFINITY)).rejects.toThrow("non-negative finite");
+  });
 });
 
 describe("表单填齐后的结算", () => {

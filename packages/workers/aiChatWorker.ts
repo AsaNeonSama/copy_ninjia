@@ -20,13 +20,14 @@ import { adoptAgentDeploymentConfig } from "../config/agent";
 import { reportUnimplementedAgentCapabilities } from "./aiChat/provider";
 import { startWeatherRefreshLoop, stopWeatherRefreshLoop } from "./aiChat/ai/weather";
 import { AI_SNAPSHOT_INTERVAL_MS } from "../consts/aiChat/memory";
+import { resetAiChatHeartbeatCache } from "../cache/workers/aiChat/heartbeat";
 import { botInfoState, superAdminUserIdState, atmosphereState } from "../cache/workers/aiChat/identity";
 import { adoptLogLevel } from "../config/logLevel";
 import { adoptTimeZone } from "../config/time";
 import { TOKYO_TIME_ZONE } from "../consts/time";
 import { sweepImageGenerationCache } from "../cache/workers/aiChat/imageGeneration";
 import { clearChatMemoryCache } from "../cache/workers/aiChat/memory";
-import { sweepAiChatReplyCache } from "../cache/workers/aiChat/replies";
+import { replyAbortControllers, sweepAiChatReplyCache } from "../cache/workers/aiChat/replies";
 import { voiceToolPromptCache } from "../cache/perThread/config";
 import {
   aiChatMaintenanceTimer,
@@ -265,11 +266,16 @@ export function startAiChatWorker(): void {
   process.once("exit", stopAiChatWorker);
 }
 
-/** 协作式停止 AI Worker 的 handler、维护 timer 与天气刷新 owner。 */
+/** 协作式停止 AI Worker 的 handler、在途回复取消控制器、聊天动作心跳、维护 timer 与天气刷新 owner。 */
 export function stopAiChatWorker(): void {
   aiChatWorkerAbortController.current.abort(
     new DOMException("AI chat Worker stopped.", "AbortError")
   );
+  for (const controller of replyAbortControllers.values()) {
+    controller.abort(new DOMException("AI chat Worker stopped.", "AbortError"));
+  }
+  replyAbortControllers.clear();
+  resetAiChatHeartbeatCache();
   if (aiChatMaintenanceTimer.current !== null) {
     clearInterval(aiChatMaintenanceTimer.current);
     aiChatMaintenanceTimer.current = null;

@@ -1,6 +1,8 @@
+import { nextSafeRevision, sortByRevisionAsc } from "../diskIO/businessWrite";
 import { assertStorageAdmission } from "../diskIO/storageAdmission";
 import { canQueueDiskIOBusiness } from "../diskIO/transport";
 import { storageWriteCost } from "../../libs/storageWriteBudget";
+import { resolveLocalDayIndices } from "../../libs/time";
 import { identityPolicyCache } from "../../cache/main/identityStorage";
 import {
   temporaryAdBypassWriteRevision,
@@ -42,7 +44,10 @@ export function hasActiveTemporaryAdBypassAt(
   const activity: Readonly<TemporaryAdBypassActivity> | null | undefined =
     identityPolicyCache.get(id)?.temporaryAdBypass;
   if (!activity?.adBypass) return false;
-  return isTemporaryAdBypassActive(activity, now);
+  return isTemporaryAdBypassActive(
+    activity,
+    resolveLocalDayIndices(now, activity.countedAt, activity.qualifiedAt)
+  );
 }
 
 /**
@@ -132,10 +137,10 @@ function queueTemporaryAdBypassWrite(
   if (activity !== null) {
     assertTemporaryAdBypassActivity(activity, `temporary_ad_bypass_entries[${id}]`);
   }
-  if (!Number.isSafeInteger(temporaryAdBypassWriteRevision.current + 1)) {
-    throw new Error("Temporary ad bypass revision space is exhausted.");
-  }
-  const revision: number = temporaryAdBypassWriteRevision.current + 1;
+  const revision: number = nextSafeRevision(
+    temporaryAdBypassWriteRevision.current,
+    "Temporary ad bypass"
+  );
   const message: TemporaryAdBypassWriteDiskMessage = { type: "temporaryAdBypassWrite", id, activity, revision };
   const entries: number = unacknowledgedTemporaryAdBypassWrites.size +
     (unacknowledgedTemporaryAdBypassWrites.has(id) ? 0 : 1);
@@ -175,7 +180,13 @@ export function recordTemporaryAdBypassActivity(
   if (entry?.temporaryAdBypass === undefined || entry.blocklist !== null) return undefined;
   const current: Readonly<TemporaryAdBypassActivity> | null = entry.temporaryAdBypass;
   const activity: Readonly<TemporaryAdBypassActivity> =
-    advanceTemporaryAdBypassActivity(current, now);
+    current === null || now < current.countedAt
+      ? advanceTemporaryAdBypassActivity(current, now)
+      : advanceTemporaryAdBypassActivity(
+        current,
+        now,
+        resolveLocalDayIndices(now, current.countedAt, current.qualifiedAt)
+      );
   if (activity !== current) queueTemporaryAdBypassWrite(id, activity);
   return activity;
 }
@@ -230,16 +241,17 @@ function settleTemporaryAdBypassWrites(reply: IdentityStoragePersistedReply): vo
 function replayTemporaryAdBypassWrites(transport: DiskIORecoveryTransport): boolean {
   const now: number = Date.now();
   const writes: readonly (readonly [number, UnacknowledgedTemporaryAdBypassWrite])[] =
-    [...unacknowledgedTemporaryAdBypassWrites.entries()].sort(
-      (
-        left: readonly [number, UnacknowledgedTemporaryAdBypassWrite],
-        right: readonly [number, UnacknowledgedTemporaryAdBypassWrite]
-      ): number => left[1].revision - right[1].revision
+    sortByRevisionAsc(
+      [...unacknowledgedTemporaryAdBypassWrites.entries()],
+      (item: readonly [number, UnacknowledgedTemporaryAdBypassWrite]): number => item[1].revision
     );
   for (const [id, change] of writes) {
     const activity: Readonly<TemporaryAdBypassActivity> | null =
       change.activity !== null &&
-        isTemporaryAdBypassActivityRetained(change.activity, now)
+        isTemporaryAdBypassActivityRetained(
+          change.activity,
+          resolveLocalDayIndices(now, change.activity.countedAt, change.activity.qualifiedAt)
+        )
         ? change.activity
         : null;
     if (activity !== change.activity) {

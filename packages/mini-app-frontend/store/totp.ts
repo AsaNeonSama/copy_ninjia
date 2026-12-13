@@ -35,9 +35,9 @@ export interface MiniAppTotpStoreState {
   readonly setCodeInput: (value: string) => void;
   /** 退出绑定流程并清空输入。 */
   readonly cancelSetup: () => void;
-  /** 校验 6 位动态码并激活或替换验证器，成功后同步根 store 的登录模式；服务端回报待绑定密钥已作废（`TOTP_SETUP_EXPIRED`）时收起二维码与输入。 */
+  /** 校验 6 位动态码并激活或替换验证器，成功提交时推进状态请求序号作废在途 `loadTotpStatus` 并同步根 store 的登录模式；服务端回报待绑定密钥已作废（`TOTP_SETUP_EXPIRED`）时收起二维码与输入。 */
   readonly verifyEnable: () => Promise<void>;
-  /** 确认后删除验证器并恢复密码登录。 */
+  /** 确认后删除验证器、推进状态请求序号作废在途 `loadTotpStatus` 并恢复密码登录。 */
   readonly deleteTotp: () => Promise<void>;
 }
 
@@ -131,7 +131,9 @@ export function createTotpStore(): MiniAppTotpStore {
           try {
             const res: Readonly<MiniAppTotpMutationResponse> =
               await enableMiniAppTotp(trimmed);
+            requestSeq += 1;
             await waitMinimumLoadingDuration(startedAt);
+            requestSeq += 1;
             set({
               totpStatus: res.status,
               setupData: null,
@@ -169,12 +171,15 @@ export function createTotpStore(): MiniAppTotpStore {
             );
           if (!confirmed || get().busy) return;
           const prevStatus: Readonly<MiniAppTotpStatusView> | null = get().totpStatus;
+          requestSeq += 1;
           const startedAt: number = Date.now();
           set({ busy: true, loadingStatus: true, totpStatus: null });
           try {
             const res: Readonly<MiniAppTotpMutationResponse> =
               await deleteMiniAppTotp();
+            requestSeq += 1;
             await waitMinimumLoadingDuration(startedAt);
+            requestSeq += 1;
             set({
               totpStatus: res.status,
               setupData: null,

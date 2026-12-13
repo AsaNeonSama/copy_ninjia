@@ -1,10 +1,10 @@
 /** owner: main。Mini App HTTP 服务实例、按需物化前端产物快照、独立拒绝页模板、运行时配置镜像、每次启动内存生成的 Ed25519 签名密钥对、临时 X25519 登录握手、二次认证会话与 256-bit 临时密钥、服务重启执行器替身及预备选择器缓存（packages/mini-app-api-server/）。 */
 
+import { MINI_APP_SESSION_MAX } from "../../consts/miniApp/auth";
 import {
   MINI_APP_PICKER_MAX_PENDING,
   MINI_APP_PICKER_MAX_RESULTS,
-  MINI_APP_SESSION_MAX,
-} from "../../consts/miniApp";
+} from "../../consts/miniApp/features";
 import {
   MINI_APP_DOWNLOAD_TICKET_MAX,
   MINI_APP_HANDSHAKE_MAX,
@@ -102,14 +102,24 @@ export const miniAppRuntimeSigningKeyHolder: {
 
 /**
  * `GET /api/auth/precheck` 核验超管 `initData` 通过且未解锁活跃会话时签发的临时 X25519 握手私钥表（键为 32 位十六进制 `handshakeId`）。
- * - 填充：`GET /api/auth/precheck` 生成临时 X25519 密钥对并使用源站 Ed25519 私钥签名后写入。
+ * - 填充：`GET /api/auth/precheck` 生成临时 X25519 密钥对并使用源站 Ed25519 私钥签名后写入（若异步生成窗口内签名密钥变更或握手吊销代际推进则丢弃不写回）。
  * - 清理：`POST /api/auth/login` 完成该次登录协商核验并消耗对应握手 ID 时立即删除（用完即焚）；
- *   每次签发或读取前按 `MINI_APP_HANDSHAKE_TTL_MS` 清理超时未消费项；TOTP 验证器变更（`revokeOtherMiniAppAuthSessions`）、登录连续失败锁定与 `stopMiniAppServer` 时清空全表。
+ *   每次签发或读取前按 `MINI_APP_HANDSHAKE_TTL_MS` 清理超时未消费项；TOTP 验证器变更（`revokeOtherMiniAppAuthSessions`）、登录连续失败锁定、`clearMiniAppRuntimeSigningKeyPair` 与 `stopMiniAppServer` 时清空全表并推进 `miniAppHandshakeRevocationGeneration`。
  * - 容量与重建：上限为 `MINI_APP_HANDSHAKE_MAX`（16），满额时由 `FifoMap` 淘汰最早未消费项；
  *   与 Worker 崩溃无关，进程重启后从空表开始。
  */
 export const miniAppAuthHandshakes: FifoMap<string, Readonly<MiniAppAuthHandshakeRecord>> =
   new FifoMap<string, Readonly<MiniAppAuthHandshakeRecord>>(MINI_APP_HANDSHAKE_MAX);
+
+/**
+ * 临时 X25519 登录握手全表吊销与源站 Ed25519 签名密钥重置的单调递增代际计数器，用于阻止异步握手签发窗口内发生清空、吊销或停机后回填陈旧握手记录。
+ * - 填充：初始为 `0`；每次 `clearMiniAppAuthHandshakes`、`clearMiniAppRuntimeSigningKeyPair`、`clearAllMiniAppAuthSessions` 或 `revokeOtherMiniAppAuthSessions` 触发握手清空或签名密钥重置时递增 `1`。
+ * - 清理：单调递增不归零、不淘汰，进程重启后从 `0` 开始。
+ * - 容量与重建：恒为单个数值槽位，不淘汰；与 Worker 崩溃无关，进程重启后从 `0` 开始。
+ */
+export const miniAppHandshakeRevocationGeneration: {
+  current: number;
+} = { current: 0 };
 
 /**
  * 正在执行 `POST /api/auth/login` ECDH 协商、解密与会话签发裁决的在途握手 `handshakeId` 集合（拦截同一 `handshakeId` 的并发重放）。
@@ -170,7 +180,7 @@ export const miniAppCompletedPickerResults: FifoMap<number, Readonly<MiniAppPick
 
 /**
  * 主线程缓存的已启用谷歌验证器（TOTP）单实例记录镜像（`undefined` 表示尚未首次读盘加载，`null` 表示已确认未绑定）。
- * - 填充：启动组合点（或首次调用 `loadMiniAppTotpRecord`）读取 `memory/mini-app-totp/totp.json` 后写入，
+ * - 填充：启动组合点（或首次调用 `loadMiniAppTotpRecord`）读取 `memory/mini-app-totp/totp.json` 后且仅在读盘窗口内未发生缓存写入/重置（`miniAppTotpRecordGeneration` 未变化）时写入，
  *   或调用 `POST /api/totp/enable` 绑定成功后立即更新。
  * - 清理：调用 `DELETE /api/totp` 或 `POST /api/totp/delete` 删除验证器时置为 `null`；
  *   `stopMiniAppServer` 或测试重置时置回 `undefined`。
@@ -179,6 +189,16 @@ export const miniAppCompletedPickerResults: FifoMap<number, Readonly<MiniAppPick
 export const miniAppTotpRecordHolder: {
   current: Readonly<MiniAppTotpRecord> | null | undefined;
 } = { current: undefined };
+
+/**
+ * 主线程 TOTP 记录缓存写入与重置的单调递增代际计数器，用于阻止 `loadMiniAppTotpRecord` 异步读盘窗口内发生启用、删除或缓存重置后回写陈旧磁盘记录。
+ * - 填充：初始为 `0`；每次写入或清空 `miniAppTotpRecordHolder.current`（含 `loadMiniAppTotpRecord`、`enableMiniAppTotpFromPending`、`deleteMiniAppTotpRecord` 与 `resetMiniAppTotpMemoryCache`）时递增 `1`。
+ * - 清理：单调递增不归零、不淘汰，进程重启后从 `0` 开始。
+ * - 容量与重建：恒为单个数值槽位，不淘汰；与 Worker 崩溃无关，进程重启后从 `0` 开始。
+ */
+export const miniAppTotpRecordGeneration: {
+  current: number;
+} = { current: 0 };
 
 /**
  * 前端控制台发起“生成/修改验证器”后暂存的待扫码确认 TOTP 密钥句柄。

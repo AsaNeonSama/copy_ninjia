@@ -5,12 +5,14 @@ import {
   TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD,
   TEMPORARY_AD_BYPASS_REQUIRED_DAYS,
 } from "../../packages/consts/temporaryAdBypass";
+import { resolveLocalDayIndices } from "../../packages/libs/time";
 import {
   advanceTemporaryAdBypassActivity,
   isTemporaryAdBypassActive,
   isTemporaryAdBypassActivityRetained,
   shouldPromoteToPermanentBypass,
 } from "../../packages/states/temporaryAdBypass";
+import type { LocalDayIndices } from "../../packages/types/time";
 import type { TemporaryAdBypassActivity } from
   "../../packages/types/states/temporaryAdBypass";
 
@@ -20,6 +22,37 @@ const FIRST_DAY_AT: number = new Date("2026-08-01T12:00:00+09:00").getTime();
 const QUALIFYING_MESSAGE_COUNT: number = TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1;
 const FIRST_QUALIFIED_AT: number = FIRST_DAY_AT + TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD;
 
+function dayIndicesFor(
+  activity: Readonly<TemporaryAdBypassActivity>,
+  now: number
+): LocalDayIndices {
+  return resolveLocalDayIndices(now, activity.countedAt, activity.qualifiedAt);
+}
+
+function advanceAt(
+  current: Readonly<TemporaryAdBypassActivity> | null,
+  now: number
+): Readonly<TemporaryAdBypassActivity> {
+  if (current === null || now < current.countedAt) {
+    return advanceTemporaryAdBypassActivity(current, now);
+  }
+  return advanceTemporaryAdBypassActivity(current, now, dayIndicesFor(current, now));
+}
+
+function isActiveAt(
+  activity: Readonly<TemporaryAdBypassActivity>,
+  now: number
+): boolean {
+  return isTemporaryAdBypassActive(activity, dayIndicesFor(activity, now));
+}
+
+function isRetainedAt(
+  activity: Readonly<TemporaryAdBypassActivity>,
+  now: number
+): boolean {
+  return isTemporaryAdBypassActivityRetained(activity, dayIndicesFor(activity, now));
+}
+
 function recordMessages(
   current: Readonly<TemporaryAdBypassActivity> | null,
   startAt: number,
@@ -27,7 +60,7 @@ function recordMessages(
 ): Readonly<TemporaryAdBypassActivity> {
   let activity: Readonly<TemporaryAdBypassActivity> | null = current;
   for (let index: number = 0; index < count; index++) {
-    activity = advanceTemporaryAdBypassActivity(activity, startAt + index);
+    activity = advanceAt(activity, startAt + index);
   }
   if (activity === null) throw new Error("recorded activity must exist");
   return activity;
@@ -48,7 +81,7 @@ describe("临时广告免检连续日状态机", () => {
     });
 
     const qualified: Readonly<TemporaryAdBypassActivity> =
-      advanceTemporaryAdBypassActivity(atThreshold, FIRST_QUALIFIED_AT);
+      advanceAt(atThreshold, FIRST_QUALIFIED_AT);
     expect(qualified).toMatchObject({
       sendCount: QUALIFYING_MESSAGE_COUNT,
       qualifiedDays: 1,
@@ -56,10 +89,10 @@ describe("临时广告免检连续日状态机", () => {
       adBypass: true,
       adBypassGrantedAt: FIRST_QUALIFIED_AT,
     });
-    expect(isTemporaryAdBypassActive(qualified, FIRST_QUALIFIED_AT)).toBeTrue();
+    expect(isActiveAt(qualified, FIRST_QUALIFIED_AT)).toBeTrue();
 
     const extraMessage: Readonly<TemporaryAdBypassActivity> =
-      advanceTemporaryAdBypassActivity(qualified, FIRST_QUALIFIED_AT + 1);
+      advanceAt(qualified, FIRST_QUALIFIED_AT + 1);
     expect(extraMessage).toBe(qualified);
   });
 
@@ -74,10 +107,10 @@ describe("临时广告免检连续日状态机", () => {
 
     let activity: Readonly<TemporaryAdBypassActivity> = qualified;
     for (let index: number = 1; index <= 64; index++) {
-      activity = advanceTemporaryAdBypassActivity(activity, FIRST_QUALIFIED_AT + index);
+      activity = advanceAt(activity, FIRST_QUALIFIED_AT + index);
       expect(activity).toBe(qualified);
     }
-    expect(isTemporaryAdBypassActive(activity, FIRST_QUALIFIED_AT + 64)).toBeTrue();
+    expect(isActiveAt(activity, FIRST_QUALIFIED_AT + 64)).toBeTrue();
 
     // 冻结值留在严格解码器与 SQLite CHECK 的合法域内。
     expect(activity).toEqual({
@@ -97,11 +130,11 @@ describe("临时广告免检连续日状态机", () => {
       QUALIFYING_MESSAGE_COUNT
     );
     // 回拨到达标之后：countedAt 冻结在达标那条发言上，按同日继续，不重建。
-    expect(advanceTemporaryAdBypassActivity(qualified, FIRST_QUALIFIED_AT))
+    expect(advanceAt(qualified, FIRST_QUALIFIED_AT))
       .toBe(qualified);
 
     // 回拨到达标之前：仍重建计数时间轴，同时保留已授予的成员关系。
-    expect(advanceTemporaryAdBypassActivity(qualified, FIRST_QUALIFIED_AT - 1)).toEqual({
+    expect(advanceAt(qualified, FIRST_QUALIFIED_AT - 1)).toEqual({
       adBypass: true,
       adBypassGrantedAt: FIRST_QUALIFIED_AT - 1,
       qualifiedDays: 0,
@@ -125,7 +158,7 @@ describe("临时广告免检连续日状态机", () => {
       sendCount: QUALIFYING_MESSAGE_COUNT,
       adBypassGrantedAt: FIRST_QUALIFIED_AT,
     });
-    expect(isTemporaryAdBypassActive(activity, activity.countedAt)).toBeTrue();
+    expect(isActiveAt(activity, activity.countedAt)).toBeTrue();
   });
 
   test("中间一天未超过发言门槛会在下一日重新累计连续日", () => {
@@ -153,10 +186,10 @@ describe("临时广告免检连续日状态机", () => {
     );
     const nextDayLate: number = new Date("2026-08-02T23:59:00+09:00").getTime();
     expect(nextDayLate - qualified.countedAt).toBeGreaterThan(DAY_MS);
-    expect(isTemporaryAdBypassActive(qualified, nextDayLate)).toBeTrue();
+    expect(isActiveAt(qualified, nextDayLate)).toBeTrue();
 
     const retained: Readonly<TemporaryAdBypassActivity> =
-      advanceTemporaryAdBypassActivity(
+      advanceAt(
         qualified,
         nextDayLate
       );
@@ -168,7 +201,7 @@ describe("临时广告免检连续日状态机", () => {
       countedAt: nextDayLate,
       qualifiedAt: null,
     });
-    expect(isTemporaryAdBypassActive(retained, nextDayLate)).toBeTrue();
+    expect(isActiveAt(retained, nextDayLate)).toBeTrue();
   });
 
   test("上一东京日未达标或跳日时撤销临时成员关系并重新累计", () => {
@@ -178,7 +211,7 @@ describe("临时广告免检连续日状态机", () => {
       TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD
     );
     const restarted: Readonly<TemporaryAdBypassActivity> =
-      advanceTemporaryAdBypassActivity(
+      advanceAt(
         unqualified,
         unqualified.countedAt + DAY_MS + 1
       );
@@ -197,8 +230,8 @@ describe("临时广告免检连续日状态机", () => {
       QUALIFYING_MESSAGE_COUNT
     );
     const afterSkippedDay: number = FIRST_DAY_AT + 2 * DAY_MS;
-    expect(isTemporaryAdBypassActive(qualified, afterSkippedDay)).toBeFalse();
-    expect(advanceTemporaryAdBypassActivity(qualified, afterSkippedDay)).toEqual({
+    expect(isActiveAt(qualified, afterSkippedDay)).toBeFalse();
+    expect(advanceAt(qualified, afterSkippedDay)).toEqual({
       adBypass: false,
       adBypassGrantedAt: null,
       qualifiedDays: 0,
@@ -214,15 +247,15 @@ describe("临时广告免检连续日状态机", () => {
       FIRST_DAY_AT,
       QUALIFYING_MESSAGE_COUNT
     );
-    expect(isTemporaryAdBypassActivityRetained(
+    expect(isRetainedAt(
       qualified,
       FIRST_QUALIFIED_AT
     )).toBeTrue();
-    expect(isTemporaryAdBypassActivityRetained(
+    expect(isRetainedAt(
       qualified,
       FIRST_DAY_AT + DAY_MS
     )).toBeTrue();
-    expect(isTemporaryAdBypassActivityRetained(
+    expect(isRetainedAt(
       qualified,
       FIRST_DAY_AT + 2 * DAY_MS
     )).toBeFalse();
@@ -231,7 +264,7 @@ describe("临时广告免检连续日状态机", () => {
       FIRST_DAY_AT,
       TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD
     );
-    expect(isTemporaryAdBypassActivityRetained(
+    expect(isRetainedAt(
       unqualified,
       FIRST_DAY_AT + DAY_MS
     )).toBeFalse();
@@ -248,9 +281,9 @@ describe("临时广告免检连续日状态机", () => {
       FIRST_DAY_AT,
       QUALIFYING_MESSAGE_COUNT
     );
-    expect(isTemporaryAdBypassActive(active, active.countedAt)).toBeTrue();
-    expect(isTemporaryAdBypassActive(active, FIRST_DAY_AT - 1)).toBeTrue();
-    expect(advanceTemporaryAdBypassActivity(active, FIRST_DAY_AT - 1)).toEqual({
+    expect(isActiveAt(active, active.countedAt)).toBeTrue();
+    expect(isActiveAt(active, FIRST_DAY_AT - 1)).toBeTrue();
+    expect(advanceAt(active, FIRST_DAY_AT - 1)).toEqual({
       adBypass: true,
       adBypassGrantedAt: FIRST_DAY_AT - 1,
       qualifiedDays: 0,
@@ -258,7 +291,7 @@ describe("临时广告免检连续日状态机", () => {
       countedAt: FIRST_DAY_AT - 1,
       qualifiedAt: null,
     });
-    expect(advanceTemporaryAdBypassActivity(current, FIRST_DAY_AT - 1)).toEqual({
+    expect(advanceAt(current, FIRST_DAY_AT - 1)).toEqual({
       adBypass: false,
       adBypassGrantedAt: null,
       qualifiedDays: 0,
@@ -283,7 +316,7 @@ describe("临时广告免检连续日状态机", () => {
     });
   });
 
-  test("非法时间戳与缺失授予时刻的损坏临时免检记录一律显式抛错", () => {
+  test("非法时间戳、缺失或非安全整数日序号与缺失授予时刻的损坏临时免检记录一律显式抛错", () => {
     const validActivity: Readonly<TemporaryAdBypassActivity> = recordMessages(
       null,
       FIRST_DAY_AT,
@@ -291,10 +324,26 @@ describe("临时广告免检连续日状态机", () => {
     );
     for (const invalidNow of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect((): boolean =>
-        isTemporaryAdBypassActivityRetained(validActivity, invalidNow)
+        isRetainedAt(validActivity, invalidNow)
       ).toThrow(RangeError);
       expect((): Readonly<TemporaryAdBypassActivity> =>
         advanceTemporaryAdBypassActivity(validActivity, invalidNow)
+      ).toThrow(RangeError);
+    }
+
+    expect((): Readonly<TemporaryAdBypassActivity> =>
+      advanceTemporaryAdBypassActivity(validActivity, FIRST_DAY_AT + 1)
+    ).toThrow(RangeError);
+    for (const badDays of [
+      { currentDay: Number.NaN, countedDay: 100, qualifiedDay: null },
+      { currentDay: 100, countedDay: 1.5, qualifiedDay: null },
+      { currentDay: 100, countedDay: 100, qualifiedDay: Number.POSITIVE_INFINITY },
+    ] as const) {
+      expect((): boolean =>
+        isTemporaryAdBypassActivityRetained(validActivity, badDays)
+      ).toThrow(RangeError);
+      expect((): Readonly<TemporaryAdBypassActivity> =>
+        advanceTemporaryAdBypassActivity(validActivity, FIRST_DAY_AT + 1, badDays)
       ).toThrow(RangeError);
     }
 

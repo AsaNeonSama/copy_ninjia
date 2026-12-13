@@ -18,10 +18,14 @@ import {
 } from "../../packages/database/interact/connection";
 import { bootstrapStorageDatabase } from
   "../../packages/database/interact/initialization";
-import { assertStoredIdentityPolicies } from
-  "../../packages/database/interact/inspection";
-import { decodeStoredPendingRemovals } from
-  "../../packages/database/validation/storageRows";
+import {
+  assertStoredAdPackBlacklists,
+  assertStoredIdentityPolicies,
+} from "../../packages/database/interact/inspection";
+import {
+  assertPendingRemovalBlocklistReferences,
+  decodeStoredPendingRemovals,
+} from "../../packages/database/validation/storageRows";
 import type { PendingBlockedRemoval } from "../../packages/types/blocklist";
 import type {
   StorageDatabase,
@@ -93,6 +97,59 @@ describe("SQLite 持久化行启动校验", () => {
     );
   });
 
+  test("待踢 outbox 解码拒绝非正安全整数 removal_id 及与主键不匹配的 params.removalId", () => {
+    const validPayload: string = encodePendingBlockedRemovalData(
+      pendingRemoval(1),
+      `${SOURCE}:pending_blocked_removals[1].data`
+    );
+    for (const invalidId of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect((): void => {
+        decodeStoredPendingRemovals([{ removalId: invalidId, data: validPayload }], SOURCE);
+      }).toThrow(`${SOURCE}:pending_blocked_removals[${invalidId}].data: removal_id must be a positive safe integer.`);
+    }
+
+    expect((): void => {
+      decodeStoredPendingRemovals([{ removalId: 2, data: validPayload }], SOURCE);
+    }).toThrow(`${SOURCE}:pending_blocked_removals[2].data: params.removalId must equal the row primary key.`);
+  });
+
+  test("assertPendingRemovalBlocklistReferences 拦截空黑名单的探测清扫与失效冻结用户引用", () => {
+    withBootstrappedDatabase((database: StorageDatabase, path: string): void => {
+      const probeMap: ReadonlyMap<number, PendingBlockedRemoval> = new Map([
+        [1, pendingRemoval(1)],
+      ]);
+      expect((): void => {
+        assertPendingRemovalBlocklistReferences(database, probeMap, path);
+      }).toThrow(`${path}:pending_blocked_removals[1].data: sweep requires at least one blocklist entry.`);
+
+      const frozenMap: ReadonlyMap<number, PendingBlockedRemoval> = new Map([
+        [2, {
+          params: {
+            chatId: -1_001,
+            probeMembership: false,
+            userIds: [12, 99],
+            removalId: 2,
+          },
+          createdAt: 1_000,
+          attempts: 0,
+          lastFailure: null,
+        }],
+      ]);
+      const validBlocklist: string = encodeBlocklistEntryData({
+        blockedAt: "2026/08/27 12:00:00",
+        meta: { firstName: "Ada", lastName: "L", username: "ada" },
+      });
+      database.$client.run("INSERT INTO blocklist_entries (id, data) VALUES (12, jsonb(?1));", [validBlocklist]);
+
+      expect((): void => {
+        assertPendingRemovalBlocklistReferences(database, probeMap, path);
+      }).not.toThrow();
+      expect((): void => {
+        assertPendingRemovalBlocklistReferences(database, frozenMap, path);
+      }).toThrow(`${path}:pending_blocked_removals[2].data: frozen userIds must all exist in blocklist_entries.`);
+    });
+  });
+
   test("assertStoredIdentityPolicies 校验三张身份表并在错误冷路径保留精确表行来源", () => {
     const meta = { firstName: "Ada", lastName: "L", username: "ada" } as const;
     const validWhitelist: string = encodeWhitelistEntryData({
@@ -157,6 +214,30 @@ describe("SQLite 持久化行启动校验", () => {
       database.$client.run("UPDATE temporary_ad_bypass_entries SET send_count = -1 WHERE id = 13;");
       expect((): void => assertStoredIdentityPolicies(database, path))
         .toThrow(`${path}:temporary_ad_bypass_entries[13]: $.send_count must be a positive safe integer.`);
+      database.$client.run("PRAGMA ignore_check_constraints = OFF;");
+    });
+  });
+
+  test("assertStoredAdPackBlacklists 合法行通过并在错误冷路径保留精确表行来源", () => {
+    withBootstrappedDatabase((database: StorageDatabase, path: string): void => {
+      database.$client.run(
+        "INSERT INTO ad_pack_blacklists (kind, pack) VALUES ('sticker', 'ValidPack_1'), ('emoji', 'ValidEmoji_2');"
+      );
+      expect((): void => assertStoredAdPackBlacklists(database, path)).not.toThrow();
+
+      database.$client.run("PRAGMA ignore_check_constraints = ON;");
+      database.$client.run(
+        "INSERT INTO ad_pack_blacklists (kind, pack) VALUES ('invalid', 'Pack_1');"
+      );
+      expect((): void => assertStoredAdPackBlacklists(database, path))
+        .toThrow(`${path}:ad_pack_blacklists[invalid:Pack_1]: $.kind must be`);
+      database.$client.run("DELETE FROM ad_pack_blacklists WHERE kind = 'invalid';");
+
+      database.$client.run(
+        "INSERT INTO ad_pack_blacklists (kind, pack) VALUES ('sticker', 'bad-pack');"
+      );
+      expect((): void => assertStoredAdPackBlacklists(database, path))
+        .toThrow(`${path}:ad_pack_blacklists[sticker:bad-pack]: $.pack must be`);
       database.$client.run("PRAGMA ignore_check_constraints = OFF;");
     });
   });

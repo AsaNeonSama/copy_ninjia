@@ -1,7 +1,7 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
 import { fetchMiniAppChatMessages } from "../api/chatMessages";
-import { MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE } from "../consts/miniApp";
+import { MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE } from "../consts/miniApp/chats";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
 import type { MiniAppMessagePage } from "../types/miniApp/chats";

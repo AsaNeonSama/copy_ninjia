@@ -6,7 +6,7 @@ import {
 } from "../consts/time";
 import { getTimeZone, getTimeZoneState } from "../config/time";
 import { daysInGregorianMonth } from "./gregorianCalendar";
-import type { CurrentTimeResult, TimeZoneState } from "../types/time";
+import type { CurrentTimeResult, LocalDayIndices, TimeZoneState } from "../types/time";
 
 /**
  * 秒数向上取整的中文时长文案；用于倒计时与时限提示。
@@ -72,10 +72,11 @@ export function shiftDateKey(day: string, deltaDays: number): string {
  * 毫秒时间戳对应的配置时区日历；时区规则与夏令时由 Bun/JSC 原生 Temporal 处理。
  * 只服务偏移区段未命中时的重建与 getDayStartTimestamp，不在每次日历运算里调用。
  * @param timestampMs Unix 毫秒时间戳。
+ * @param timeZone IANA 时区名称。
  * @returns 配置时区的 `Temporal.ZonedDateTime` 实例。
  */
-function localDateTime(timestampMs: number): Temporal.ZonedDateTime {
-  return Temporal.Instant.fromEpochMilliseconds(timestampMs).toZonedDateTimeISO(getTimeZone());
+function localDateTime(timestampMs: number, timeZone: string): Temporal.ZonedDateTime {
+  return Temporal.Instant.fromEpochMilliseconds(timestampMs).toZonedDateTimeISO(timeZone);
 }
 
 /**
@@ -109,28 +110,47 @@ function validateFormatTimestamp(timestampMs: number): void {
 }
 
 /**
- * 配置时区在该时刻的 UTC 偏移（毫秒）。偏移在相邻两次时区规则转换之间恒定：命中本线程缓存的
- * 区段时只做两次比较；未命中时由 Temporal 取该时刻的偏移与前后转换点并替换区段。固定偏移时区
- * 的区段无界，夏令时时区的区段以转换点为界，日历运算因此不必逐次进入 Temporal。
+ * 在缓存偏移区段未命中时调用 Temporal 计算并刷新当前线程的 UTC 偏移区段缓存。
+ * @param state 当前线程的时区状态快照。
  * @param timestampMs Unix 毫秒时间戳。
  * @returns 配置时区在该时刻的 UTC 偏移毫秒数。
  */
-function localOffsetMs(timestampMs: number): number {
-  const state: TimeZoneState = getTimeZoneState();
-  if (timestampMs >= state.offsetStartMs && timestampMs < state.offsetEndMs) return state.offsetMs;
-  const local: Temporal.ZonedDateTime = localDateTime(timestampMs);
+function computeOffsetMsForState(state: TimeZoneState, timestampMs: number): number {
+  const local: Temporal.ZonedDateTime = localDateTime(timestampMs, state.timeZone);
   const previous: Temporal.ZonedDateTime | null = local.getTimeZoneTransition("previous");
   const next: Temporal.ZonedDateTime | null = local.getTimeZoneTransition("next");
   // previous 是严格早于该时刻的最近转换点；紧随其后的转换点（没有 previous 时取该时区的首个
   // 转换点）若恰好落在该时刻，区段自该时刻起，否则自 previous 起。
   const startedHere: Temporal.ZonedDateTime | null =
-    (previous ?? localDateTime(-MAX_EPOCH_MILLISECONDS)).getTimeZoneTransition("next");
+    (previous ?? localDateTime(-MAX_EPOCH_MILLISECONDS, state.timeZone)).getTimeZoneTransition("next");
   state.offsetMs = local.offsetNanoseconds / 1_000_000;
   state.offsetStartMs = startedHere !== null && startedHere.epochMilliseconds <= timestampMs
     ? startedHere.epochMilliseconds
     : previous === null ? Number.NEGATIVE_INFINITY : previous.epochMilliseconds;
   state.offsetEndMs = next === null ? Number.POSITIVE_INFINITY : next.epochMilliseconds;
   return state.offsetMs;
+}
+
+/**
+ * 在已读取的本线程时区状态上查找该时刻的 UTC 偏移（毫秒）。偏移在相邻两次时区规则转换之间恒定：
+ * 命中本线程缓存的区段时只做两次比较；未命中时由 Temporal 取该时刻的偏移与前后转换点并替换区段。
+ * 固定偏移时区的区段无界，夏令时时区的区段以转换点为界，日历运算因此不必逐次进入 Temporal。
+ * @param state 当前线程的时区状态快照。
+ * @param timestampMs Unix 毫秒时间戳。
+ * @returns 配置时区在该时刻的 UTC 偏移毫秒数。
+ */
+function localOffsetMsForState(state: TimeZoneState, timestampMs: number): number {
+  if (timestampMs >= state.offsetStartMs && timestampMs < state.offsetEndMs) return state.offsetMs;
+  return computeOffsetMsForState(state, timestampMs);
+}
+
+/**
+ * 配置时区在该时刻的 UTC 偏移（毫秒）。
+ * @param timestampMs Unix 毫秒时间戳。
+ * @returns 配置时区在该时刻的 UTC 偏移毫秒数。
+ */
+function localOffsetMs(timestampMs: number): number {
+  return localOffsetMsForState(getTimeZoneState(), timestampMs);
 }
 
 /** 两位十进制零填充串定表；只服务本文件的固定宽度时间串，模块加载时建一次。 */
@@ -189,13 +209,71 @@ export function getDayIndex(timestampMs: number): number {
 }
 
 /**
+ * 当 `now` 与 `countedAt` 未同时命中当前偏移区段缓存时的冷路径：分别按各自真实区段计算自然日序号。
+ * @param now 当前判定时刻的 Unix 毫秒时间戳（已通过校验）。
+ * @param countedAt 基准计数时刻的 Unix 毫秒时间戳（已通过校验）。
+ * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。
+ * @returns 对应的三个配置时区自然日序号。
+ */
+function resolveLocalDayIndicesSlow(
+  now: number,
+  countedAt: number,
+  qualifiedAt: number | null
+): LocalDayIndices {
+  if (qualifiedAt !== null && qualifiedAt !== countedAt) validateDayTimestamp(qualifiedAt);
+  const state: TimeZoneState = getTimeZoneState();
+  const offsetNow: number = localOffsetMsForState(state, now);
+  const currentDay: number = Math.floor((now + offsetNow) / DAY_MS);
+  const countedDay: number = Math.floor((countedAt + localOffsetMsForState(state, countedAt)) / DAY_MS);
+  const qualifiedDay: number | null = qualifiedAt === null
+    ? null
+    : qualifiedAt === countedAt
+      ? countedDay
+      : Math.floor((qualifiedAt + localOffsetMsForState(state, qualifiedAt)) / DAY_MS);
+  return { currentDay, countedDay, qualifiedDay };
+}
+
+/**
+ * 一次读取本线程时区状态，校验并计算 `(now, countedAt, qualifiedAt)` 对应的配置时区自然日序号：
+ * 同一 UTC 偏移区段内复用区段缓存，且 `qualifiedAt === countedAt` 时直接复用 `countedDay`。
+ * @param now 当前判定时刻的 Unix 毫秒时间戳。
+ * @param countedAt 基准计数时刻的 Unix 毫秒时间戳。
+ * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。
+ * @returns 对应的三个配置时区自然日序号。
+ */
+export function resolveLocalDayIndices(
+  now: number,
+  countedAt: number,
+  qualifiedAt: number | null
+): LocalDayIndices {
+  validateDayTimestamp(now);
+  validateDayTimestamp(countedAt);
+  const state: TimeZoneState = getTimeZoneState();
+  const start: number = state.offsetStartMs;
+  const end: number = state.offsetEndMs;
+  if (now < start || now >= end || countedAt < start || countedAt >= end) {
+    return resolveLocalDayIndicesSlow(now, countedAt, qualifiedAt);
+  }
+  const offset: number = state.offsetMs;
+  const currentDay: number = Math.floor((now + offset) / DAY_MS);
+  const countedDay: number = Math.floor((countedAt + offset) / DAY_MS);
+  if (qualifiedAt === null) return { currentDay, countedDay, qualifiedDay: null };
+  if (qualifiedAt === countedAt) return { currentDay, countedDay, qualifiedDay: countedDay };
+  validateDayTimestamp(qualifiedAt);
+  const offsetQualified: number = qualifiedAt >= start && qualifiedAt < end
+    ? offset
+    : computeOffsetMsForState(state, qualifiedAt);
+  return { currentDay, countedDay, qualifiedDay: Math.floor((qualifiedAt + offsetQualified) / DAY_MS) };
+}
+
+/**
  * 所在配置时区自然日的首个真实时刻；按时区规则处理零点偏移与夏令时。
  * @param timestampMs Unix 毫秒时间戳。
  * @returns 当日配置时区零点的 Unix 毫秒时间戳。
  */
 export function getDayStartTimestamp(timestampMs: number): number {
   validateDayTimestamp(timestampMs);
-  return localDateTime(timestampMs).startOfDay().epochMilliseconds;
+  return localDateTime(timestampMs, getTimeZone()).startOfDay().epochMilliseconds;
 }
 
 /**
@@ -210,20 +288,25 @@ export function getDateKey(timestampMs: number = Date.now()): string {
 
 /**
  * 配置时区的 YYYY/MM/DD HH:mm:ss；记录时格式化，供 AI 转录与持久化条目使用。
- * 日期段按本线程 TimeZoneState 的 dateDay / datePrefix 单槽复用，只在日序号变化时重算。
+ * 按本线程 TimeZoneState 的 localSecond / localTimeText 做单槽秒级复用，跨秒未跨日时再复用 dateDay / datePrefix。
  * @param timestampMs Unix 毫秒时间戳。
  * @returns `YYYY/MM/DD HH:mm:ss` 格式的本地时间字符串。
  */
 export function formatLocalTime(timestampMs: number): string {
   validateFormatTimestamp(timestampMs);
-  const shifted: number = timestampMs + localOffsetMs(timestampMs);
-  const days: number = Math.floor(shifted / DAY_MS);
   const state: TimeZoneState = getTimeZoneState();
+  const shifted: number = timestampMs + localOffsetMsForState(state, timestampMs);
+  const localSecond: number = Math.floor(shifted / 1_000);
+  if (state.localSecond === localSecond) return state.localTimeText;
+  const days: number = Math.floor(localSecond / 86_400);
   if (state.dateDay !== days) {
     state.datePrefix = `${formatCivilDate(days, "/")} `;
     state.dateDay = days;
   }
-  return `${state.datePrefix}${formatSecondOfDay(((shifted - days * DAY_MS) / 1_000) | 0)}`;
+  const formatted: string = `${state.datePrefix}${formatSecondOfDay(localSecond - days * 86_400)}`;
+  state.localSecond = localSecond;
+  state.localTimeText = formatted;
+  return formatted;
 }
 
 /**
@@ -234,9 +317,9 @@ export function formatLocalTime(timestampMs: number): string {
  */
 export function formatLogTimestamp(timestampMs: number): string {
   validateFormatTimestamp(timestampMs);
-  const shifted: number = timestampMs + localOffsetMs(timestampMs);
-  const days: number = Math.floor(shifted / DAY_MS);
   const state: TimeZoneState = getTimeZoneState();
+  const shifted: number = timestampMs + localOffsetMsForState(state, timestampMs);
+  const days: number = Math.floor(shifted / DAY_MS);
   if (state.logDateDay !== days) {
     state.logDatePrefix = `${formatCivilDate(days, "-")} `;
     state.logDateDay = days;

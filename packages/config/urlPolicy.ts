@@ -18,7 +18,12 @@ export function parseConfigUrl(
   if (policy.rejectUserInfo && (parsed.username.length > 0 || parsed.password.length > 0)) {
     return null;
   }
-  if (policy.rejectFragment && parsed.hash.length > 0) return null;
+  const hashIndex: number = parsed.href.indexOf("#");
+  if (policy.rejectFragment && hashIndex !== -1) return null;
+  if (policy.rejectQuery) {
+    const beforeHash: string = hashIndex === -1 ? parsed.href : parsed.href.slice(0, hashIndex);
+    if (beforeHash.includes("?")) return null;
+  }
   for (const protocol of policy.allowedProtocols) {
     if (parsed.protocol === protocol) return parsed;
   }

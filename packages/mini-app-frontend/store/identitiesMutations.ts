@@ -10,7 +10,7 @@ import type {
   MiniAppIdentityMutationResult,
   MiniAppWhitelistEntryView,
 } from "../types/miniApp/identities";
-import { useMiniAppStore } from "./app";
+import { isMiniAppGateClosed, useMiniAppStore } from "./app";
 import type { MiniAppUiStoreState } from "./app";
 import type { MiniAppIdentitiesStoreState } from "./identities";
 
@@ -31,6 +31,8 @@ export interface CreateIdentitiesMutationsOptions {
     alertText: string,
     serverResult?: Readonly<MiniAppIdentityMutationResult>
   ) => void;
+  /** 变更后主动刷新列表前清除页码夹紧跳过键，防止误跳过真实数据重载。 */
+  readonly clearClampedFollowUpKey: () => void;
 }
 
 /** 黑白名单的按 ID 添加与移出名单动作集合。 */
@@ -64,6 +66,7 @@ export function createIdentitiesMutations({
   get,
   notify,
   triggerDuplicateNotice,
+  clearClampedFollowUpKey,
 }: CreateIdentitiesMutationsOptions): MiniAppIdentitiesMutationActions {
   return {
     addById: async (): Promise<void> => {
@@ -122,8 +125,11 @@ export function createIdentitiesMutations({
             ...(silentRefresh ? {} : { loadingList: true }),
           });
         }
-        await get().loadCurrentList(silentRefresh);
-        notify(result.message, undefined, result);
+        clearClampedFollowUpKey();
+        const reloaded: boolean = await get().loadCurrentList(silentRefresh);
+        if (reloaded && !isMiniAppGateClosed()) {
+          notify(result.message, undefined, result);
+        }
       } catch (error: unknown) {
         notify(errorMessage(error), "danger", error);
       } finally {
@@ -151,6 +157,10 @@ export function createIdentitiesMutations({
       try {
         const result: MiniAppIdentityMutationResult =
           await setMiniAppWhitelistMembership(entry.id, false);
+        if (!result.ok) {
+          notify(result.message, "danger", result);
+          return;
+        }
         const latestState: MiniAppIdentitiesStoreState = get();
         const silentRefresh: boolean = hasLoadedCurrentTabPage(latestState);
         const closeSelectedDrawer: boolean =
@@ -161,8 +171,11 @@ export function createIdentitiesMutations({
             ...(silentRefresh ? {} : { loadingList: true }),
           });
         }
-        await get().loadCurrentList(silentRefresh);
-        notify(result.message, result.changed ? undefined : "warning", result);
+        clearClampedFollowUpKey();
+        const reloaded: boolean = await get().loadCurrentList(silentRefresh);
+        if (reloaded && !isMiniAppGateClosed()) {
+          notify(result.message, result.changed ? undefined : "warning", result);
+        }
       } catch (error: unknown) {
         notify(errorMessage(error), "danger", error);
       } finally {
@@ -190,12 +203,19 @@ export function createIdentitiesMutations({
       try {
         const result: MiniAppIdentityMutationResult =
           await setMiniAppBlocklistMembership(entry.id, false);
+        if (!result.ok) {
+          notify(result.message, "danger", result);
+          return;
+        }
         const silentRefresh: boolean = hasLoadedCurrentTabPage(get());
         if (!silentRefresh) {
           set({ loadingList: true });
         }
-        await get().loadCurrentList(silentRefresh);
-        notify(result.message, result.changed ? undefined : "warning", result);
+        clearClampedFollowUpKey();
+        const reloaded: boolean = await get().loadCurrentList(silentRefresh);
+        if (reloaded && !isMiniAppGateClosed()) {
+          notify(result.message, result.changed ? undefined : "warning", result);
+        }
       } catch (error: unknown) {
         notify(errorMessage(error), "danger", error);
       } finally {

@@ -17,7 +17,7 @@ afterEach((): void => { verificationGeneration.current = 0; });
 
 test("pending 快照直接引用状态里的时间戳，投递时的结构化克隆与之独立，并可经当前落盘格式恢复", (): void => {
   const state: PendingState = {
-    ...source, kind: "pending", trackedMessageTimes: [source.joinedAt],
+    ...source, kind: "pending", tokenId: 1, trackedMessageTimes: [source.joinedAt],
     invitedBy: 23, welcomeAnchorMessageId: 14,
   };
   const before: PendingState = structuredClone(state);
@@ -35,20 +35,20 @@ test("pending 快照直接引用状态里的时间戳，投递时的结构化克
     replyReminderRequested: false,
     reminderSuperseded: false,
   });
-  // 快照只交给随即的 postMessage：同步完成的结构化克隆才是跨线程载荷，之后状态再变也不影响它。
+  // 快照只交给随即的 postMessage：同步完成的结构化克隆才是跨线程载荷，与原只读数组相互独立。
   expect(snapshot.trackedMessageTimes).toBe(state.trackedMessageTimes);
   const posted: VerificationSnapshot = structuredClone(snapshot);
-  state.trackedMessageTimes.push(source.joinedAt + 1);
+  expect(posted.trackedMessageTimes).not.toBe(state.trackedMessageTimes);
   expect(posted.trackedMessageTimes).toEqual(before.trackedMessageTimes);
   expect(decodeVerificationDay("fixture", JSON.stringify({ "-1001:42": storedVerificationSnapshot(posted) })).get("-1001:42")).toEqual(posted);
 });
 
 test("终态快照保留各阶段字段且不会回写状态对象", (): void => {
   const states: readonly Exclude<VerificationState, { kind: "pending" | "exempt" | "kicked" }>[] = [
-    { kind: "kickPending", label: "bot", isBot: true, requestedAt: source.joinedAt, countedJoinAt: source.joinedAt, announcementMessageId: undefined, effectStarted: true, executionStarted: false },
-    checkingInviterOf(23, source),
-    expellingOf("timeout", source, { successNoticeSent: true, removalConfirmed: true }),
-    expellingOf("flood", source, { failureNoticeSent: true, unconfirmedNoticeSent: true }),
+    { kind: "kickPending", tokenId: 1, label: "bot", isBot: true, requestedAt: source.joinedAt, countedJoinAt: source.joinedAt, announcementMessageId: undefined, effectStarted: true, executionStarted: false },
+    checkingInviterOf(2, 23, source),
+    expellingOf({ tokenId: 3, reason: "timeout", snapshot: source, persisted: { successNoticeSent: true, removalConfirmed: true } }),
+    expellingOf({ tokenId: 4, reason: "flood", snapshot: source, persisted: { failureNoticeSent: true, unconfirmedNoticeSent: true } }),
   ];
   for (const state of states) {
     const before: typeof state = structuredClone(state);

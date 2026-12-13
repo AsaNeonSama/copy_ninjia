@@ -13,6 +13,7 @@ import {
   AGENT_BASE_URL_POLICY,
   HTTP_OR_HTTPS_CONFIG_URL_POLICY,
   HTTPS_CONFIG_URL_POLICY,
+  MINI_APP_URL_POLICY,
 } from "../../packages/consts/configUrl";
 import { ASSET_ONLY_URL_GROUP, ASSET_PATH_OR_URL_GROUP } from "../../packages/consts/ui/assets";
 import type { CronAction } from "../../packages/types/cron";
@@ -46,7 +47,34 @@ const URL_POLICY_CASES: readonly UrlPolicyCase[] = [
       "https://user:pass@api.example.com/v1",
       "https://user@api.example.com/v1",
       "https://api.example.com/v1#frag",
+      "https://api.example.com/v1#",
       "ftp://api.example.com/v1",
+      "/relative/path",
+      "not a url",
+    ],
+  },
+  {
+    name: "MINI_APP_URL_POLICY",
+    policy: MINI_APP_URL_POLICY,
+    accepted: [
+      "https://miniapp.example.com",
+      "https://miniapp.example.com:8443/app",
+      "https://miniapp.example.com/sub/path/",
+    ],
+    rejected: [
+      "http://localhost:3000",
+      "http://127.0.0.1:8080",
+      "http://[::1]:8000",
+      "http://miniapp.example.com/app",
+      "https://user:pass@miniapp.example.com/app",
+      "https://user@miniapp.example.com/app",
+      "https://:pass@miniapp.example.com/app",
+      "https://miniapp.example.com/app#sec",
+      "https://miniapp.example.com/app#",
+      "https://miniapp.example.com/app?a=1",
+      "https://miniapp.example.com/app?",
+      "https://miniapp.example.com/app?#sec",
+      "ftp://miniapp.example.com/app",
       "/relative/path",
       "not a url",
     ],

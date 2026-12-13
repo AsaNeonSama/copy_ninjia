@@ -19,8 +19,9 @@ export async function handleQuietCommand(ctx: CommandContext<Context>): Promise<
   const chatId: number = ctx.chat.id;
 
   const quietUntil: number = getChatState(chatId).quietUntil ?? 0;
-  if (isQuietUntilActive(quietUntil)) {
-    const remainingMinutes: number = Math.ceil((quietUntil - Date.now()) / DURATION_UNIT_MS.m);
+  const now: number = Date.now();
+  if (isQuietUntilActive(quietUntil, now)) {
+    const remainingMinutes: number = Math.ceil((quietUntil - now) / DURATION_UNIT_MS.m);
     await replyCommandNotice(ctx, chatAtmosphere().NOTICE_TEXTS.quietAlreadyEnabled(remainingMinutes));
     return;
   }

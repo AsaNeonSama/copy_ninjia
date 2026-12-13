@@ -211,6 +211,6 @@ export async function summarizeAiCache(today: string = getDateKey()): Promise<vo
   decodeAiCacheDocument(AI_CACHE_FILE_PATH, { [AI_CACHE_SUMMARY_KEY]: summary });
   const content: string = JSON.stringify({ [AI_CACHE_SUMMARY_KEY]: summary, ...kept }, null, DAY_FILE_JSON_INDENT);
   mkdirSync(AI_CACHE_MEMORY_DIR, { recursive: true });
-  atomicWriteTextSync(AI_CACHE_FILE_PATH, content);
-  aiCacheFileState.current = { size: Buffer.byteLength(content), empty: false };
+  const writtenBytes: number = atomicWriteTextSync(AI_CACHE_FILE_PATH, content);
+  aiCacheFileState.current = { size: writtenBytes, empty: false };
 }

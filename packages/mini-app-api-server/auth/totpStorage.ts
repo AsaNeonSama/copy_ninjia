@@ -3,9 +3,10 @@ import {
   miniAppLastConsumedTotpStepHolder,
   miniAppPendingTotpSetupHolder,
   miniAppTotpMutationChainHolder,
+  miniAppTotpRecordGeneration,
   miniAppTotpRecordHolder,
 } from "../../cache/main/miniApp";
-import { MINI_APP_PASSWORD_MAX_ATTEMPTS } from "../../consts/miniApp";
+import { MINI_APP_PASSWORD_MAX_ATTEMPTS } from "../../consts/miniApp/auth";
 import {
   MINI_APP_TOTP_FILE_MODE,
   MINI_APP_TOTP_PENDING_TTL_MS,
@@ -58,7 +59,19 @@ function toMiniAppTotpStatusView(
 }
 
 /**
- * 从 `memory/mini-app-totp/totp.json` 读取并严格校验单条 TOTP 验证器记录（命中主线程缓存时直接返回）。
+ * 推进主线程 TOTP 记录缓存代际并更新 `miniAppTotpRecordHolder.current`，确保在途异步读盘不会回写覆盖较新的写入或重置态。
+ * @param record 新的只读 TOTP 记录、`null`（已确认未绑定）或 `undefined`（未加载态）。
+ */
+function setMiniAppTotpRecordCache(
+  record: Readonly<MiniAppTotpRecord> | null | undefined
+): void {
+  miniAppTotpRecordGeneration.current += 1;
+  miniAppTotpRecordHolder.current = record;
+}
+
+/**
+ * 从 `memory/mini-app-totp/totp.json` 读取并严格校验单条 TOTP 验证器记录（命中主线程缓存时直接返回）；
+ * 异步读盘完成后仅当主线程缓存仍为 `undefined` 且代际未变化时才回填缓存，防止陈旧读盘结果覆盖并发启用、删除或重置态。
  * @param filePath 持久化文件路径（缺省为 `MINI_APP_TOTP_FILE_PATH`）。
  * @returns 已绑定的 TOTP 记录；尚未绑定时返回 `null`。
  */
@@ -71,9 +84,17 @@ export async function loadMiniAppTotpRecord(
   ) {
     return miniAppTotpRecordHolder.current;
   }
+  const generationBeforeRead: number = miniAppTotpRecordGeneration.current;
   const record: Readonly<MiniAppTotpRecord> | null = await readMiniAppTotpFile(filePath);
   if (filePath === MINI_APP_TOTP_FILE_PATH) {
-    miniAppTotpRecordHolder.current = record;
+    if (
+      miniAppTotpRecordHolder.current === undefined &&
+      miniAppTotpRecordGeneration.current === generationBeforeRead
+    ) {
+      setMiniAppTotpRecordCache(record);
+    } else if (miniAppTotpRecordHolder.current !== undefined) {
+      return miniAppTotpRecordHolder.current;
+    }
   }
   return record;
 }
@@ -184,7 +205,7 @@ export function enableMiniAppTotpFromPending(
         `${JSON.stringify(nextRecord, null, 2)}\n`,
         MINI_APP_TOTP_FILE_MODE
       );
-      miniAppTotpRecordHolder.current = nextRecord;
+      setMiniAppTotpRecordCache(nextRecord);
       miniAppLastConsumedTotpStepHolder.current = null;
       return {
         ok: true,
@@ -213,7 +234,7 @@ export function deleteMiniAppTotpRecord(): Promise<
       } catch (error: unknown) {
         if (!isErrno(error, "ENOENT")) throw error;
       }
-      miniAppTotpRecordHolder.current = null;
+      setMiniAppTotpRecordCache(null);
       miniAppLastConsumedTotpStepHolder.current = null;
       return {
         ok: true,
@@ -228,7 +249,7 @@ export function deleteMiniAppTotpRecord(): Promise<
  * 清空主线程中的 TOTP 记录、已消费步进窗及待确认绑定状态（供服务停止或测试隔离重置调用）。
  */
 export function resetMiniAppTotpMemoryCache(): void {
-  miniAppTotpRecordHolder.current = undefined;
+  setMiniAppTotpRecordCache(undefined);
   miniAppPendingTotpSetupHolder.current = null;
   miniAppLastConsumedTotpStepHolder.current = null;
 }

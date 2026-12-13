@@ -1,7 +1,7 @@
 import {
   MINI_APP_PICKER_POLL_INTERVAL_MS,
   MINI_APP_PICKER_POLL_MAX_ATTEMPTS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/ui";
 import { isAborted, throwIfAborted } from "../libs/abort";
 import { errorMessage } from "../libs/errorMessage";
 import type { MiniAppPickerResultEvent } from "../types/miniApp/identities";

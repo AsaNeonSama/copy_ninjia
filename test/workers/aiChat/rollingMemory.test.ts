@@ -19,6 +19,7 @@ mock.module("../../../packages/workers/aiChat/compaction", () => ({
 const {
   flushDirtyMemories,
   flushMemorySnapshot,
+  hydrateMemories,
   pushBufferedMessage,
 } = await import("../../../packages/workers/aiChat/rollingMemory");
 const { buildBufferedMessage, sanitizeReplyReference } = await import("../../../packages/workers/aiChat/bufferedMessage");
@@ -339,5 +340,38 @@ describe("AI rolling-memory capacity", () => {
     expect(chatBuffers.has(-30_000)).toBe(false);
     expect(chatBuffers.has(-40_000)).toBe(true);
     expect(postMessage).toHaveBeenCalledWith({ type: "memoryDeleted", chatId: -30_000 });
+  });
+
+  test("hydrateMemories 拒绝非群聊 chatId 且不写入任何缓存或事件", () => {
+    const emptySnapshot: string = JSON.stringify({
+      version: 1,
+      buffer: [],
+      summaries: [],
+      pendingSummary: null,
+      savedAt: 1_000,
+    });
+    for (const invalidChatId of [0, 42, -1.5]) {
+      expect((): void => {
+        hydrateMemories(new Map([[invalidChatId, emptySnapshot]]));
+      }).toThrow("AI memory hydrate payload: $.memories.<key> must be a negative safe integer Telegram group or channel ID.");
+    }
+    expect(chatBuffers.size).toBe(0);
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  test("hydrateMemories 遇到合法空快照时上报 memoryDeleted 而不占内存槽位", () => {
+    const emptySnapshot: string = JSON.stringify({
+      version: 1,
+      buffer: [],
+      summaries: [],
+      pendingSummary: null,
+      savedAt: 2_000,
+    });
+    hydrateMemories(new Map([[-1001, emptySnapshot]]));
+
+    expect(chatBuffers.has(-1001)).toBeFalse();
+    expect(chatLastActivityTimes.has(-1001)).toBeFalse();
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith({ type: "memoryDeleted", chatId: -1001 });
   });
 });

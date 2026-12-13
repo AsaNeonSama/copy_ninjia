@@ -331,8 +331,10 @@ describe("同步副作用的逐条执行", () => {
     ]);
     expect(sentTexts[0]).toContain(challenge.question);
 
-    const botState: VerificationState = pendingState();
-    if (botState.kind === "pending") botState.isBot = true;
+    const baseBotState: VerificationState = pendingState();
+    const botState: VerificationState = baseBotState.kind === "pending"
+      ? { ...baseBotState, isBot: true }
+      : baseBotState;
     setState(botState);
     await run([{ kind: "sendReminder", label: "铁皮杂鱼", isBot: true }]);
     expect(sentKeyboards[1]?.inline_keyboard).toEqual([[
@@ -349,9 +351,10 @@ describe("同步副作用的逐条执行", () => {
       { kind: "deleteReminders", reminderMessageId: 10 },
       { kind: "sendReminder", label: "待验证成员", isBot: false },
     ]);
-    // 模拟前置 await 期间成员在群内发言，原地登记回复锚点并挂上回复式提醒 owner。
-    if (state.kind === "pending") {
-      state.welcomeAnchorMessageId = 77;
+    // 模拟前置 await 期间成员在群内发言，同代 CoW 登记回复锚点并挂上回复式提醒 owner。
+    const entry = verificationEntries.get(KEY)!;
+    if (entry.state.kind === "pending") {
+      entry.state = { ...entry.state, welcomeAnchorMessageId: 77 };
     }
     const existingReplyDelivery = {
       key: KEY,
@@ -361,7 +364,7 @@ describe("同步副作用的逐条执行", () => {
       label: "待验证成员",
       isBot: false,
       replyToMessageId: 77,
-      expectedState: state,
+      expectedTokenId: state.tokenId,
       challenge: undefined,
       attempts: 0,
       timer: undefined,
@@ -451,8 +454,10 @@ describe("同步副作用的逐条执行", () => {
     await run([{ kind: "kickMember" }]);
 
     expect(dispatched.some(({ event }) => event.type === "kickSettled")).toBeFalse();
-    expect(verificationEntries.get(KEY)?.state).toBe(state);
-    expect(state.executionStarted).toBeFalse();
+    const live = verificationEntries.get(KEY)?.state;
+    expect(live?.kind).toBe("kickPending");
+    expect(live?.tokenId).toBe(state.tokenId);
+    expect(live?.kind === "kickPending" ? live.executionStarted : true).toBeFalse();
     expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
     expect(delays).toEqual([VERIFICATION_TERMINAL_RETRY_MS]);
     restoreTimeouts();
@@ -473,7 +478,8 @@ describe("同步副作用的逐条执行", () => {
 
       expect(kickedUserIds).toEqual([]);
       expect(probeChatMembership).toHaveBeenCalledTimes(1);
-      expect(state.executionStarted).toBeFalse();
+      const live = verificationEntries.get(KEY)?.state;
+      expect(live?.kind === "kickPending" ? live.executionStarted : true).toBeFalse();
       expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
       expect(delays).toEqual([VERIFICATION_TERMINAL_RETRY_MS]);
 
@@ -534,7 +540,8 @@ describe("同步副作用的逐条执行", () => {
 
     expect(kickedUserIds).toEqual([USER_ID]);
     expect(probeChatMembership).toHaveBeenCalledTimes(2);
-    expect(state.executionStarted).toBeFalse();
+    const live = verificationEntries.get(KEY)?.state;
+    expect(live?.kind === "kickPending" ? live.executionStarted : true).toBeFalse();
     expect(dispatched).toContainEqual({
       userId: USER_ID,
       event: { type: "kickSettled", now: expect.any(Number) },
@@ -558,7 +565,8 @@ describe("同步副作用的逐条执行", () => {
       expect(kickedUserIds).toEqual([]);
       // 群类型判不出来时不探测成员。
       expect(probeChatMembership).not.toHaveBeenCalled();
-      expect(state.executionStarted).toBeFalse();
+      const live = verificationEntries.get(KEY)?.state;
+      expect(live?.kind === "kickPending" ? live.executionStarted : true).toBeFalse();
       expect(dispatched.some(({ event }) => event.type === "kickSettled")).toBeFalse();
       expect(verificationEntries.get(KEY)?.terminalRetries).toBe(1);
       expect(delays).toEqual([VERIFICATION_TERMINAL_RETRY_MS]);
@@ -638,7 +646,8 @@ describe("同步副作用的逐条执行", () => {
     await run([{ kind: "kickMember" }]);
 
     expect(kickedUserIds).toEqual([]);
-    expect(state.executionStarted).toBeFalse();
+    const live = verificationEntries.get(KEY)?.state;
+    expect(live?.kind === "kickPending" ? live.executionStarted : true).toBeFalse();
     expect(dispatched.some(({ event }) => event.type === "kickSettled")).toBeFalse();
     expect(verificationEntries.get(KEY)?.terminalRetries).toBe(2);
     const timer: ReturnType<typeof setTimeout> | undefined = verificationEntries.get(KEY)?.timer;

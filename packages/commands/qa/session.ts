@@ -14,21 +14,16 @@ import { runOutsideUpdateScope } from "../../infra/updateContext";
 import type { QaFormSession } from "../../types/qa";
 
 /**
- * 结束一张表单：停掉 timer 并从表里摘掉。
- *
- * 返回是否关闭了表里当前登记的会话；已被替换的旧会话返回 false，不能再次结算。
- * 表单消息的删除由调用方负责。
+ * 结束一张表单：停掉 timer，并仅在它仍是该群当前登记的会话时从表里摘掉（已被替换的旧会话不影响新会话）。
+ * 重复调用无副作用；表单消息的删除由调用方负责。
  * @param session 待关闭的表单会话。
- * @returns 是否成功关闭当前登记的会话。
  */
-export function closeQaFormSession(session: QaFormSession): boolean {
+export function closeQaFormSession(session: QaFormSession): void {
   if (session.timer !== null) {
     clearTimeout(session.timer);
     session.timer = null;
   }
-  if (qaFormSessions.get(session.chatId) !== session) return false;
-  qaFormSessions.delete(session.chatId);
-  return true;
+  if (qaFormSessions.get(session.chatId) === session) qaFormSessions.delete(session.chatId);
 }
 
 /** 建立一张新表单的入参。 */

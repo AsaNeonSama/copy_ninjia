@@ -33,14 +33,16 @@ const { ANIMATION_DESCRIPTION_PROMPT, IMAGE_DESCRIPTION_PROMPT } =
   await import("../../../packages/consts/aiChat/prompts/media");
 const { transientDescriptionCache } = await import("../../../packages/cache/workers/aiChat/imageDescription");
 const {
-  isMediaInputProbeCoolingDown,
   mediaInputProbeCache,
   mediaInputSupportCache,
+} = await import("../../../packages/cache/workers/aiChat/mediaInputSupport");
+const {
   getMediaInputState,
+  recordMediaInputResult,
   resetMediaInputSupport,
   setMediaInputProbe,
-} = await import("../../../packages/cache/workers/aiChat/mediaInputSupport");
-const { recordMediaInputResult } = await import("../../../packages/workers/aiChat/ai/mediaInputSupport");
+} = await import("../../../packages/workers/aiChat/ai/mediaInputSupport");
+const { isWithinMediaProbeBackoff } = await import("../../../packages/states/mediaInputSupport");
 const { mediaTaskRunner } = await import("../../../packages/cache/workers/aiChat/mediaTasks");
 const {
   IMAGE_DESCRIPTION_MAX_CHARS,
@@ -537,8 +539,8 @@ describe("Telegram 媒体下载与视觉描述适配层", () => {
       // 窗口内再到一次失败：计数与 nextProbeAt 都不动。
       recordMediaInputResult({ capability: "vision", result: transient, attemptState, now: state.nextProbeAt - 1 });
       expect(mediaInputSupportCache.current!.vision).toBe(state);
-      expect(isMediaInputProbeCoolingDown("vision", state.nextProbeAt - 1)).toBe(true);
-      expect(isMediaInputProbeCoolingDown("vision", state.nextProbeAt)).toBe(false);
+      expect(isWithinMediaProbeBackoff(state.nextProbeAt, state.nextProbeAt - 1)).toBe(true);
+      expect(isWithinMediaProbeBackoff(state.nextProbeAt, state.nextProbeAt)).toBe(false);
       now = state.nextProbeAt;
     }
 

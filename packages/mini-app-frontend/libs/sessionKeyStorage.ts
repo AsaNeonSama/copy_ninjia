@@ -3,7 +3,7 @@ import {
   MINI_APP_SESSION_KEY_IDB_RECORD_KEY,
   MINI_APP_SESSION_KEY_IDB_STORE,
   MINI_APP_SHA256_HEX_PATTERN,
-} from "../consts/miniApp";
+} from "../consts/miniApp/auth";
 import type {
   MiniAppIdbDatabaseLike,
   MiniAppIdbFactoryLike,

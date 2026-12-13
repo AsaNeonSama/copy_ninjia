@@ -21,12 +21,25 @@ import {
   RATE_LIMIT_NOTICE_COOLDOWN_MS,
   REPLY_DELIVERY_MAX_PER_CHAT,
 } from "../../../packages/consts/aiChat/rateLimit";
+import { anthropicClientCache } from "../../../packages/cache/workers/aiChat/anthropic";
+import { geminiClientCache } from "../../../packages/cache/workers/aiChat/gemini";
 import { typingHeartbeats } from "../../../packages/cache/workers/aiChat/heartbeat";
 import { resetAiChatWorkerCache } from "../../../packages/cache/workers/aiChat/index";
 import { botInfoState } from "../../../packages/cache/workers/aiChat/identity";
+import { transientDescriptionCache } from "../../../packages/cache/workers/aiChat/imageDescription";
+import { mediaInputProbeCache, mediaInputSupportCache } from "../../../packages/cache/workers/aiChat/mediaInputSupport";
 import { chatBuffers, chatLastActivityTimes, dirtyMemoryChats } from "../../../packages/cache/workers/aiChat/memory";
 import { currentMoodState } from "../../../packages/cache/workers/aiChat/mood";
+import { openAiClientCache } from "../../../packages/cache/workers/aiChat/openai";
 import { compactionChains, compactionPendingCounts } from "../../../packages/cache/workers/aiChat/compaction";
+import { catalogs, dirtyPacks, failedEntries, generatingPacks, packSummaries, stickerCatalogRetryState } from "../../../packages/cache/workers/aiChat/stickers/catalog";
+import { stickerMenuCache, stickerMenuInflight, stickerMenuRevision } from "../../../packages/cache/workers/aiChat/stickers/menu";
+import { failedPacks, inflightStickerSets, stickerSetCache } from "../../../packages/cache/workers/aiChat/stickers/sets";
+import { pendingAiTtsReservations, ttsDailyUsage } from "../../../packages/cache/workers/aiChat/ttsUsage";
+import { voiceSynthesisRequests } from "../../../packages/cache/workers/aiChat/voiceSynthesis";
+import { weatherCache, weatherRefreshController, weatherRefreshTimer } from "../../../packages/cache/workers/aiChat/weather";
+import { webDigestRequests } from "../../../packages/cache/workers/aiChat/webDigest";
+import { aiChatMaintenanceTimer, aiChatWorkerAbortController, aiChatWorkerDrain, aiChatWorkerQuiescing, inFlightAiWorkerJobs } from "../../../packages/cache/workers/aiChat/worker";
 import { BoundedDeque } from "../../../packages/libs/boundedDeque";
 import { LinkedQueue } from "../../../packages/libs/linkedQueue";
 import { timestampDequeContents, timestampDequeOf } from "../../helpers/timestampDeque";
@@ -231,6 +244,49 @@ describe("AI 回复代际状态", () => {
       consecutiveFailures: 0,
     });
 
+    anthropicClientCache.current = new Map();
+    geminiClientCache.current = new Map();
+    openAiClientCache.current = new Map();
+    transientDescriptionCache.set("u1", Promise.resolve("desc"));
+    mediaInputSupportCache.current = {
+      vision: { support: "supported", transientFailures: 0, nextProbeAt: 0, configGeneration: 1 },
+      voice: { support: "unknown", transientFailures: 0, nextProbeAt: 0, configGeneration: 1 },
+    };
+    mediaInputProbeCache.current = { vision: null, voice: null };
+    catalogs.set("pack", new Map());
+    packSummaries.set("pack", "summary");
+    dirtyPacks.add("pack");
+    failedEntries.set("pack", new Map());
+    generatingPacks.set("pack", Promise.resolve());
+    stickerCatalogRetryState.lastAttemptAt = 123;
+    stickerMenuRevision.current = 5;
+    stickerMenuCache.current = { revision: 5, menu: [] };
+    stickerMenuInflight.current = { revision: 5, promise: Promise.resolve([]) };
+    stickerSetCache.set("pack", {} as never);
+    failedPacks.set("pack", 123);
+    inflightStickerSets.set("pack", Promise.resolve(null));
+    ttsDailyUsage.current = { windowStartedAt: 1_000, agentCount: 1, reserveCount: 1 };
+    pendingAiTtsReservations.current = 2;
+    const voiceController = new AbortController();
+    voiceSynthesisRequests.set(1, voiceController);
+    const weatherController = new AbortController();
+    weatherCache.current = {
+      currentTemperatureC: 20,
+      currentCondition: "晴",
+      todayMaxC: 24,
+      todayMinC: 15,
+      todayCondition: "晴",
+    };
+    weatherRefreshTimer.current = setInterval(() => {}, 60_000);
+    weatherRefreshController.current = weatherController;
+    const digestController = new AbortController();
+    webDigestRequests.set(2, digestController);
+    aiChatMaintenanceTimer.current = setInterval(() => {}, 60_000);
+    aiChatWorkerQuiescing.current = true;
+    aiChatWorkerDrain.current = Promise.resolve();
+    inFlightAiWorkerJobs.add(Promise.resolve());
+    const previousWorkerAbort = aiChatWorkerAbortController.current;
+
     resetAiChatWorkerCache();
 
     expect(botInfoState.current).toBeNull();
@@ -242,6 +298,40 @@ describe("AI 回复代际状态", () => {
     expect(compactionPendingCounts.size).toBe(0);
     expect(pendingOverflowNotices.size).toBe(0);
     expect(typingHeartbeats.size).toBe(0);
+    expect(anthropicClientCache.current).toBeNull();
+    expect(geminiClientCache.current).toBeNull();
+    expect(openAiClientCache.current).toBeNull();
+    expect(transientDescriptionCache.size).toBe(0);
+    expect(mediaInputSupportCache.current).toBeNull();
+    expect(mediaInputProbeCache.current).toBeNull();
+    expect(catalogs.size).toBe(0);
+    expect(packSummaries.size).toBe(0);
+    expect(dirtyPacks.size).toBe(0);
+    expect(failedEntries.size).toBe(0);
+    expect(generatingPacks.size).toBe(0);
+    expect(stickerCatalogRetryState.lastAttemptAt).toBe(0);
+    expect(stickerMenuRevision.current).toBe(0);
+    expect(stickerMenuCache.current).toBeNull();
+    expect(stickerMenuInflight.current).toBeNull();
+    expect(stickerSetCache.size).toBe(0);
+    expect(failedPacks.size).toBe(0);
+    expect(inflightStickerSets.size).toBe(0);
+    expect(ttsDailyUsage.current).toBeNull();
+    expect(pendingAiTtsReservations.current).toBe(0);
+    expect(voiceController.signal.aborted).toBeTrue();
+    expect(voiceSynthesisRequests.size).toBe(0);
+    expect(weatherCache.current).toBeNull();
+    expect(weatherRefreshTimer.current).toBeNull();
+    expect(weatherController.signal.aborted).toBeTrue();
+    expect(weatherRefreshController.current).toBeNull();
+    expect(digestController.signal.aborted).toBeTrue();
+    expect(webDigestRequests.size).toBe(0);
+    expect(aiChatMaintenanceTimer.current).toBeNull();
+    expect(aiChatWorkerQuiescing.current).toBeFalse();
+    expect(aiChatWorkerDrain.current).toBeNull();
+    expect(inFlightAiWorkerJobs.size).toBe(0);
+    expect(previousWorkerAbort.signal.aborted).toBeTrue();
+    expect(aiChatWorkerAbortController.current.signal.aborted).toBeFalse();
   });
 
   test("统一 sweeper 收掉过期限频状态并保留窗口内记录", () => {

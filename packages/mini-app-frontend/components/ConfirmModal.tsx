@@ -1,7 +1,9 @@
+import { useCallback } from "react";
 import type React from "react";
-import { MINI_APP_CONFIRM_CLOSE_ANIMATION_MS } from "../consts/miniApp";
+import { MINI_APP_CONFIRM_CLOSE_ANIMATION_MS } from "../consts/miniApp/animation";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
+import { useModalEscapeKey } from "../libs/useModalEscapeKey";
 import { AlertSvgIcon, CloseSvgIcon } from "../resource";
 import { useMiniAppStore } from "../store/app";
 import type { MiniAppConfirmModalState, MiniAppUiStoreState } from "../store/app";
@@ -11,7 +13,7 @@ import type { DelayedUnmountState } from "./animations/useDelayedUnmount";
 
 /**
  * 渲染 `requestConfirm` 发起的自定义确认弹窗。
- * 按递增 `requestSeq` 重播连续请求的进入动画，关闭时保留快照播放收起动画；按钮优先展示请求指定的自定义文案，缺省回退至 `t.confirmDialog` 默认文案；点击遮罩、关闭或取消按钮均按取消结算。
+ * 按递增 `requestSeq` 重播连续请求的进入动画，关闭时保留快照播放收起动画；按钮优先展示请求指定的自定义文案，缺省回退至 `t.confirmDialog` 默认文案；点击遮罩、关闭或取消按钮以及按下 `Escape` 键均按取消结算。
  *
  * @returns React 节点或 `null`
  */
@@ -34,6 +36,11 @@ export function ConfirmModal(): React.JSX.Element | null {
     isClosing,
   }: Readonly<DelayedUnmountState<Readonly<MiniAppConfirmModalState>>> =
     useDelayedUnmount(confirmModal, MINI_APP_CONFIRM_CLOSE_ANIMATION_MS);
+
+  const handleEscape: () => void = useCallback((): void => {
+    resolveConfirm(false);
+  }, [resolveConfirm]);
+  useModalEscapeKey(confirmModal !== null, handleEscape);
 
   if (displayModal === null) return null;
   const isDanger: boolean = displayModal.tone === "danger";

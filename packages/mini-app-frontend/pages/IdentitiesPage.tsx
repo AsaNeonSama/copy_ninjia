@@ -17,7 +17,7 @@ import { LoadingBox } from "../components/skeletons/LoadingBox";
 import {
   MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE,
   MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { useComponentStoreApi } from "../libs/componentStore";
@@ -165,7 +165,9 @@ export function IdentitiesPage(): React.JSX.Element {
   }, [loadCurrentList]);
 
   const reloadListSilently: () => Promise<void> = useCallback(
-    (): Promise<void> => loadCurrentList(true),
+    async (): Promise<void> => {
+      await loadCurrentList(true);
+    },
     [loadCurrentList]
   );
 

@@ -26,15 +26,17 @@ import {
 import {
   clearMiniAppGalleryImageCacheForTest,
   evictCachedMiniAppGalleryImage,
+  inspectMiniAppGalleryImageCacheForTest,
   pruneExpiredMiniAppGalleryCache,
   readCachedMiniAppGalleryImage,
+  resetMiniAppGalleryMemoryCacheForTest,
   syncPinnedMiniAppGalleryImages,
+  waitForMiniAppGalleryCacheTrimForTest,
   writeCachedMiniAppGalleryImage,
 } from "../../packages/mini-app-frontend/libs/galleryImageCache";
 import type {
   MiniAppGalleryCacheBucket,
   MiniAppGalleryCacheStorage,
-  TelegramWindow,
 } from "../../packages/mini-app-frontend/types/miniApp";
 import {
   TEST_ROTATED_SESSION_KEY,
@@ -139,8 +141,7 @@ function setGlobalCaches(value: Readonly<MiniAppGalleryCacheStorage> | undefined
  * 等待写入路径在后台排期的 `CacheStorage` 单飞清扫（含追加复查）落定。
  */
 async function settleGalleryCacheTrim(): Promise<void> {
-  const tgWindow: TelegramWindow = globalThis;
-  await tgWindow.__copyNinjaGalleryCacheTrimState?.promise;
+  await waitForMiniAppGalleryCacheTrimForTest();
 }
 
 afterEach(async (): Promise<void> => {
@@ -160,7 +161,6 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
   test("跨随机 IV ?e= 加密与会话轮换仍命中 CacheStorage + If-None-Match 304 复用", async () => {
     const cacheMock: MockCacheStorageController = createMockCacheStorage();
     setGlobalCaches(cacheMock.storage);
-    const tgWindow: TelegramWindow = globalThis;
     (globalThis as { Telegram?: unknown }).Telegram = {
       WebApp: { initData: "signed-init-v1" },
     };
@@ -233,9 +233,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       );
 
       // 模拟关闭重开 WebView 且会话令牌/密钥与加密随机 IV 全量变更，仅保留 CacheStorage。
-      tgWindow.__copyNinjaGalleryBinaryCache?.clear();
-      tgWindow.__copyNinjaGalleryBinaryCache = undefined;
-      tgWindow.__copyNinjaGalleryCachePrunePromise = undefined;
+      resetMiniAppGalleryMemoryCacheForTest();
       (globalThis as { Telegram?: unknown }).Telegram = {
         WebApp: { initData: "signed-init-v2" },
       };
@@ -266,7 +264,6 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
   test("满 7 天后自动失效淘汰并重拉，且主动清扫过期持久化条目", async () => {
     const cacheMock: MockCacheStorageController = createMockCacheStorage();
     setGlobalCaches(cacheMock.storage);
-    const tgWindow: TelegramWindow = globalThis;
     const baseMs: number = 1_700_000_000_000;
     setSystemTime(baseMs);
     (globalThis as { Telegram?: unknown }).Telegram = {
@@ -316,9 +313,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
     const expiredMs: number = baseMs + MINI_APP_GALLERY_CACHE_TTL_MS;
     setSystemTime(expiredMs);
     seedTestMiniAppSession("c".repeat(64), expiredMs + 600_000, TEST_SESSION_KEY);
-    tgWindow.__copyNinjaGalleryBinaryCache?.clear();
-    tgWindow.__copyNinjaGalleryBinaryCache = undefined;
-    tgWindow.__copyNinjaGalleryCachePrunePromise = undefined;
+    resetMiniAppGalleryMemoryCacheForTest();
     activeTag = '"etag-day7"';
     payloadByte = 99;
 
@@ -454,7 +449,6 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
 
   test("无 CacheStorage 宿主环境下依赖有界内存协商缓存，超出上限按最久未用淘汰", async () => {
     setGlobalCaches(undefined);
-    const tgWindow: TelegramWindow = globalThis;
     (globalThis as { Telegram?: unknown }).Telegram = {
       WebApp: { initData: "signed-init" },
     };
@@ -497,7 +491,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       const url: string = await fetchMiniAppGalleryImageObjectUrl(`item-${i}.png`);
       URL.revokeObjectURL(url);
     }
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(
       MINI_APP_GALLERY_BLOB_CACHE_MAX
     );
     expect(await readCachedMiniAppGalleryImage("item-0.png")).toBeNull();
@@ -543,31 +537,37 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       nowMs: nowMs - MINI_APP_GALLERY_CACHE_TTL_MS - 1,
     });
     await writeCachedMiniAppGalleryImage({
+      fileName: "unread-expired.png",
+      blob: new Blob([new Uint8Array([3])], { type: "image/png" }),
+      etag: '"unread-old"',
+      nowMs: nowMs - MINI_APP_GALLERY_CACHE_TTL_MS - 1,
+    });
+    await writeCachedMiniAppGalleryImage({
       fileName: "fresh-1.png",
       blob: new Blob([new Uint8Array([2])], { type: "image/png" }),
       etag: '"f1"',
       nowMs,
     });
-    const tgWindow: TelegramWindow = globalThis;
-    tgWindow.__copyNinjaGalleryBinaryCache?.clear();
-    tgWindow.__copyNinjaGalleryBinaryCache = undefined;
-    tgWindow.__copyNinjaGalleryCachePrunePromise = undefined;
+    resetMiniAppGalleryMemoryCacheForTest();
 
     const results = await Promise.allSettled([
       readCachedMiniAppGalleryImage("fresh-1.png", nowMs),
       readCachedMiniAppGalleryImage("missing-2.png", nowMs),
       readCachedMiniAppGalleryImage("expired-old.png", nowMs),
     ]);
-    expect(keysCallCount).toBe(1);
     expect(results[0]?.status === "fulfilled" && results[0].value?.etag).toBe('"f1"');
     expect(results[1]?.status === "fulfilled" && results[1].value).toBeNull();
     expect(results[2]?.status === "fulfilled" && results[2].value).toBeNull();
+    await settleGalleryCacheTrim();
+    expect(keysCallCount).toBe(1);
+    expect(cacheMock.listBucketKeys(MINI_APP_GALLERY_CACHE_NAME)).toEqual([
+      `${MINI_APP_GALLERY_CACHE_KEY_PREFIX}fresh-1.png`,
+    ]);
   });
 
   test("内存 Blob LRU 严守总字节上限，覆盖/驱逐/过期同步维护字节计数，并拒绝非钉住超单上限大图驻留内存", async () => {
     const cacheMock: MockCacheStorageController = createMockCacheStorage();
     setGlobalCaches(cacheMock.storage);
-    const tgWindow: TelegramWindow = globalThis;
     const nowMs: number = 1_700_050_000_000;
     setSystemTime(nowMs);
 
@@ -589,8 +589,8 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"tag-b"',
       nowMs,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(2);
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(12 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(2);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(12 * unit);
 
     // 命中 big-a.png 刷新其 LRU 顺序，随后写入 6 单位的 big-c.png 应优先淘汰最旧的 big-b.png。
     expect((await readCachedMiniAppGalleryImage("big-a.png", nowMs))?.etag).toBe('"tag-a"');
@@ -600,10 +600,10 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"tag-c"',
       nowMs,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("big-b.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("big-a.png")).toBeTrue();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("big-c.png")).toBeTrue();
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(12 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("big-b.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("big-a.png")).toBeTrue();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("big-c.png")).toBeTrue();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(12 * unit);
 
     // 覆盖 big-a.png 为 1 单位，总字节同步降至 7 单位；再写入 9 单位恰好触及字节上限不触发淘汰。
     await writeCachedMiniAppGalleryImage({
@@ -612,21 +612,21 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"tag-a-v2"',
       nowMs,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(7 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(7 * unit);
     await writeCachedMiniAppGalleryImage({
       fileName: "big-d.png",
       blob: makeSizedBlob(9 * unit),
       etag: '"tag-d"',
       nowMs,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(3);
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(3);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(
       MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES
     );
 
     // 主动驱逐 big-c.png（6 单位）后总字节回落至 10 单位。
     await evictCachedMiniAppGalleryImage("big-c.png");
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(10 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(10 * unit);
 
     // 过期清理同步扣减内存字节计数。
     await writeCachedMiniAppGalleryImage({
@@ -635,10 +635,10 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"tag-exp"',
       nowMs: nowMs - MINI_APP_GALLERY_CACHE_TTL_MS - 1,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(12 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(12 * unit);
     await pruneExpiredMiniAppGalleryCache(nowMs);
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("expiring.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(10 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("expiring.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(10 * unit);
 
     // 单张超过 MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES 的非钉住原图不写入内存、不挤出其他条目，但仍持久化在 CacheStorage 中。
     await writeCachedMiniAppGalleryImage({
@@ -647,9 +647,9 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"tag-huge"',
       nowMs,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("oversized-unpinned.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(2);
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(10 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("oversized-unpinned.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(2);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(10 * unit);
     expect(
       cacheMock.listBucketKeys(MINI_APP_GALLERY_CACHE_NAME)
     ).toContain(`${MINI_APP_GALLERY_CACHE_KEY_PREFIX}oversized-unpinned.png`);
@@ -657,7 +657,6 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
 
   test("钉住当前可见页条目在条数与字节双上限淘汰中受保护，全钉住超限时确定性保留并在解钉后立即回收", async () => {
     setGlobalCaches(undefined);
-    const tgWindow: TelegramWindow = globalThis;
     const nowMs: number = 1_700_060_000_000;
     setSystemTime(nowMs);
 
@@ -684,9 +683,9 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       });
     }
     // 非钉住项已被淘汰；3 张当前可见页大图即使合计超过字节上限仍全部保留，避免丢失 ETag。
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("off-page.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(3);
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(18 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("off-page.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(3);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(18 * unit);
     for (const name of ["visible-1.png", "visible-2.png", "visible-3.png"]) {
       expect((await readCachedMiniAppGalleryImage(name, nowMs))?.etag).toBe(
         `"etag-${name}"`
@@ -700,16 +699,16 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"stray"',
       nowMs,
     });
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("stray-unpinned.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(3);
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(18 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("stray-unpinned.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(3);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(18 * unit);
 
     // 翻页或卸载解除钉住后，立即按 LRU 顺序回收超限条目，总字节回落至字节上限以内。
     syncPinnedMiniAppGalleryImages([]);
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("visible-1.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("visible-2.png")).toBeTrue();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("visible-3.png")).toBeTrue();
-    expect(tgWindow.__copyNinjaGalleryBinaryCacheBytes).toBe(12 * unit);
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("visible-1.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("visible-2.png")).toBeTrue();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("visible-3.png")).toBeTrue();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(12 * unit);
 
     // 2. 条数上限（64 条）同样跳过当前钉住条目。
     await clearMiniAppGalleryImageCacheForTest();
@@ -728,13 +727,18 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
         nowMs,
       });
     }
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.size).toBe(
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryEntryCount).toBe(
       MINI_APP_GALLERY_BLOB_CACHE_MAX
     );
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("pinned-anchor.png")).toBeTrue();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("unpinned-0.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("unpinned-4.png")).toBeFalse();
-    expect(tgWindow.__copyNinjaGalleryBinaryCache?.has("unpinned-5.png")).toBeTrue();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("pinned-anchor.png")).toBeTrue();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("unpinned-0.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("unpinned-4.png")).toBeFalse();
+    expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("unpinned-5.png")).toBeTrue();
+    expect(
+      Object.getOwnPropertyNames(globalThis).filter((key: string): boolean =>
+        key.startsWith("__copyNinjaGallery")
+      )
+    ).toEqual([]);
   });
 
   test("CacheStorage 受 MINI_APP_GALLERY_CACHE_STORAGE_MAX_ENTRIES 约束，20 张并发写入合并为单飞 keys() 清扫且不调 match()", async () => {
@@ -841,7 +845,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       etag: '"overlap-2"',
       nowMs,
     });
-    // 等待 wave2 完成 bucket.put 并向在途单飞状态登记 rerunRequested。
+    // 等待 wave2 完成 bucket.put 并向在途单飞状态登记 trimRequested。
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();

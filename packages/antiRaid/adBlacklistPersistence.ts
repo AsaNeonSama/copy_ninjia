@@ -22,16 +22,6 @@ export interface AutoBlacklistAdPacksOptions {
 }
 
 /**
- * 去除首尾空白、按 `STICKER_PACK_NAME_PATTERN` 过滤非法包名并按首次出现顺序去重。
- *
- * @param packs 原始贴纸包或自定义表情包 short name 列表
- * @returns 规范化、合法且去重后的包名列表
- */
-function normalizeValidPackNames(packs: readonly string[]): string[] {
-  return collectValidStickerPackNames(packs, { trim: true });
-}
-
-/**
  * 排除机器人自身 `config/dynamic/stickers.json` 已配置的贴纸包，防止误判拉黑己方贴纸包。
  *
  * @param packs 已规范化且去重的候选贴纸包 short name 列表
@@ -73,8 +63,8 @@ export async function persistAutoBlacklistedAdPacks({
   stickerPacks,
   emojiPacks,
 }: AutoBlacklistAdPacksOptions): Promise<void> {
-  const normalizedStickers: string[] = normalizeValidPackNames(stickerPacks);
-  const normalizedEmojis: string[] = normalizeValidPackNames(emojiPacks);
+  const normalizedStickers: string[] = collectValidStickerPackNames(stickerPacks, { trim: true });
+  const normalizedEmojis: string[] = collectValidStickerPackNames(emojiPacks, { trim: true });
   const candidateStickers: string[] = excludeBotOwnStickerPacks(normalizedStickers);
   if (candidateStickers.length === 0 && normalizedEmojis.length === 0) return;
 

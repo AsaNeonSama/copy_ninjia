@@ -15,7 +15,7 @@ import {
   BOT_CHAT_PERMISSION_KEYS,
   BOT_CHAT_PERMISSION_LABELS,
 } from "../../../consts/botAdmin";
-import { MINI_APP_BATCH_KICK_MAX_HOURS } from "../../../consts/miniApp";
+import { MINI_APP_BATCH_KICK_MAX_HOURS } from "../../../consts/miniApp/features";
 import { DAY_MS, HOUR_MS } from "../../../consts/time";
 import { readJoinLog } from "../../../infra/diskIO";
 import {
@@ -24,7 +24,7 @@ import {
 } from "../../../infra/chatStateStorage";
 import { parseAiMemorySnapshot } from "../../../libs/persistedSnapshotCodec";
 import { verificationKey } from "../../../libs/verificationKey";
-import { isTerminalVerificationPhase } from "../../../states/verification/shared";
+import { isTerminalVerificationPhase } from "../../../states/verificationPhase";
 import type { VerificationSnapshot } from "../../../types/antiRaid/verification";
 import type { ChatState } from "../../../types/chatState";
 import type { JoinLogRecord } from "../../../types/diskIO/storage";

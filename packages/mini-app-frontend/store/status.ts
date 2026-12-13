@@ -1,13 +1,16 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { classifyMiniAppAuthError } from "../api/authError";
+import {
+  classifyMiniAppAuthError,
+  isSuppressedStaleMiniAppAuthError,
+} from "../api/authError";
 import { fetchMiniAppMood } from "../api/mood";
 import { switchMiniAppMood } from "../api/moodSwitch";
 import { fetchMiniAppStatus } from "../api/status";
 import {
   MINI_APP_STATUS_POLL_INTERVAL_MS,
   MINI_APP_STATUS_SNAPSHOT_HOLD_AFTER_TOGGLE_MS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/ui";
 import { STATUS_QUAD_HISTORY_MAX } from "../consts/statusMosaic";
 import { extractServerNoticeParams, getMiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
@@ -50,22 +53,22 @@ export interface MiniAppStatusStoreState {
   readonly loadMood: () => Promise<void>;
   /**
    * 拉取状态快照；只采纳最后一次发起的请求结果，成功时通知根 store 状态已就绪，并在结算时合并提交暂存情绪与加载标志。
-   * 手动刷新（`showErrorToast`）时基于 `quadMosaicHistory` 重抽不与最近历史重复且位移达标的 `quadMosaic`、追加更新滑动历史窗口，并在首次加载或手动刷新时保证骨架屏最短展示时长，同时重查情绪并以 Toast 报错；后台轮询（`showErrorToast === false`）保持现有 `quadMosaic` 与 `quadMosaicHistory` 不变。
-   * 成功取得的快照若落在 `toggleCapability` 开启的暂缓时段内，等该时段结束后再写入。
+   * 手动刷新（`showErrorToast`）时基于 `quadMosaicHistory` 重抽不与最近历史重复且位移达标的 `quadMosaic`、追加更新滑动历史窗口，并在首次加载或手动刷新时保证骨架屏最短展示时长，同时重查情绪并以 Toast 报错；后台轮询（`showErrorToast === false`）在手动刷新进行中时直接跳过以避免提前清除 `refreshing`，否则保持现有 `quadMosaic` 与 `quadMosaicHistory` 不变。
+   * 成功取得的快照若落在 `toggleCapability` 开启的暂缓时段内，等该时段结束后再写入；被新会话取代的滞后旧令牌鉴权错误不写入 `errorText`。
    */
   readonly loadStatus: (showErrorToast: boolean) => Promise<void>;
   /**
    * 开始前台轮询：前台时立即拉取一次，每次响应结算后间隔 `MINI_APP_STATUS_POLL_INTERVAL_MS` 再拉；
-   * 页面隐藏或 Mini App 被最小化时不再排期，回到前台且无排期与在途请求时立即补拉。重复调用先停止旧轮询。
+   * 页面隐藏或 Mini App 被最小化时不再排期，回到前台且无排期与在途请求时立即补拉。重复调用先清理旧轮询。
    */
   readonly startPolling: () => void;
-  /** 停止轮询并注销前台状态订阅；在途请求结算后不再排期。 */
+  /** 停止轮询、注销前台状态订阅并推进状态与情绪请求序号以作废在途读取（供页面卸载清理使用）。 */
   readonly stopPolling: () => void;
   /**
    * 切换指定子系统折叠面板的展开状态，并开启 `MINI_APP_STATUS_SNAPSHOT_HOLD_AFTER_TOGGLE_MS` 的快照暂缓窗口（连续切换以最后一次为准）。
    */
   readonly toggleCapability: (capKey: string) => void;
-  /** 重抽全局 AI 情绪并以 Toast 回报结果；切换成功后推进情绪序号以作废更早发起的在途情绪查询。 */
+  /** 重抽全局 AI 情绪并以 Toast 回报结果（在途时忽略重入）；切换成功后推进情绪序号以作废更早发起的在途情绪查询。 */
   readonly switchMood: () => Promise<void>;
 }
 
@@ -111,6 +114,14 @@ export function createStatusStore(): MiniAppStatusStore {
           clearTimeout(pollTimer);
           pollTimer = null;
         }
+      };
+
+      const clearPollingLoop = (): void => {
+        pollGeneration += 1;
+        pollInFlight = false;
+        clearPollTimer();
+        unsubscribeForeground?.();
+        unsubscribeForeground = null;
       };
 
       const pollOnce = async (generation: number): Promise<void> => {
@@ -172,6 +183,9 @@ export function createStatusStore(): MiniAppStatusStore {
         },
 
         loadStatus: async (showErrorToast: boolean): Promise<void> => {
+          if (!showErrorToast && get().refreshing) {
+            return;
+          }
           const reqId: number = ++requestSeq;
           const startedAt: number = Date.now();
           const shouldWaitMin: boolean = showErrorToast || !hasSnapshot;
@@ -211,7 +225,7 @@ export function createStatusStore(): MiniAppStatusStore {
               currentMood: nextMood,
               errorText: null,
               loading: false,
-              refreshing: false,
+              ...(showErrorToast ? { refreshing: false } : {}),
             });
             useMiniAppStore.getState().setStatusReady(true);
           } catch (error: unknown) {
@@ -224,16 +238,24 @@ export function createStatusStore(): MiniAppStatusStore {
             }
             skeletonLoadReqId = 0;
             const rawMessage: string = errorMessage(error);
+            const nextMood: string | null = hasPendingMood ? pendingMood : get().currentMood;
+            hasPendingMood = false;
+            if (isSuppressedStaleMiniAppAuthError(rawMessage, error)) {
+              set({
+                currentMood: nextMood,
+                loading: false,
+                ...(showErrorToast ? { refreshing: false } : {}),
+              });
+              return;
+            }
             const localized: string = getMiniAppTranslations(
               useMiniAppStore.getState().language
             ).serverNotice(rawMessage, extractServerNoticeParams(error));
-            const nextMood: string | null = hasPendingMood ? pendingMood : get().currentMood;
-            hasPendingMood = false;
             set({
               currentMood: nextMood,
               errorText: localized,
               loading: false,
-              refreshing: false,
+              ...(showErrorToast ? { refreshing: false } : {}),
             });
             if (showErrorToast || classifyMiniAppAuthError(rawMessage, error) !== null) {
               useMiniAppStore.getState().notify(rawMessage, "info", error);
@@ -242,7 +264,7 @@ export function createStatusStore(): MiniAppStatusStore {
         },
 
         startPolling: (): void => {
-          get().stopPolling();
+          clearPollingLoop();
           unsubscribeForeground = subscribeMiniAppForeground(onForegroundChange);
           if (isMiniAppForeground()) {
             void pollOnce(pollGeneration);
@@ -250,11 +272,11 @@ export function createStatusStore(): MiniAppStatusStore {
         },
 
         stopPolling: (): void => {
-          pollGeneration += 1;
-          pollInFlight = false;
-          clearPollTimer();
-          unsubscribeForeground?.();
-          unsubscribeForeground = null;
+          clearPollingLoop();
+          requestSeq += 1;
+          moodReqSeq += 1;
+          skeletonLoadReqId = 0;
+          hasPendingMood = false;
         },
 
         toggleCapability: (capKey: string): void => {
@@ -265,6 +287,9 @@ export function createStatusStore(): MiniAppStatusStore {
         },
 
         switchMood: async (): Promise<void> => {
+          if (get().switchingMood) {
+            return;
+          }
           const startedAt: number = Date.now();
           set({ switchingMood: true });
           try {

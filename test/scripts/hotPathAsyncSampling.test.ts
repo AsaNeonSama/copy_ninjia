@@ -10,11 +10,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createHotPathGateFixture,
-  createHotPathGateRuntimeRoot,
   hotPathGateChildEnvironment,
-  removeHotPathGateFixture,
 } from "../../scripts/perf/hotPaths/gateFixture";
 import type { HotPathGateFixture } from "../../scripts/perf/hotPaths/gateFixture";
+import { createRuntimeRoot, removeMockPath } from "../../scripts/perf/fullSuite/mockRoot";
 import { removeCreatedPerformanceMockRootAfterAll } from "../helpers/performanceMockRoot";
 
 removeCreatedPerformanceMockRootAfterAll();
@@ -93,7 +92,7 @@ async function runSyntheticAsyncHotPath(
     await Bun.write(preloadPath, `${preloadSource}\n`);
 
     fixture = await createHotPathGateFixture();
-    const runtimeRoot: string = createHotPathGateRuntimeRoot(fixture);
+    const runtimeRoot: string = createRuntimeRoot(fixture.runRoot);
     const hotPathsScript: string = join(import.meta.dir, "..", "..", "scripts", "perf", "hotPaths.ts");
     const child: Bun.Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
       [Bun.argv[0]!, "--preload", preloadPath, hotPathsScript, "cooldown-hit", ...extraArgs],
@@ -114,7 +113,7 @@ async function runSyntheticAsyncHotPath(
       : [];
     return { exitCode, stdout, stderr, events };
   } finally {
-    if (fixture !== null) removeHotPathGateFixture(fixture);
+    if (fixture !== null) removeMockPath(fixture.runRoot);
     rmSync(tempDir, { recursive: true, force: true });
   }
 }

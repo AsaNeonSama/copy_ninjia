@@ -24,7 +24,7 @@ export const MINI_APP_AD_BLACKLISTS_BUN_ROUTES: MiniAppBunRouteTable = {
     POST: withMiniAppAuth(
       MINI_APP_API_AUTH_POLICY,
       (ctx: Readonly<MiniAppRouteContext>): Promise<Response> =>
-        handlePostAdBlacklistsRoute(ctx.request)
+        handlePostAdBlacklistsRoute(ctx.request, ctx.decryptedBodyText)
     ),
   },
   "/api/ad-blacklists/preview": {

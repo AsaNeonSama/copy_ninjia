@@ -30,13 +30,17 @@ import {
   STATUS_QUAD_OVERLAP_Y_PX,
 } from "../../packages/mini-app-frontend/consts/statusMosaic";
 import { getMiniAppTranslations } from "../../packages/mini-app-frontend/i18n";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
-import { formatGalleryFileSize } from "../../packages/mini-app-frontend/libs/formatters";
 import {
-  computeGeometryDeltaPx,
-  evaluateStatusQuadPolygon,
-  materializeGeometryPolygons,
-} from "../../packages/mini-app-frontend/libs/statusQuadGeometry";
+  clearMiniAppSessionToken,
+} from "../../packages/mini-app-frontend/libs/credentials";
+import {
+  drainImmediate,
+  flushFakeTimersUntil,
+  resolveWithFakeTimers,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
+import { formatGalleryFileSize } from "../../packages/mini-app-frontend/libs/formatters";
+import { computeGeometryDeltaPx } from "../../packages/mini-app-frontend/libs/statusQuadGeometry";
 import {
   DEFAULT_STATUS_QUAD_MOSAIC,
   generateStatusQuadMosaic,
@@ -53,12 +57,16 @@ import type {
   MiniAppStatusView,
 } from "../../packages/mini-app-frontend/types/miniApp";
 import type { MiniAppTranslations } from "../../packages/mini-app-frontend/types/miniAppI18n";
+import type { StatusQuadMosaicLayout } from "../../packages/mini-app-frontend/types/statusMosaic";
+import {
+  evaluateStatusQuadPolygon,
+  materializeGeometryPolygons,
+} from "./helpers/statusQuadReference";
 import type {
-  StatusQuadMosaicLayout,
   StatusQuadMosaicPoint,
   StatusQuadMosaicPolygons,
   StatusQuadPolygonMetrics,
-} from "../../packages/mini-app-frontend/types/statusMosaic";
+} from "./helpers/statusQuadReference";
 import {
   collectNodeText,
   findButtonByText,
@@ -90,28 +98,12 @@ function jsonResponse(payload: unknown, status: number = 200): Response {
   });
 }
 
-async function flushFakeMinLoading(task?: Promise<void>): Promise<void> {
-  for (let tick: number = 0; tick < 6; tick += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-  jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS);
-  for (let tick: number = 0; tick < 6; tick += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-  if (task !== undefined) {
-    await task;
-  }
-}
-
 async function withMountedElement(
   element: React.JSX.Element,
-  run: (container: MiniDomNode, flushMinLoading: () => Promise<void>) => Promise<void>
+  run: (
+    container: MiniDomNode,
+    flushMinLoading: (predicate: () => boolean) => Promise<void>
+  ) => Promise<void>
 ): Promise<void> {
   jest.useFakeTimers();
   const environment: MiniDomEnvironment = installMiniDom();
@@ -119,9 +111,11 @@ async function withMountedElement(
     const container: MiniDomNode = environment.document.createElement("div");
     const root: Root = createRoot(container as unknown as Element);
 
-    const flushMinLoading = async (): Promise<void> => {
+    const flushMinLoading = async (predicate: () => boolean): Promise<void> => {
       await act(async (): Promise<void> => {
-        await flushFakeMinLoading();
+        await yieldImmediate();
+        await flushFakeTimersUntil(predicate, MINI_APP_MIN_LOADING_MS);
+        await drainImmediate(4);
       });
     };
 
@@ -458,8 +452,8 @@ describe("实时状态页四象限随机折线拼块", () => {
     assertMosaicGeometry(initialMosaic);
     expect(initialHistory).toEqual([initialMosaic]);
 
-    await flushFakeMinLoading(store.getState().loadStatus(false));
-    await flushFakeMinLoading(store.getState().loadStatus(false));
+    await resolveWithFakeTimers(store.getState().loadStatus(false));
+    await resolveWithFakeTimers(store.getState().loadStatus(false));
     expect(store.getState().quadMosaic).toBe(initialMosaic);
     expect(store.getState().quadMosaic.signature).toBe(initialMosaic.signature);
     expect(store.getState().quadMosaicHistory).toBe(initialHistory);
@@ -470,7 +464,7 @@ describe("实时状态页四象限随机折线拼块", () => {
       const prevMosaic: Readonly<StatusQuadMosaicLayout> = store.getState().quadMosaic;
       const prevHistory: readonly Readonly<StatusQuadMosaicLayout>[] = store.getState().quadMosaicHistory;
 
-      await flushFakeMinLoading(store.getState().loadStatus(true));
+      await resolveWithFakeTimers(store.getState().loadStatus(true));
 
       const nextMosaic: Readonly<StatusQuadMosaicLayout> = store.getState().quadMosaic;
       const nextHistory: readonly Readonly<StatusQuadMosaicLayout>[] = store.getState().quadMosaicHistory;
@@ -492,7 +486,7 @@ describe("实时状态页四象限随机折线拼块", () => {
     const settledHistory: readonly Readonly<StatusQuadMosaicLayout>[] = store.getState().quadMosaicHistory;
     expect(settledHistory).toHaveLength(STATUS_QUAD_HISTORY_MAX);
 
-    await flushFakeMinLoading(store.getState().loadStatus(false));
+    await resolveWithFakeTimers(store.getState().loadStatus(false));
     expect(store.getState().quadMosaic).toBe(settledMosaic);
     expect(store.getState().quadMosaicHistory).toBe(settledHistory);
   });
@@ -503,9 +497,14 @@ describe("实时状态页四象限随机折线拼块", () => {
 
     await withMountedElement(
       createElement(StatusPage),
-      async (container: MiniDomNode, flushMinLoading: () => Promise<void>): Promise<void> => {
+      async (container, flushMinLoading): Promise<void> => {
         const initialSkeletonClips: readonly [string, string, string, string] = readMountedQuadClips(container, true);
-        await flushMinLoading();
+        await flushMinLoading(
+          (): boolean =>
+            findElements(container, (node: MiniDomNode): boolean =>
+              hasClass(node, "stat-quad-mosaic-skeleton")
+            ).length === 0
+        );
         const settledClips: readonly [string, string, string, string] = readMountedQuadClips(container, false);
         expect(settledClips).toEqual(initialSkeletonClips);
 
@@ -517,7 +516,12 @@ describe("实时状态页四象限随机折线拼块", () => {
         const refreshSkeletonClips: readonly [string, string, string, string] = readMountedQuadClips(container, true);
         expect(refreshSkeletonClips).not.toEqual(settledClips);
 
-        await flushMinLoading();
+        await flushMinLoading(
+          (): boolean =>
+            findElements(container, (node: MiniDomNode): boolean =>
+              hasClass(node, "stat-quad-mosaic-skeleton")
+            ).length === 0
+        );
         const refreshedCardClips: readonly [string, string, string, string] = readMountedQuadClips(container, false);
         expect(refreshedCardClips).toEqual(refreshSkeletonClips);
         expect(refreshedCardClips).not.toEqual(settledClips);
@@ -526,9 +530,14 @@ describe("实时状态页四象限随机折线拼块", () => {
 
     await withMountedElement(
       createElement(StatusPage),
-      async (container: MiniDomNode, flushMinLoading: () => Promise<void>): Promise<void> => {
+      async (container, flushMinLoading): Promise<void> => {
         const secondSkeletonClips: readonly [string, string, string, string] = readMountedQuadClips(container, true);
-        await flushMinLoading();
+        await flushMinLoading(
+          (): boolean =>
+            findElements(container, (node: MiniDomNode): boolean =>
+              hasClass(node, "stat-quad-mosaic-skeleton")
+            ).length === 0
+        );
         const secondSettledClips: readonly [string, string, string, string] = readMountedQuadClips(container, false);
         expect(secondSettledClips).toEqual(secondSkeletonClips);
       }
@@ -770,7 +779,7 @@ describe("全站骨架屏与成卡盒模型及尺寸对齐核验", () => {
 
       await withMountedElement(
         createElement(GalleryPage, { storeFactory: partAStoreFactory }),
-        async (container: MiniDomNode, flushMinLoading: () => Promise<void>): Promise<void> => {
+        async (container, flushMinLoading): Promise<void> => {
           expect(partAStore).not.toBeNull();
 
           // 1. 首次元数据加载中：单卡 aria-busy="true"，按默认 pageSize 渲染双骨架槽位且无 <img>。
@@ -790,7 +799,9 @@ describe("全站骨架屏与成卡盒模型及尺寸对齐核验", () => {
           const imgSkel1Before: MiniDomNode = byClass(slot1Before, "gallery-img-skeleton")[0]!;
 
           // 2. 元数据落定后（图片尚未 markThumbLoaded）：复用同一容器/分页栏/槽位与同一 <GalleryImageSkeleton> 节点，并立即展示文件名与大小。
-          await flushMinLoading();
+          await flushMinLoading(
+            (): boolean => !partAStore!.getState().loading && requestedFileNames.length === 2
+          );
           expect(partAStore!.getState().loading).toBeFalse();
           expect(requestedGalleryQueries).toEqual([
             { page: 1, pageSize: MINI_APP_GALLERY_DEFAULT_PAGE_SIZE },
@@ -848,7 +859,9 @@ describe("全站骨架屏与成卡盒模型及尺寸对齐核验", () => {
 
           // 3. 仅槽位 0 完成缩略图加载：槽位 0 卸载图片骨架且切为 .gallery-thumb.loaded，槽位 1 仍复用原图片骨架节点。
           partAStore!.getState().markThumbLoaded("alpha.png", partAStore!.getState().batchEpoch);
-          await flushMinLoading();
+          await flushMinLoading(
+            (): boolean => partAStore!.getState().loadedImages["alpha.png"] === true
+          );
           expect(partAStore!.getState().loadedImages).toEqual({ "alpha.png": true });
 
           expect(byClass(slot0Before, "gallery-img-skeleton")).toHaveLength(0);
@@ -896,7 +909,10 @@ describe("全站骨架屏与成卡盒模型及尺寸对齐核验", () => {
           assertSkeletonMetaSlots(slotsDuringRefresh);
           expect(byClass(slot1Before, "gallery-img-skeleton")[0]).toBe(imgSkel1Before);
 
-          await flushMinLoading();
+          await flushMinLoading(
+            (): boolean =>
+              !partAStore!.getState().loading && partAStore!.getState().batchEpoch === 2
+          );
           expect(partAStore!.getState().loading).toBeFalse();
           expect(partAStore!.getState().batchEpoch).toBe(2);
           const shellAfterRefresh: { readonly card: MiniDomNode; readonly pagination: MiniDomNode } =
@@ -926,7 +942,7 @@ describe("全站骨架屏与成卡盒模型及尺寸对齐核验", () => {
 
       await withMountedElement(
         createElement(GalleryPage, { storeFactory: customStoreFactory }),
-        async (container: MiniDomNode, flushMinLoading: () => Promise<void>): Promise<void> => {
+        async (container, flushMinLoading): Promise<void> => {
           expect(partBStore).not.toBeNull();
           expect(partBStore!.getState().loading).toBeTrue();
 
@@ -936,7 +952,7 @@ describe("全站骨架屏与成卡盒模型及尺寸对齐核验", () => {
           expect(slotsBefore).toHaveLength(customPageSize);
           assertSkeletonMetaSlots(slotsBefore);
 
-          await flushMinLoading();
+          await flushMinLoading((): boolean => !partBStore!.getState().loading);
 
           expect(partBStore!.getState().loading).toBeFalse();
           const shellAfter: { readonly card: MiniDomNode; readonly pagination: MiniDomNode } =

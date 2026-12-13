@@ -2,14 +2,14 @@ import { useEffect } from "react";
 import type React from "react";
 import { VERBATIM_CONTEXT_MAX } from "../consts/memory";
 import {
-  MINI_APP_MESSAGE_AVATAR_TONE_COUNT,
   MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE,
   MINI_APP_MESSAGES_PAGE_SIZE_OPTIONS,
-} from "../consts/miniApp";
+} from "../consts/miniApp/chats";
+import { MINI_APP_MESSAGE_AVATAR_TONE_COUNT } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { useComponentStore } from "../libs/componentStore";
-import { truncateDisplayText } from "../libs/formatters";
+import { sanitizeBidiText, truncateDisplayText } from "../libs/formatters";
 import {
   ArrowLeftSvgIcon,
   ChatsSvgIcon,
@@ -44,8 +44,7 @@ function extractAvatarInitial(name: string): string {
   if (trimmed.length === 0) {
     return "#";
   }
-  const firstChar: string | undefined = Array.from(trimmed)[0];
-  return firstChar !== undefined ? firstChar.toUpperCase() : "#";
+  return String.fromCodePoint(trimmed.codePointAt(0)!).toUpperCase();
 }
 
 /**
@@ -104,7 +103,7 @@ export function MessagesView({
             </span>
             <span
               className="chat-title-ellipsis"
-              title={pageData?.title ?? `${chatId}`}
+              title={sanitizeBidiText(pageData?.title ?? `${chatId}`)}
             >
               {t.messages.headerTitle(
                 truncateDisplayText(pageData?.title ?? `${chatId}`, 18),
@@ -154,7 +153,9 @@ export function MessagesView({
                         <div className="msg-author-top">
                           <span
                             className="msg-author-wrap"
-                            title={`${item.name}${item.username !== undefined ? ` @${item.username}` : ""} (${item.userId})`}
+                            title={sanitizeBidiText(
+                              `${item.name}${item.username !== undefined ? ` @${item.username}` : ""} (${item.userId})`
+                            )}
                           >
                             <strong className="msg-author-name">
                               {truncateDisplayText(item.name, 14)}
@@ -178,7 +179,10 @@ export function MessagesView({
                     </div>
                     {item.forwardedFrom !== undefined
                       ? (
-                        <div className="msg-quote forward" title={item.forwardedFrom}>
+                        <div
+                          className="msg-quote forward"
+                          title={sanitizeBidiText(item.forwardedFrom)}
+                        >
                           {t.messages.forwardBadge(
                             truncateDisplayText(item.forwardedFrom, 20)
                           )}

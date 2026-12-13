@@ -6,7 +6,7 @@
  * - 校验 JSON 编辑器（`JsonCodeEditor`）的新粗野主义纵横平行四边形滑条（亮/暗双主题高对比亮黄滑块、隐藏原生滚动条、实心通道底色与右下角互让间距，以及纵横点击/拖拽交互）。
  */
 
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
@@ -753,6 +753,93 @@ describe("ConfigFileSelector 样式结构、三项限高与纵向高度滑条", 
           });
         });
         expect(textareaNode.scrollTop).toBe(300);
+
+        // 脏检查验证：滚动度量与偏移均未变化时 0 次样式覆写；仅纵向滚动时只更新纵向滑块偏移，不覆写未变化的通道布局样式。
+        const trackStyleWrites = (
+          styleObj: Record<string, string>,
+          prop: string
+        ): (() => number) => {
+          let current: string = styleObj[prop] ?? "";
+          let writes: number = 0;
+          Object.defineProperty(styleObj, prop, {
+            configurable: true,
+            enumerable: true,
+            get: (): string => current,
+            set: (next: string): void => {
+              writes += 1;
+              current = next;
+            },
+          });
+          return (): number => writes;
+        };
+
+        const canvasRightWrites = trackStyleWrites(canvasNode.style, "right");
+        const vLaneDisplayWrites = trackStyleWrites(vLaneNode.style, "display");
+        const vTrackBottomWrites = trackStyleWrites(vTrackNode.style, "bottom");
+        const hThumbWidthWrites = trackStyleWrites(hThumbNode.style, "width");
+        const vThumbTopWrites = trackStyleWrites(vThumbNode.style, "top");
+
+        act((): void => {
+          onScroll?.({});
+        });
+        expect(canvasRightWrites()).toBe(0);
+        expect(vLaneDisplayWrites()).toBe(0);
+        expect(vTrackBottomWrites()).toBe(0);
+        expect(hThumbWidthWrites()).toBe(0);
+        expect(vThumbTopWrites()).toBe(0);
+
+        textareaNode.scrollTop = 150;
+        act((): void => {
+          onScroll?.({});
+        });
+        expect(vThumbTopWrites()).toBe(1);
+        expect(vThumbNode.style.top).toBe("25.00%");
+        expect(canvasRightWrites()).toBe(0);
+        expect(vLaneDisplayWrites()).toBe(0);
+        expect(vTrackBottomWrites()).toBe(0);
+        expect(hThumbWidthWrites()).toBe(0);
+
+        // React.memo 验证：以完全相同属性重渲染 JsonCodeEditor 不重跑渲染体。
+        const originalLineStatsText: typeof zh.configs.lineStatsText = zh.configs.lineStatsText;
+        let memoRenderCount: number = 0;
+        const memoSpy = spyOn(zh.configs, "lineStatsText").mockImplementation(
+          (lineCount: number, byteLength: number): string => {
+            memoRenderCount += 1;
+            return originalLineStatsText(lineCount, byteLength);
+          }
+        );
+        try {
+          const stableOnChange = (): void => undefined;
+          await act(async (): Promise<void> => {
+            root.render(
+              createElement(JsonCodeEditor, {
+                fileName: "agent.json",
+                value: '{\n  "ok": true\n}\n',
+                fileExists: true,
+                disabled: true,
+                t: zh,
+                onChange: stableOnChange,
+              })
+            );
+          });
+          const rendersAfterFirst: number = memoRenderCount;
+          expect(rendersAfterFirst).toBe(1);
+          await act(async (): Promise<void> => {
+            root.render(
+              createElement(JsonCodeEditor, {
+                fileName: "agent.json",
+                value: '{\n  "ok": true\n}\n',
+                fileExists: true,
+                disabled: true,
+                t: zh,
+                onChange: stableOnChange,
+              })
+            );
+          });
+          expect(memoRenderCount).toBe(rendersAfterFirst);
+        } finally {
+          memoSpy.mockRestore();
+        }
       } finally {
         await act(async (): Promise<void> => {
           root.unmount();

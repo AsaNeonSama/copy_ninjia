@@ -1,4 +1,4 @@
-import { MINI_APP_SHA256_HEX_PATTERN } from "../consts/miniApp";
+import { MINI_APP_SHA256_HEX_PATTERN } from "../consts/miniApp/auth";
 import {
   MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_INVALID_HANDSHAKE_CODE,

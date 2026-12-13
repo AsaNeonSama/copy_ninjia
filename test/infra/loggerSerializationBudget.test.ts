@@ -5,7 +5,8 @@ import {
   botConfigCache,
 } from "../../packages/cache/perThread/config";
 import { loggerSecretsMemo } from "../../packages/cache/perThread/logger";
-import { parseAdDetectAgentConfig, parseAgentDeploymentConfig } from "../../packages/config/agent";
+import { parseAgentDeploymentConfig } from "../../packages/config/agent";
+import { parseAdDetectAgentConfig } from "../../packages/config/agentCapability";
 import { serializeLogArgs } from "../../packages/infra/logger/serialization";
 import {
   LOGGER_CIRCULAR_ERROR_VALUE,

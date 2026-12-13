@@ -24,14 +24,14 @@
 | `bun run check:install-isolation` | 安装器隔离验证 | 在专属临时根跑真实 `install.sh` 夹具，核对回滚、中断续跑、备份保留、凭据隔离、服务保护与启动观察 |
 | `bun run check:conventions` | 仓库约定自检 | 运行 `scripts/checkProjectConventions.ts`，验证常量、缓存归属、文档链接与架构边界 |
 | `bun run check` | **全量集成门禁** | 语法 + 安装隔离 + 约定自检 + lint + typecheck + 随机顺序的覆盖率测试（阈值见 `bunfig.toml` 的 `coverageThreshold`）+ 热路径门禁（合入 `master` 必跑） |
-| `bun run check:coverage` | 覆盖率指标对账 | 校验三语 README、文档与 SVG 徽章指标与真实读数的一致性 |
+| `bun run check:coverage` | 覆盖率指标对账与分目录门禁 | 以确定性 `bun test --isolate --coverage --coverage-reporter=text` 实测，核对三语 README、文档与 SVG 徽章五元组与真实读数一致，并强制每个顶层 `packages/<domain>/` 目录的函数与行覆盖率均值均不低于 `PACKAGE_DIRECTORY_COVERAGE_FLOOR`（95% / 95%） |
 | `bun run test:fault-injection` | 确定性故障注入套件 | 由 `scripts/testFaultInjection.ts` 按 `FAULT_INJECTION_TESTS` 清单运行，验证进程崩溃、异常停机、数据库瞬断与 Worker 重生时的恢复一致性 |
 | `bun run perf:hot-paths -- <场景> [--profile]` | 热路径独立进程测量 | 在 `performance/` 下的隔离数据根与配置副本中，按 `HOT_PATH_PROFILE_REPEATS` 轮独立进程测量单个热路径场景（`--profile` 用于采样分析）；直接运行 `scripts/perf/hotPaths.ts` 会在加载场景前拒绝 |
 | `bun run perf:hot-path-gate` | **热路径性能门禁** | 精选热路径场景的内存/GC/JIT 硬门禁（已并入 `check`） |
 | `bun run perf:disk-transport` | 业务通道传输压力基准 | 在 mock Worker 下独立测量主线程业务传输通道的队列开销、ACK 吞吐与延迟，隔离磁盘 I/O 等待 |
 | `bun run perf:join-log` | 入群日志性能基准 | 入群日志容量/快照/追加记账的独立进程对照基准 |
 | `bun run perf:identity-database` | 身份数据库基准 | 身份数据库冷热读写、主线程 LRU 读与写透链路的独立进程基准 |
-| `bun run perf:full` | 全量性能基准套件 | 各分区按默认轮数跑独立子进程（`--write-doc` 写回三语 11 性能页及 `performance-result.json`） |
+| `bun run perf:full` | 全量性能基准套件 | 各分区按默认轮数（`FULL_SUITE_ROUNDS`）跑独立子进程；`--write-doc` 写回三语 11 性能页及 `performance-result.json`，且与非默认 `--rounds` 组合时 fail-closed 报错拒绝 |
 | `bun run perf:review` | 专项性能复核 | 涵盖热路径、AI 回复/载荷/语音编码、完整命令链与 Disk I/O Worker 压力 |
 | `bun run build -- --version <tag>` | 构建二进制包 | 必须显式传入无前缀版本号，在当前平台产出 `dist/` 发行包及 SHA-256 |
 | `bun run release:check -- --version <tag>` | 发布前全量自检 | frozen lockfile + check + 覆盖率对账 + 故障注入 + 二进制构建验证 |
@@ -57,6 +57,7 @@
 - **全源码覆盖率考核**：
   - `test/productionModules.test.ts` 主动加载 `index.ts` 以及 `packages/` 下除 `packages/types/` 与顶层挂载入口 `packages/mini-app-frontend/main.tsx` 外的全部 `.ts` / `.tsx` 运行时模块；未被任何测试覆盖的模块直接按 0% 计入分母。
   - `bunfig.toml` 配置了 `coverageSkipTestFiles = true` 与 `coveragePathIgnorePatterns = ["test/**"]`（排除 `test/` 下的测试与辅助文件），且函数与行覆盖率必须达到 `coverageThreshold` 阈值。新增业务模块若缺少单元测试，将直接导致整体覆盖率不达标。
+  - `bun run check:coverage`（`scripts/checkCoverageMetrics.ts`，由 `release:check` 或显式调用触发，不进 `bun run check`）运行确定性的 `bun test --isolate --coverage --coverage-reporter=text`，在核对全仓五元组与三语 README / 文档 / SVG 一致的同时，强制校验每个顶层 `packages/<domain>/` 源码目录的函数覆盖率均值与行覆盖率均值均不低于 `PACKAGE_DIRECTORY_COVERAGE_FLOOR`（95% / 95%，与 `bunfig.toml` 全仓阈值同口径，防止低覆盖目录被高覆盖目录掩盖）。
 - **严格类型与语法规范**：
   - `tsconfig.json` 全面启用 `strict`、`noUncheckedIndexedAccess`、`noUnusedLocals` 与 `noUnusedParameters`。
   - 生产代码中严禁使用 `any`（测试代码豁免）；严禁随意使用原生 `Promise.all`（ESLint 规则拒绝），必须改用具备并发容错控制的 `Promise.allSettled`；JSX/TSX 片段必须显式使用 `react` 的 `<Fragment>`，禁止使用 `<>...</>` 简写。
@@ -68,24 +69,25 @@
 - **仓库约定自检（`check:conventions`）**：
   - **结构与链接校验**：检查源码行数、文件归位、Markdown 文档的本地相对链接与锚点有效性；核对文档中提及的目录文件清单与行内反引号仓库路径真实存在；校验可执行脚本的权限位与安装步骤编号的一致性。
   - **模块与架构隔离**：
-    - **线程与环境变量边界**：核对常量与缓存归属（`packages/cache/<owner>/` 线程单宿主边界），按真实模块导入图核验 Worker 与 Telegram 能力隔离；环境变量仅允许在 `consts/paths.ts` 与 `consts/environment.ts` 中读取；全量基准父进程仅允许引入纯常量与类型。
+    - **线程与环境变量边界**：核对常量与缓存归属（`packages/cache/<owner>/` 线程单宿主边界），按真实模块导入图核验 Worker 与 Telegram 能力隔离；`packages/` 与 `index.ts` 中读取 `process.env`、`Bun.env` 与 `import.meta.env`（含直接属性/下标访问、`globalThis` 形式及具名直接解构）仅允许在 `packages/consts/paths.ts` 与 `packages/consts/environment.ts` 中进行；全量基准父进程仅允许引入纯常量与类型。
     - **常量与前端隔离边界**：`consts/` 运行期仅依赖 `consts`（其它 `packages/` 模块仅限 `import type`），`packages/mini-app-frontend/consts/` 适用同一组规则且运行期仅依赖自身；`packages/mini-app-frontend/` 的 TS/TSX 模块说明符（含 `import type`）与 HTML/CSS 相对资源引用不得越出该目录，`packages/` 其余模块与 `index.ts` 不得引用前端（唯一例外为 `scripts/conventions/miniAppFrontend.ts` 的 `MINI_APP_FRONTEND_ENTRY_IMPORTS` 登记的服务端 HTML 入口，登记失效同样报错）。
-    - **纯状态机与基础设施单向依赖**：`states/` 的直接与间接运行时依赖只能落在 `consts`、`libs`、`types` 与 `states`（按真实模块图追踪，`config/time.ts` 时区快照为 `STATES_CLOSURE_OPAQUE_MODULES` 登记的唯一例外）；`infra/` 运行期只能依赖 `cache`、`config`、`consts`、`database`、`infra`、`libs`、`states`、`types` 与 `users`（`INFRA_ALLOWED_PREFIXES` 许可表，`workers/diskIO/diagnosticSink.ts` 为唯一豁免），严禁反向依赖业务层。
+    - **纯状态机与基础设施单向依赖**：`states/` 的直接与间接运行时依赖只能落在 `consts`、`libs`、`types` 与 `states`（按真实模块图追踪，无例外豁免）；`infra/` 运行期只能依赖 `cache`、`config`、`consts`、`database`、`infra`、`libs`、`states`、`types` 与 `users`（`INFRA_ALLOWED_PREFIXES` 许可表，`workers/diskIO/diagnosticSink.ts` 为唯一豁免），严禁反向依赖业务层。
+    - **测试专用类型聚合入口禁令**：`packages/`、`index.ts` 与 `scripts/` 均不得引用仅供测试的类型聚合入口（`types/antiRaid`、`types/diskIO`、`types/miniApp` 及 `types`/`types/index`，覆盖静态 `import ... from`、重导出 `export ... from`、`import("...").T` 类型查询及动态 `import(...)`，见 `scripts/conventions/sourceRules.ts` 的 `collectTestOnlyTypeBarrelProblems`；`scripts/` 仅对解析落入 `packages/` 的相对路径生效），必须直接从所属领域类型模块导入。
   - **常量表约束**：
     - **不可变性断言**：导出正则常量及容器/属性内暴露的 `RegExp` 必须标注为 `Readonly<RegExp>`；带对象元素的导出常量表（只读正则与函数值除外）必须在 `test/consts/immutability.test.ts` 中有一行紧跟 `@ts-expect-error` 注释的访问（`scripts/conventions/constImmutability.ts`）。
     - **字面量联合穷尽核验**：元素为字面量联合的导出数组表必须写成 `exhaustiveList<U>()([...])`（`packages/consts/exhaustiveList.ts`；前端用 `packages/mini-app-frontend/consts/exhaustiveList.ts`），`U` 与声明的元素类型一致、实参逐项写字符串或数字字面量，类型增删成员而表未同步时编译失败；有意只列子集的表按 `<相对路径>#<表名>` 登记在 `scripts/conventions/constExhaustiveLists.ts` 的 `PARTIAL_LITERAL_TABLES`，登记失效同样报错。
   - **运行时安全与 API 规范**：
-    - `packages/workers/` 中的定时器必须显式调用 `unref()`；`packages/` 内禁止 `Object.freeze`。
+    - `packages/workers/` 中的定时器（含直接调用及 `globalThis.setTimeout` / `globalThis.setInterval` 形式，`scripts/conventions/workerTimers.ts`）必须保留句柄并在同作用域显式调用 `.unref()`；`packages/` 内禁止 `Object.freeze`。
     - 禁止用 `.keys().next()`、`.values().next()`、`.entries().next()` 取最早项，有界 FIFO / LRU 的最早项一律经 `libs/fifoMap.ts` 的 `FifoMap`（或继承它的 `LruCache`）取得。
     - Node 兼容模块与 `Buffer` 仅放行在白名单中登记的调用（未使用的登记同样报错）；统一使用 `Bun.argv` 读取命令行参数；`collectUndeclaredDependencyProblems` 对 `index.ts` 与 `packages/` 仅放行在根 `package.json` 的 `dependencies` 中声明的运行期裸导入包（`scripts/` 与 `test/` 放行 `dependencies` 与 `devDependencies`）。
-    - `packages/` 下禁止任何静态 `console.*` 属性访问（`console.error` 仅限 `packages/workers/diskIOWorker.ts` 与 `packages/workers/diskIO/` 边界）。
+    - `packages/` 下禁止直接访问 `console`——覆盖 `console.*`、`globalThis.console.*`、静态下标访问（如 `console["log"]`）、具名直接解构以及动态 `console[expr]` 下标访问（仅 `packages/workers/diskIOWorker.ts` 与 `packages/workers/diskIO/` 边界放行 `console.error`，且仅 `packages/infra/logger.ts` 放行动态 `console[expr]`）。
   - **门禁与指标对账**：
     - 静态检查 `index.ts`、`packages/` 与 `scripts/` 中顶层函数、类方法及 `*Params`/`*Options` 参数接口属性的 JSDoc（含 `@param` 与非 `void`/`never` 返回值的 `@returns`，见 `scripts/conventions/sourceRules.ts` 的 `collectFunctionJsDocProblems`）。
     - 静态检查 Telegram 消息清理例外、触发话题归属、属性访问形式的 `*.sendMessage(...)` 旁路、命令文本输出模块中 `sendMessageWithResult` 导入，以及 `collectTelegramMessageProblems` 中 `directBoundaries` 注册目标文件与边界函数的真实存在性；核对冷迁移脚本与 `package.json` 的 `migrate:*` 入口一一对应；核对故障注入套件清单；比对三语文档与 `performance-result.json` 中的测试覆盖率和性能指标同源。
     - 注释中「`<模块>.ts` 的 `<符号>`」式的交叉引用必须指向现存符号：以 `./`、`../` 开头的路径按注释所在源文件的目录解析，目标文件或符号缺失都会报错；其余写法在能唯一确定目标文件时核对。
   - **测试断言规范**：测试用例中严禁将导入的大写常量直接与字面量常量进行比对，禁止直接在断言中硬编码与 `packages/consts` 相同的长字符串或中文提示文案片段（必须引用常量或模板辅助函数 `test/helpers/templateText.ts`）。特殊断言豁免必须在 `scripts/conventions/testAssertionFragments.ts` 中显式登记。
   - **测试替身复位**：两项门禁均通过 TypeScript checker 把替身解析到声明符号判定（用例中途仅清空调用记录的 `mockClear()` 不在判定范围内）：
-    - **Once 队列复位（`scripts/conventions/testMockReset.ts`）**：同一替身只要在任何用例里排过 `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce`，复位钩子（`beforeEach` / `afterEach` / `beforeAll` / `afterAll` 及其传递调用的测试辅助函数）中就必须调用 `mockReset()` 再装回默认实现，不能只调 `mockClear()`（`mockClear()` 不清排队中的 Once）。
+    - **Once 队列复位（`scripts/conventions/testMockReset.ts`）**：同一替身只要在任何用例里排过 `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce`，复位钩子（`beforeEach` / `afterEach` / `beforeAll` / `afterAll`，含命名空间调用形式如 `bunTest.beforeEach`，及其传递调用的测试辅助函数）中就必须调用 `mockReset()` 再装回默认实现，不能只调 `mockClear()`（`mockClear()` 不清排队中的 Once）。
     - **`spyOn` 作用域还原（`scripts/conventions/testSpyRestore.ts`）**：`test/` 下文件顶层、`describe` 一级语句与 `beforeAll` / `beforeEach` 回调（含传递调用的 `test/` 辅助函数）中创建的 `spyOn`，必须在覆盖作用域的清理钩子中还原被监听对象（顶层与 `beforeAll` 创建的认 `afterAll`，顶层另认同作用域顶层同步位置；`beforeEach` 创建的认 `afterEach` 或 `afterAll`；同一准备钩子内即创建即还原同样放行）。还原写法为 `mockRestore()`、`mock.restore()` 或 `jest.restoreAllMocks()`；被监听目标本身已是共享 mock 时只能用后两者（`spyOn` 返回同一 mock，`mockRestore()` 会清空其实现）。
   - **`mock.module` 导出键（`scripts/conventions/mockModuleExports.ts`）**：`test/` 下静态说明符的 `mock.module` 工厂对象字面量中，每个显式键都必须是目标模块（本地文件、第三方包或 `node:*` / `bun:*` 内建模块）的运行期值导出；以 CommonJS `export =` 声明的模块另接受 `default`。死键、纯类型导出与无法解析的目标模块报错；展开项、动态说明符与非对象字面量工厂不检查。
 
@@ -116,7 +118,7 @@
 
 ### 当前文档版本实测
 
-`bun run test:coverage`：**7807 tests / 680 files / 597097 次 `expect()`**；全源码**函数覆盖率 98.20% / 行覆盖率 98.26%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
+`bun run test:coverage`：**7960 tests / 689 files / 589510 次 `expect()`**；全源码**函数覆盖率 98.32% / 行覆盖率 98.37%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
 
 ---
 
@@ -201,7 +203,7 @@
 5. **容器与算法分区**：评估系统核心状态容器的插入、检索与高频算法运算开销。
 6. **入群日志容量线**：在大规模入群日志堆积下的读写与处理性能。
 
-所有基准测试数据均写入仓库根目录的 `performance/` 临时目录（运行结束后自动删除整棵目录）。添加 `--write-doc` 参数可同步更新三语 `11-performance.md` 文档与 `performance-result.json`。`--rounds <n>` 参数仅用于本地快速排查，非默认轮数的测试数据严禁提交至版本控制。
+所有基准测试数据均写入仓库根目录的 `performance/` 临时目录（运行结束后自动删除整棵目录）。添加 `--write-doc` 参数可同步更新三语 `11-performance.md` 文档与 `performance-result.json`。`--rounds <n>` 参数仅用于本地快速排查，非默认轮数的测试数据严禁提交至版本控制；`scripts/perf/fullSuite.ts` 的 `parseOptions` 在 `--write-doc` 与非默认 `--rounds`（不等于 `FULL_SUITE_ROUNDS`）同时传入时会直接抛错 fail-closed 拒绝运行。
 
 ---
 

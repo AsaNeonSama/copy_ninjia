@@ -104,7 +104,7 @@ export const MINI_APP_PROTECTED_ASSET_EXT_PATTERN: Readonly<RegExp> =
  * 所属模块：`packages/mini-app-api-server/libs/response.ts`。
  */
 export const MINI_APP_CSP_HEADER_VALUE: string =
-  "default-src 'self'; script-src 'self' https://telegram.org 'sha256-QWTSQdDnyTbsLW0pe3w3OntSBjLiStumg3aS49sZVGo=' 'sha256-6HRRJ3O1niCvWgy+fenSOsUA+l5SavnbMG88swSp4uw='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+  "default-src 'self'; script-src 'self' https://telegram.org 'sha256-QWTSQdDnyTbsLW0pe3w3OntSBjLiStumg3aS49sZVGo=' 'sha256-dS63cYDzYjHi3tYck4QVWHvFJQSIv0iR8scd09hE+Z4='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /**
  * Mini App 响应的 `X-Frame-Options` 安全头取值。

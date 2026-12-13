@@ -31,32 +31,35 @@ function notifyDeletionDrainIfIdle(): void {
  */
 async function consumeTargetMessageDeletions(): Promise<void> {
   const signal: AbortSignal = deleteMessageQueueRuntime.controller.signal;
-  let head: QueuedTargetMessageDeletion | undefined = deleteMessageQueue.peek();
-  while (head !== undefined && !signal.aborted) {
-    const chatId: number = head.chatId;
-    const messageIds: number[] = [];
-    while (head?.chatId === chatId && messageIds.length < TELEGRAM_DELETE_MESSAGES_BATCH_MAX) {
-      messageIds.push(head.messageId);
-      deleteMessageQueue.shift();
+  try {
+    let head: QueuedTargetMessageDeletion | undefined = deleteMessageQueue.peek();
+    while (head !== undefined && !signal.aborted) {
+      const chatId: number = head.chatId;
+      const messageIds: number[] = [];
+      while (head?.chatId === chatId && messageIds.length < TELEGRAM_DELETE_MESSAGES_BATCH_MAX) {
+        messageIds.push(head.messageId);
+        deleteMessageQueue.shift();
+        head = deleteMessageQueue.peek();
+      }
+      try {
+        await deleteMessages(chatId, messageIds);
+      } catch (error: unknown) {
+        // runTelegramAction 只在本循环的取消上下文中止时上抛。
+        if (!signal.aborted) logger.error("Unexpected error while deleting queued target messages:", error);
+      }
       head = deleteMessageQueue.peek();
     }
-    try {
-      await deleteMessages(chatId, messageIds);
-    } catch (error: unknown) {
-      // runTelegramAction 只在本循环的取消上下文中止时上抛。
-      if (!signal.aborted) logger.error("Unexpected error while deleting queued target messages:", error);
+  } finally {
+    deleteMessageQueueRuntime.running = false;
+    if (deleteMessageQueue.size === 0 && deleteMessageQueueRuntime.droppedCount > 0) {
+      logger.warn(
+        "Dropped target message deletions while the queue was full.",
+        { dropped: deleteMessageQueueRuntime.droppedCount }
+      );
+      deleteMessageQueueRuntime.droppedCount = 0;
     }
-    head = deleteMessageQueue.peek();
+    notifyDeletionDrainIfIdle();
   }
-  deleteMessageQueueRuntime.running = false;
-  if (deleteMessageQueue.size === 0 && deleteMessageQueueRuntime.droppedCount > 0) {
-    logger.warn(
-      "Dropped target message deletions while the queue was full.",
-      { dropped: deleteMessageQueueRuntime.droppedCount }
-    );
-    deleteMessageQueueRuntime.droppedCount = 0;
-  }
-  notifyDeletionDrainIfIdle();
 }
 
 /**

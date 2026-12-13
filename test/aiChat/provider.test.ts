@@ -48,11 +48,8 @@ const {
 const { geminiClientCache } = await import("../../packages/cache/workers/aiChat/gemini");
 const { ttsDailyUsage } = await import("../../packages/cache/workers/aiChat/ttsUsage");
 const { openAiClientCache } = await import("../../packages/cache/workers/aiChat/openai");
-const {
-  getMediaInputState,
-  mediaInputSupportCache,
-} = await import("../../packages/cache/workers/aiChat/mediaInputSupport");
-const { recordMediaInputResult } = await import("../../packages/workers/aiChat/ai/mediaInputSupport");
+const { mediaInputSupportCache } = await import("../../packages/cache/workers/aiChat/mediaInputSupport");
+const { getMediaInputState, recordMediaInputResult } = await import("../../packages/workers/aiChat/ai/mediaInputSupport");
 const { geminiProvider } = await import("../../packages/workers/aiChat/gemini");
 const { openAiProvider } = await import("../../packages/workers/aiChat/openai");
 const { anthropicProvider } = await import("../../packages/workers/aiChat/anthropic");

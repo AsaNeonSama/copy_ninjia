@@ -134,12 +134,12 @@ export interface MiniAppUiStoreState {
   readonly logout: (reason: string) => void;
   /**
    * 门禁 `checking` 阶段：预检 SuperAdmin 签名与持久化会话，按结果进入 `denied`、`password` 或 `unlocked`。
-   * 预检有响应时本地令牌的保留与清除由 `precheckMiniAppAccess` 统一负责；请求本身抛错时在此清除本地凭据。
+   * 仅采纳最后一次发起且未被登录提交、锁定、门禁重检或重置作废的预检结果；预检有响应时本地令牌的保留与清除由 `precheckMiniAppAccess` 统一负责，当前有效预检抛错时在此清除本地凭据。
    */
   readonly runAccessPrecheck: () => Promise<void>;
-  /** 校验并提交门禁输入的访问密码或 6 位 TOTP 动态码，成功后解锁并按会话到期时刻安排自动锁定。 */
+  /** 校验并提交门禁输入的访问密码或 6 位 TOTP 动态码（开始提交即作废在途预检），成功后解锁并按会话到期时刻安排自动锁定。 */
   readonly submitCredential: () => Promise<void>;
-  /** 清除 Toast 自动消失与会话到期两个计时器（根组件卸载或测试重置时调用）。 */
+  /** 清除 Toast 自动消失与会话到期两个计时器，并作废在途预检（根组件卸载或测试重置时调用）。 */
   readonly clearTimers: () => void;
 }
 
@@ -401,6 +401,16 @@ export function resetMiniAppStoreForTest(): void {
     passwordBusy: false,
     passwordError: null,
   });
+}
+
+/**
+ * 判断鉴权门禁是否已关闭（退回登录门禁或进入拦截页），供异步变更在重载完成后决定是否继续展示结果提示。
+ *
+ * @returns 门禁处于 `password` 或 `denied` 时返回 `true`
+ */
+export function isMiniAppGateClosed(): boolean {
+  const gateState: MiniAppGateState = useMiniAppStore.getState().gateState;
+  return gateState === "password" || gateState === "denied";
 }
 
 /**

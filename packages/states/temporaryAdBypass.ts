@@ -2,45 +2,55 @@ import {
   TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD,
   TEMPORARY_AD_BYPASS_REQUIRED_DAYS,
 } from "../consts/temporaryAdBypass";
-import { getDayIndex } from "../libs/time";
+import type { LocalDayIndices } from "../types/time";
 import type { TemporaryAdBypassActivity } from "../types/states/temporaryAdBypass";
+
+/**
+ * 校验由调用方预先算好的配置时区自然日序号均为 32 位有符号整数（Temporal 全域日序号均落在 `[-1, 100_000_000]` 内）。
+ * @param days 调用方经 `libs/time.ts` 的 `resolveLocalDayIndices` 注入的自然日序号快照。
+ */
+function assertLocalDayIndices(days: Readonly<LocalDayIndices>): void {
+  if (
+    (days.currentDay | 0) !== days.currentDay ||
+    (days.countedDay | 0) !== days.countedDay ||
+    (days.qualifiedDay !== null && (days.qualifiedDay | 0) !== days.qualifiedDay)
+  ) {
+    throw new RangeError("Temporary ad bypass day indices must be 32-bit integers.");
+  }
+}
 
 /**
  * 记录是否尚未越过保留边界；未来时间轴留给下一条发言显式收敛。
  *
- * `now` 由调用方一次取好传入（见 infra/identityPolicy/temporaryAdBypass.ts），
- * 本模块不读时钟，同一条消息的多次判定使用同一个时刻。
+ * 自然日序号由调用方经 `libs/time.ts` 的 `resolveLocalDayIndices` 预先算好注入，
+ * 本模块不读时钟也不依赖线程时区状态，保持纯状态机语义。
  * @param activity 当前成员的临时广告检测豁免活动记录。
- * @param now 当前判定时刻的时间戳（毫秒，非负安全整数）。
+ * @param days 由调用方算好的 `(now, activity.countedAt, activity.qualifiedAt)` 配置时区自然日序号。
  * @returns 记录仍在保留窗口内时返回 true，否则返回 false。
  */
 export function isTemporaryAdBypassActivityRetained(
   activity: Readonly<TemporaryAdBypassActivity>,
-  now: number
+  days: Readonly<LocalDayIndices>
 ): boolean {
-  if (!Number.isSafeInteger(now) || now < 0) {
-    throw new RangeError("Temporary ad bypass activity time must be a non-negative safe integer.");
-  }
-  const currentDay: number = getDayIndex(now);
-  const countedDay: number = getDayIndex(activity.countedAt);
-  if (currentDay <= countedDay) return true;
-  return currentDay === countedDay + 1 &&
+  assertLocalDayIndices(days);
+  if (days.currentDay <= days.countedDay) return true;
+  return days.currentDay === days.countedDay + 1 &&
     activity.qualifiedAt !== null &&
-    getDayIndex(activity.qualifiedAt) === countedDay;
+    days.qualifiedDay === days.countedDay;
 }
 
 /**
- * 判断当前记录在 now 时刻是否仍持有临时广告检测豁免。
+ * 判断当前记录在给定自然日序号下是否仍持有临时广告检测豁免。
  * @param activity 当前成员的临时广告检测豁免活动记录。
- * @param now 当前判定时刻的时间戳（毫秒）。
+ * @param days 由调用方算好的 `(now, activity.countedAt, activity.qualifiedAt)` 配置时区自然日序号。
  * @returns 已授予临时免检且记录未越过保留边界时返回 true，否则返回 false。
  */
 export function isTemporaryAdBypassActive(
   activity: Readonly<TemporaryAdBypassActivity>,
-  now: number
+  days: Readonly<LocalDayIndices>
 ): boolean {
   return activity.adBypass &&
-    isTemporaryAdBypassActivityRetained(activity, now);
+    isTemporaryAdBypassActivityRetained(activity, days);
 }
 
 /**
@@ -106,11 +116,13 @@ function restartActivityAfterClockRollback(
  * @see ../../docs/cn/04-invariants.md
  * @param current 当前已有的活动记录，无记录时为 null。
  * @param now 本次发言的时间戳（毫秒，非负安全整数）。
+ * @param days 当 `current !== null` 且未发生墙钟回拨（`now >= current.countedAt`）时必需的配置时区自然日序号快照。
  * @returns 推进后的活动记录；当天已达标且无需变更时原样返回 current。
  */
 export function advanceTemporaryAdBypassActivity(
   current: Readonly<TemporaryAdBypassActivity> | null,
-  now: number
+  now: number,
+  days?: Readonly<LocalDayIndices>
 ): Readonly<TemporaryAdBypassActivity> {
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new RangeError("Temporary ad bypass activity time must be a non-negative safe integer.");
@@ -121,11 +133,41 @@ export function advanceTemporaryAdBypassActivity(
   if (now < current.countedAt) {
     return restartActivityAfterClockRollback(current, now);
   }
-  const currentDay: number = getDayIndex(now);
-  const countedDay: number = getDayIndex(current.countedAt);
-  if (currentDay === countedDay + 1) {
+  if (days === undefined) {
+    throw new RangeError("Temporary ad bypass day indices are required when advancing an existing activity.");
+  }
+  assertLocalDayIndices(days);
+  if (days.currentDay === days.countedDay) {
+    if (current.qualifiedAt !== null) return current;
+
+    const sendCount: number = current.sendCount + 1;
+    if (sendCount <= TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD) {
+      return {
+        adBypass: current.adBypass,
+        adBypassGrantedAt: current.adBypassGrantedAt,
+        qualifiedDays: current.qualifiedDays,
+        sendCount,
+        countedAt: now,
+        qualifiedAt: current.qualifiedAt,
+      };
+    }
+
+    const qualifiedDays: number = Math.min(
+      current.qualifiedDays + 1,
+      TEMPORARY_AD_BYPASS_REQUIRED_DAYS
+    );
+    return {
+      adBypass: true,
+      adBypassGrantedAt: current.adBypassGrantedAt ?? now,
+      qualifiedDays,
+      sendCount,
+      countedAt: now,
+      qualifiedAt: now,
+    };
+  }
+  if (days.currentDay === days.countedDay + 1) {
     const previousDayQualified: boolean = current.qualifiedAt !== null &&
-      getDayIndex(current.qualifiedAt) === countedDay;
+      days.qualifiedDay === days.countedDay;
     if (!previousDayQualified) return firstActivity(now);
     return {
       adBypass: current.adBypass,
@@ -136,31 +178,5 @@ export function advanceTemporaryAdBypassActivity(
       qualifiedAt: null,
     };
   }
-  if (currentDay !== countedDay) return firstActivity(now);
-  if (current.qualifiedAt !== null) return current;
-
-  const sendCount: number = current.sendCount + 1;
-  if (sendCount <= TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD) {
-    return {
-      adBypass: current.adBypass,
-      adBypassGrantedAt: current.adBypassGrantedAt,
-      qualifiedDays: current.qualifiedDays,
-      sendCount,
-      countedAt: now,
-      qualifiedAt: current.qualifiedAt,
-    };
-  }
-
-  const qualifiedDays: number = Math.min(
-    current.qualifiedDays + 1,
-    TEMPORARY_AD_BYPASS_REQUIRED_DAYS
-  );
-  return {
-    adBypass: true,
-    adBypassGrantedAt: current.adBypassGrantedAt ?? now,
-    qualifiedDays,
-    sendCount,
-    countedAt: now,
-    qualifiedAt: now,
-  };
+  return firstActivity(now);
 }

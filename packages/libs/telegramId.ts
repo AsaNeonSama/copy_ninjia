@@ -1,4 +1,5 @@
-import { CHAT_ID_ARG_PATTERN, USER_ID_ARG_PATTERN } from "../consts/commands";
+import { CHAT_ID_ARG_PATTERN } from "../consts/commands";
+import { parsePositiveSafeInteger } from "./positiveInt";
 
 /**
  * Telegram 群与频道 ID 的共享领域判定。私聊用户 ID 为正数，群、超级群与
@@ -13,8 +14,8 @@ export function isTelegramGroupChatId(value: unknown): value is number {
 /**
  * 把字符串解析成 Telegram 用户 id（规范十进制正安全整数）；不合法时返回 undefined。
  *
- * 在 USER_ID_ARG_PATTERN 之外再要求转换结果是安全整数，超出安全整数的十进制串返回
- * undefined。
+ * 经 libs/positiveInt.ts 的 parsePositiveSafeInteger 判定：形态与 USER_ID_ARG_PATTERN 一致，
+ * 另要求转换结果是安全整数，超出安全整数的十进制串返回 undefined。
  *
  * 命令参数（commands/targetResolution.ts）、callback_data（antiRaid/updateIngress.ts
  * 的入群验证按钮、commands/wed.ts 的 `/wed` 按钮）与 gag 的 inline 查询、隐藏
@@ -23,9 +24,7 @@ export function isTelegramGroupChatId(value: unknown): value is number {
  * @returns 解析出的正安全整数用户 ID；形态非法或溢出时返回 undefined。
  */
 export function parseUserIdArgument(argument: string): number | undefined {
-  if (!USER_ID_ARG_PATTERN.test(argument)) return undefined;
-  const userId: number = Number(argument);
-  return Number.isSafeInteger(userId) ? userId : undefined;
+  return parsePositiveSafeInteger(argument);
 }
 
 /**

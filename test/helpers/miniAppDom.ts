@@ -17,7 +17,7 @@ export type MiniDomStyle = Record<string, string> & {
  * 构造最小 DOM 元素的行内样式表对象；CSSOM 方法设为不可枚举以保持 `toEqual` 枚举语义不变。
  * @returns 带 `setProperty`、`getPropertyValue`、`removeProperty` 的样式对象。
  */
-export function createMiniDomStyle(): MiniDomStyle {
+function createMiniDomStyle(): MiniDomStyle {
   const target: Record<string, string> = {};
   Object.defineProperties(target, {
     setProperty: {
@@ -157,7 +157,7 @@ export class MiniDomNode {
 }
 
 /** 最小 DOM 文档：创建节点，并承接 react-dom 挂在 document 上的监听器。 */
-export class MiniDomDocument {
+class MiniDomDocument {
   readonly nodeType: number = 9;
   readonly documentElement: MiniDomNode;
   readonly body: MiniDomNode;

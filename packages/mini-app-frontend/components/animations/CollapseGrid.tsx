@@ -4,7 +4,7 @@ import {
   MINI_APP_INLINE_NOTICE_GRID_CLASS_NAME,
   MINI_APP_INLINE_NOTICE_INNER_CLASS_NAME,
 } from "../../consts/animation";
-import { MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS } from "../../consts/miniApp";
+import { MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS } from "../../consts/miniApp/animation";
 import { useFlipCollapseLayoutEffect } from "./flipCollapse";
 import type {
   FlipAnimatableElement,

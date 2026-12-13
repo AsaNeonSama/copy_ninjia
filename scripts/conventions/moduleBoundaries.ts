@@ -2,7 +2,7 @@ import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { MINI_APP_FRONTEND_CONSTS_ROOT } from "./miniAppFrontend";
 import { lineOfPosition as lineOf, runtimeModuleReferences } from "./sourceAnalysis";
-import { globalPropertyName } from "./staticAccess";
+import { globalPropertyName, importMetaPropertyName } from "./staticAccess";
 
 /**
  * 逐文件判定几条「谁能依赖谁」的硬边界：读取环境变量的唯一入口、
@@ -25,18 +25,18 @@ export interface ModuleBoundaryParams {
   readonly source: ts.SourceFile;
 }
 
-/** 允许读取 `process.env` / `Bun.env` 的边界文件，相对仓库根。 */
+/** 允许读取 `process.env` / `Bun.env` / `import.meta.env` 的边界文件，相对仓库根。 */
 const ENVIRONMENT_BOUNDARY_FILES: readonly string[] = [
   "packages/consts/paths.ts",
   "packages/consts/environment.ts",
 ];
 
 /**
- * `process.env` 与 `Bun.env` 的读取边界。
+ * `process.env`、`Bun.env` 与 `import.meta.env` 的读取边界。
  *
  * 环境变量名集中在 consts/environment.ts，env 派生配置集中在 consts/paths.ts；
  * packages/ 与 index.ts 的其余文件读取即报错，scripts/ 与 test/ 不在判定范围内。
- * `Bun.env` 与 `process.env` 指向同一份环境，属性访问与具名直接解构
+ * `Bun.env`、`import.meta.env` 与 `process.env` 指向同一份环境，属性访问与具名直接解构
  * 使用相同的静态识别，类型位置不参与。
  *
  * @param params 逐文件模块边界检查入参
@@ -53,7 +53,11 @@ export function collectEnvironmentAccessProblems({
   const visit = (node: ts.Node): void => {
     const ownerName: string | undefined = globalPropertyName(node, "process") === "env"
       ? "process"
-      : globalPropertyName(node, "Bun") === "env" ? "Bun" : undefined;
+      : globalPropertyName(node, "Bun") === "env"
+        ? "Bun"
+        : importMetaPropertyName(node) === "env"
+          ? "import.meta"
+          : undefined;
     if (ownerName !== undefined) {
       problems.push(
         `${relativePath}:${lineOf(source, node.getStart(source))} reads ${ownerName}.env; ` +
@@ -121,17 +125,6 @@ const STATES_ALLOWED_PREFIXES: readonly string[] = [
 ];
 
 /**
- * `states` 传递依赖闭包中仅收录自身、不继续展开下游依赖的不透明边界模块（相对仓库根）。
- *
- * 唯一条目为 `packages/config/time.ts`（当前线程的启动时区快照）：`libs/time.ts` 的日历运算经其读取时区；
- * 时区在线程启动时由 `adoptTimeZone` 一次性接管，日历运算仅在其上缓存 UTC 偏移区段，同一线程内输出完全由入参决定。
- * 其下游的 holder（`cache/perThread/time.ts`）与配置路径不纳入闭包判定。新增条目须同步更新此处与目标模块头注。
- */
-export const STATES_CLOSURE_OPAQUE_MODULES: readonly string[] = [
-  "packages/config/time.ts",
-];
-
-/**
  * 判断相对路径是否属于 `packages/states/` 允许依赖的纯模块前缀。
  *
  * @param target 相对仓库根的目标模块路径
@@ -143,16 +136,13 @@ function isStatesDependencyAllowed(target: string): boolean {
 
 /** collectStatesPurityProblems 的入参。 */
 export interface StatesPurityParams extends ModuleBoundaryParams {
-  /**
-   * 该模块的运行时模块闭包与最短引入路径：ModuleGraphReader.boundedModuleClosure，以
-   * STATES_CLOSURE_OPAQUE_MODULES 的绝对路径为不透明模块。
-   */
+  /** 该模块的运行时模块闭包与最短引入路径（来自 `ModuleGraphReader.threadModuleClosure`）。 */
   readonly closure: ReadonlyMap<string, readonly string[]>;
 }
 
 /**
  * 直接 import 按 AST 逐条判定（含解析不到 .ts 的相对路径），只放行 STATES_ALLOWED_PREFIXES；
- * 经直接依赖再往外引入的模块按闭包判定，另放行 STATES_CLOSURE_OPAQUE_MODULES。
+ * 经直接依赖再往外引入的模块按完整运行时闭包判定，同样只放行 STATES_ALLOWED_PREFIXES。
  *
  * @param params 状态机模块纯度检查入参
  * @returns `packages/states/` 直接或间接越界依赖的问题列表
@@ -178,7 +168,7 @@ export function collectStatesPurityProblems({
     // 入口自身与直接依赖（引入路径不超过两步）已由上面的逐条判定覆盖。
     if (trail.length <= 2) continue;
     const target: string = relative(projectRoot, module);
-    if (isStatesDependencyAllowed(target) || STATES_CLOSURE_OPAQUE_MODULES.includes(target)) continue;
+    if (isStatesDependencyAllowed(target)) continue;
     problems.push(
       `${relativePath} reaches ${target} at runtime (` +
       trail.map((step: string): string => relative(projectRoot, step)).join(" -> ") +

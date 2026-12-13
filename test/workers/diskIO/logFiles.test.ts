@@ -13,7 +13,7 @@ import { LOG_REOPEN_RETRY_MS } from "../../../packages/consts/diskIO/appendOnly"
 import { LOG_LEVELS } from "../../../packages/consts/logger";
 import { LOGS_DIR, TMP_FILE_SUFFIX } from "../../../packages/consts/paths";
 import { logger } from "../../../packages/infra/logger";
-import { getDateKey } from "../../../packages/libs/time";
+import { getDateKey, getDayStartTimestamp } from "../../../packages/libs/time";
 import { queueDiskIOWorkerMessage } from "../../../packages/workers/diskIOWorker";
 import {
   adoptLogFiles,
@@ -367,5 +367,82 @@ describe("diskIO/logFiles 启动恢复", () => {
       consoleSpies.warn.mockRestore();
       consoleSpies.error.mockRestore();
     }
+  });
+
+  test("maintainLogRetention 在日志刷盘失败时抛错且不清理旧日志，刷盘成功后清理旧日志与孤儿临时文件", async () => {
+    const today: string = getDateKey();
+    const todayPath: string = join(LOGS_DIR, `${today}.json`);
+    const stalePath: string = join(LOGS_DIR, "2000-01-01.json");
+    const tempPath: string = join(LOGS_DIR, `orphan${TMP_FILE_SUFFIX}`);
+    await Bun.write(todayPath, "[]");
+    await Bun.write(stalePath, "{}");
+    await Bun.write(tempPath, "partial");
+
+    flushBuffer.entries.push({
+      day: today,
+      text: serializeDayFileEntry("retention-fail", { level: "error", message: "blocked" }),
+    });
+    await expect(maintainLogRetention()).rejects.toThrow(
+      "Failed to flush logs before daily retention maintenance."
+    );
+    expect(existsSync(stalePath)).toBeTrue();
+    expect(existsSync(tempPath)).toBeTrue();
+
+    // 修复当日文件并清除退避后，每日维护先落盘再清理孤儿临时文件与过期日志。
+    await Bun.write(todayPath, "{}");
+    loggerReopenState.retryAt = 0;
+    flushBuffer.entries.push({
+      day: today,
+      text: serializeDayFileEntry("retention-ok", { level: "info", message: "flushed" }),
+    });
+    await maintainLogRetention();
+    expect(existsSync(stalePath)).toBeFalse();
+    expect(existsSync(tempPath)).toBeFalse();
+    expect(Object.keys(JSON.parse(await Bun.file(todayPath).text()) as Record<string, unknown>)).toEqual([
+      "retention-ok",
+    ]);
+  });
+
+  test("flushLogBuffer 跨午夜按日拆批落盘，handleLogMessage 保留多个字符串与多个非字符串结构化参数", async () => {
+    const dayStart: number = getDayStartTimestamp(Date.now());
+    const beforeMidnight: number = dayStart - 1_000;
+    const afterMidnight: number = dayStart + 1_000;
+    const previousDay: string = getDateKey(beforeMidnight);
+    const currentDay: string = getDateKey(afterMidnight);
+    expect(previousDay).not.toBe(currentDay);
+
+    handleLogMessage({
+      type: "log",
+      id: "before-midnight",
+      level: "warn",
+      timestamp: beforeMidnight,
+      args: ["first", "second", { chatId: -1001 }, { retry: 2 }, 7],
+    });
+    handleLogMessage({
+      type: "log",
+      id: "after-midnight",
+      level: "info",
+      timestamp: afterMidnight,
+      args: ["next-day-entry"],
+    });
+
+    expect(await flushLogBuffer()).toBeTrue();
+
+    const prevRecords = Object.values(
+      JSON.parse(await Bun.file(join(LOGS_DIR, `${previousDay}.json`)).text()) as Record<string, unknown>
+    );
+    expect(prevRecords).toEqual([{
+      level: "warn",
+      message: "first second",
+      args: [{ chatId: -1001 }, { retry: 2 }, 7],
+    }]);
+
+    const nextRecords = Object.values(
+      JSON.parse(await Bun.file(join(LOGS_DIR, `${currentDay}.json`)).text()) as Record<string, unknown>
+    );
+    expect(nextRecords).toEqual([{
+      level: "info",
+      message: "next-day-entry",
+    }]);
   });
 });

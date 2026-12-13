@@ -85,7 +85,9 @@ function scheduleReminderRetry(
   delivery: ReminderDelivery,
   dispatchVerification: VerificationDispatcher
 ): void {
-  const remainingMs: number = delivery.expectedState.expiresAt - Date.now();
+  const liveState: VerificationState | undefined = verificationEntries.get(delivery.key)?.state;
+  if (liveState?.kind !== "pending" || liveState.tokenId !== delivery.expectedTokenId) return;
+  const remainingMs: number = liveState.expiresAt - Date.now();
   if (remainingMs <= 0) return; // verifyTimeout 会延长期限并重新唤醒这个 owner。
   const backoffMs: number = cappedExponentialMs(
     VERIFICATION_REMINDER_RETRY_INITIAL_MS,
@@ -193,14 +195,14 @@ interface SendReminderMessageParams {
   isBot: boolean;
   /** 回复目标消息 ID；独立提醒时为 undefined。 */
   replyToMessageId: number | undefined;
-  /** 触发本次提醒投递时的状态对象引用；与当前条目不一致时放弃发送。 */
-  expectedState: VerificationState | undefined;
+  /** 触发本次提醒投递时的执行令牌编号（`tokenId`）；与当前条目不一致时放弃发送。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
 
 /**
- * 登记或复用待验证提醒投递 owner 并立即发起发送尝试。仅当当前运行态仍指向同一 `expectedState`
+ * 登记或复用待验证提醒投递 owner 并立即发起发送尝试。仅当当前运行态仍匹配同一 `expectedTokenId`
  * 且对应形态的提醒尚未落地、原始提醒尚未被发言取代时执行；真人成员的新 owner 取当前运行态条目的
  * 算术题，条目尚无题目时当场生成并挂上（见 VerificationEntry.challenge）。
  * @param params 提醒发送参数。
@@ -212,12 +214,16 @@ function sendReminderMessage({
   label,
   isBot,
   replyToMessageId,
-  expectedState,
+  expectedTokenId,
   dispatchVerification,
 }: SendReminderMessageParams): void {
   const key: string = verificationKey(chatId, userId);
   const entry: VerificationEntry | undefined = verificationEntries.get(key);
-  if (entry?.state.kind !== "pending" || entry.state !== expectedState) return;
+  if (
+    expectedTokenId === undefined ||
+    entry?.state.kind !== "pending" ||
+    entry.state.tokenId !== expectedTokenId
+  ) return;
   const captured: PendingState = entry.state;
   if (reminderKind === "original" && captured.welcomeAnchorMessageId !== undefined) return;
   if (
@@ -226,7 +232,7 @@ function sendReminderMessage({
       : captured.replyReminderMessageId !== undefined
   ) return;
   const existing: ReminderDelivery | undefined = reminderDeliveries.get(key);
-  if (existing?.expectedState === captured && existing.kind === reminderKind) {
+  if (existing?.expectedTokenId === expectedTokenId && existing.kind === reminderKind) {
     if (!existing.inFlight && existing.timer === undefined) {
       attemptReminderDelivery(existing, dispatchVerification);
     }
@@ -242,7 +248,7 @@ function sendReminderMessage({
     label,
     isBot,
     replyToMessageId,
-    expectedState: captured,
+    expectedTokenId,
     challenge: entry.challenge,
     attempts: 0,
     timer: undefined,
@@ -262,8 +268,8 @@ interface SendVerificationReminderParams {
   label: string;
   /** 是否为机器人成员。 */
   isBot: boolean;
-  /** 触发本次提醒投递时的状态对象引用；与当前条目不一致时放弃发送。 */
-  expectedState: VerificationState | undefined;
+  /** 触发本次提醒投递时的执行令牌编号（`tokenId`）；与当前条目不一致时放弃发送。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
@@ -277,7 +283,7 @@ export function sendVerificationReminder({
   userId,
   label,
   isBot,
-  expectedState,
+  expectedTokenId,
   dispatchVerification,
 }: SendVerificationReminderParams): void {
   sendReminderMessage({
@@ -287,7 +293,7 @@ export function sendVerificationReminder({
     label,
     isBot,
     replyToMessageId: undefined,
-    expectedState,
+    expectedTokenId,
     dispatchVerification,
   });
 }
@@ -304,8 +310,8 @@ interface SendReplyReminderParams {
   isBot: boolean;
   /** 待验证成员刚发出的目标群消息 ID。 */
   targetMessageId: number;
-  /** 触发本次提醒投递时的状态对象引用；与当前条目不一致时放弃发送。 */
-  expectedState: VerificationState | undefined;
+  /** 触发本次提醒投递时的执行令牌编号（`tokenId`）；与当前条目不一致时放弃发送。 */
+  expectedTokenId: number | undefined;
   /** 验证状态机派发函数。 */
   dispatchVerification: VerificationDispatcher;
 }
@@ -320,7 +326,7 @@ export function sendReplyReminder({
   label,
   isBot,
   targetMessageId,
-  expectedState,
+  expectedTokenId,
   dispatchVerification,
 }: SendReplyReminderParams): void {
   sendReminderMessage({
@@ -330,7 +336,7 @@ export function sendReplyReminder({
     label,
     isBot,
     replyToMessageId: targetMessageId,
-    expectedState,
+    expectedTokenId,
     dispatchVerification,
   });
 }
@@ -368,7 +374,7 @@ export function ensurePendingReminder({
       label: state.label,
       isBot: state.isBot,
       targetMessageId: state.welcomeAnchorMessageId,
-      expectedState: state,
+      expectedTokenId: state.tokenId,
       dispatchVerification,
     });
   } else {
@@ -377,7 +383,7 @@ export function ensurePendingReminder({
       userId,
       label: state.label,
       isBot: state.isBot,
-      expectedState: state,
+      expectedTokenId: state.tokenId,
       dispatchVerification,
     });
   }

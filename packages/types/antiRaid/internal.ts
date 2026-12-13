@@ -4,7 +4,6 @@ import type { TimestampDeque } from "../../libs/timestampDeque";
 import type { LockdownMachineEvent, LockdownState } from "../states/lockdown";
 
 import type {
-  PendingState,
   VerificationEvent,
   VerificationState,
 } from "../states/verification";
@@ -62,7 +61,8 @@ export interface LockdownEntry {
 /**
  * 一条验证状态机条目：纯状态 + 解释器持有的活动计时器与本地重试记账。
  *
- * 条目与状态对象同生同灭：状态换成新对象时整条换新（见 verificationRuntime.ts 的
+ * 条目与状态 `tokenId` 同生同灭：同 `tokenId` 的 Copy-on-Write 更新仅覆写 `entry.state` 并保留
+ * 计时器、算术题与重试记账；`tokenId` 变化时整条换新（见 verificationRuntime.ts 的
  * dispatchVerification 与 adoptVerifications），下面的本地记账随之从初始值起。
  */
 export interface VerificationEntry {
@@ -77,7 +77,7 @@ export interface VerificationEntry {
   /**
    * expelling 终态的机器人验证消息已全部清理完毕。Worker 本地幂等门，不进入状态机或持久化快照；
    * 条目构造时为 false，只由 workers/antiRaid/verificationEffects/terminal.ts 的 expelMember 在
-   * 仍是当前条目时置位，其余 kind 恒为 false。置位后同一状态对象的后续重试直接跳过
+   * 仍匹配当前 `tokenId` 时置位，其余 kind 恒为 false。置位后同一 `tokenId` 的后续重试直接跳过
    * deleteVerificationMessages；确证没有封禁权限时，「不再发请求」的短路也以它与
    * failureNoticeSent 同时成立为前提：清理未结清时不短路。
    */
@@ -85,7 +85,7 @@ export interface VerificationEntry {
   /**
    * pending 真人成员本次验证的算术题。Worker 本地缓存，不进入状态机或持久化快照；条目构造时为
    * undefined，由 workers/antiRaid/verificationReminders.ts 在首次登记提醒投递时生成，同一 pending
-   * 对象的原始提醒、回复式提醒与重发共用这一道题。有效期即本条目的存活期：状态换成新对象或
+   * `tokenId` 的原始提醒、回复式提醒与重发共用这一道题。有效期即本条目的存活期：`tokenId` 换代或
    * 条目删除时随之失效，不另设计时器；Worker 重建后为 undefined，本人作答时按 `missing` 换题重发。
    */
   challenge: VerificationChallenge | undefined;
@@ -172,7 +172,8 @@ export interface RecentChannelComment {
 export interface ThreadCommentConfirmation {
   messageId: number;
   observedAt: number;
-  expectedState: VerificationState | undefined;
+  /** 登记或绑定 join 时捕获的状态执行令牌（`tokenId`）；尚未建立验证记录时为 undefined。 */
+  expectedTokenId: number | undefined;
   boundToJoin: boolean;
   /** 本 owner 覆盖的消息是否把同一 pending 同步推进到了 flood 终态。 */
   allowFloodTerminalExemption: boolean;
@@ -190,7 +191,8 @@ export interface ReminderDelivery {
   label: string;
   isBot: boolean;
   replyToMessageId: number | undefined;
-  expectedState: PendingState;
+  /** 发起投递时捕获的 pending 执行令牌（`tokenId`）；退避重试时据此从 `verificationEntries` 重读实时 `expiresAt`。 */
+  expectedTokenId: number;
   /** 本次投递渲染的算术题，取自登记时的 VerificationEntry.challenge；机器人成员为 undefined。 */
   challenge: VerificationChallenge | undefined;
   attempts: number;

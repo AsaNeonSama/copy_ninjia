@@ -37,11 +37,15 @@ const { MINI_APP_ENCRYPTED_QUERY_PARAM } = await import(
 );
 const { MINI_APP_TOTP_MEMORY_DIR } = await import("../../packages/consts/paths");
 const {
-  createMiniAppBunRoutes,
-  issueMiniAppAuthSession,
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
+const { createMiniAppBunRoutes } = await import(
+  "../../packages/mini-app-api-server/server/register"
+);
 const { attachRefreshedSessionHeaders } = await import(
   "../../packages/mini-app-api-server/auth/session"
 );
@@ -421,6 +425,22 @@ describe("Mini App 原生路由表子路径一致性与兜底分发", () => {
       expect(`${path} ${res.status}`).toBe(`${path} 404`);
       expect(await readPossiblyEncryptedJson({ response: res, session: auth.session, method: "GET", rawPath: path })).toEqual({ error });
     }
+
+    // 受保护图片后缀路径的 DELETE 请求同样受鉴权保护（未认证 401，已认证 404 Resource not found）。
+    const unauthDeleteAssetRes: Response = await fetch(`${base}/sub/secret.png`, {
+      method: "DELETE",
+    });
+    expect(unauthDeleteAssetRes.status).toBe(401);
+    expect(((await unauthDeleteAssetRes.json()) as { readonly code: string }).code).toBe(
+      "MISSING_INIT_DATA"
+    );
+    const authDeleteAsset = superAdminAuth();
+    const authDeleteAssetRes: Response = await fetch(`${base}/sub/secret.png`, {
+      method: "DELETE",
+      headers: authDeleteAsset.headers,
+    });
+    expect(authDeleteAssetRes.status).toBe(404);
+    expect(await authDeleteAssetRes.json()).toEqual({ error: "Resource not found" });
 
     // 方法不匹配 → 先鉴权（未认证 401）后 404（已认证 404）。
     const methodMismatchCases: readonly (readonly [string, string, string])[] = [

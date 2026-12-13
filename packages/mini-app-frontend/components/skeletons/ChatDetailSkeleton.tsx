@@ -1,5 +1,5 @@
 import type React from "react";
-import { MINI_APP_FEATURE_KEYS } from "../../consts/miniApp";
+import { MINI_APP_FEATURE_KEYS } from "../../consts/miniApp/chats";
 import type { MiniAppFeatureKey } from "../../types/miniApp/chats";
 
 /**

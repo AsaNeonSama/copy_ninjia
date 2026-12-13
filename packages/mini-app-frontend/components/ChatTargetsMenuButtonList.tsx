@@ -1,9 +1,7 @@
 import { Fragment, memo } from "react";
 import type React from "react";
-import {
-  MINI_APP_CHAT_TARGET_KINDS,
-  MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS,
-} from "../consts/miniApp";
+import { MINI_APP_LANG_MENU_CLOSE_ANIMATION_MS } from "../consts/miniApp/animation";
+import { MINI_APP_CHAT_TARGET_KINDS } from "../consts/miniApp/chats";
 import { ChevronDownSvgIcon } from "../resource";
 import type {
   MiniAppChatDetail,

@@ -7,57 +7,67 @@
  * 除 pending 外各 kind 的构造统一收在 states/verification/shared.ts（exemptOf、
  * kickPendingOf、kickedOf、checkingInviterOf、expellingOf），adopt 重建与状态机新建共用
  * 同一份；pending 以同一字段顺序的对象字面量分别构造于 states/verification/join.ts（新建）
- * 与 adopt.ts（重建）。值为 undefined 的字段在
+ * 与 adopt.ts（重建）。所有状态变体均为只读 Copy-on-Write 对象，以单调递增的 `tokenId`
+ * 标识一次验证代际（同代更新保持 `tokenId` 不变，换代分配新 `tokenId`）。值为 undefined 的字段在
  * `JSON.stringify` 时照常省略。
  *
  * 事件与 VerificationTransition 是每次转移现造现用的短命对象，不适用本条。
  */
 
+/** 分配单调递增入群验证状态执行令牌（`tokenId`）的回调函数；由 Worker 缓存持有计数器，状态机按需调用。 */
+export type VerificationTokenAllocator = () => number;
+
 /** 早于入群更新到达、被暂存下来的评论区留言。 */
 export interface RecentComment {
-  messageId: number;
+  readonly messageId: number;
 }
 
 /** 正在等待点击验证按钮的成员。 */
 export interface PendingState {
-  kind: "pending";
-  label: string;
-  isBot: boolean;
+  readonly kind: "pending";
+  /** 单调递增的执行令牌，标识当前验证状态代际；同代 CoW 更新保持不变。 */
+  readonly tokenId: number;
+  readonly label: string;
+  readonly isBot: boolean;
   /**
    * 入群公告的消息 id（机器人自己制造的那条痕迹）。
    */
-  announcementMessageId: number | undefined;
+  readonly announcementMessageId: number | undefined;
   /** 最近 JOIN_WINDOW_MS 内由该成员发送的消息时间。 */
-  trackedMessageTimes: number[];
+  readonly trackedMessageTimes: readonly number[];
   /** 被他人拉入群时的拉人者 ID；超时前要做最终管理员核查。 */
-  invitedBy: number | undefined;
-  reminderMessageId: number | undefined;
-  replyReminderMessageId: number | undefined;
+  readonly invitedBy: number | undefined;
+  readonly reminderMessageId: number | undefined;
+  readonly replyReminderMessageId: number | undefined;
   /**
    * 成员首次发言后登记的回复锚点消息 ID；非 undefined 时等价于已请求回复式提醒且原始提醒已被取代
    * （落盘快照中的 `replyReminderRequested` 与 `reminderSuperseded` 由 `verificationSnapshot.ts` 据此派生）。
    */
-  welcomeAnchorMessageId: number | undefined;
+  readonly welcomeAnchorMessageId: number | undefined;
   /** 创建记录的入群时刻，也是刷群窗口中待精确撤销的时间戳。 */
-  joinedAt: number;
+  readonly joinedAt: number;
   /** 验证结束的绝对毫秒时刻；恢复时据此重建剩余时间。 */
-  expiresAt: number;
+  readonly expiresAt: number;
 }
 
 /** 已豁免的短期去重占位。 */
 export interface ExemptState {
-  kind: "exempt";
-  label: string;
-  isBot: boolean;
+  readonly kind: "exempt";
+  /** 单调递增的执行令牌，标识当前验证状态代际。 */
+  readonly tokenId: number;
+  readonly label: string;
+  readonly isBot: boolean;
 }
 
 /** 私密模式踢人尚未发出或仍在途；状态替换会使未发出的动作失效。 */
 export interface KickPendingState {
-  kind: "kickPending";
-  label: string;
-  isBot: boolean;
+  readonly kind: "kickPending";
+  /** 单调递增的执行令牌，标识当前验证状态代际；同代本地执行门更新保持不变。 */
+  readonly tokenId: number;
+  readonly label: string;
+  readonly isBot: boolean;
   /** 与 announcementMessageId 一起区分同一次入群的重复投递与真正重新入群（见 states/verification/join.ts 的 isKickRejoin）。 */
-  requestedAt: number;
+  readonly requestedAt: number;
   /**
    * 本次入群计入刷群统计时用的那个时间戳；没计过数时为 undefined。
    *
@@ -65,28 +75,30 @@ export interface KickPendingState {
    * 不使用 requestedAt，按值删除队列里第一个相等的时间戳（见 packages/libs/timestampDeque.ts
    * 的 removeValue）。
    */
-  countedJoinAt: number | undefined;
+  readonly countedJoinAt: number | undefined;
   /** 入群公告 id；首次动作须在落盘回执后先清理该痕迹再踢人。携带同号公告的投递恒按同一次入群去重。 */
-  announcementMessageId: number | undefined;
+  readonly announcementMessageId: number | undefined;
   /**
    * 本轮踢人尝试已开始（kickMember 已派发、尚未结算或排上重试）。Worker 本地幂等门，不持久化，
-   * 重建后允许安全重放；只经状态机改写：terminalPersisted 与 kickRetry 置位，terminalAttemptUnsettled 复位。
+   * 重建后允许安全重放；只经状态机转移返回的新状态改写：terminalPersisted 与 kickRetry 置位，terminalAttemptUnsettled 复位。
    */
-  effectStarted: boolean;
+  readonly effectStarted: boolean;
   /**
    * Telegram 踢人请求已同步发出，之后到达的豁免已无法撤销这次调用。Worker 本地，不持久化；只经状态机
-   * 改写：kickRequestSent 置位，kickRequestFailed 与 terminalAttemptUnsettled 复位。
+   * 转移返回的新状态改写：kickRequestSent 置位，kickRequestFailed 与 terminalAttemptUnsettled 复位。
    */
-  executionStarted: boolean;
+  readonly executionStarted: boolean;
 }
 
 /** 私密模式踢人请求已经结算后的短期去重占位。 */
 export interface KickedState {
-  kind: "kicked";
-  label: string;
-  isBot: boolean;
+  readonly kind: "kicked";
+  /** 单调递增的执行令牌，标识当前验证状态代际。 */
+  readonly tokenId: number;
+  readonly label: string;
+  readonly isBot: boolean;
   /** 用于区分同一次入群的双路投递与真正重新入群。 */
-  kickedAt: number;
+  readonly kickedAt: number;
 }
 
 /** 供终核与最终清理使用的不可变语义快照。 */
@@ -103,14 +115,16 @@ export interface ExpelSnapshot {
 
 /** 已持久化后才可执行拉人者终核；Worker/进程重建会继续本阶段。 */
 export interface CheckingInviterState {
-  kind: "checkingInviter";
-  inviterId: number;
-  snapshot: ExpelSnapshot;
+  readonly kind: "checkingInviter";
+  /** 单调递增的执行令牌，标识当前验证状态代际；同代本地执行门更新保持不变。 */
+  readonly tokenId: number;
+  readonly inviterId: number;
+  readonly snapshot: ExpelSnapshot;
   /**
    * 本轮终核已开始。Worker 本地幂等门，不持久化，构造与重建时为 false，Worker 重建后允许安全重放；
-   * 只经状态机改写：terminalPersisted 置位，terminalAttemptUnsettled 复位。
+   * 只经状态机转移返回的新状态改写：terminalPersisted 置位，terminalAttemptUnsettled 复位。
    */
-  executionStarted: boolean;
+  readonly executionStarted: boolean;
 }
 
 /**
@@ -121,15 +135,17 @@ export type VerificationExpelReason = "timeout" | "flood" | "wrongAnswer";
 
 /** 已持久化后才可执行验证痕迹清理/踢人；这些 API 均按幂等方式重放。 */
 export interface ExpellingState {
-  kind: "expelling";
-  reason: VerificationExpelReason;
-  snapshot: ExpelSnapshot;
+  readonly kind: "expelling";
+  /** 单调递增的执行令牌，标识当前验证状态代际；同代播报记账与本地执行门更新保持不变。 */
+  readonly tokenId: number;
+  readonly reason: VerificationExpelReason;
+  readonly snapshot: ExpelSnapshot;
   /**
    * 本轮处置已开始；flood 终态开始执行后不再接受评论区豁免。Worker 本地幂等门，不持久化，构造与
-   * 重建时为 false，Worker 重建后允许安全重放；只经状态机改写：terminalPersisted 置位，
+   * 重建时为 false，Worker 重建后允许安全重放；只经状态机转移返回的新状态改写：terminalPersisted 置位，
    * terminalAttemptUnsettled 复位。
    */
-  executionStarted: boolean;
+  readonly executionStarted: boolean;
   /**
    * 因缺少 can_restrict_members 权限未能踢出成员的告警已发送。
    *
@@ -137,27 +153,27 @@ export interface ExpellingState {
    * Worker 重生/进程重启后不重发；发出去的那条消息本身走统一临时发送边界，到期自删
    * （见 workers/antiRaid/verificationEffects/terminal.ts 调用 infra/telegram/workerClient.ts 的 sendTemporaryMessageFromMain）。
    */
-  failureNoticeSent: true | undefined;
+  readonly failureNoticeSent: true | undefined;
   /** 「没能确认成员是否仍在群里或群类型」告警已发送；语义同 failureNoticeSent。 */
-  unconfirmedNoticeSent: true | undefined;
+  readonly unconfirmedNoticeSent: true | undefined;
   /**
    * 成功播报已经发出并进入持久化快照。落盘确认后可直接结束终态，Worker
    * 重建不再重放踢人、删消息和成功播报。
    */
-  successNoticeSent: true | undefined;
+  readonly successNoticeSent: true | undefined;
   /**
    * 踢人请求已被 Telegram 确认成功，但那条成功播报还没发出去。
    *
    * 随快照持久化，只在播报发送失败时写（正常一轮里踢人与播报同轮结算）。
    * 下一轮据此把成员探测得到的「不在群里」认作本机器人踢人成功，继续发送成功播报。
    */
-  removalConfirmed: true | undefined;
+  readonly removalConfirmed: true | undefined;
 }
 
 /** pending 超时、刷屏或答错之后的两段处置终态；都持有冻结的 ExpelSnapshot。 */
 export type VerificationExpelState = CheckingInviterState | ExpellingState;
 /**
- * 落盘回执到达后才执行动作的终态：私密模式秒踢与两段处置终态。与 states/verification/shared.ts 的
+ * 落盘回执到达后才执行动作的终态：私密模式秒踢与两段处置终态。与 states/verificationPhase.ts 的
  * isTerminalVerificationPhase 判定同一组 kind。
  */
 export type VerificationTerminalState = KickPendingState | VerificationExpelState;
@@ -264,15 +280,15 @@ export interface TimeoutInviterVerdictEvent {
 /** 私密模式踢人请求即将同步发出（kickRequestSent），或已返回但没有结算（kickRequestFailed）。 */
 export interface KickRequestEvent {
   type: "kickRequestSent" | "kickRequestFailed";
-  /** 发起这次踢人时捕获的执行 token；条目已换成别的状态对象时转移不生效。 */
-  attemptState: KickPendingState;
+  /** 发起这次踢人时捕获的执行令牌（`tokenId`）；条目已换代或不再处于 `kickPending` 时转移不生效。 */
+  attemptTokenId: number;
 }
 
 /** 本轮终态动作没有结算、解释器即将按退避排一次重试。 */
 export interface TerminalAttemptUnsettledEvent {
   type: "terminalAttemptUnsettled";
-  /** 发起这一轮尝试时捕获的执行 token；条目已换成别的状态对象时转移不生效。 */
-  attemptState: VerificationTerminalState;
+  /** 发起这一轮尝试时捕获的执行令牌（`tokenId`）；条目已换代或不再处于终态时转移不生效。 */
+  attemptTokenId: number;
 }
 
 /** 入群验证按钮提示消息（首次提示或回复提示）在 Telegram 成功落地后的回执事件。 */
@@ -335,13 +351,13 @@ export type VerificationEffect =
 
 /** 入群验证状态机单步转移的输出：下一状态、待执行副作用及快照/计时器重排标记。 */
 export interface VerificationTransition {
-  /** undefined = 删除；同一引用 = 原地更新。 */
+  /** undefined = 删除；与输入相同 `tokenId` = 同代 CoW 更新或保持不变；新 `tokenId` = 状态换代。 */
   next: VerificationState | undefined;
   /** 只读：无副作用时是共享的 NO_VERIFICATION_EFFECTS（consts/antiRaid/verification.ts）。 */
   effects: readonly VerificationEffect[];
-  /** 原地修改 pending 或 expelling 状态、需要重发持久化快照时置 true。 */
+  /** 同 `tokenId` 的 pending 或 expelling 状态字段变化、需要重发持久化快照时置 true。 */
   snapshotChanged?: boolean;
-  /** expiresAt 原地变化时通知解释器重建验证 timer。 */
+  /** 同 `tokenId` 的 pending 状态 `expiresAt` 变化时通知解释器重建验证 timer。 */
   rescheduleTimer?: boolean;
   /** 删除 Worker 运行态但保留最后一份持久化快照，不发布 tombstone。 */
   retainPersistedSnapshot?: boolean;

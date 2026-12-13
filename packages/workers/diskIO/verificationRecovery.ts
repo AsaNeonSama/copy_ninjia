@@ -281,11 +281,11 @@ export async function compactVerificationDay(
   const tombstoneKeys: string[] = await priorDayTombstoneKeys(day, dir);
   for (const key of tombstoneKeys) compacted[key] = null;
   const content: string = JSON.stringify(compacted, null, DAY_FILE_JSON_INDENT);
-  atomicWriteTextSync(join(dir, `${day}.json`), content, PERSISTED_FILE_MODE);
+  const writtenBytes: number = atomicWriteTextSync(join(dir, `${day}.json`), content, PERSISTED_FILE_MODE);
   const empty: boolean = verificationWorkerCache.size === 0 && tombstoneKeys.length === 0;
   verificationFileState.current = {
     day,
-    size: empty ? 0 : Buffer.byteLength(content),
+    size: empty ? 0 : writtenBytes,
     empty,
   };
   verificationFileState.appendedEntries = 0;

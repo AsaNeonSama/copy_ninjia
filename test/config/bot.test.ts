@@ -309,6 +309,7 @@ test("mini_app 缺省保持未配置，配置时 host 缺省默认 MINI_APP_DEFA
   const tokenSentinel: string = "777888999:MiniAppTokenSentinel_DoNotEcho_9900";
   const passwordSentinel: string = "MiniAppPasswordSentinel_DoNotEcho_9900";
   const urlSentinel: string = "http://miniapp-sentinel-do-not-echo.example.com";
+  const credentialUrlSentinel: string = "https://secret-user:secret-pass@miniapp.example.com/app";
   const validMiniAppBase = {
     url: "https://miniapp.example.com",
     host: "127.0.0.1",
@@ -320,6 +321,14 @@ test("mini_app 缺省保持未配置，配置时 host 缺省默认 MINI_APP_DEFA
     urlSentinel,
     {},
     { ...validMiniAppBase, url: urlSentinel },
+    { ...validMiniAppBase, url: "http://127.0.0.1:3000" },
+    { ...validMiniAppBase, url: "http://localhost:3000" },
+    { ...validMiniAppBase, url: credentialUrlSentinel },
+    { ...validMiniAppBase, url: "https://user@miniapp.example.com/app" },
+    { ...validMiniAppBase, url: "https://miniapp.example.com/app#frag" },
+    { ...validMiniAppBase, url: "https://miniapp.example.com/app#" },
+    { ...validMiniAppBase, url: "https://miniapp.example.com/app?token=1" },
+    { ...validMiniAppBase, url: "https://miniapp.example.com/app?" },
     { ...validMiniAppBase, port: 0 },
     { ...validMiniAppBase, port: 65_536 },
     { ...validMiniAppBase, host: null },
@@ -359,6 +368,7 @@ test("mini_app 缺省保持未配置，配置时 host 缺省默认 MINI_APP_DEFA
     expect(parse).toThrow("bot.fixture.json: $.mini_app");
     expect(parse).not.toThrow(tokenSentinel);
     expect(parse).not.toThrow(passwordSentinel);
+    expect(parse).not.toThrow("secret-pass");
   }
 });
 

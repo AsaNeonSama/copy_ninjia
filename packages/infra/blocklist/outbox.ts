@@ -25,6 +25,7 @@ import {
   onDiskIOReply,
   postDiskIO,
 } from "../diskIO";
+import { nextSafeRevision, sortByRevisionAsc } from "../diskIO/businessWrite";
 import { assertStorageAdmission } from "../diskIO/storageAdmission";
 import { logger } from "../logger";
 import { getChatStateCache } from "../chatStateStorage";
@@ -76,10 +77,7 @@ function removalWriteMessage(removalId: number, revision: number): BlocklistRemo
  * @returns 已立即投递给当前活跃 Disk I/O Worker 时返回 `true`，暂存于未确认表等待重放时返回 `false`。
  */
 export function queueBlocklistRemovalWrite(removalId: number): boolean {
-  const nextRevision: number = removalWriteRevision.current + 1;
-  if (!Number.isSafeInteger(nextRevision)) {
-    throw new Error("Pending removal revision space is exhausted.");
-  }
+  const nextRevision: number = nextSafeRevision(removalWriteRevision.current, "Pending removal");
   const message: BlocklistRemovalWriteDiskMessage = removalWriteMessage(removalId, nextRevision);
   const previous: UnacknowledgedRemovalWrite | undefined = unacknowledgedRemovalWrites.get(removalId);
   const cost: number = storageWriteCost(message.data);
@@ -405,11 +403,10 @@ onDiskIOReply("identityStoragePersisted", settleRemovalWrites);
 onDiskIORespawn("blocklist outbox", DISK_IO_RESPAWN_PRIORITIES.BLOCKLIST + 1, (
   transport: DiskIORecoveryTransport
 ): boolean => {
-  const writes: (readonly [number, UnacknowledgedRemovalWrite])[] = [...unacknowledgedRemovalWrites];
-  writes.sort((
-    left: readonly [number, UnacknowledgedRemovalWrite],
-    right: readonly [number, UnacknowledgedRemovalWrite]
-  ): number => left[1].revision - right[1].revision);
+  const writes: (readonly [number, UnacknowledgedRemovalWrite])[] = sortByRevisionAsc(
+    [...unacknowledgedRemovalWrites],
+    (item: readonly [number, UnacknowledgedRemovalWrite]): number => item[1].revision
+  );
   for (const [removalId, write] of writes) {
     const message: BlocklistRemovalWriteDiskMessage = removalWriteMessage(removalId, write.revision);
     if (!transport.post(message)) return false;

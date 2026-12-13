@@ -26,11 +26,10 @@ import {
   clearMediaInputProbe,
   getMediaInputProbe,
   getMediaInputState,
-  isMediaInputProbeCoolingDown,
+  recordMediaInputResult,
   setMediaInputProbe,
-} from "../../../cache/workers/aiChat/mediaInputSupport";
-import { recordMediaInputResult } from "./mediaInputSupport";
-import { isMediaInputClosed } from "../../../states/mediaInputSupport";
+} from "./mediaInputSupport";
+import { isMediaInputClosed, isWithinMediaProbeBackoff } from "../../../states/mediaInputSupport";
 import { ANIMATION_DESCRIPTION_PROMPT, IMAGE_DESCRIPTION_PROMPT, STICKER_DESCRIPTION_PROMPT } from "../../../consts/aiChat/prompts/media";
 import type { MediaKind, VisionImage } from "../../../types/media";
 import { downloadTelegramVisionImage } from "./telegramImage";
@@ -41,7 +40,6 @@ import type {
   AiTextResult,
   AiProviderTaskPriority,
   MediaInputCapability,
-  MediaInputSupport,
 } from "../../../types/aiChat/provider";
 import type { MediaInputModalityState } from "../../../types/states/mediaInputSupport";
 
@@ -101,9 +99,10 @@ export interface DescribeMediaParams {
 export function describeMedia(params: DescribeMediaParams): Promise<string | null> {
   if (params.signal?.aborted === true) return SKIPPED_DESCRIPTION_PROMISE;
   const capability: MediaInputCapability = params.kind === "voice" ? "voice" : "vision";
+  const state: MediaInputModalityState = getMediaInputState(capability);
   if (
-    isMediaInputClosed(getMediaInputState(capability).support) ||
-    isMediaInputProbeCoolingDown(capability, Date.now())
+    isMediaInputClosed(state.support) ||
+    isWithinMediaProbeBackoff(state.nextProbeAt, Date.now())
   ) {
     return SKIPPED_DESCRIPTION_PROMISE;
   }
@@ -237,10 +236,10 @@ function runTrackedMediaAttempt({
 function runMediaInputRequest(options: MediaInputRequestOptions): Promise<AiTextResult> {
   const { capability, signal }: MediaInputRequestOptions = options;
   if (signal?.aborted === true) return Promise.resolve(MEDIA_CANCELLED_RESULT);
-  const support: MediaInputSupport = getMediaInputState(capability).support;
-  if (isMediaInputClosed(support)) return MEDIA_CLOSED_PROMISE;
-  if (isMediaInputProbeCoolingDown(capability, Date.now())) return MEDIA_BACKOFF_PROMISE;
-  if (support === "supported") return runTrackedMediaAttempt(options);
+  const state: MediaInputModalityState = getMediaInputState(capability);
+  if (isMediaInputClosed(state.support)) return MEDIA_CLOSED_PROMISE;
+  if (isWithinMediaProbeBackoff(state.nextProbeAt, Date.now())) return MEDIA_BACKOFF_PROMISE;
+  if (state.support === "supported") return runTrackedMediaAttempt(options);
 
   const activeProbe: SharedResult<AiTextResult> | null = getMediaInputProbe(capability);
   if (activeProbe !== null) {

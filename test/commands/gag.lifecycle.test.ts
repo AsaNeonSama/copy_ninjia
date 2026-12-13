@@ -30,6 +30,7 @@ import {
   createSession,
   deleteEphemeralMessageWithOutcome,
   deleteMessageWithOutcome,
+  gagBackgroundTasks,
   gagSessionCount,
   gagSessionsByChat,
   lastCommandText,
@@ -54,8 +55,10 @@ import type {
 
 const gag = await import("../../packages/commands/gag");
 const {
+  commitGagNotices,
   drainGagRuntime,
   expireGag,
+  failGagNotice,
   initGagRuntime,
   requestGagCleanupRetry,
   resetGagSessions,
@@ -583,6 +586,35 @@ describe("/gag 与 /ungag 状态机", () => {
     expect(sendEphemeralMessage).toHaveBeenCalledTimes(1);
   });
 
+  test("drainGagRuntime 入口拒绝非法预算，零预算只静默新预约与刷新计时而不发起新的删除请求", async () => {
+    expect(() => drainGagRuntime(-1)).toThrow("Gag drain timeout must be a non-negative finite number.");
+    expect(() => drainGagRuntime(Number.NaN)).toThrow("non-negative finite");
+    expect(() => drainGagRuntime(Number.POSITIVE_INFINITY)).toThrow("non-negative finite");
+    expect(gagRuntimeAccepting.current).toBe(true);
+
+    // 无会话且无后台任务时零预算仍静默并返回 flushed。
+    await expect(drainGagRuntime(0)).resolves.toBe("flushed");
+    expect(gagRuntimeAccepting.current).toBe(false);
+    initGagRuntime();
+
+    // 存在活跃会话时零预算只 quiesce，不调用 settleGagRuntime 发起 Telegram 删除请求。
+    const session: GagSession = createSession();
+    session.speakNoticeRefreshTimer = setTimeout((): void => {}, 60_000);
+    addSession(session);
+
+    await expect(drainGagRuntime(0)).resolves.toBe("timedOut");
+    expect(gagRuntimeAccepting.current).toBe(false);
+    expect(session.speakNoticeRefreshTimer).toBeNull();
+    expect(deleteMessageWithOutcome).not.toHaveBeenCalled();
+    expect(deleteEphemeralMessageWithOutcome).not.toHaveBeenCalled();
+    expect(gagSessionsByChat.size).toBe(1);
+
+    // 停机静默后不接纳新会话。
+    await gag.handleGagCommand(commandContext());
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(sendEphemeralMessage).not.toHaveBeenCalled();
+  });
+
   test("旧会话 Telegram 收尾未完成时保持 ending 占位，不让新 gag 穿插", async () => {
     let finishDelete: (() => void) | undefined;
     deleteEphemeralMessageWithOutcome.mockImplementationOnce((_params: EphemeralDeletionParams): Promise<string> =>
@@ -834,5 +866,118 @@ describe("/gag 与 /ungag 状态机", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test("被取代会话的 failGagNotice 与 commitGagNotices 只删旧提示不误删新会话，ending 会话提交时立即重试清理", async () => {
+    const active: GagSession = createSession({
+      phase: "active",
+      publicNoticeMessageId: 88,
+      speakNoticeMessageId: 89,
+    });
+    addSession(active);
+
+    // 1. 已被新会话取代的旧会话在发送失败收口时，仅清理自身已发提示并保留新会话。
+    const supersededFailed: GagSession = createSession({
+      phase: "starting",
+      publicNoticeMessageId: 56,
+      speakNoticeMessageId: 57,
+    });
+    supersededFailed.noticePending = true;
+    await failGagNotice(supersededFailed);
+    expect(supersededFailed.noticePending).toBeFalse();
+    expect(deleteMessageWithOutcome).toHaveBeenCalledWith(-1001, 56);
+    expect(deleteEphemeralMessageWithOutcome).toHaveBeenCalledWith({
+      chatId: -1001,
+      receiverUserId: 7,
+      ephemeralMessageId: 57,
+    });
+    expect(sessionFor(-1001, 7)).toBe(active);
+
+    // 2. 已被取代的旧会话在发送完成提交时，同样只清理旧提示而不激活或覆盖新会话。
+    deleteMessageWithOutcome.mockClear();
+    deleteEphemeralMessageWithOutcome.mockClear();
+    const supersededCommitted: GagSession = createSession({
+      phase: "starting",
+      publicNoticeMessageId: 66,
+      speakNoticeMessageId: 67,
+    });
+    supersededCommitted.noticePending = true;
+    await commitGagNotices(supersededCommitted);
+    expect(supersededCommitted.noticePending).toBeFalse();
+    expect(deleteMessageWithOutcome).toHaveBeenCalledWith(-1001, 66);
+    expect(deleteEphemeralMessageWithOutcome).toHaveBeenCalledWith({
+      chatId: -1001,
+      receiverUserId: 7,
+      ephemeralMessageId: 67,
+    });
+    expect(sessionFor(-1001, 7)).toBe(active);
+
+    // 3. 当前会话在提示在途期间已被 teardown 标记为 ending，提交时沿清理状态机立即收尾。
+    deleteMessageWithOutcome.mockClear();
+    deleteEphemeralMessageWithOutcome.mockClear();
+    const endingSession: GagSession = createSession({
+      targetId: 8,
+      phase: "ending",
+      publicNoticeMessageId: 76,
+      speakNoticeMessageId: 77,
+    });
+    endingSession.noticePending = true;
+    addSession(endingSession);
+    await commitGagNotices(endingSession);
+    expect(endingSession.noticePending).toBeFalse();
+    expect(deleteMessageWithOutcome).toHaveBeenCalledWith(-1001, 76);
+    expect(deleteEphemeralMessageWithOutcome).toHaveBeenCalledWith({
+      chatId: -1001,
+      receiverUserId: 8,
+      ephemeralMessageId: 77,
+    });
+    expect(sessionFor(-1001, 8)).toBeUndefined();
+  });
+
+  test("drainGagRuntime 遵守零预算短路、等待后台任务清理 ending 会话并兜住意外异常", async () => {
+    const active: GagSession = createSession({
+      phase: "active",
+      publicNoticeMessageId: 56,
+      speakNoticeMessageId: 0,
+    });
+    addSession(active);
+
+    // 零预算仅 quiesce，不发起任何删除请求。
+    await expect(drainGagRuntime(0)).resolves.toBe("timedOut");
+    expect(gagRuntimeAccepting.current).toBeFalse();
+    expect(deleteMessageWithOutcome).not.toHaveBeenCalled();
+
+    // 清理过程意外抛错时，由 catch 分支收口为 "failed" 而不向停机链抛出未捕获拒绝。
+    initGagRuntime();
+    let shouldThrow: boolean = true;
+    deleteMessageWithOutcome.mockImplementation(async (): Promise<string> => {
+      if (shouldThrow) {
+        shouldThrow = false;
+        throw new Error("unexpected delete throw during drain");
+      }
+      return "deleted";
+    });
+    await expect(drainGagRuntime(1_000)).resolves.toBe("failed");
+
+    // 存在在途后台任务与 ending 会话时，先等待后台任务结算再逐个重试清理直至清空。
+    initGagRuntime();
+    const bgGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const bgTask: Promise<void> = bgGate.promise.finally((): void => {
+      gagBackgroundTasks.delete(bgTask);
+    });
+    gagBackgroundTasks.add(bgTask);
+    const ending: GagSession = createSession({
+      targetId: 9,
+      phase: "ending",
+      publicNoticeMessageId: 96,
+      speakNoticeMessageId: 0,
+    });
+    addSession(ending);
+    bgGate.resolve();
+
+    await expect(drainGagRuntime(1_000)).resolves.toBe("flushed");
+    expect(gagSessionsByChat.size).toBe(0);
+    expect(deleteMessageWithOutcome).toHaveBeenCalledWith(-1001, 96);
+    initGagRuntime();
   });
 });

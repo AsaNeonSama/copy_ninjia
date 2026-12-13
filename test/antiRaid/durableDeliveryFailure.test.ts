@@ -72,7 +72,7 @@ mock.module("../../packages/antiRaid/workerBridge/controller", () => ({
   },
 }));
 
-const { drainAntiRaid, postAntiRaidDurably } =
+const { drainAntiRaid, postAntiRaidMessagesDurably } =
   await import("../../packages/antiRaid/durableDelivery");
 
 const NOTICE: AntiRaidWorkerMessage = { type: "clearAdDetect", chatId: -1_001 };
@@ -97,7 +97,7 @@ afterEach((): void => { antiRaidRuntimeState.initialized = false; });
 test("投不进信箱时抛可判别的 WorkerUndeliveredError", async () => {
   deliverable = false;
 
-  const error: unknown = await postAntiRaidDurably([NOTICE]).catch((thrown: unknown): unknown => thrown);
+  const error: unknown = await postAntiRaidMessagesDurably([NOTICE]).catch((thrown: unknown): unknown => thrown);
 
   expect(error).toBeInstanceOf(WorkerUndeliveredError);
   expect((error as Error).name).toBe("WorkerUndeliveredError");
@@ -106,7 +106,7 @@ test("投不进信箱时抛可判别的 WorkerUndeliveredError", async () => {
 test("屏障没落定时是普通错误，调用方据此知道 Worker 已经收下", async () => {
   barrierResult = "timedOut";
 
-  const error: unknown = await postAntiRaidDurably([NOTICE]).catch((thrown: unknown): unknown => thrown);
+  const error: unknown = await postAntiRaidMessagesDurably([NOTICE]).catch((thrown: unknown): unknown => thrown);
 
   expect(error).toBeInstanceOf(Error);
   expect(error).not.toBeInstanceOf(WorkerUndeliveredError);
@@ -115,7 +115,7 @@ test("屏障没落定时是普通错误，调用方据此知道 Worker 已经收
 
 test("落盘边界拒绝时聚合原因，同样不是投递失败", async () => {
   diskResult = new Error("disk boom");
-  const posted: Promise<number> = postAntiRaidDurably([NOTICE]);
+  const posted: Promise<readonly AntiRaidWorkerMessage[]> = postAntiRaidMessagesDurably([NOTICE]);
   antiRaidRuntimeState.verificationVersion = 1;
   antiRaidRuntimeState.lockdownVersion = 1;
 
@@ -127,18 +127,18 @@ test("落盘边界拒绝时聚合原因，同样不是投递失败", async () =>
 });
 
 test("只刷变化过的镜像领域：验证变化只刷 verification，lockdown 变化只刷 chatState，都没变不刷", async () => {
-  expect(await postAntiRaidDurably([NOTICE])).toBe(1);
+  expect(await postAntiRaidMessagesDurably([NOTICE])).toEqual([NOTICE]);
   expect(flushedDomains).toEqual([]);
 
-  let posted: Promise<number> = postAntiRaidDurably([NOTICE]);
+  let posted: Promise<readonly AntiRaidWorkerMessage[]> = postAntiRaidMessagesDurably([NOTICE]);
   antiRaidRuntimeState.verificationVersion++;
-  expect(await posted).toBe(1);
+  expect(await posted).toEqual([NOTICE]);
   expect(flushedDomains).toEqual(["verification"]);
 
   flushedDomains.length = 0;
-  posted = postAntiRaidDurably([NOTICE]);
+  posted = postAntiRaidMessagesDurably([NOTICE]);
   antiRaidRuntimeState.lockdownVersion++;
-  expect(await posted).toBe(1);
+  expect(await posted).toEqual([NOTICE]);
   expect(flushedDomains).toEqual(["chatState"]);
 });
 

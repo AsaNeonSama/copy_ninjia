@@ -45,6 +45,11 @@ import {
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import {
+  drainImmediate,
+  flushFakeTimersUntil,
+  yieldImmediate,
+} from "./helpers/fakeTimerFlush";
 
 type RouteHandler = (
   url: URL,
@@ -111,15 +116,6 @@ function submitAdd(input: MiniDomNode, form: MiniDomNode, value: string): void {
   });
 }
 
-async function flushIo(): Promise<void> {
-  for (let i: number = 0; i < 8; i += 1) {
-    Bun.sleepSync(2);
-    await new Promise<void>((resolve: () => void): void => {
-      setImmediate(resolve);
-    });
-  }
-}
-
 async function withMountedPage(
   store: MiniAppAdBlacklistsStore,
   run: (
@@ -135,9 +131,12 @@ async function withMountedPage(
 
     const settle = async (): Promise<void> => {
       await act(async (): Promise<void> => {
-        await flushIo();
-        jest.advanceTimersByTime(MINI_APP_MIN_LOADING_MS + 40);
-        await flushIo();
+        await yieldImmediate();
+        await flushFakeTimersUntil(
+          (): boolean => !store.getState().loadingList && !store.getState().busyAction,
+          MINI_APP_MIN_LOADING_MS + 40
+        );
+        await drainImmediate(4);
       });
     };
 

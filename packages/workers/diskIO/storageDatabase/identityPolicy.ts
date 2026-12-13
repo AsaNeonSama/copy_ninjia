@@ -256,6 +256,7 @@ function temporaryAdBypassRowsWithPending(
   }
   const rows: readonly StoredTemporaryAdBypassActivity[] =
     readStoredTemporaryAdBypassActivities(reader, ids);
+  if (pendingTemporaryAdBypassWrites.size === 0) return rows;
   const values: Map<number, StoredTemporaryAdBypassActivity> = new Map();
   for (const row of rows) values.set(row.id, row);
   for (const id of ids) {
@@ -326,9 +327,10 @@ function policyRowsWithPending(
 ): readonly (readonly [number, string])[] {
   if (ids.length === 0) return [];
   const reader: StorageDatabaseReader = requireStorageDatabaseReader();
+  const pendingWrites: Map<number, PendingIdentityPolicyWrite> = pendingPolicyMap(table);
   if (ids.length === 1) {
     const id: number = ids[0]!;
-    const pending: PendingIdentityPolicyWrite | undefined = pendingPolicyMap(table).get(id);
+    const pending: PendingIdentityPolicyWrite | undefined = pendingWrites.get(id);
     if (pending !== undefined) {
       return pending.data === null ? [] : [[id, pending.data]];
     }
@@ -340,10 +342,18 @@ function policyRowsWithPending(
     table,
     ids
   );
+  if (pendingWrites.size === 0) {
+    const entries: (readonly [number, string])[] = new Array<readonly [number, string]>(rows.length);
+    for (let index: number = 0; index < rows.length; index += 1) {
+      const row: StoredIdentityPolicyRow = rows[index]!;
+      entries[index] = [row.id, row.data];
+    }
+    return entries;
+  }
   const values: Map<number, string> = new Map();
   for (const row of rows) values.set(row.id, row.data);
   for (const id of ids) {
-    const pending: PendingIdentityPolicyWrite | undefined = pendingPolicyMap(table).get(id);
+    const pending: PendingIdentityPolicyWrite | undefined = pendingWrites.get(id);
     if (pending === undefined) continue;
     if (pending.data === null) values.delete(id);
     else values.set(id, pending.data);

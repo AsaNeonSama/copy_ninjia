@@ -128,24 +128,6 @@ export function getAdPackBlacklistCounts(): Readonly<AdPackBlacklistCounts> {
 }
 
 /**
- * 不刷新 LRU 顺位地探测指定 `(kind, pack)` 的内存状态（优先读本地未 ACK 最终值，再读 768 LRU）。
- *
- * @param kind 黑名单种类（`"sticker"` 或 `"emoji"`）。
- * @param pack 目标包名 short name。
- * @returns 已在内存命中时返回布尔结论；冷缺失返回 `undefined`。
- */
-export function peekCachedAdPackBlacklist(
-  kind: AdPackBlacklistKind,
-  pack: string
-): boolean | undefined {
-  assertAdPackBlacklistTarget(kind, pack);
-  const pending: UnacknowledgedAdPackBlacklistWrite | undefined =
-    unacknowledgedAdPackBlacklistWrites[kind].get(pack);
-  if (pending !== undefined) return pending.blacklisted;
-  return adPackBlacklistCache.peek(adPackBlacklistCacheKey(kind, pack));
-}
-
-/**
  * 对已通过形态校验的 `(kind, pack)` 读取内存中的正/负缓存结论并刷新 LRU 顺位（本地未 ACK 最终值优先）。
  *
  * @param kind 已校验的黑名单种类（`"sticker"` 或 `"emoji"`）。

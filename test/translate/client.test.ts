@@ -166,10 +166,14 @@ describe("Google Translation 适配层", () => {
   });
 
   test("在途请求可排空，超时会报告但仍能关闭客户端", async () => {
+    const entered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     let release!: (value: { translations: { translatedText: string }[] }[]) => void;
-    translateText.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    translateText.mockImplementationOnce(() => {
+      entered.resolve();
+      return new Promise((resolve) => { release = resolve; });
+    });
     const translating = requestTranslation("pending", "ja");
-    await Bun.sleep(0);
+    await entered.promise;
 
     await expect(drainTranslate(1)).resolves.toBe("timedOut");
     await expect(closeTranslate()).resolves.toBe("flushed");
@@ -181,10 +185,14 @@ describe("Google Translation 适配层", () => {
   });
 
   test("getProjectId 在 close 后迟到不会回填 parent 或重建客户端", async () => {
+    const entered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     let releaseProject!: (projectId: string) => void;
-    getProjectId.mockImplementationOnce(() => new Promise((resolve) => { releaseProject = resolve; }));
+    getProjectId.mockImplementationOnce(() => {
+      entered.resolve();
+      return new Promise((resolve) => { releaseProject = resolve; });
+    });
     const translating = requestTranslation("pending project", "ja");
-    await Bun.sleep(0);
+    await entered.promise;
 
     await expect(drainTranslate(1)).resolves.toBe("timedOut");
     await expect(closeTranslate()).resolves.toBe("flushed");
@@ -240,13 +248,17 @@ describe("Google Translation 适配层", () => {
     const controllerBefore: AbortController = translateRuntime.controller;
     expect(controllerBefore.signal.aborted).toBeFalse();
 
+    const entered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     const hung: PromiseWithResolvers<{ translations: { translatedText: string }[] }[]> =
       Promise.withResolvers<{ translations: { translatedText: string }[] }[]>();
     translateText.mockImplementationOnce(
-      (): Promise<{ translations: { translatedText: string }[] }[]> => hung.promise
+      (): Promise<{ translations: { translatedText: string }[] }[]> => {
+        entered.resolve();
+        return hung.promise;
+      }
     );
     const hungRequest: Promise<string | null> = requestTranslation("hung", "ja");
-    await Bun.sleep(0);
+    await entered.promise;
 
     await expect(drainTranslate(0)).resolves.toBe("timedOut");
     expect(controllerBefore.signal.aborted).toBeTrue();
@@ -260,5 +272,24 @@ describe("Google Translation 适配层", () => {
     expect(controllerAfter.signal.aborted).toBeFalse();
     await expect(closeTranslate()).resolves.toBe("flushed");
     expect(controllerAfter.signal.aborted).toBeTrue();
+  });
+
+  test("纯空白译文按空结果返回 null，主动中止期间的异常不记录 logger.error", async () => {
+    translateText.mockResolvedValueOnce([{ translations: [{ translatedText: "   \n\t  " }] }]);
+    await expect(requestTranslation("hello", "ja")).resolves.toBeNull();
+    expect(loggerError).not.toHaveBeenCalled();
+
+    const entered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const hung: PromiseWithResolvers<never> = Promise.withResolvers<never>();
+    translateText.mockImplementationOnce((): Promise<never> => {
+      entered.resolve();
+      return hung.promise;
+    });
+    const abortedRequest: Promise<string | null> = requestTranslation("in flight", "ja");
+    await entered.promise;
+    await expect(drainTranslate(0)).resolves.toBe("timedOut");
+    hung.reject(new Error("aborted transport error"));
+    await expect(abortedRequest).resolves.toBeNull();
+    expect(loggerError).not.toHaveBeenCalled();
   });
 });

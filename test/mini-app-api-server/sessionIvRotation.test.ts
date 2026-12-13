@@ -1,6 +1,7 @@
 /**
  * Mini App 单密钥纪元 AES-256-GCM 请求 IV 硬上限（4,096）与 IV 水位（3,072）主动滑动密钥轮换专项测试：
  * 覆盖未达水位不轮换、未到 `nextRefreshAt` 先达水位即提前轮换并重置 IV 集合与随机冷却时间、
+ * 单请求内 `?e=` 查询串与 JSON 请求体复用同一 IV 立即拒绝、
  * 旧纪元并发在途余量与重新附带密文、非轮换二进制路由（`/api/gallery/file`）与硬上限吊销、
  * 2 小时绝对寿命封顶以及 `400` 失败解密绝不触发轮换。
  */
@@ -44,6 +45,7 @@ const {
   MINI_APP_SESSION_TTL_MS,
 } = await import("../../packages/consts/miniApp");
 const {
+  MINI_APP_AES_GCM_TAG_BITS,
   MINI_APP_ENCRYPTED_QUERY_PARAM,
   MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
   MINI_APP_SESSION_KEY_HEADER,
@@ -51,10 +53,10 @@ const {
   MINI_APP_SESSION_ROTATE_AT_SEEN_IVS,
 } = await import("../../packages/consts/miniAppCrypto");
 const { MINI_APP_TOTP_MEMORY_DIR } = await import("../../packages/consts/paths");
-const {
-  issueMiniAppAuthSession,
-  stopMiniAppServer,
-} = await import("../../packages/mini-app-api-server");
+const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
+const { issueMiniAppAuthSession } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
 const { issueMiniAppGalleryDownloadTicket } = await import(
   "../../packages/mini-app-api-server/auth/downloadTicket"
 );
@@ -63,6 +65,7 @@ const {
   commitMiniAppSessionAccess,
 } = await import("../../packages/mini-app-api-server/auth/session");
 const {
+  evaluateMiniAppSessionRequestIvs,
   purgeExpiredAuthSessions,
 } = await import("../../packages/mini-app-api-server/auth/sessionLookup");
 const {
@@ -768,5 +771,127 @@ describe("Mini App AES-256-GCM IV 水位主动轮换与硬上限防护", () => {
     expect(lineageCapExceeded).toEqual({ ok: false, reason: "cap_exceeded" });
     expect(miniAppAuthSessions.has(s2.token)).toBeFalse();
     expect(miniAppGalleryDownloadTickets.has(ticket.ticket)).toBeFalse();
+  });
+
+  test("单条请求在 ?e= 查询参数与 JSON 请求体信封中复用同一 IV 时立即拒绝且不记录 IV、不轮换会话", async () => {
+    const baseMs: number = 1_786_960_000_000;
+    setSystemTime(new Date(baseMs));
+
+    const password: string = getBotMiniAppConfig()!.password;
+    const login: MiniAppLoginSuccessResponse = (
+      await performMiniAppTestEcdhLogin({
+        initData: adminInitData(),
+        credentialPayload: { password },
+      })
+    ).payload as unknown as MiniAppLoginSuccessResponse;
+    const cryptoKey: CryptoKey = await importMiniAppAesGcmKey(login.sessionKey);
+    const session: Readonly<MiniAppAuthSession> =
+      miniAppAuthSessions.get(login.sessionToken)!;
+
+    // 1. 直接核验纯函数：同一请求内重复 IV 即使 seenIvs 为空也判定为 replay，不同 IV 则放行。
+    const sealedQuery: string = await sealMiniAppQuery(
+      cryptoKey,
+      "probe=1",
+      "POST /api/totp/setup"
+    );
+    const sharedIvBase64: string = sealedQuery.slice(0, sealedQuery.indexOf("."));
+    expect(
+      evaluateMiniAppSessionRequestIvs(new Set<string>(), [
+        sharedIvBase64,
+        sharedIvBase64,
+      ])
+    ).toBe("replay");
+
+    // 2. 用与 ?e= 完全相同的 12 字节 IV 加密 JSON 请求体发送单条 POST /api/totp/setup：
+    //    在进入解密前即被同请求 IV 去重防线拦截（400），seenRequestIvs 保持 0 且会话不轮换。
+    const sharedIvBytes: Uint8Array<ArrayBuffer> = Uint8Array.fromBase64(sharedIvBase64);
+    const requestAad: Uint8Array<ArrayBuffer> = buildMiniAppEnvelopeAad(
+      "POST",
+      "/api/totp/setup",
+      "req"
+    );
+    const bodyCipherBuffer: ArrayBuffer = await crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv: sharedIvBytes,
+        tagLength: MINI_APP_AES_GCM_TAG_BITS,
+        additionalData: requestAad,
+      },
+      cryptoKey,
+      new TextEncoder().encode("{}")
+    );
+    const reusedIvEnvelope: Readonly<MiniAppEncryptedEnvelope> = {
+      encrypted: true,
+      iv: sharedIvBase64,
+      payload: new Uint8Array(bodyCipherBuffer).toBase64(),
+    };
+
+    const decryptSpy = spyOn(crypto.subtle, "decrypt");
+    let rejectedRes: Response;
+    try {
+      rejectedRes = await dispatchRawMiniAppTestRequest(
+        new Request(
+          `http://127.0.0.1:3000/api/totp/setup?${MINI_APP_ENCRYPTED_QUERY_PARAM}=${encodeURIComponent(sealedQuery)}`,
+          {
+            method: "POST",
+            headers: {
+              [MINI_APP_INIT_DATA_HEADER]: adminInitData(),
+              [MINI_APP_SESSION_HEADER]: login.sessionToken,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(reusedIvEnvelope),
+          }
+        )
+      );
+      expect(rejectedRes.status).toBe(400);
+      expect(rejectedRes.headers.get(MINI_APP_SESSION_HEADER)).toBeNull();
+      expect(rejectedRes.headers.get(MINI_APP_SESSION_KEY_HEADER)).toBeNull();
+      expect(decryptSpy).not.toHaveBeenCalled();
+      expect(session.seenRequestIvs.size).toBe(0);
+      expect(miniAppAuthSessions.has(login.sessionToken)).toBeTrue();
+    } finally {
+      decryptSpy.mockRestore();
+    }
+    const rejectedEnvelope: Readonly<MiniAppEncryptedEnvelope> | null =
+      parseMiniAppEncryptedEnvelope(await rejectedRes.json());
+    expect(rejectedEnvelope).not.toBeNull();
+    const rejectedPlain: string | null = await decryptMiniAppText({
+      cryptoKey,
+      encrypted: rejectedEnvelope!,
+      additionalData: buildMiniAppEnvelopeAad("POST", "/api/totp/setup", "res"),
+    });
+    expect(JSON.parse(rejectedPlain!)).toEqual({
+      error: MINI_APP_INVALID_ENCRYPTED_PAYLOAD_CODE,
+    });
+
+    // 3. 对照：?e= 与 JSON 请求体采用各自独立的随机 IV 时，同一端点正常放行（200）并记录 2 条 IV。
+    const distinctBodyEnvelope: Readonly<MiniAppEncryptedEnvelope> =
+      await encryptMiniAppEnvelope(cryptoKey, "{}", requestAad);
+    expect(distinctBodyEnvelope.iv).not.toBe(sharedIvBase64);
+    expect(
+      evaluateMiniAppSessionRequestIvs(session.seenRequestIvs, [
+        sharedIvBase64,
+        distinctBodyEnvelope.iv,
+      ])
+    ).toBe("ok");
+
+    const okRes: Response = await dispatchRawMiniAppTestRequest(
+      new Request(
+        `http://127.0.0.1:3000/api/totp/setup?${MINI_APP_ENCRYPTED_QUERY_PARAM}=${encodeURIComponent(sealedQuery)}`,
+        {
+          method: "POST",
+          headers: {
+            [MINI_APP_INIT_DATA_HEADER]: adminInitData(),
+            [MINI_APP_SESSION_HEADER]: login.sessionToken,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(distinctBodyEnvelope),
+        }
+      )
+    );
+    expect(okRes.status).toBe(200);
+    expect(session.seenRequestIvs.size).toBe(2);
+    expect(session.seenRequestIvs.has(sharedIvBase64)).toBeTrue();
+    expect(session.seenRequestIvs.has(distinctBodyEnvelope.iv)).toBeTrue();
   });
 });

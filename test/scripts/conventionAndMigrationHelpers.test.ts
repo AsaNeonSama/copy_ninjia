@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { projectFiles, readCachedText } from "../../scripts/checkProjectConventions";
 import { collectCommentReferenceProblems } from "../../scripts/conventions/commentReferences";
 import { withoutMarkdownCodeFences } from "../../scripts/conventions/markdownSource";
+import { resolveRelativeModule } from "../../scripts/conventions/moduleGraph";
 import { pathExists, statOptionalPath } from "../../scripts/conventions/pathStat";
 import { parseSourceFile } from "../../scripts/conventions/sourceAnalysis";
 import { copyFixtureTree } from "../../scripts/fixtures/copyTree";
@@ -72,6 +73,28 @@ describe("markdownSource 与 pathStat 约定辅助函数", () => {
     // 常规文件之下继续拼接路径会触发 ENOTDIR，应归一化为 null/false。
     expect(await statOptionalPath(join(filePath, "child"))).toBeNull();
     expect(await pathExists(join(filePath, "child"))).toBe(false);
+  });
+
+  test("resolveRelativeModule 异步解析相对模块：命中已知表、常规 .ts 文件、目录 index.ts 与缺失路径", async () => {
+    const root: string = makeTempRoot("copy-ninjia-module-graph-");
+    const entry: string = join(root, "entry.ts");
+    const leaf: string = join(root, "leaf.ts");
+    const nestedIndex: string = join(root, "nested", "index.ts");
+    const dirWithTsName: string = join(root, "dir.ts");
+    mkdirSync(join(root, "nested"), { recursive: true });
+    mkdirSync(dirWithTsName, { recursive: true });
+    await Bun.write(entry, "export const a: number = 1;\n");
+    await Bun.write(leaf, "export const b: number = 2;\n");
+    await Bun.write(nestedIndex, "export const c: number = 3;\n");
+
+    const virtualPath: string = join(root, "virtual.ts");
+    expect(await resolveRelativeModule("./virtual", entry, new Set<string>([virtualPath]))).toBe(virtualPath);
+    expect(await resolveRelativeModule("./leaf", entry)).toBe(leaf);
+    expect(await resolveRelativeModule("./nested", entry)).toBe(nestedIndex);
+    // 同名目录 `dir.ts/` 不是常规文件，Bun.file().exists() 返回 false，不会误命中目录。
+    expect(await resolveRelativeModule("./dir.ts", entry)).toBeUndefined();
+    expect(await resolveRelativeModule("./missing", entry)).toBeUndefined();
+    expect(await resolveRelativeModule("bun:test", entry)).toBeUndefined();
   });
 });
 

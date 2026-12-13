@@ -47,6 +47,25 @@ function resolveDependencies(
 }
 
 /**
+ * 递归核对拒绝分支未改动配置目录：仅保留预置的 `static/` 与 `static/bot.json`，
+ * 不允许在 `static/` 或 `dynamic/` 下新增文件、子目录或 `.install.` 暂存残留。
+ *
+ * @param configRoot 隔离夹具的配置根目录
+ */
+function assertUntouchedConfigRoot(configRoot: string): void {
+  const entries: readonly string[] = readdirSync(configRoot, {
+    recursive: true,
+    encoding: "utf8",
+  }).sort();
+  assertCondition(
+    entries.length === 2 &&
+    entries[0] === STATIC_CONFIG_DIR_NAME &&
+    entries[1] === join(STATIC_CONFIG_DIR_NAME, "bot.json"),
+    "拒绝时不得创建配置"
+  );
+}
+
+/**
  * 既有 unit 的 COPY_NINJIA_DATA_ROOT 与安装环境不一致时拒绝且不写任何东西，一致时继续。
  *
  * @param dependencies 测试注入的部分覆盖服务校验依赖
@@ -92,7 +111,7 @@ export async function checkServiceDataRoot(
     assertCondition(result.exitCode !== 0, "既有 unit 与安装环境的数据根不一致时必须失败");
     assertContains(result.output, "COPY_NINJIA_DATA_ROOT", "拒绝信息必须点名数据根环境项");
     assertEqual(await Bun.file(join(fixture.configRoot, STATIC_CONFIG_DIR_NAME, "bot.json")).text(), telegram, "拒绝时不得修改配置");
-    assertEqual(readdirSync(fixture.configRoot).length, 1, "拒绝时不得创建配置");
+    assertUntouchedConfigRoot(fixture.configRoot);
     assertEqual(readdirSync(fixture.runtimeRoot).length, 0, "拒绝时不得写入运行时数据");
     assertEqual(readdirSync(fixture.backupRoot).length, 0, "拒绝时不得开始部署备份");
     assertCondition(!(await Bun.file(fixture.callLog).text()).includes("bun:install"), "数据根核对必须早于依赖安装");
@@ -164,7 +183,7 @@ export async function checkServiceProtection(
     const result: InstallerRunResult = await resolved.runInstaller(fixture, [], environment);
     assertCondition(result.exitCode !== 0, "运行中、未知状态或路径不符时必须失败");
     assertEqual(await Bun.file(join(fixture.configRoot, STATIC_CONFIG_DIR_NAME, "bot.json")).text(), telegram, "拒绝时不得修改配置");
-    assertEqual(readdirSync(fixture.configRoot).length, 1, "拒绝时不得创建配置");
+    assertUntouchedConfigRoot(fixture.configRoot);
     assertEqual(readdirSync(fixture.runtimeRoot).length, 0, "拒绝时不得写入运行时数据");
     assertEqual(readdirSync(fixture.backupRoot).length, 0, "拒绝时不得开始部署备份");
     assertCondition(!(await Bun.file(fixture.callLog).text()).includes("bun:install"), "拒绝必须早于依赖安装");

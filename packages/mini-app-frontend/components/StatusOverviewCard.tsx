@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import type React from "react";
-import { MINI_APP_CPU_RING_CIRCUMFERENCE } from "../consts/miniApp";
+import { MINI_APP_CPU_RING_CIRCUMFERENCE } from "../consts/miniApp/ui";
 import type { MiniAppTranslations } from "../i18n";
 import {
   formatClockTime,
@@ -133,9 +133,9 @@ function StatusOverviewCardView({
               <div className="stat-cpu-main">
                 <div className="stat-label">{t.status.cpuLoadLabel}</div>
                 <div
-                  className={`stat-value ${status.cpuAveragePercent > 0 ? "stat-value-active" : ""}`}
+                  className={`stat-value ${cpuClampedPercent > 0 ? "stat-value-active" : ""}`}
                 >
-                  {status.cpuAveragePercent.toFixed(2)}%
+                  {cpuClampedPercent.toFixed(2)}%
                 </div>
                 <div className="stat-sub">{t.status.cpuLoadSub}</div>
               </div>

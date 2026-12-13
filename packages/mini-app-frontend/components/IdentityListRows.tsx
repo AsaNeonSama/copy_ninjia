@@ -1,6 +1,6 @@
 import { Fragment, memo, useCallback, useMemo, useRef } from "react";
 import type React from "react";
-import { MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS } from "../consts/miniApp";
+import { MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS } from "../consts/miniApp/animation";
 import { WHITELIST_PERMISSION_KEYS } from "../consts/whitelist";
 import {
   sanitizeBidiText,

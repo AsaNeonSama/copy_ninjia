@@ -5,12 +5,9 @@ import { isPlainRecord } from "../../../packages/libs/record";
 import { JSC_GC_LOG_ENV } from "../../../packages/consts/environment";
 import { summarizeGcPauseProfile } from "./gcProfile";
 import type { GcPauseProfile } from "./gcProfile";
-import {
-  createHotPathGateRuntimeRoot,
-  hotPathGateChildEnvironment,
-} from "./gateFixture";
+import { hotPathGateChildEnvironment } from "./gateFixture";
 import type { HotPathGateFixture } from "./gateFixture";
-import { removeMockPath } from "../fullSuite/mockRoot";
+import { createRuntimeRoot, removeMockPath } from "../fullSuite/mockRoot";
 import type { HotPathGateCalibration } from "./gateResult";
 
 /** 子进程采样剖析得到的 JSC 各执行层级样本占比。 */
@@ -365,7 +362,7 @@ export async function runHotPathGateChild({
     scenario,
   ];
   if (measurementMode === "steadyProfile") args.push("--profile");
-  const runtimeRoot: string = createHotPathGateRuntimeRoot(fixture);
+  const runtimeRoot: string = createRuntimeRoot(fixture.runRoot);
   try {
     const subprocess: Bun.Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(args, {
       cwd: projectRoot,

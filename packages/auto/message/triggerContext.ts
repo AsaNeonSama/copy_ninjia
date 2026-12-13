@@ -33,19 +33,23 @@ export function createMessageTriggerContext({
 }: CreateMessageTriggerContextParams): MessageTriggerContext {
   const repliedTo: Message | undefined = explicitReplyTo(message);
   const isReplyToBot: boolean = !!repliedTo && repliedTo.from?.id === bot.id;
-  // 两个提及事实一次遍历解析（见 facts.ts 的 resolveMentionFacts）。
-  const mentionFacts: Readonly<MentionFacts> = resolveMentionFacts(message, bot.id, bot.username);
-  const directTriggerReason: AiDirectTriggerReason | undefined = isReplyToBot
-    ? "reply"
-    : mentionFacts.isMentioned
-    ? "mention"
-    : undefined;
-
-  const repliesToSelf: boolean = isReplyToSelf(message, repliedTo);
-  const effectiveProbability: number =
-    directTriggerReason === undefined && !isQuiet && !mentionFacts.hasOtherMention && !repliesToSelf
-      ? aiReplyProbability
-      : 0;
+  let directTriggerReason: AiDirectTriggerReason | undefined;
+  let effectiveProbability: number;
+  if (isReplyToBot) {
+    directTriggerReason = "reply";
+    effectiveProbability = 0;
+  } else {
+    // 两个提及事实一次遍历解析（见 facts.ts 的 resolveMentionFacts）。
+    const mentionFacts: Readonly<MentionFacts> = resolveMentionFacts(message, bot.id, bot.username);
+    directTriggerReason = mentionFacts.isMentioned ? "mention" : undefined;
+    effectiveProbability =
+      directTriggerReason === undefined &&
+      !isQuiet &&
+      !mentionFacts.hasOtherMention &&
+      !isReplyToSelf(message, repliedTo)
+        ? aiReplyProbability
+        : 0;
+  }
 
   return {
     message,

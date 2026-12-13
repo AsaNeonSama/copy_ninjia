@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { adoptVerificationState } from "../../packages/states/verification/adopt";
 import { handleJoin } from "../../packages/states/verification/join";
+import { createTokenAllocator } from "../helpers/verificationStateFixtures";
 import type { PendingState, VerificationState } from "../../packages/types/states/verification";
 import type { VerificationSnapshotBase } from "../../packages/types/antiRaid/verification";
 
@@ -16,8 +17,8 @@ import type { VerificationSnapshotBase } from "../../packages/types/antiRaid/ver
  * `handleJoin`、`adoptVerificationState` 两处运行态构造点的键序均与约定清单一致。
  */
 
-/** 运行态里描述成员事实的字段（去掉判别标签）。 */
-type PendingFactKey = Exclude<keyof PendingState, "kind">;
+/** 运行态里描述成员事实的字段（去掉判别标签与执行令牌）。 */
+type PendingFactKey = Exclude<keyof PendingState, "kind" | "tokenId">;
 /** 落盘快照里描述同一组事实的字段（去掉持久化专属的寻址与代际字段）。 */
 type SnapshotFactKey = Exclude<
   keyof VerificationSnapshotBase,
@@ -85,7 +86,8 @@ test("待验证成员的运行态与落盘快照声明对应字段且键序一�
 });
 
 test("handleJoin 与 adoptVerificationState 构造的 PendingState 保持一致的固定键顺序", () => {
-  const expectedKeys: readonly string[] = ["kind", ...RUNTIME_MEMBER_FACT_KEYS];
+  const expectedKeys: readonly string[] = ["kind", "tokenId", ...RUNTIME_MEMBER_FACT_KEYS];
+  const allocateTokenId = createTokenAllocator();
   const joined: VerificationState | undefined = handleJoin(undefined, {
     type: "join",
     memberId: 42,
@@ -96,7 +98,7 @@ test("handleJoin 与 adoptVerificationState 构造的 PendingState 保持一致�
     adminCacheFresh: true,
     lockdownActive: false,
     now: 1_000,
-  }).next;
+  }, allocateTokenId).next;
   const adopted: VerificationState = adoptVerificationState({
     phase: "pending",
     chatId: -1001,
@@ -110,10 +112,12 @@ test("handleJoin 与 adoptVerificationState 构造的 PendingState 保持一致�
     reminderSuperseded: false,
     joinedAt: 1_000,
     expiresAt: 61_000,
-  }, 2_000);
+  }, 2_000, allocateTokenId);
 
   expect(joined?.kind).toBe("pending");
   expect(adopted.kind).toBe("pending");
+  expect(joined?.tokenId).toBe(1);
+  expect(adopted.tokenId).toBe(2);
   expect(Object.keys(joined!)).toEqual([...expectedKeys]);
   expect(Object.keys(adopted)).toEqual([...expectedKeys]);
 });

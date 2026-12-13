@@ -23,9 +23,13 @@ import type {
   StatusQuadMosaicSeam,
 } from "../types/statusMosaic";
 import {
+  createStatusQuadPolygonScratch,
+  passesAllReferenceBoxes,
+} from "./statusQuadFlatValidator";
+import type { StatusQuadPolygonScratch } from "./statusQuadFlatValidator";
+import {
   buildStatusQuadLayout,
   computeGeometryDeltaPx,
-  passesAllReferenceBoxes,
   roundTenth,
 } from "./statusQuadGeometry";
 import type { StatusQuadMosaicGeometry } from "./statusQuadGeometry";
@@ -461,6 +465,7 @@ export function generateStatusQuadMosaic(
   const rng: () => number = options.random ?? Math.random;
   const historyList: readonly Readonly<StatusQuadMosaicLayout>[] = resolveHistoryWindow(options);
   const latest: Readonly<StatusQuadMosaicLayout> | undefined = historyList[historyList.length - 1];
+  const polygonScratch: Readonly<StatusQuadPolygonScratch> = createStatusQuadPolygonScratch();
   let distinctRejections: number = 0;
 
   for (let attempt: number = 0; attempt < STATUS_QUAD_MAX_SAMPLE_ATTEMPTS; attempt += 1) {
@@ -497,7 +502,7 @@ export function generateStatusQuadMosaic(
       continue;
     }
 
-    if (!passesAllReferenceBoxes(geometry)) continue;
+    if (!passesAllReferenceBoxes(geometry, polygonScratch)) continue;
     return buildStatusQuadLayout(geometry, signature);
   }
 

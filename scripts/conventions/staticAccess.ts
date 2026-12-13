@@ -1,15 +1,27 @@
 import ts from "typescript";
 
 /**
- * 只解析字符串和无插值模板；计算表达式不参与静态属性识别。
+ * 判断 AST 节点是否为字符串字面量或无插值模板字面量。
+ *
+ * @param node 待检查的 AST 节点
+ * @returns 为字符串字面量或无插值模板字面量时返回 true
+ */
+export function isStringLiteralNode(
+  node: ts.Node
+): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
+  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+}
+
+/**
+ * 提取静态字符串字面量或无插值模板字面量的文本（自动剥离括号与类型断言）；计算表达式返回 undefined。
  *
  * @param node 待检查的 AST 节点
  * @returns 静态字符串字面量文本，否则返回 undefined
  */
-function staticString(node: ts.Node | undefined): string | undefined {
-  return node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
-    ? node.text
-    : undefined;
+export function staticStringLiteral(node: ts.Node | undefined): string | undefined {
+  if (node === undefined) return undefined;
+  const target: ts.Node = unwrapExpression(node);
+  return isStringLiteralNode(target) ? target.text : undefined;
 }
 
 /**
@@ -20,7 +32,7 @@ function staticString(node: ts.Node | undefined): string | undefined {
  */
 export function staticPropertyName(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isElementAccessExpression(node)) return staticString(node.argumentExpression);
+  if (ts.isElementAccessExpression(node)) return staticStringLiteral(node.argumentExpression);
   if (ts.isBindingElement(node) && node.dotDotDotToken !== undefined) return undefined;
   if (!ts.isBindingElement(node) && !ts.isPropertyAssignment(node) && !ts.isShorthandPropertyAssignment(node)) {
     return undefined;
@@ -29,7 +41,7 @@ export function staticPropertyName(node: ts.Node): string | undefined {
     ? node.propertyName ?? node.name
     : node.name;
   if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
-  return ts.isComputedPropertyName(name) ? staticString(name.expression) : undefined;
+  return ts.isComputedPropertyName(name) ? staticStringLiteral(name.expression) : undefined;
 }
 
 /**
@@ -77,6 +89,53 @@ export function isInsideTypeNode(node: ts.Node): boolean {
 }
 
 /**
+ * 识别 `import.meta` 元属性表达式（剥离外层括号与类型断言）。
+ *
+ * @param node 待检查的 AST 节点
+ * @returns 为 `import.meta` 时返回 true
+ */
+export function isImportMeta(node: ts.Node): boolean {
+  const reference: ts.Node = unwrapExpression(node);
+  return ts.isMetaProperty(reference) &&
+    reference.keywordToken === ts.SyntaxKind.ImportKeyword &&
+    reference.name.text === "meta";
+}
+
+/**
+ * 归属满足 `matchesOwner` 的对象的直接运行期属性访问或具名解构；支持声明、参数默认值与解构赋值。
+ * 仅识别当前节点，不追踪别名、动态下标或 rest 中隐含的属性。
+ *
+ * @param node 待检查的 AST 节点
+ * @param matchesOwner 判定属性宿主表达式是否命中目标的谓词
+ * @returns 被访问或解构的静态属性名，未命中时返回 undefined
+ */
+function ownedPropertyName(
+  node: ts.Node,
+  matchesOwner: (candidate: ts.Node) => boolean
+): string | undefined {
+  if (isInsideTypeNode(node)) return undefined;
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    return matchesOwner(node.expression) ? staticPropertyName(node) : undefined;
+  }
+  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
+    const declaration: ts.Node = node.parent.parent;
+    if ((ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) &&
+      declaration.initializer !== undefined && matchesOwner(declaration.initializer)) {
+      return staticPropertyName(node);
+    }
+  }
+  if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+    ts.isObjectLiteralExpression(node.parent)) {
+    const assignment: ts.Node = node.parent.parent;
+    if (ts.isBinaryExpression(assignment) && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      assignment.left === node.parent && matchesOwner(assignment.right)) {
+      return staticPropertyName(node);
+    }
+  }
+  return undefined;
+}
+
+/**
  * 全局对象的直接运行期属性访问或具名解构；支持声明、参数默认值与解构赋值。
  * 仅识别当前节点，不追踪别名、动态下标或 rest 中隐含的属性。
  *
@@ -85,24 +144,16 @@ export function isInsideTypeNode(node: ts.Node): boolean {
  * @returns 被访问或解构的静态属性名，未命中时返回 undefined
  */
 export function globalPropertyName(node: ts.Node, owner: string): string | undefined {
-  if (isInsideTypeNode(node)) return undefined;
-  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-    return isGlobalReference(node.expression, owner) ? staticPropertyName(node) : undefined;
-  }
-  if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-    const declaration: ts.Node = node.parent.parent;
-    if ((ts.isVariableDeclaration(declaration) || ts.isParameter(declaration)) &&
-      declaration.initializer !== undefined && isGlobalReference(declaration.initializer, owner)) {
-      return staticPropertyName(node);
-    }
-  }
-  if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
-    ts.isObjectLiteralExpression(node.parent)) {
-    const assignment: ts.Node = node.parent.parent;
-    if (ts.isBinaryExpression(assignment) && assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      assignment.left === node.parent && isGlobalReference(assignment.right, owner)) {
-      return staticPropertyName(node);
-    }
-  }
-  return undefined;
+  return ownedPropertyName(node, (candidate: ts.Node): boolean => isGlobalReference(candidate, owner));
+}
+
+/**
+ * `import.meta` 的直接运行期属性访问或具名解构；支持声明、参数默认值与解构赋值。
+ * 仅识别当前节点，不追踪别名、动态下标或 rest 中隐含的属性。
+ *
+ * @param node 待检查的 AST 节点
+ * @returns 被访问或解构的静态属性名，未命中时返回 undefined
+ */
+export function importMetaPropertyName(node: ts.Node): string | undefined {
+  return ownedPropertyName(node, isImportMeta);
 }

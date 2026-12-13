@@ -20,6 +20,8 @@ const commandArguments: { handler: string; argument: string }[] = [];
  * 缺省返回 Promise，覆盖分发函数等待后再决定的路径。
  */
 let callbackClaimsAreSync: boolean = false;
+/** 为 true 时 confirmLuckDraw 返回异步 Promise，覆盖链首等待异步回执后再继续分发的路径。 */
+let confirmLuckDrawAsync: boolean = false;
 /** 各条 ingress 与按钮认领是否认领本条 update；每个用例自行设置。 */
 const claims: {
   antiRaid: boolean;
@@ -88,7 +90,12 @@ const COMMAND_HANDLERS: Readonly<Record<string, string>> = {
 };
 
 const commandsModule: Record<string, unknown> = {
-  confirmLuckDraw: (): undefined => undefined,
+  confirmLuckDraw: (): Promise<void> | undefined => {
+    if (!confirmLuckDrawAsync) return undefined;
+    return Promise.resolve().then((): void => {
+      calls.push("confirmLuckDraw");
+    });
+  },
   // 中文动作命令按原文 hears；不认领时由 handler 自己 next()，这里照搬那条语义。
   handleCjkActionCommand: (ctx: Context, next: () => Promise<void>): Promise<void> => {
     calls.push("handleCjkActionCommand");
@@ -244,6 +251,7 @@ beforeEach((): void => {
   resetWedMemberStates();
   getOrCreateChatState(CHAT.id).isInitEnabled = true;
   loggerOperation.mockClear();
+  confirmLuckDrawAsync = false;
   claims.antiRaid = false;
   claims.deleteMessage = false;
   claims.gag = false;
@@ -679,5 +687,31 @@ describe("群升级迁移", () => {
     gates.init = false;
     expect(await dispatch(migrationMessage())).not.toContain("completeChatDeparture");
     expect(departures).toEqual([]);
+  });
+
+  test("users_shared 与 chat_shared 服务消息直通 Mini App 选择器消费并终止后续链", async () => {
+    const usersSharedUpdate: { message: Record<string, unknown> } = groupMessage("") as {
+      message: Record<string, unknown>;
+    };
+    usersSharedUpdate.message.users_shared = { request_id: 1, users: [{ user_id: 42 }] };
+    expect(await dispatch(usersSharedUpdate)).toEqual(["handleMiniAppSharedMessage"]);
+
+    const chatSharedUpdate: { message: Record<string, unknown> } = groupMessage("") as {
+      message: Record<string, unknown>;
+    };
+    chatSharedUpdate.message.chat_shared = { request_id: 2, chat_id: -100_888 };
+    expect(await dispatch(chatSharedUpdate)).toEqual(["handleMiniAppSharedMessage"]);
+  });
+
+  test("异步 confirmLuckDraw 在完成结算后才放行后续中间件链", async () => {
+    confirmLuckDrawAsync = true;
+    expect(await dispatch(groupMessage("运势回执正文"))).toEqual([
+      "confirmLuckDraw",
+      "handleAntiRaidMessageIngress",
+      "handleDeleteMessageIngress",
+      "handleGagMessageIngress",
+      "handleQaMessageIngress",
+      "handleIncomingMessageMiddleware",
+    ]);
   });
 });

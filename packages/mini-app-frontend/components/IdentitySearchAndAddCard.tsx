@@ -173,9 +173,16 @@ function IdentitySearchAndAddCardView({
                 type="text"
                 value={displayIdInput}
                 disabled={displayBusyAction}
-                tabIndex={idFormOpen ? 0 : -1}
+                tabIndex={addMenuOpen && idFormOpen ? 0 : -1}
+                aria-label={t.identities.addModes.id}
                 onChange={(event: React.ChangeEvent<HTMLInputElement>): void => {
                   setIdInput(readEventTargetValue(event));
+                }}
+                onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>): void => {
+                  if (event.key === "Enter" && !displayBusyAction) {
+                    event.preventDefault();
+                    void addById();
+                  }
                 }}
                 placeholder={t.identities.idInputPlaceholder}
               />
@@ -183,7 +190,7 @@ function IdentitySearchAndAddCardView({
                 type="button"
                 className="btn primary"
                 disabled={displayBusyAction}
-                tabIndex={idFormOpen ? 0 : -1}
+                tabIndex={addMenuOpen && idFormOpen ? 0 : -1}
                 onClick={(): void => {
                   void addById();
                 }}
@@ -194,7 +201,7 @@ function IdentitySearchAndAddCardView({
                 type="button"
                 className="btn"
                 disabled={displayBusyAction}
-                tabIndex={idFormOpen ? 0 : -1}
+                tabIndex={addMenuOpen && idFormOpen ? 0 : -1}
                 onClick={closeIdForm}
               >
                 {t.identities.idCancelButton}
