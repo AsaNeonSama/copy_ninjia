@@ -78,7 +78,7 @@
   </tr>
   <tr>
     <td><nobr>⌨️ <b>编码实现</b></nobr></td>
-    <td><b>Claude</b> · <b>Gemini</b> · <b>Grok</b></td>
+    <td><b>Gpt</b> · <b>Gemini</b> · <b>Grok</b></td>
     <td>编写 100% 的生产业务代码、自动化测试套件与多语言文档</td>
   </tr>
   <tr>
