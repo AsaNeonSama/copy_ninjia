@@ -169,6 +169,8 @@ All tests run via `bun run test` (`bun test --isolate`), providing automatic mul
 - `steadyProfile`: Runs steady-state loops with `JSC_GC_LOG_ENV=1` (`BUN_JSC_logGC=1`) to measure GC pause ratio and JIT compilation tiers.
 - `retained`: Runs without profiler hooks to measure true RSS peak, `heapUsed` peak, and retained heap/objects after a full GC.
 
+Both `bun run check:conventions` and the hot-path gate verify that `packageManager` in `package.json` and the running Bun version and full build revision match `hotPathProfileGate.calibration.runtime`. The gate checks this before starting any measurement subprocess.
+
 All performance child processes (`perf:hot-path-gate`, `perf:full`, `perf:review`, `perf:disk-transport`, `perf:identity-database`, and `perf:join-log`) build their environment via `perfChildEnvironment` (`scripts/perf/childEnvironment.ts`):
 - Inherits the parent environment and layers on isolated data/config roots.
 - Strips Bun inspector attach variables listed in `BUN_INSPECTOR_ENVS` (such as `BUN_INSPECT_CONNECT_TO` injected by VS Code terminals) so each child contains only the main-thread JSC heap.

@@ -26,8 +26,8 @@ interface SyntheticAsyncRunOutcome {
 }
 
 /**
- * 在隔离 `performance/` 根内以 `--preload` 替换场景注册表并运行真实 `scripts/perf/hotPaths.ts`，
- * 采集 `reset`/`prepare`/`run` 完整调用序列。
+ * 在隔离 `performance/` 根内以 `--preload` 替换场景注册表与采样摘要并运行真实
+ * `scripts/perf/hotPaths.ts`，采集 `reset`/`prepare`/`run` 完整调用序列。
  *
  * @param extraArgs 传给 `hotPaths.ts` 的附加命令行参数（如 `["--profile"]`）。
  * @returns 子进程退出码、标准输出/错误与完整生命周期事件序列。
@@ -75,6 +75,11 @@ async function runSyntheticAsyncHotPath(
       "  };",
       "}",
     ].join("\n");
+    const profileSummaryContents: string = `
+      export function summarizeHotPathSamplingProfile() {
+        return { totalSamples: 1, llintPercent: 100, baselinePercent: 0, dfgPercent: 0, ftlPercent: 0 };
+      }
+    `;
     const preloadSource: string = [
       "Bun.plugin({",
       '  name: "synthetic-async-reset-scenario",',
@@ -85,6 +90,10 @@ async function runSyntheticAsyncHotPath(
       '        loader: "ts",',
       `        contents: ${JSON.stringify(registryContents)},`,
       "      })",
+      "    );",
+      "    build.onLoad(",
+      "      { filter: /scripts\\/perf\\/hotPaths\\/profileSummary\\.ts$/ },",
+      `      () => ({ loader: "ts", contents: ${JSON.stringify(profileSummaryContents)} })`,
       "    );",
       "  },",
       "});",
@@ -143,7 +152,7 @@ describe("hotPaths 异步场景采样驱动（resetBeforeSample）", (): void =>
 
   test("--profile 模式下异步采样同样不重复调用 reset 与 prepare", async (): Promise<void> => {
     const outcome: SyntheticAsyncRunOutcome = await runSyntheticAsyncHotPath(["--profile"]);
-    expect(outcome.exitCode).toBe(0);
+    expect(outcome.exitCode, outcome.stderr).toBe(0);
     const result = JSON.parse(outcome.stdout) as {
       readonly measurementMode: string;
       readonly samplesNsPerOp: readonly number[];

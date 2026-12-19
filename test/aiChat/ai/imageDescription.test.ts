@@ -37,6 +37,7 @@ const {
   mediaInputSupportCache,
 } = await import("../../../packages/cache/workers/aiChat/mediaInputSupport");
 const {
+  getMediaInputProbe,
   getMediaInputState,
   recordMediaInputResult,
   resetMediaInputSupport,
@@ -265,6 +266,7 @@ describe("Telegram 媒体下载与视觉描述适配层", () => {
     })).resolves.toBeNull();
 
     // 观测结果（support）与本次文本结果分开处理：即使这轮已取消，观测仍要落地。
+    await getMediaInputProbe("vision")?.promise;
     expect(mediaInputSupportCache.current?.vision.support).toBe("supported");
     expect(mediaInputSupportCache.current?.vision.nextProbeAt).toBe(0);
   });

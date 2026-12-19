@@ -169,6 +169,8 @@
 - `steadyProfile`：`JSC_GC_LOG_ENV=1`（`BUN_JSC_logGC=1`）有効下で定常ループを回し、GC 停止時間比率と JIT コンパイル階層を測定します。
 - `retained`：プロファイラー介入なしの環境で実 RSS ピーク、`heapUsed` ピーク、および full-GC 後の残存メモリ・オブジェクト数を測定します。
 
+`bun run check:conventions` とホットパスゲートは、`package.json` の `packageManager`、実行中の Bun のバージョンと完全なビルドリビジョンが `hotPathProfileGate.calibration.runtime` と一致することを確認します。ホットパスゲートは測定用の子プロセスを起動する前にこの確認を行います。
+
 全ベンチマーク子プロセス（`perf:hot-path-gate`、`perf:full`、`perf:review`、`perf:disk-transport`、`perf:identity-database`、`perf:join-log`）は、`scripts/perf/childEnvironment.ts` の `perfChildEnvironment` で環境変数を構築します：
 - 親プロセスの環境を継承した上で隔離データ・設定ルートを重ねます。
 - `BUN_INSPECTOR_ENVS` に列挙されたデバッガー接続変数（VS Code ターミナルが注入する `BUN_INSPECT_CONNECT_TO` など）を除去し、子プロセス内の JSC ヒープをメインスレッドの 1 つだけに保ちます。

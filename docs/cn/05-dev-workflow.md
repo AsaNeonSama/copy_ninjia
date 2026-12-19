@@ -158,6 +158,8 @@
 - `steadyProfile`：在开启 `BUN_JSC_logGC=1` 的环境下，高精度测量核心循环中的 GC 暂停时间占比与 JIT 编译层级。
 - `retained`：在无 profiler 侵入的干净环境下，测量真实的物理内存（RSS）峰值、堆内存（heapUsed）波峰以及 full-GC 触发后的残留内存。
 
+`bun run check:conventions` 和热路径门禁都会核对 `package.json` 的 `packageManager`、当前 Bun 版本及完整构建修订与 `hotPathProfileGate.calibration.runtime` 一致。热路径门禁在启动测量子进程前执行此校验。
+
 门禁子进程与全量基准、`perf:review`、`perf:disk-transport`、`perf:identity-database`、`perf:join-log` 的子进程统一经 `scripts/perf/childEnvironment.ts` 的 `perfChildEnvironment` 取环境：继承父进程环境并叠加隔离根等变量，再去掉 `BUN_INSPECTOR_ENVS` 列出的 Bun 调试器接入变量（例如 VS Code 终端注入的 `BUN_INSPECT_CONNECT_TO`），子进程只有主线程一个 JSC 堆。GC 日志里的 `starting` 握手必须恰好一行；出现多个堆时拒绝给出 GC 读数。
 
 ### 门禁指标与分档

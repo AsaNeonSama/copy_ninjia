@@ -128,7 +128,7 @@ export function MessagesView({
           )
           : null}
 
-        {!loading && pageData !== null && pageData.items.length === 0
+        {!loading && pageData?.items.length === 0
           ? <div className="empty">{t.messages.emptyHint}</div>
           : null}
 

@@ -57,7 +57,7 @@ function currentSecrets(): LogRedactionSecrets {
   const agent: AgentDeploymentConfig | null = agentDeploymentConfigCache.current;
   const previous: LoggerSecretsSnapshot | null = loggerSecretsMemo.current;
   if (
-    previous !== null && previous.telegram === telegram &&
+    previous?.telegram === telegram &&
     previous.adDetect === adDetect && previous.agent === agent
   ) return previous;
 

@@ -213,8 +213,7 @@ export function createChatTargetsActions({
       const { selectedChatId, chatTargets }: MiniAppChatsStoreState = get();
       const hasCurrentChatTargets: boolean =
         selectedChatId !== null &&
-        chatTargets !== null &&
-        chatTargets.chatId === selectedChatId;
+        chatTargets?.chatId === selectedChatId;
       set({
         targetsMenuOpen: false,
         activeTargetsModal: kind,

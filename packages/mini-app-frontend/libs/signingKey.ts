@@ -79,10 +79,7 @@ export async function getMiniAppServerSigningPublicKey(): Promise<CryptoKey> {
   const effectiveBase64: string = (
     signingPublicKeyOverride ?? MINI_APP_SERVER_SIGNING_PUBLIC_KEY_BASE64
   ).trim();
-  if (
-    cachedSigningKey !== null &&
-    cachedSigningKey.publicKeyBase64 === effectiveBase64
-  ) {
+  if (cachedSigningKey?.publicKeyBase64 === effectiveBase64) {
     return cachedSigningKey.cryptoKeyPromise;
   }
 

@@ -279,8 +279,7 @@ function JsonCodeEditorView({
 
     const prev: Readonly<AppliedScrollSyncSnapshot> | null = lastScrollSyncRef.current;
     if (
-      prev !== null &&
-      prev.scrollTop === scrollTop &&
+      prev?.scrollTop === scrollTop &&
       prev.scrollLeft === scrollLeft &&
       prev.scrollHeight === scrollHeight &&
       prev.scrollWidth === scrollWidth &&

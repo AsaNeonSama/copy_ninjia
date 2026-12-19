@@ -493,7 +493,7 @@ export function GalleryPage({
           <div className="card gallery-content-card" aria-busy={loading}>
             {!loading && galleryPage !== null && !galleryPage.exists
               ? <div className="empty">{t.gallery.emptyMissingDirHint}</div>
-              : !loading && galleryPage !== null && galleryPage.items.length === 0
+              : !loading && galleryPage?.items.length === 0
                 ? <div className="empty">{t.gallery.emptyGalleryHint}</div>
                 : (
                   <GalleryGridList

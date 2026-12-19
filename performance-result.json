@@ -2,11 +2,11 @@
   "hotPathProfileGate": {
     "calibration": {
       "runtime": {
-        "bunVersion": "1.4.5",
-        "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+        "bunVersion": "1.5.0",
+        "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
         "notes": [
           "热路径校准固定 Bun 版本与完整构建 revision；版本或构建不一致时在创建基准子进程前拒绝比较。",
-          "全部场景于 2026-11-19T14:15:38Z（JST 23:15）至 2026-11-19T14:20:50Z（JST 23:20）之间分 2 轮，每轮每场景交替运行 5 个独立稳态 profile 进程与 5 个 retained 进程，合计各 10 个；复用生产场景和标准预热，逐进程执行 GC、JIT 与内存硬门禁。",
+          "全部场景于 2026-12-19T04:10:02.492Z 至 2026-12-19T04:14:57.162Z 之间分 2 轮，每轮每场景交替运行 5 个独立稳态 profile 进程与 5 个 retained 进程，合计各 10 个；复用生产场景和标准预热，逐进程执行 GC、JIT 与内存硬门禁。",
           "软阈值为本次各场景最慢 median ns/op 的 1.5 倍向上取整，为 VPS 时段性波动留余量；GC、JIT 和内存硬上限单独验收。"
         ]
       },
@@ -19,19 +19,19 @@
         "maxRetainedObjectGrowth": 4096,
         "notes": {
           "minProfileSamples": [
-            "稳态 profile 至少需要的样本数；本次各进程最少观测 65 个样本。"
+            "稳态 profile 至少需要的样本数；本次各进程最少观测 64 个样本。"
           ],
           "maxRssBytes": [
-            "采样峰值与进程生命周期高水位的共同硬上限；本次最高分别为 170209280 和 170471424 字节。"
+            "采样峰值与进程生命周期高水位的共同硬上限；本次最高分别为 148840448 和 148971520 字节。"
           ],
           "maxSampledHeapGrowthBytes": [
-            "正式采样相对预热基线的堆增长上限；本次最高 26552377 字节。"
+            "正式采样相对预热基线的堆增长上限；本次最高 23071372 字节。"
           ],
           "maxRetainedHeapGrowthBytes": [
-            "full GC 后的 JSC 堆增量上限；本次最高 35868 字节。"
+            "full GC 后的 JSC 堆增量上限；本次最高 45120 字节。"
           ],
           "maxRetainedExtraMemoryGrowthBytes": [
-            "full GC 后的 JSC 堆外内存增量上限；本次最高 25164 字节。"
+            "full GC 后的 JSC 堆外内存增量上限；本次最高 33392 字节。"
           ],
           "maxRetainedObjectGrowth": [
             "full GC 后的对象增量上限；本次最高 123 个对象。"
@@ -40,143 +40,143 @@
       },
       "scenarios": {
         "registered-middleware": {
-          "medianNsPerOpReportThreshold": 1022,
+          "medianNsPerOpReportThreshold": 980,
           "measured": {
-            "slowestMedianNsPerOp": 680.9682,
+            "slowestMedianNsPerOp": 653.16365,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 96.28102200000001,
+                "elapsedMs": 98.07428700000003,
                 "pauseCount": 5,
-                "pauseMs": 5.215877,
-                "gcPercent": 5.417346940916352
+                "pauseMs": 6.172504,
+                "gcPercent": 6.293702650114599
               },
               {
-                "elapsedMs": 97.35738300000003,
-                "pauseCount": 6,
-                "pauseMs": 6.123601,
-                "gcPercent": 6.289816767157759
-              },
-              {
-                "elapsedMs": 93.377545,
+                "elapsedMs": 92.371939,
                 "pauseCount": 5,
-                "pauseMs": 4.678167,
-                "gcPercent": 5.0099485909594215
+                "pauseMs": 5.303186999999999,
+                "gcPercent": 5.7411233946274525
               },
               {
-                "elapsedMs": 95.06584900000001,
+                "elapsedMs": 94.08149500000002,
                 "pauseCount": 5,
-                "pauseMs": 5.559484,
-                "gcPercent": 5.848034871071314
+                "pauseMs": 5.631155,
+                "gcPercent": 5.985401273651103
               },
               {
-                "elapsedMs": 109.22882500000003,
-                "pauseCount": 6,
-                "pauseMs": 6.722443999999999,
-                "gcPercent": 6.154459685893351
-              },
-              {
-                "elapsedMs": 91.685248,
-                "pauseCount": 6,
-                "pauseMs": 5.734951,
-                "gcPercent": 6.255042250635564
-              },
-              {
-                "elapsedMs": 95.68812600000001,
+                "elapsedMs": 91.56126,
                 "pauseCount": 5,
-                "pauseMs": 5.702242999999999,
-                "gcPercent": 5.959196023966442
+                "pauseMs": 5.602728,
+                "gcPercent": 6.119103210244157
               },
               {
-                "elapsedMs": 94.425002,
-                "pauseCount": 6,
-                "pauseMs": 5.9141319999999995,
-                "gcPercent": 6.263311490319056
+                "elapsedMs": 93.18207699999999,
+                "pauseCount": 5,
+                "pauseMs": 5.94493,
+                "gcPercent": 6.379907157467633
               },
               {
-                "elapsedMs": 95.62213199999997,
-                "pauseCount": 6,
-                "pauseMs": 6.63385,
-                "gcPercent": 6.937567549738382
+                "elapsedMs": 99.99823199999997,
+                "pauseCount": 5,
+                "pauseMs": 6.066444000000001,
+                "gcPercent": 6.066551256626219
               },
               {
-                "elapsedMs": 93.98803600000002,
-                "pauseCount": 6,
-                "pauseMs": 6.083189,
-                "gcPercent": 6.472301432067374
+                "elapsedMs": 93.94678399999998,
+                "pauseCount": 5,
+                "pauseMs": 6.047129,
+                "gcPercent": 6.436759985312538
+              },
+              {
+                "elapsedMs": 94.04530399999999,
+                "pauseCount": 5,
+                "pauseMs": 6.000544,
+                "gcPercent": 6.380482325837344
+              },
+              {
+                "elapsedMs": 92.21371699999997,
+                "pauseCount": 4,
+                "pauseMs": 5.724227,
+                "gcPercent": 6.207565627139834
+              },
+              {
+                "elapsedMs": 99.512204,
+                "pauseCount": 5,
+                "pauseMs": 6.5067710000000005,
+                "gcPercent": 6.538666352922904
               }
             ],
             "note": "固定 Bun 与输入，预热后在 10 个独立进程中以 JSC logGC 计量正式窗口内的每段暂停。并发 GC 只累计暂停段，不累计后台收集时间。"
           }
         },
         "incoming-message-spine": {
-          "medianNsPerOpReportThreshold": 184,
+          "medianNsPerOpReportThreshold": 172,
           "measured": {
-            "slowestMedianNsPerOp": 122.140225,
+            "slowestMedianNsPerOp": 114.11802,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 142.51716599999997,
+                "elapsedMs": 155.01524999999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 158.30595799999998,
+                "elapsedMs": 148.92976499999997,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 152.69624599999997,
+                "elapsedMs": 143.85992999999996,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 157.22069,
+                "elapsedMs": 146.58007199999997,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 140.071888,
+                "elapsedMs": 172.150019,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 155.12086800000003,
+                "elapsedMs": 153.37006200000002,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 163.526046,
+                "elapsedMs": 147.17706900000002,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 144.85266599999994,
+                "elapsedMs": 148.928136,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 156.89030499999996,
+                "elapsedMs": 152.09601300000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 152.61809,
+                "elapsedMs": 154.83475399999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -188,68 +188,68 @@
         "ai-media-direct-trigger": {
           "medianNsPerOpReportThreshold": 6,
           "measured": {
-            "slowestMedianNsPerOp": 3.59220375,
+            "slowestMedianNsPerOp": 3.388713,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量（2026-12-13T05:55:42Z–05:55:55Z 空载重标）；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 157.44852899999995,
+                "elapsedMs": 179.516237,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 160.61997699999995,
+                "elapsedMs": 162.46776300000005,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 191.75119499999994,
+                "elapsedMs": 180.650422,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 161.579994,
+                "elapsedMs": 175.50820599999997,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 159.56217900000001,
+                "elapsedMs": 176.65789,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 158.25932100000006,
+                "elapsedMs": 162.50093200000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 177.58807200000007,
+                "elapsedMs": 166.79405399999996,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 161.266723,
+                "elapsedMs": 163.631328,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 160.11702599999995,
+                "elapsedMs": 167.344446,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 165.23839500000003,
+                "elapsedMs": 165.97565999999995,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -259,70 +259,70 @@
           }
         },
         "sender-stable-username": {
-          "medianNsPerOpReportThreshold": 22,
+          "medianNsPerOpReportThreshold": 26,
           "measured": {
-            "slowestMedianNsPerOp": 14.135137,
+            "slowestMedianNsPerOp": 16.806658,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 97.30138999999997,
+                "elapsedMs": 93.18461500000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 96.73228499999999,
+                "elapsedMs": 98.60570200000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 114.555004,
+                "elapsedMs": 96.30264799999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 101.83276999999998,
+                "elapsedMs": 100.64928800000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 91.96135900000002,
+                "elapsedMs": 92.97673100000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 100.21280000000002,
+                "elapsedMs": 90.75160299999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 91.64327499999996,
+                "elapsedMs": 97.94817599999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 95.97860699999995,
+                "elapsedMs": 114.32620400000002,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 98.301694,
+                "elapsedMs": 101.31099,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 93.03742,
+                "elapsedMs": 98.64405299999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -332,70 +332,70 @@
           }
         },
         "luck-receipt-fast-path": {
-          "medianNsPerOpReportThreshold": 31,
+          "medianNsPerOpReportThreshold": 27,
           "measured": {
-            "slowestMedianNsPerOp": 20.009086,
+            "slowestMedianNsPerOp": 17.6695535,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 229.41787699999998,
+                "elapsedMs": 255.98651099999995,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 229.433652,
+                "elapsedMs": 255.56697599999995,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 225.35344399999997,
+                "elapsedMs": 236.69186600000006,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 232.011958,
+                "elapsedMs": 249.96153299999997,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 233.14123899999998,
+                "elapsedMs": 251.86891900000006,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 238.00775500000003,
+                "elapsedMs": 241.23933500000004,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 227.039381,
+                "elapsedMs": 244.361737,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 230.62240300000002,
+                "elapsedMs": 233.168427,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 236.61795899999993,
+                "elapsedMs": 236.740111,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 241.79515299999997,
+                "elapsedMs": 247.40324700000002,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -405,70 +405,70 @@
           }
         },
         "ai-activity-window": {
-          "medianNsPerOpReportThreshold": 57,
+          "medianNsPerOpReportThreshold": 58,
           "measured": {
-            "slowestMedianNsPerOp": 37.739652,
+            "slowestMedianNsPerOp": 38.16149,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 115.86079699999999,
+                "elapsedMs": 118.378874,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 119.31816000000003,
+                "elapsedMs": 130.22567700000002,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 118.56662800000004,
+                "elapsedMs": 117.56389899999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 117.13073099999997,
+                "elapsedMs": 120.12045599999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 115.62645500000002,
+                "elapsedMs": 115.622525,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 137.79015800000002,
+                "elapsedMs": 115.17672100000004,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 139.49204299999997,
+                "elapsedMs": 112.39330899999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 112.929285,
+                "elapsedMs": 109.03006400000004,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 120.33891700000004,
+                "elapsedMs": 111.890017,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 114.38862,
+                "elapsedMs": 112.564347,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -478,143 +478,143 @@
           }
         },
         "flood-window-steady": {
-          "medianNsPerOpReportThreshold": 566,
+          "medianNsPerOpReportThreshold": 371,
           "measured": {
-            "slowestMedianNsPerOp": 377.211555,
+            "slowestMedianNsPerOp": 247.02109,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 508.727536,
-                "pauseCount": 41,
-                "pauseMs": 84.38923999999997,
-                "gcPercent": 16.588298062953676
-              },
-              {
-                "elapsedMs": 456.70695100000006,
-                "pauseCount": 55,
-                "pauseMs": 76.52704500000002,
-                "gcPercent": 16.75626894498481
-              },
-              {
-                "elapsedMs": 413.21435299999996,
-                "pauseCount": 36,
-                "pauseMs": 63.576395,
-                "gcPercent": 15.385814780736817
-              },
-              {
-                "elapsedMs": 415.956545,
+                "elapsedMs": 344.83634100000006,
                 "pauseCount": 33,
-                "pauseMs": 64.29431799999999,
-                "gcPercent": 15.456979526551262
+                "pauseMs": 39.083165,
+                "gcPercent": 11.33383009652106
               },
               {
-                "elapsedMs": 432.58416,
-                "pauseCount": 34,
-                "pauseMs": 62.99969999999999,
-                "gcPercent": 14.563570704946754
+                "elapsedMs": 333.456749,
+                "pauseCount": 35,
+                "pauseMs": 37.690965,
+                "gcPercent": 11.303104559446178
               },
               {
-                "elapsedMs": 446.23498099999995,
-                "pauseCount": 44,
-                "pauseMs": 63.130452,
-                "gcPercent": 14.1473561437354
+                "elapsedMs": 332.87541999999996,
+                "pauseCount": 30,
+                "pauseMs": 37.81463700000001,
+                "gcPercent": 11.359996781979282
               },
               {
-                "elapsedMs": 463.57408899999996,
-                "pauseCount": 38,
-                "pauseMs": 75.02235899999998,
-                "gcPercent": 16.183466846008297
+                "elapsedMs": 370.20600699999994,
+                "pauseCount": 33,
+                "pauseMs": 50.895033000000005,
+                "gcPercent": 13.747759906013629
               },
               {
-                "elapsedMs": 430.62573,
+                "elapsedMs": 338.12490500000007,
+                "pauseCount": 26,
+                "pauseMs": 39.365722000000005,
+                "gcPercent": 11.642360978999756
+              },
+              {
+                "elapsedMs": 357.976178,
+                "pauseCount": 24,
+                "pauseMs": 40.597579,
+                "gcPercent": 11.340860508321311
+              },
+              {
+                "elapsedMs": 359.96268799999996,
                 "pauseCount": 40,
-                "pauseMs": 64.190897,
-                "gcPercent": 14.906423961243561
+                "pauseMs": 41.456997,
+                "gcPercent": 11.517026175779641
               },
               {
-                "elapsedMs": 437.37660200000005,
-                "pauseCount": 44,
-                "pauseMs": 61.659356,
-                "gcPercent": 14.097543334062483
+                "elapsedMs": 323.180863,
+                "pauseCount": 21,
+                "pauseMs": 27.399173,
+                "gcPercent": 8.477968882705781
               },
               {
-                "elapsedMs": 445.350891,
-                "pauseCount": 49,
-                "pauseMs": 62.364091999999985,
-                "gcPercent": 14.003360779174907
+                "elapsedMs": 327.084859,
+                "pauseCount": 26,
+                "pauseMs": 45.821043,
+                "gcPercent": 14.008915955354572
+              },
+              {
+                "elapsedMs": 356.786183,
+                "pauseCount": 28,
+                "pauseMs": 37.981543000000016,
+                "gcPercent": 10.645463532426092
               }
             ],
             "note": "固定 Bun 与输入，预热后在 10 个独立进程中以 JSC logGC 计量正式窗口内的每段暂停。并发 GC 只累计暂停段，不累计后台收集时间。"
           }
         },
         "join-timestamp-window": {
-          "medianNsPerOpReportThreshold": 46,
+          "medianNsPerOpReportThreshold": 44,
           "measured": {
-            "slowestMedianNsPerOp": 30.20532,
+            "slowestMedianNsPerOp": 29.244884,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 252.32267599999994,
+                "elapsedMs": 204.03784900000005,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 201.65944499999995,
+                "elapsedMs": 193.378507,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 212.15731799999998,
+                "elapsedMs": 198.60310100000004,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 215.371378,
+                "elapsedMs": 204.35081400000007,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 204.04778800000003,
+                "elapsedMs": 248.36190800000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 205.09608000000003,
+                "elapsedMs": 192.63137800000004,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 200.85174400000005,
+                "elapsedMs": 193.61954499999996,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 188.702377,
+                "elapsedMs": 190.174819,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 191.01302300000003,
+                "elapsedMs": 197.461589,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 228.325801,
+                "elapsedMs": 203.252211,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -626,68 +626,68 @@
         "mention-facts-plain": {
           "medianNsPerOpReportThreshold": 7,
           "measured": {
-            "slowestMedianNsPerOp": 4.295574,
+            "slowestMedianNsPerOp": 4.376514,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 123.39840699999996,
+                "elapsedMs": 120.08999700000004,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 114.175141,
+                "elapsedMs": 111.94102900000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 122.10367199999996,
+                "elapsedMs": 121.589335,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 121.83124399999997,
+                "elapsedMs": 117.27376200000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 113.45619399999998,
+                "elapsedMs": 113.61857900000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 120.71238999999997,
+                "elapsedMs": 124.042595,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 114.79100300000005,
+                "elapsedMs": 124.33305000000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 150.68809400000004,
+                "elapsedMs": 120.45864799999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 123.80890099999999,
+                "elapsedMs": 115.49685100000005,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 119.79681600000004,
+                "elapsedMs": 118.14680700000002,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -699,68 +699,68 @@
         "ad-capacity-reject": {
           "medianNsPerOpReportThreshold": 33,
           "measured": {
-            "slowestMedianNsPerOp": 21.849844,
+            "slowestMedianNsPerOp": 21.608204,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 75.91352800000004,
+                "elapsedMs": 70.77714900000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 76.12543200000005,
+                "elapsedMs": 69.95233099999996,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 73.62444600000003,
+                "elapsedMs": 76.99467500000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 72.49900100000002,
+                "elapsedMs": 73.61122,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 76.034019,
+                "elapsedMs": 76.45178600000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 73.43312600000002,
+                "elapsedMs": 74.50288999999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 71.36052999999998,
+                "elapsedMs": 74.24762099999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 72.09051299999999,
+                "elapsedMs": 74.79703,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 71.86788000000001,
+                "elapsedMs": 77.87254800000005,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 73.13833299999999,
+                "elapsedMs": 77.19106599999998,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -770,70 +770,70 @@
           }
         },
         "identity-permission-read": {
-          "medianNsPerOpReportThreshold": 92,
+          "medianNsPerOpReportThreshold": 66,
           "measured": {
-            "slowestMedianNsPerOp": 60.77135,
+            "slowestMedianNsPerOp": 43.837780333333335,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 1338.1378049999998,
+                "elapsedMs": 892.2334709999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1254.122954,
+                "elapsedMs": 921.371775,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1253.244479,
+                "elapsedMs": 895.797208,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1265.325021,
+                "elapsedMs": 908.0651099999999,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1236.397117,
+                "elapsedMs": 865.937955,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1258.190896,
+                "elapsedMs": 913.176021,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1213.793843,
+                "elapsedMs": 874.3458370000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1263.006632,
+                "elapsedMs": 882.6560720000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1272.046856,
+                "elapsedMs": 882.676501,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1265.90275,
+                "elapsedMs": 926.476579,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -843,216 +843,216 @@
           }
         },
         "buffered-message-build": {
-          "medianNsPerOpReportThreshold": 351,
+          "medianNsPerOpReportThreshold": 292,
           "measured": {
-            "slowestMedianNsPerOp": 233.6485,
+            "slowestMedianNsPerOp": 194.28584,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 865.2553350000001,
-                "pauseCount": 82,
-                "pauseMs": 68.79490799999999,
-                "gcPercent": 7.950821591871489
+                "elapsedMs": 658.543015,
+                "pauseCount": 43,
+                "pauseMs": 42.778006,
+                "gcPercent": 6.49585600721921
               },
               {
-                "elapsedMs": 845.287053,
-                "pauseCount": 82,
-                "pauseMs": 67.790005,
-                "gcPercent": 8.019761424170305
+                "elapsedMs": 671.8338389999999,
+                "pauseCount": 43,
+                "pauseMs": 44.95236400000001,
+                "gcPercent": 6.690994318909264
               },
               {
-                "elapsedMs": 855.026074,
-                "pauseCount": 82,
-                "pauseMs": 69.133123,
-                "gcPercent": 8.085498805501924
+                "elapsedMs": 667.991839,
+                "pauseCount": 43,
+                "pauseMs": 43.803747,
+                "gcPercent": 6.557527269431206
               },
               {
-                "elapsedMs": 875.4934229999999,
-                "pauseCount": 82,
-                "pauseMs": 85.28116199999998,
-                "gcPercent": 9.740925489511072
+                "elapsedMs": 687.755796,
+                "pauseCount": 43,
+                "pauseMs": 45.43811899999999,
+                "gcPercent": 6.60672280252219
               },
               {
-                "elapsedMs": 871.5541529999999,
-                "pauseCount": 82,
-                "pauseMs": 71.70127599999998,
-                "gcPercent": 8.226829710258977
+                "elapsedMs": 689.054007,
+                "pauseCount": 43,
+                "pauseMs": 46.55376300000002,
+                "gcPercent": 6.756184932830675
               },
               {
-                "elapsedMs": 840.01818,
-                "pauseCount": 82,
-                "pauseMs": 67.660146,
-                "gcPercent": 8.054604961049773
+                "elapsedMs": 676.8012309999999,
+                "pauseCount": 43,
+                "pauseMs": 43.105303,
+                "gcPercent": 6.368975265649303
               },
               {
-                "elapsedMs": 846.7125000000001,
-                "pauseCount": 82,
-                "pauseMs": 69.726484,
-                "gcPercent": 8.234965705596645
+                "elapsedMs": 675.1313799999999,
+                "pauseCount": 43,
+                "pauseMs": 45.397425,
+                "gcPercent": 6.724235659139412
               },
               {
-                "elapsedMs": 855.962673,
-                "pauseCount": 82,
-                "pauseMs": 70.36090400000002,
-                "gcPercent": 8.220090223490391
+                "elapsedMs": 651.3553790000001,
+                "pauseCount": 43,
+                "pauseMs": 41.60053799999999,
+                "gcPercent": 6.386765096477386
               },
               {
-                "elapsedMs": 837.8293570000001,
-                "pauseCount": 82,
-                "pauseMs": 66.48001400000003,
-                "gcPercent": 7.934791666651998
+                "elapsedMs": 663.9547830000001,
+                "pauseCount": 43,
+                "pauseMs": 42.605500000000006,
+                "gcPercent": 6.41692794311868
               },
               {
-                "elapsedMs": 849.105467,
-                "pauseCount": 82,
-                "pauseMs": 66.804902,
-                "gcPercent": 7.867680117056648
+                "elapsedMs": 671.815407,
+                "pauseCount": 43,
+                "pauseMs": 44.04084200000001,
+                "gcPercent": 6.555497468667015
               }
             ],
             "note": "固定 Bun 与输入，预热后在 10 个独立进程中以 JSC logGC 计量正式窗口内的每段暂停。并发 GC 只累计暂停段，不累计后台收集时间。"
           }
         },
         "temporary-whitelist-activity": {
-          "medianNsPerOpReportThreshold": 65,
+          "medianNsPerOpReportThreshold": 64,
           "measured": {
-            "slowestMedianNsPerOp": 42.68116,
+            "slowestMedianNsPerOp": 42.129857,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 294.90572199999997,
-                "pauseCount": 9,
-                "pauseMs": 8.195247,
-                "gcPercent": 2.7789379413940303
+                "elapsedMs": 311.78563599999995,
+                "pauseCount": 41,
+                "pauseMs": 39.289986000000006,
+                "gcPercent": 12.601602339371404
               },
               {
-                "elapsedMs": 294.1242950000001,
-                "pauseCount": 9,
-                "pauseMs": 9.071259000000001,
-                "gcPercent": 3.084158348768842
+                "elapsedMs": 291.79345500000005,
+                "pauseCount": 40,
+                "pauseMs": 37.50471699999999,
+                "gcPercent": 12.853172803344744
               },
               {
-                "elapsedMs": 304.610339,
-                "pauseCount": 9,
-                "pauseMs": 8.593409000000001,
-                "gcPercent": 2.821115339752142
+                "elapsedMs": 300.07965,
+                "pauseCount": 40,
+                "pauseMs": 34.427603,
+                "gcPercent": 11.47282163252323
               },
               {
-                "elapsedMs": 293.03099100000003,
-                "pauseCount": 9,
-                "pauseMs": 8.304207,
-                "gcPercent": 2.8339005958588177
+                "elapsedMs": 301.026641,
+                "pauseCount": 40,
+                "pauseMs": 36.591283,
+                "gcPercent": 12.155496562844084
               },
               {
-                "elapsedMs": 298.77375500000005,
-                "pauseCount": 9,
-                "pauseMs": 8.822939,
-                "gcPercent": 2.953050210183287
+                "elapsedMs": 290.94215,
+                "pauseCount": 40,
+                "pauseMs": 37.35453499999999,
+                "gcPercent": 12.839162355815404
               },
               {
-                "elapsedMs": 290.97495899999996,
-                "pauseCount": 9,
-                "pauseMs": 8.158554,
-                "gcPercent": 2.803868081307987
+                "elapsedMs": 283.020106,
+                "pauseCount": 40,
+                "pauseMs": 32.855062000000004,
+                "gcPercent": 11.608737790522913
               },
               {
-                "elapsedMs": 300.972457,
-                "pauseCount": 9,
-                "pauseMs": 8.198016,
-                "gcPercent": 2.723842600653654
+                "elapsedMs": 276.77789300000006,
+                "pauseCount": 40,
+                "pauseMs": 33.063347,
+                "gcPercent": 11.945804862384724
               },
               {
-                "elapsedMs": 296.76417200000003,
-                "pauseCount": 9,
-                "pauseMs": 8.481943,
-                "gcPercent": 2.858142525371964
+                "elapsedMs": 296.132244,
+                "pauseCount": 40,
+                "pauseMs": 35.602311,
+                "gcPercent": 12.022436503064489
               },
               {
-                "elapsedMs": 288.403273,
-                "pauseCount": 9,
-                "pauseMs": 8.39932,
-                "gcPercent": 2.9123525238217387
+                "elapsedMs": 278.729082,
+                "pauseCount": 40,
+                "pauseMs": 35.879987,
+                "gcPercent": 12.872710211128954
               },
               {
-                "elapsedMs": 313.79608899999994,
-                "pauseCount": 9,
-                "pauseMs": 8.766852,
-                "gcPercent": 2.7938053746743803
+                "elapsedMs": 292.55311600000005,
+                "pauseCount": 41,
+                "pauseMs": 37.711051000000005,
+                "gcPercent": 12.89032621344563
               }
             ],
             "note": "固定 Bun 与输入，预热后在 10 个独立进程中以 JSC logGC 计量正式窗口内的每段暂停。并发 GC 只累计暂停段，不累计后台收集时间。"
           }
         },
         "pending-verification-lookup": {
-          "medianNsPerOpReportThreshold": 22,
+          "medianNsPerOpReportThreshold": 25,
           "measured": {
-            "slowestMedianNsPerOp": 14.12966645,
+            "slowestMedianNsPerOp": 16.01945675,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 1891.314325,
+                "elapsedMs": 2239.610361,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1871.6357440000002,
+                "elapsedMs": 2025.59893,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1935.9016920000001,
+                "elapsedMs": 1841.7828610000001,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1790.3788790000003,
+                "elapsedMs": 1845.304148,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1990.5030780000002,
+                "elapsedMs": 1888.618853,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 2164.811905,
+                "elapsedMs": 2101.931854,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1847.684777,
+                "elapsedMs": 1870.201466,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 2132.249687,
+                "elapsedMs": 1805.092719,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1810.900775,
+                "elapsedMs": 1923.3851210000003,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
               },
               {
-                "elapsedMs": 1838.2177310000002,
+                "elapsedMs": 1779.504409,
                 "pauseCount": 0,
                 "pauseMs": 0,
                 "gcPercent": 0
@@ -1062,146 +1062,146 @@
           }
         },
         "mini-app-status-route": {
-          "medianNsPerOpReportThreshold": 12832,
+          "medianNsPerOpReportThreshold": 10897,
           "measured": {
-            "slowestMedianNsPerOp": 8554.613,
+            "slowestMedianNsPerOp": 7264.1746,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 1675.952194,
-                "pauseCount": 141,
-                "pauseMs": 127.96773800000001,
-                "gcPercent": 7.635524357922111
+                "elapsedMs": 1675.9222049999998,
+                "pauseCount": 105,
+                "pauseMs": 123.21305600000002,
+                "gcPercent": 7.351955576004797
               },
               {
-                "elapsedMs": 1679.570338,
-                "pauseCount": 141,
-                "pauseMs": 125.77767499999996,
-                "gcPercent": 7.488681608284033
+                "elapsedMs": 1569.8466569999998,
+                "pauseCount": 105,
+                "pauseMs": 113.666145,
+                "gcPercent": 7.240589040538373
               },
               {
-                "elapsedMs": 1701.222909,
-                "pauseCount": 141,
-                "pauseMs": 126.98621399999992,
-                "gcPercent": 7.46440771095917
+                "elapsedMs": 1624.67781,
+                "pauseCount": 105,
+                "pauseMs": 115.63351200000004,
+                "gcPercent": 7.117319587198649
               },
               {
-                "elapsedMs": 1723.6921180000002,
-                "pauseCount": 141,
-                "pauseMs": 130.92259700000002,
-                "gcPercent": 7.59547459971619
+                "elapsedMs": 1709.5960810000001,
+                "pauseCount": 105,
+                "pauseMs": 128.44036000000003,
+                "gcPercent": 7.512906787015501
               },
               {
-                "elapsedMs": 1791.6580790000003,
-                "pauseCount": 141,
-                "pauseMs": 129.73791000000003,
-                "gcPercent": 7.2412203824298995
+                "elapsedMs": 1656.5105399999998,
+                "pauseCount": 105,
+                "pauseMs": 115.66968299999999,
+                "gcPercent": 6.98273148325395
               },
               {
-                "elapsedMs": 1756.0105400000002,
-                "pauseCount": 141,
-                "pauseMs": 134.773373,
-                "gcPercent": 7.674975174123953
+                "elapsedMs": 1698.814561,
+                "pauseCount": 104,
+                "pauseMs": 121.21012600000003,
+                "gcPercent": 7.134982756955545
               },
               {
-                "elapsedMs": 1652.452435,
-                "pauseCount": 141,
-                "pauseMs": 122.89001200000003,
-                "gcPercent": 7.436825980410143
+                "elapsedMs": 1654.7335289999999,
+                "pauseCount": 105,
+                "pauseMs": 127.07155499999998,
+                "gcPercent": 7.679276014718378
               },
               {
-                "elapsedMs": 1661.9661709999998,
-                "pauseCount": 141,
-                "pauseMs": 126.06671600000003,
-                "gcPercent": 7.585396032709022
+                "elapsedMs": 1630.7804690000003,
+                "pauseCount": 105,
+                "pauseMs": 119.552228,
+                "gcPercent": 7.330982328560129
               },
               {
-                "elapsedMs": 1649.0732389999998,
-                "pauseCount": 141,
-                "pauseMs": 123.49876699999997,
-                "gcPercent": 7.488980118001902
+                "elapsedMs": 1686.5166379999998,
+                "pauseCount": 106,
+                "pauseMs": 127.26540999999996,
+                "gcPercent": 7.54605125929389
               },
               {
-                "elapsedMs": 1837.9122859999998,
-                "pauseCount": 141,
-                "pauseMs": 142.27117599999997,
-                "gcPercent": 7.740912179744795
+                "elapsedMs": 1645.138993,
+                "pauseCount": 105,
+                "pauseMs": 123.67725200000001,
+                "gcPercent": 7.517738776251838
               }
             ],
             "note": "固定 Bun 与输入，预热后在 10 个独立进程中以 JSC logGC 计量正式窗口内的每段暂停。并发 GC 只累计暂停段，不累计后台收集时间。"
           }
         },
         "mini-app-frontend-render": {
-          "medianNsPerOpReportThreshold": 859,
+          "medianNsPerOpReportThreshold": 887,
           "measured": {
-            "slowestMedianNsPerOp": 572.35463,
+            "slowestMedianNsPerOp": 590.959875,
             "processes": 10
           },
-          "note": "Bun 1.4.5 固定场景与输入，独立 retained 进程分别完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
+          "note": "Bun 1.5.0 固定场景与输入，独立 retained 进程完成预热与稳态测量；软阈值为最慢中位数乘 1.5 向上取整。",
           "gc": {
             "samples": [
               {
-                "elapsedMs": 785.5801479999999,
-                "pauseCount": 41,
-                "pauseMs": 36.89853,
-                "gcPercent": 4.696978417025885
+                "elapsedMs": 846.6306969999999,
+                "pauseCount": 37,
+                "pauseMs": 41.25738299999999,
+                "gcPercent": 4.873126281174754
               },
               {
-                "elapsedMs": 808.0356019999999,
-                "pauseCount": 41,
-                "pauseMs": 37.483148,
-                "gcPercent": 4.638799071133008
+                "elapsedMs": 853.7961919999999,
+                "pauseCount": 37,
+                "pauseMs": 40.980290999999994,
+                "gcPercent": 4.79977439393405
               },
               {
-                "elapsedMs": 795.486919,
-                "pauseCount": 41,
-                "pauseMs": 36.896436,
-                "gcPercent": 4.6382203300567415
+                "elapsedMs": 841.8980159999999,
+                "pauseCount": 37,
+                "pauseMs": 45.350666000000004,
+                "gcPercent": 5.386717290945607
               },
               {
-                "elapsedMs": 787.832372,
-                "pauseCount": 41,
-                "pauseMs": 36.36640699999999,
-                "gcPercent": 4.61600821348326
+                "elapsedMs": 831.403963,
+                "pauseCount": 37,
+                "pauseMs": 40.69316100000001,
+                "gcPercent": 4.894511309900986
               },
               {
-                "elapsedMs": 801.671405,
-                "pauseCount": 41,
-                "pauseMs": 38.00276000000001,
-                "gcPercent": 4.740441004004628
+                "elapsedMs": 867.008454,
+                "pauseCount": 37,
+                "pauseMs": 43.04604899999999,
+                "gcPercent": 4.964893802523405
               },
               {
-                "elapsedMs": 785.6645639999999,
-                "pauseCount": 41,
-                "pauseMs": 36.212669,
-                "gcPercent": 4.609176824220368
+                "elapsedMs": 837.661547,
+                "pauseCount": 37,
+                "pauseMs": 42.66699899999999,
+                "gcPercent": 5.093584533372401
               },
               {
-                "elapsedMs": 803.7360769999999,
-                "pauseCount": 41,
-                "pauseMs": 39.757162,
-                "gcPercent": 4.946544411493427
+                "elapsedMs": 833.6081999999999,
+                "pauseCount": 37,
+                "pauseMs": 39.92052599999999,
+                "gcPercent": 4.788883554648335
               },
               {
-                "elapsedMs": 803.863989,
-                "pauseCount": 41,
-                "pauseMs": 37.73781899999998,
-                "gcPercent": 4.694552749768715
+                "elapsedMs": 829.5716050000001,
+                "pauseCount": 37,
+                "pauseMs": 40.144620999999994,
+                "gcPercent": 4.839199022488239
               },
               {
-                "elapsedMs": 820.0669670000001,
-                "pauseCount": 41,
-                "pauseMs": 39.366085000000005,
-                "gcPercent": 4.800350042632555
+                "elapsedMs": 913.370135,
+                "pauseCount": 37,
+                "pauseMs": 46.017207,
+                "gcPercent": 5.038177321179874
               },
               {
-                "elapsedMs": 802.6450879999999,
-                "pauseCount": 41,
-                "pauseMs": 37.147459999999995,
-                "gcPercent": 4.628130235315163
+                "elapsedMs": 839.2689660000001,
+                "pauseCount": 37,
+                "pauseMs": 40.20667599999999,
+                "gcPercent": 4.790678272262004
               }
             ],
             "note": "固定 Bun 与输入，预热后在 10 个独立进程中以 JSC logGC 计量正式窗口内的每段暂停。并发 GC 只累计暂停段，不累计后台收集时间。"
@@ -1217,9 +1217,9 @@
       ]
     },
     "lastRun": {
-      "recordedAt": "2026-12-13T05:57:51.973Z",
-      "bunVersion": "1.4.5",
-      "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "recordedAt": "2026-12-19T04:16:37.007Z",
+      "bunVersion": "1.5.0",
+      "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
       "availableCpuCount": 4,
       "thresholds": {
         "maxGcPausePercent": 30,
@@ -1234,22 +1234,22 @@
       "softReportThresholds": {
         "maxGcPausePercent": 25,
         "medianNsPerOpByScenario": {
-          "registered-middleware": 1022,
-          "incoming-message-spine": 184,
+          "registered-middleware": 980,
+          "incoming-message-spine": 172,
           "ai-media-direct-trigger": 6,
-          "sender-stable-username": 22,
-          "luck-receipt-fast-path": 31,
-          "ai-activity-window": 57,
-          "flood-window-steady": 566,
-          "join-timestamp-window": 46,
+          "sender-stable-username": 26,
+          "luck-receipt-fast-path": 27,
+          "ai-activity-window": 58,
+          "flood-window-steady": 371,
+          "join-timestamp-window": 44,
           "mention-facts-plain": 7,
           "ad-capacity-reject": 33,
-          "identity-permission-read": 92,
-          "buffered-message-build": 351,
-          "temporary-whitelist-activity": 65,
-          "pending-verification-lookup": 22,
-          "mini-app-status-route": 12832,
-          "mini-app-frontend-render": 859
+          "identity-permission-read": 66,
+          "buffered-message-build": 292,
+          "temporary-whitelist-activity": 64,
+          "pending-verification-lookup": 25,
+          "mini-app-status-route": 10897,
+          "mini-app-frontend-render": 887
         }
       },
       "softLatencyReports": [],
@@ -1258,354 +1258,354 @@
         {
           "scenario": "registered-middleware",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 6.602737365105791,
-          "maxSampledRssBytes": 125521920,
-          "maxProcessPeakRssBytes": 125652992,
-          "maxSampledHeapUsedGrowthBytes": 63980,
-          "maxRetainedHeapGrowthBytes": 23998,
-          "maxRetainedExtraMemoryGrowthBytes": 19070,
-          "maxRetainedObjectGrowth": 94,
-          "minProfileSamples": 65,
-          "minFtlPercentDiagnostic": 89.393939,
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+          "maxGcPercent": 7.292222288780241,
+          "maxSampledRssBytes": 117194752,
+          "maxProcessPeakRssBytes": 117194752,
+          "maxSampledHeapUsedGrowthBytes": 71132,
+          "maxRetainedHeapGrowthBytes": 43646,
+          "maxRetainedExtraMemoryGrowthBytes": 32174,
+          "maxRetainedObjectGrowth": 117,
+          "minProfileSamples": 66,
+          "minFtlPercentDiagnostic": 88.235294,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 50000,
           "maxRetainedWarmupIterations": 10000,
-          "minMedianOpsPerSecondDiagnostic": 1600840.6334334286,
-          "minMedianNsPerOpDiagnostic": 614.13965,
-          "maxMedianNsPerOpDiagnostic": 624.6718
+          "minMedianOpsPerSecondDiagnostic": 1502178.6096375573,
+          "minMedianNsPerOpDiagnostic": 635.95875,
+          "maxMedianNsPerOpDiagnostic": 665.6998
         },
         {
           "scenario": "incoming-message-spine",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 112680960,
-          "maxProcessPeakRssBytes": 112680960,
-          "maxSampledHeapUsedGrowthBytes": 18192,
-          "maxRetainedHeapGrowthBytes": 21617,
-          "maxRetainedExtraMemoryGrowthBytes": 11873,
-          "maxRetainedObjectGrowth": 111,
-          "minProfileSamples": 96,
-          "minFtlPercentDiagnostic": 96.907216,
+          "maxSampledRssBytes": 94801920,
+          "maxProcessPeakRssBytes": 101494784,
+          "maxSampledHeapUsedGrowthBytes": 0,
+          "maxRetainedHeapGrowthBytes": 25143,
+          "maxRetainedExtraMemoryGrowthBytes": 14279,
+          "maxRetainedObjectGrowth": 113,
+          "minProfileSamples": 94,
+          "minFtlPercentDiagnostic": 97.894737,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 440000,
           "maxRetainedWarmupIterations": 40000,
-          "minMedianOpsPerSecondDiagnostic": 8536363.628603306,
-          "minMedianNsPerOpDiagnostic": 98.442735,
-          "maxMedianNsPerOpDiagnostic": 117.1459
+          "minMedianOpsPerSecondDiagnostic": 9391878.673457246,
+          "minMedianNsPerOpDiagnostic": 101.13356,
+          "maxMedianNsPerOpDiagnostic": 106.47497
         },
         {
           "scenario": "ai-media-direct-trigger",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 113950720,
-          "maxProcessPeakRssBytes": 115048448,
-          "maxSampledHeapUsedGrowthBytes": 29009,
-          "maxRetainedHeapGrowthBytes": 24360,
-          "maxRetainedExtraMemoryGrowthBytes": 14168,
+          "maxSampledRssBytes": 105295872,
+          "maxProcessPeakRssBytes": 105295872,
+          "maxSampledHeapUsedGrowthBytes": 24801,
+          "maxRetainedHeapGrowthBytes": 25052,
+          "maxRetainedExtraMemoryGrowthBytes": 14188,
           "maxRetainedObjectGrowth": 113,
-          "minProfileSamples": 147,
-          "minFtlPercentDiagnostic": 98.666667,
+          "minProfileSamples": 157,
+          "minFtlPercentDiagnostic": 98.089172,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 17600000,
           "maxRetainedWarmupIterations": 1600000,
-          "minMedianOpsPerSecondDiagnostic": 271306670.91894656,
-          "minMedianNsPerOpDiagnostic": 2.882527375,
-          "maxMedianNsPerOpDiagnostic": 3.685865875
+          "minMedianOpsPerSecondDiagnostic": 263194447.5972946,
+          "minMedianNsPerOpDiagnostic": 2.889887625,
+          "maxMedianNsPerOpDiagnostic": 3.79947225
         },
         {
           "scenario": "sender-stable-username",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 96927744,
-          "maxProcessPeakRssBytes": 97824768,
+          "maxSampledRssBytes": 86265856,
+          "maxProcessPeakRssBytes": 87224320,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29824,
-          "maxRetainedExtraMemoryGrowthBytes": 20528,
-          "maxRetainedObjectGrowth": 99,
-          "minProfileSamples": 84,
-          "minFtlPercentDiagnostic": 97.619048,
+          "maxRetainedHeapGrowthBytes": 30052,
+          "maxRetainedExtraMemoryGrowthBytes": 19908,
+          "maxRetainedObjectGrowth": 100,
+          "minProfileSamples": 87,
+          "minFtlPercentDiagnostic": 97.727273,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 72510448.0304567,
-          "minMedianNsPerOpDiagnostic": 13.210121,
-          "maxMedianNsPerOpDiagnostic": 13.791116
+          "minMedianOpsPerSecondDiagnostic": 68800907.51149043,
+          "minMedianNsPerOpDiagnostic": 12.855678,
+          "maxMedianNsPerOpDiagnostic": 14.534692
         },
         {
           "scenario": "luck-receipt-fast-path",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 96940032,
-          "maxProcessPeakRssBytes": 98095104,
+          "maxSampledRssBytes": 85159936,
+          "maxProcessPeakRssBytes": 86425600,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29558,
-          "maxRetainedExtraMemoryGrowthBytes": 20038,
+          "maxRetainedHeapGrowthBytes": 30052,
+          "maxRetainedExtraMemoryGrowthBytes": 19908,
           "maxRetainedObjectGrowth": 100,
-          "minProfileSamples": 205,
-          "minFtlPercentDiagnostic": 98.611111,
+          "minProfileSamples": 212,
+          "minFtlPercentDiagnostic": 98.148148,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 4400000,
           "maxRetainedWarmupIterations": 400000,
-          "minMedianOpsPerSecondDiagnostic": 61632759.66074248,
-          "minMedianNsPerOpDiagnostic": 15.9854715,
-          "maxMedianNsPerOpDiagnostic": 16.2251375
+          "minMedianOpsPerSecondDiagnostic": 54877224.28365467,
+          "minMedianNsPerOpDiagnostic": 16.0572325,
+          "maxMedianNsPerOpDiagnostic": 18.222496
         },
         {
           "scenario": "ai-activity-window",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 101367808,
-          "maxProcessPeakRssBytes": 102744064,
+          "maxSampledRssBytes": 89583616,
+          "maxProcessPeakRssBytes": 92524544,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 30041,
-          "maxRetainedExtraMemoryGrowthBytes": 20756,
-          "maxRetainedObjectGrowth": 99,
-          "minProfileSamples": 104,
-          "minFtlPercentDiagnostic": 98.076923,
+          "maxRetainedHeapGrowthBytes": 30171,
+          "maxRetainedExtraMemoryGrowthBytes": 20037,
+          "maxRetainedObjectGrowth": 100,
+          "minProfileSamples": 102,
+          "minFtlPercentDiagnostic": 98.058252,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 1100000,
           "maxRetainedWarmupIterations": 100000,
-          "minMedianOpsPerSecondDiagnostic": 27412666.943827003,
-          "minMedianNsPerOpDiagnostic": 31.866904,
-          "maxMedianNsPerOpDiagnostic": 36.479486
+          "minMedianOpsPerSecondDiagnostic": 26494795.282930233,
+          "minMedianNsPerOpDiagnostic": 30.507654,
+          "maxMedianNsPerOpDiagnostic": 37.743262
         },
         {
           "scenario": "flood-window-steady",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 15.91727547010861,
-          "maxSampledRssBytes": 155856896,
-          "maxProcessPeakRssBytes": 156217344,
-          "maxSampledHeapUsedGrowthBytes": 22177052,
-          "maxRetainedHeapGrowthBytes": 23678,
-          "maxRetainedExtraMemoryGrowthBytes": 14718,
-          "maxRetainedObjectGrowth": 96,
-          "minProfileSamples": 278,
-          "minFtlPercentDiagnostic": 99.283154,
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+          "maxGcPercent": 13.403565861475894,
+          "maxSampledRssBytes": 147431424,
+          "maxProcessPeakRssBytes": 147431424,
+          "maxSampledHeapUsedGrowthBytes": 22567106,
+          "maxRetainedHeapGrowthBytes": 26060,
+          "maxRetainedExtraMemoryGrowthBytes": 15928,
+          "maxRetainedObjectGrowth": 100,
+          "minProfileSamples": 294,
+          "minFtlPercentDiagnostic": 98.717949,
           "minProductionProbeDfgCompiles": 2,
           "maxProductionProbeReoptRetriesDiagnostic": 1,
           "maxProfileWarmupIterations": 440000,
           "maxRetainedWarmupIterations": 40000,
-          "minMedianOpsPerSecondDiagnostic": 4628204.7425214,
-          "minMedianNsPerOpDiagnostic": 202.729095,
-          "maxMedianNsPerOpDiagnostic": 216.0665
+          "minMedianOpsPerSecondDiagnostic": 4259240.550150769,
+          "minMedianNsPerOpDiagnostic": 221.73024,
+          "maxMedianNsPerOpDiagnostic": 234.78364
         },
         {
           "scenario": "join-timestamp-window",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 100564992,
-          "maxProcessPeakRssBytes": 101892096,
+          "maxSampledRssBytes": 88690688,
+          "maxProcessPeakRssBytes": 89833472,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29680,
-          "maxRetainedExtraMemoryGrowthBytes": 19696,
+          "maxRetainedHeapGrowthBytes": 30372,
+          "maxRetainedExtraMemoryGrowthBytes": 19738,
           "maxRetainedObjectGrowth": 109,
-          "minProfileSamples": 187,
-          "minFtlPercentDiagnostic": 97.927461,
+          "minProfileSamples": 177,
+          "minFtlPercentDiagnostic": 98.387097,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 33756165.31042271,
-          "minMedianNsPerOpDiagnostic": 28.287364,
-          "maxMedianNsPerOpDiagnostic": 29.624218
+          "minMedianOpsPerSecondDiagnostic": 34007222.726020336,
+          "minMedianNsPerOpDiagnostic": 27.566057,
+          "maxMedianNsPerOpDiagnostic": 29.405518
         },
         {
           "scenario": "mention-facts-plain",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 98177024,
-          "maxProcessPeakRssBytes": 98885632,
+          "maxSampledRssBytes": 85594112,
+          "maxProcessPeakRssBytes": 86736896,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 28385,
-          "maxRetainedExtraMemoryGrowthBytes": 19089,
-          "maxRetainedObjectGrowth": 99,
-          "minProfileSamples": 101,
-          "minFtlPercentDiagnostic": 98.130841,
+          "maxRetainedHeapGrowthBytes": 30058,
+          "maxRetainedExtraMemoryGrowthBytes": 19914,
+          "maxRetainedObjectGrowth": 100,
+          "minProfileSamples": 103,
+          "minFtlPercentDiagnostic": 98.058252,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 239366960.56142086,
-          "minMedianNsPerOpDiagnostic": 4.127175,
-          "maxMedianNsPerOpDiagnostic": 4.177686
+          "minMedianOpsPerSecondDiagnostic": 233075730.2670512,
+          "minMedianNsPerOpDiagnostic": 3.907304,
+          "maxMedianNsPerOpDiagnostic": 4.290451
         },
         {
           "scenario": "ad-capacity-reject",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 108425216,
-          "maxProcessPeakRssBytes": 108425216,
+          "maxSampledRssBytes": 99262464,
+          "maxProcessPeakRssBytes": 99262464,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 27189,
-          "maxRetainedExtraMemoryGrowthBytes": 17669,
-          "maxRetainedObjectGrowth": 100,
-          "minProfileSamples": 64,
-          "minFtlPercentDiagnostic": 96.923077,
+          "maxRetainedHeapGrowthBytes": 24702,
+          "maxRetainedExtraMemoryGrowthBytes": 17842,
+          "maxRetainedObjectGrowth": 75,
+          "minProfileSamples": 72,
+          "minFtlPercentDiagnostic": 97.222222,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 1100000,
           "maxRetainedWarmupIterations": 100000,
-          "minMedianOpsPerSecondDiagnostic": 50380351.50169721,
-          "minMedianNsPerOpDiagnostic": 19.441094,
-          "maxMedianNsPerOpDiagnostic": 19.849008
+          "minMedianOpsPerSecondDiagnostic": 37588504.95405219,
+          "minMedianNsPerOpDiagnostic": 20.584496,
+          "maxMedianNsPerOpDiagnostic": 26.603878
         },
         {
           "scenario": "identity-permission-read",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 103428096,
-          "maxProcessPeakRssBytes": 104824832,
+          "maxSampledRssBytes": 91987968,
+          "maxProcessPeakRssBytes": 93720576,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29499,
-          "maxRetainedExtraMemoryGrowthBytes": 19525,
-          "maxRetainedObjectGrowth": 109,
-          "minProfileSamples": 762,
-          "minFtlPercentDiagnostic": 99.606815,
+          "maxRetainedHeapGrowthBytes": 28542,
+          "maxRetainedExtraMemoryGrowthBytes": 19566,
+          "maxRetainedObjectGrowth": 96,
+          "minProfileSamples": 816,
+          "minFtlPercentDiagnostic": 99.632803,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 6600000,
           "maxRetainedWarmupIterations": 600000,
-          "minMedianOpsPerSecondDiagnostic": 25465355.60603506,
-          "minMedianNsPerOpDiagnostic": 38.01799666666667,
-          "maxMedianNsPerOpDiagnostic": 39.26903733333333
+          "minMedianOpsPerSecondDiagnostic": 24979116.625863556,
+          "minMedianNsPerOpDiagnostic": 38.78206633333333,
+          "maxMedianNsPerOpDiagnostic": 40.033441333333336
         },
         {
           "scenario": "buffered-message-build",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 6.090167024497491,
-          "maxSampledRssBytes": 108335104,
-          "maxProcessPeakRssBytes": 110120960,
-          "maxSampledHeapUsedGrowthBytes": 41025,
-          "maxRetainedHeapGrowthBytes": 30823,
-          "maxRetainedExtraMemoryGrowthBytes": 20871,
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+          "maxGcPercent": 6.795902311356435,
+          "maxSampledRssBytes": 98930688,
+          "maxProcessPeakRssBytes": 99065856,
+          "maxSampledHeapUsedGrowthBytes": 37253,
+          "maxRetainedHeapGrowthBytes": 31821,
+          "maxRetainedExtraMemoryGrowthBytes": 21245,
           "maxRetainedObjectGrowth": 105,
-          "minProfileSamples": 598,
-          "minFtlPercentDiagnostic": 75.626043,
+          "minProfileSamples": 599,
+          "minFtlPercentDiagnostic": 77.666667,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 1100000,
           "maxRetainedWarmupIterations": 100000,
-          "minMedianOpsPerSecondDiagnostic": 5588495.701580589,
-          "minMedianNsPerOpDiagnostic": 173.800488,
-          "maxMedianNsPerOpDiagnostic": 178.93903
+          "minMedianOpsPerSecondDiagnostic": 5338879.332710129,
+          "minMedianNsPerOpDiagnostic": 174.60618,
+          "maxMedianNsPerOpDiagnostic": 187.305226
         },
         {
           "scenario": "temporary-whitelist-activity",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 13.36561354220422,
-          "maxSampledRssBytes": 109666304,
-          "maxProcessPeakRssBytes": 111026176,
-          "maxSampledHeapUsedGrowthBytes": 16329,
-          "maxRetainedHeapGrowthBytes": 26045,
-          "maxRetainedExtraMemoryGrowthBytes": 16509,
-          "maxRetainedObjectGrowth": 104,
-          "minProfileSamples": 225,
-          "minFtlPercentDiagnostic": 98.672566,
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+          "maxGcPercent": 12.418351785984163,
+          "maxSampledRssBytes": 97226752,
+          "maxProcessPeakRssBytes": 99659776,
+          "maxSampledHeapUsedGrowthBytes": 16061,
+          "maxRetainedHeapGrowthBytes": 24999,
+          "maxRetainedExtraMemoryGrowthBytes": 14616,
+          "maxRetainedObjectGrowth": 105,
+          "minProfileSamples": 256,
+          "minFtlPercentDiagnostic": 98.837209,
           "minProductionProbeDfgCompiles": 1,
           "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 2200000,
           "maxRetainedWarmupIterations": 200000,
-          "minMedianOpsPerSecondDiagnostic": 25675300.8509796,
-          "minMedianNsPerOpDiagnostic": 34.911973,
-          "maxMedianNsPerOpDiagnostic": 38.947937
+          "minMedianOpsPerSecondDiagnostic": 27490794.501280285,
+          "minMedianNsPerOpDiagnostic": 36.015217,
+          "maxMedianNsPerOpDiagnostic": 36.375813
         },
         {
           "scenario": "pending-verification-lookup",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
           "maxGcPercent": 0,
-          "maxSampledRssBytes": 97075200,
-          "maxProcessPeakRssBytes": 98590720,
+          "maxSampledRssBytes": 86523904,
+          "maxProcessPeakRssBytes": 87674880,
           "maxSampledHeapUsedGrowthBytes": 0,
-          "maxRetainedHeapGrowthBytes": 29036,
-          "maxRetainedExtraMemoryGrowthBytes": 19837,
-          "maxRetainedObjectGrowth": 92,
-          "minProfileSamples": 1714,
-          "minFtlPercentDiagnostic": 99.830795,
+          "maxRetainedHeapGrowthBytes": 29896,
+          "maxRetainedExtraMemoryGrowthBytes": 19850,
+          "maxRetainedObjectGrowth": 94,
+          "minProfileSamples": 1646,
+          "minFtlPercentDiagnostic": 99.767307,
           "minProductionProbeDfgCompiles": 1,
-          "maxProductionProbeReoptRetriesDiagnostic": 1,
+          "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 44000000,
           "maxRetainedWarmupIterations": 4000000,
-          "minMedianOpsPerSecondDiagnostic": 77315382.60860439,
-          "minMedianNsPerOpDiagnostic": 12.17359265,
-          "maxMedianNsPerOpDiagnostic": 12.93403675
+          "minMedianOpsPerSecondDiagnostic": 74856940.43328208,
+          "minMedianNsPerOpDiagnostic": 12.56368115,
+          "maxMedianNsPerOpDiagnostic": 13.35881475
         },
         {
           "scenario": "mini-app-status-route",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 7.74722530463625,
-          "maxSampledRssBytes": 110268416,
-          "maxProcessPeakRssBytes": 117940224,
-          "maxSampledHeapUsedGrowthBytes": 500186,
-          "maxRetainedHeapGrowthBytes": 26773,
-          "maxRetainedExtraMemoryGrowthBytes": 16486,
-          "maxRetainedObjectGrowth": 114,
-          "minProfileSamples": 1436,
-          "minFtlPercentDiagnostic": 41.127349,
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+          "maxGcPercent": 7.314166137912906,
+          "maxSampledRssBytes": 105558016,
+          "maxProcessPeakRssBytes": 109457408,
+          "maxSampledHeapUsedGrowthBytes": 394897,
+          "maxRetainedHeapGrowthBytes": 30024,
+          "maxRetainedExtraMemoryGrowthBytes": 19448,
+          "maxRetainedObjectGrowth": 111,
+          "minProfileSamples": 1435,
+          "minFtlPercentDiagnostic": 44.011142,
           "minProductionProbeDfgCompiles": 1,
-          "maxProductionProbeReoptRetriesDiagnostic": 1,
+          "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 120000,
           "maxRetainedWarmupIterations": 60000,
-          "minMedianOpsPerSecondDiagnostic": 128355.45603082667,
-          "minMedianNsPerOpDiagnostic": 7197.3122,
-          "maxMedianNsPerOpDiagnostic": 7790.864766666667
+          "minMedianOpsPerSecondDiagnostic": 137190.00597695698,
+          "minMedianNsPerOpDiagnostic": 7122.079766666667,
+          "maxMedianNsPerOpDiagnostic": 7289.1607
         },
         {
           "scenario": "mini-app-frontend-render",
           "repeats": 3,
-          "bunVersion": "1.4.5",
-          "bunRevision": "a7733435cf40429e3b35c36072769df2052b80f1",
-          "maxGcPercent": 4.573704395881446,
-          "maxSampledRssBytes": 118853632,
-          "maxProcessPeakRssBytes": 119246848,
-          "maxSampledHeapUsedGrowthBytes": 25184,
-          "maxRetainedHeapGrowthBytes": 36228,
-          "maxRetainedExtraMemoryGrowthBytes": 25554,
+          "bunVersion": "1.5.0",
+          "bunRevision": "9749a871ac9f4fec0bc51eea60116890314e5e37",
+          "maxGcPercent": 5.052937307476012,
+          "maxSampledRssBytes": 108335104,
+          "maxProcessPeakRssBytes": 108466176,
+          "maxSampledHeapUsedGrowthBytes": 25369,
+          "maxRetainedHeapGrowthBytes": 36980,
+          "maxRetainedExtraMemoryGrowthBytes": 25581,
           "maxRetainedObjectGrowth": 123,
-          "minProfileSamples": 726,
-          "minFtlPercentDiagnostic": 69.606513,
+          "minProfileSamples": 762,
+          "minFtlPercentDiagnostic": 69.348659,
           "minProductionProbeDfgCompiles": 1,
-          "maxProductionProbeReoptRetriesDiagnostic": 1,
+          "maxProductionProbeReoptRetriesDiagnostic": 0,
           "maxProfileWarmupIterations": 440000,
           "maxRetainedWarmupIterations": 40000,
-          "minMedianOpsPerSecondDiagnostic": 1849987.2531253293,
-          "minMedianNsPerOpDiagnostic": 534.94048,
-          "maxMedianNsPerOpDiagnostic": 540.544265
+          "minMedianOpsPerSecondDiagnostic": 1724873.6937520735,
+          "minMedianNsPerOpDiagnostic": 565.647655,
+          "maxMedianNsPerOpDiagnostic": 579.752595
         }
       ]
     }

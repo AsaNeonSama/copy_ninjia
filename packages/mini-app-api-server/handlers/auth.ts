@@ -239,8 +239,7 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
       const lastConsumed: Readonly<MiniAppConsumedTotpStep> | null =
         miniAppLastConsumedTotpStepHolder.current;
       const isReplayedStep: boolean =
-        lastConsumed !== null &&
-        lastConsumed.secret === totpRecord.secret &&
+        lastConsumed?.secret === totpRecord.secret &&
         totpCounter <= lastConsumed.counter;
       verified =
         !isReplayedStep &&

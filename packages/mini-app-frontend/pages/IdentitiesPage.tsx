@@ -274,7 +274,7 @@ export function IdentitiesPage(): React.JSX.Element {
               )
               : null}
 
-            {!loadingList && blocklistPage !== null && blocklistPage.items.length === 0
+            {!loadingList && blocklistPage?.items.length === 0
               ? (
                 <div className="empty">
                   {debouncedQuery.length > 0

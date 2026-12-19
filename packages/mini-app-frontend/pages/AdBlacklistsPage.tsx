@@ -424,7 +424,7 @@ export function AdBlacklistsPage({
           )
           : null}
 
-        {!loadingList && activePage !== null && activePage.items.length === 0
+        {!loadingList && activePage?.items.length === 0
           ? (
             <div className="empty">
               {debouncedQuery.length > 0

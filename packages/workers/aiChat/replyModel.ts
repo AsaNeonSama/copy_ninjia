@@ -66,8 +66,7 @@ function buildReplySystemPrompt(toolset: ReplyToolset): string {
   const functionSearch: boolean = toolset.searchWeb !== null;
   const slot: ReplySystemPromptSlot | null = replySystemPromptSlot.current;
   if (
-    slot !== null &&
-    slot.persona === persona &&
+    slot?.persona === persona &&
     slot.actionInstruction === actionInstruction &&
     slot.functionSearch === functionSearch
   ) {

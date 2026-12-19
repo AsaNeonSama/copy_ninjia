@@ -86,9 +86,9 @@ test("自动重试按截止退避，连续失败达到上限后停止自动提�
     expect(storageWriteRetry.failures).toBe(1);
     // 第 n 次失败后按 n 个提交间隔退避，截止前一毫秒不重试。
     for (let failures: number = 1; failures < STORAGE_WRITE_MAX_FAILURES; failures++) {
-      jest.advanceTimersByTime(IDENTITY_WRITE_FLUSH_INTERVAL_MS * failures - 1);
+      await jest.advanceTimersByTimeAsync(IDENTITY_WRITE_FLUSH_INTERVAL_MS * failures - 1);
       expect(storageWriteRetry.failures).toBe(failures);
-      jest.advanceTimersByTime(1);
+      await jest.advanceTimersByTimeAsync(1);
       expect(storageWriteRetry.failures).toBe(failures + 1);
     }
     expect(fatalCount).toBe(1); expect(storageWriteFlushTimer.current).toBeNull();

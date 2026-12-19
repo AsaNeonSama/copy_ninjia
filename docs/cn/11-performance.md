@@ -10,12 +10,14 @@
 
 ---
 
-本页记录的性能基准数据由 `bun run perf:full -- --write-doc` 自动测算并生成，每次发版时会重新执行并整体替换数据区块。
+下方的全量基准数据由 `bun run perf:full -- --write-doc` 自动测算并生成，每次发版时会重新执行并整体替换数据区块。
 **请勿手动编辑下方标记之间的内容**，发布时中、英、日三份文档由脚本统一同步覆盖。
 
 执行该命令时，**结构化报告全文**会被同步写入项目根目录下的 `performance-result.json` 的 `fullSuite.lastRun` 节点（包含硬件环境、测试分区、逐项平均耗时与变异系数）。文档内的基准数据区块与该 JSON 数据由 `--write-doc` 参数原子写入。
 
 全量基准测试仅在发版前或接到明确指令时按需执行，不包含在常规的 `bun run check` 持续集成门禁中；针对生产热路径的 GC 垃圾回收、物理驻留内存（RSS）与 JIT 编译硬门禁，由 `bun run perf:hot-path-gate` 命令独立保障，详见 [05 开发流程与质量门禁](05-dev-workflow.md)。
+
+最近一次热路径门禁于 2026-12-19 04:16 UTC 在 Bun 1.5.0（`9749a871a`）上通过，延迟与 GC 软告警均为 0。校准覆盖 16 个场景，每个场景分别在 10 个独立子进程中测量稳态剖析和留存内存。校准与门禁实测结果见 [`performance-result.json`](../../performance-result.json) 的 `hotPathProfileGate`。
 
 专项测试场景以及 `bun run perf:disk-transport` 的测量边界与复现步骤，请参阅 [05 开发流程与质量门禁](05-dev-workflow.md#专项场景与传输压力验证)。专项测试输出与热路径门禁数据独立记录，不会覆盖下方的全量基准区块。
 
