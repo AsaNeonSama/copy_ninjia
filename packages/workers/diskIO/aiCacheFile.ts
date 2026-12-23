@@ -20,7 +20,6 @@ import {
 } from "../../consts/diskIO/appendOnly";
 import { AI_CACHE_FILE_PATH, AI_CACHE_MEMORY_DIR } from "../../consts/paths";
 import { atomicWriteTextSync, removeOrphanedTempFiles } from "../../libs/atomicFile";
-import { isPendingWithin } from "../../libs/clockWindow";
 import { listOptionalDirectory } from "../../libs/fileAccess";
 import { formatLogTimestamp, getDateKey } from "../../libs/time";
 import type { AiCacheDocument, AiCacheRow, AiCacheSummary } from "../../types/aiCache";
@@ -29,6 +28,7 @@ import type { AppendOnlyFileState } from "../../types/diskIO/storage";
 import {
   appendToAppendOnlyFile,
   inspectRepairableAppendOnlyFile,
+  runWithAppendOnlyReopenBackoff,
   serializeDayFileEntry,
 } from "./appendOnlyDayFile";
 import type { RepairableAppendOnlyInspection } from "./appendOnlyDayFile";
@@ -141,8 +141,8 @@ export async function handleAiCacheUsageMessage(message: AiCacheUsageDiskMessage
 }
 
 /**
- * 把缓冲里的记录一次追加到文件末尾。游标失效时先重新探测；上一次失败仍在退避窗口内
- * （按 libs/clockWindow.ts 的 isPendingWithin，时钟回拨超过窗口即视为结束）或本次失败时
+ * 把缓冲里的记录一次追加到文件末尾。游标失效时先重新探测；上一次失败仍在单调时钟退避窗口内
+ * （经 `runWithAppendOnlyReopenBackoff` 按 `performance.now()` 判定）或本次失败时
  * 丢弃这一批并返回 false。
  * @returns 缓冲为空或全部记录追加成功时返回 true，退避跳过或写盘失败时返回 false。
  */
@@ -151,27 +151,24 @@ export async function flushAiCacheBuffer(): Promise<boolean> {
   if (aiCacheBuffer.texts.length === 0) return true;
   const texts: string[] = aiCacheBuffer.texts;
   aiCacheBuffer.texts = [];
-  const now: number = Date.now();
-  if (aiCacheFileState.current === null && isPendingWithin(aiCacheReopenState.retryAt, now, LOG_REOPEN_RETRY_MS)) return false;
-  try {
-    if (aiCacheFileState.current === null) {
-      mkdirSync(AI_CACHE_MEMORY_DIR, { recursive: true });
-      aiCacheFileState.current = publishInspection(await inspectAiCacheFile());
-    }
-    await appendToAppendOnlyFile({
-      path: AI_CACHE_FILE_PATH,
-      state: aiCacheFileState.current,
-      chunk: texts.join(",\n"),
-      repair: true,
-    });
-    aiCacheReopenState.retryAt = 0;
-    return true;
-  } catch (error: unknown) {
-    aiCacheFileState.current = null;
-    aiCacheReopenState.retryAt = now + LOG_REOPEN_RETRY_MS;
-    console.error("[diskIOWorker] AI cache usage flush failed:", error);
-    return false;
-  }
+  return runWithAppendOnlyReopenBackoff({
+    fileState: aiCacheFileState,
+    reopenState: aiCacheReopenState,
+    retryDelayMs: LOG_REOPEN_RETRY_MS,
+    failureMessage: "[diskIOWorker] AI cache usage flush failed:",
+    run: async (): Promise<void> => {
+      if (aiCacheFileState.current === null) {
+        mkdirSync(AI_CACHE_MEMORY_DIR, { recursive: true });
+        aiCacheFileState.current = publishInspection(await inspectAiCacheFile());
+      }
+      await appendToAppendOnlyFile({
+        path: AI_CACHE_FILE_PATH,
+        state: aiCacheFileState.current,
+        chunk: texts.join(",\n"),
+        repair: true,
+      });
+    },
+  });
 }
 
 /**

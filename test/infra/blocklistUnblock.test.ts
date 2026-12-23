@@ -133,7 +133,7 @@ describe("SQLite 黑名单主线程最终值", () => {
   test("黑名单写入容量已满时 blockUser 先拒绝且保持临时免检进度不变", () => {
     const now: number = Date.now();
     const activity = {
-      adBypass: true,
+      adBypass: true as const,
       adBypassGrantedAt: now,
       qualifiedDays: 7,
       sendCount: 8,

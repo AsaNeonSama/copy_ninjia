@@ -5,7 +5,10 @@ import {
 import { invalidInput } from "../../libs/inputValidation";
 import { MAX_EPOCH_MILLISECONDS } from "../../consts/time";
 import { getDayIndex } from "../../libs/time";
-import type { TemporaryAdBypassActivity } from "../../types/states/temporaryAdBypass";
+import type {
+  RawTemporaryAdBypassActivity,
+  TemporaryAdBypassActivity,
+} from "../../types/states/temporaryAdBypass";
 
 /**
  * 校验时间戳为日历 API 支持范围内的非负安全整数毫秒值。
@@ -23,11 +26,12 @@ function assertTimestamp(value: number, source: string, path: string): void {
  * 严格校验临时广告免检关系列；存在但不一致的计数或时间一律拒绝。
  * @param value 待校验的临时广告免检活跃度记录。
  * @param source 来源标识，用于构造致命错误诊断。
+ * @returns 校验通过后将 `value` 收窄为合法的 `TemporaryAdBypassActivity` 判别联合。
  */
 export function assertTemporaryAdBypassActivity(
-  value: Readonly<TemporaryAdBypassActivity>,
+  value: Readonly<RawTemporaryAdBypassActivity>,
   source: string
-): void {
+): asserts value is Readonly<TemporaryAdBypassActivity> {
   if (typeof value.adBypass !== "boolean") {
     return invalidInput(source, "$.ad_bypass", "a boolean");
   }

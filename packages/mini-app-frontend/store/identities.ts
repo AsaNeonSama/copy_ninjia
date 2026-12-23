@@ -1,8 +1,7 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { fetchMiniAppBlocklist } from "../api/blocklist";
-import { requestMiniAppPreparedPicker } from "../api/pickerPrepare";
-import { fetchMiniAppWhitelist } from "../api/whitelist";
+import { fetchMiniAppBlocklist, fetchMiniAppWhitelist } from "../api/identities";
+import { requestMiniAppPreparedPicker } from "../api/picker";
 import { MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
@@ -118,6 +117,8 @@ export interface MiniAppIdentitiesStoreState {
   readonly setBlocklistPageSize: (pageSize: number) => void;
   /** 中止未完成的 Telegram 原生选择器结果轮询并作废未触发的选择器回调（供页面卸载清理使用）。 */
   readonly cancelPendingPicker: () => void;
+  /** 卸载组件时作废在途分页请求并取消挂起的原生选择器会话。 */
+  readonly dispose: () => void;
 }
 
 /** 一个 `IdentitiesPage` 实例独占的状态仓库。 */
@@ -220,10 +221,13 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         }
         const list: MiniAppIdentitySubTabKey = get().subTab;
         const prepareEpoch: number = pickerController.captureEpoch();
+        const prepareSignal: AbortSignal = pickerController.beginPrepare();
         set({ busyAction: true, preparingPickerMode: subjectKind });
         try {
           const prepared: Extract<PrepareMiniAppPickerResult, { readonly ok: true }> =
-            await requestMiniAppPreparedPicker(list, subjectKind);
+            await requestMiniAppPreparedPicker(list, subjectKind, {
+              signal: prepareSignal,
+            });
           if (pickerController.captureEpoch() !== prepareEpoch) {
             return;
           }
@@ -238,11 +242,14 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
           });
         } catch (error: unknown) {
           if (pickerController.captureEpoch() !== prepareEpoch) {
-            notifyMiniAppIfAuthError(error);
+            if (!prepareSignal.aborted) {
+              notifyMiniAppIfAuthError(error);
+            }
             return;
           }
           notify(errorMessage(error), undefined, error);
         } finally {
+          pickerController.endPrepare(prepareSignal);
           set({ busyAction: false, preparingPickerMode: null });
         }
       };
@@ -474,6 +481,12 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         },
 
         cancelPendingPicker: (): void => {
+          pickerController.cancel();
+        },
+
+        dispose: (): void => {
+          requestSeq += 1;
+          clampedFollowUpKey = null;
           pickerController.cancel();
         },
       };

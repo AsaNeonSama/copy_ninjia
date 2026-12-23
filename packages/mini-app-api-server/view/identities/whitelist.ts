@@ -214,12 +214,10 @@ export async function setWhitelistEntryMembership({
     return {
       ok: true,
       changed,
-      duplicate: enabled ? !changed : false,
+      duplicate: false,
       id,
       message: enabled
-        ? changed
-          ? "WHITELIST_ADDED"
-          : "WHITELIST_DUPLICATE"
+        ? "WHITELIST_ADDED"
         : changed
           ? "WHITELIST_REMOVED"
           : "WHITELIST_NOT_FOUND",

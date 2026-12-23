@@ -178,11 +178,15 @@ function pumpDiskIODiagnostics(worker: Worker): void {
  * 单批 ACK 窗口使 Worker mailbox 中同一时刻只有一个批次。越界消息释放引用并合并为后续一条汇总日志。
  *
  * @param message 待入队的诊断日志消息。
+ * @param precomputedBytes 可选的已统计 JSON UTF-8 字节数，省略时现场计算。
  * @returns 恒返回 `true`，表示消息已被此边界接管（入队或计入有界丢弃统计）。
  */
-export function enqueueDiskIODiagnostic(message: DiskDiagnosticMessage): boolean {
+export function enqueueDiskIODiagnostic(
+  message: DiskDiagnosticMessage,
+  precomputedBytes?: number
+): boolean {
   enqueueDiskIODiagnosticDropSummary();
-  const serializedBytes: number = jsonSerializedBytes(message);
+  const serializedBytes: number = precomputedBytes ?? jsonSerializedBytes(message);
   if (!diskIORuntime.diagnosticQueue.enqueue(message, serializedBytes)) {
     recordDroppedDiskIODiagnostic(serializedBytes);
   }

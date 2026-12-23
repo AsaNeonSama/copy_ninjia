@@ -27,6 +27,7 @@ import type {
   AdCandidateEntry,
   AdDetectedEvent,
   AdMessageBundle,
+  AdPendingDeleteEntry,
   AdSampleMessage,
   AdSampleMessageType,
   AdVerdict,
@@ -59,8 +60,8 @@ interface DisposalMessageIdsParams {
   readonly judged: readonly AdCandidateEntry[];
   /** 消息束内当前保留的候选条目列表。 */
   readonly current: readonly AdCandidateEntry[];
-  /** 因束内容量淘汰转存的待删消息 ID 列表。 */
-  readonly evictedIds: readonly number[];
+  /** 因束内容量淘汰转存的待删消息记录列表。 */
+  readonly evictedIds: readonly AdPendingDeleteEntry[];
   /** 消息 ID 上界；缺省不限制上界。 */
   readonly messageIdThrough?: number;
 }
@@ -195,7 +196,8 @@ function disposalMessageIds({
   const seen: Set<number> = new Set<number>();
   appendDisposalEntryIds({ entries: judged, seen, ids, messageIdThrough });
   appendDisposalEntryIds({ entries: current, seen, ids, messageIdThrough });
-  for (const messageId of evictedIds) {
+  for (const entry of evictedIds) {
+    const messageId: number = entry.messageId;
     if (messageId > messageIdThrough || seen.has(messageId)) continue;
     seen.add(messageId);
     ids.push(messageId);
@@ -204,7 +206,7 @@ function disposalMessageIds({
 }
 
 /**
- * 删除刚处置发送者在处置抑制窗口内发出的尾随消息，以及已拉黑频道身份的消息（见 states/adDetectAdmission.ts 与 docs/cn/04-invariants.md）。
+ * 删除刚处置发送者在处置抑制窗口内发出的尾随消息，以及已拉黑频道身份的消息（见 states/adDetect.ts 与 docs/cn/04-invariants.md）。
  *
  * @param chatId 目标群 ID。
  * @param messageId 待删除的尾随消息 ID。

@@ -23,6 +23,7 @@ import {
   pendingAiMemoryDeletes,
   pendingAiMemoryTeardowns,
   postPurgeAiMemoryPersistRevisions,
+  purgedAiMemoryChats,
 } from "../cache/main/aiChat";
 import { AI_MEMORY_FLUSH_TIMEOUT_MS } from "../consts/lifecycle";
 import { pendingStickerCatalogRevisions } from "../cache/main/stickers";
@@ -89,6 +90,7 @@ export function finishAiMemoryTeardown(chatId: number): void {
     return;
   }
   if (!teardown.workerSettled || pendingAiMemoryDeletes.has(chatId) || aiMemoryDeleteWaiters.has(chatId)) return;
+  purgedAiMemoryChats.delete(chatId);
   forgetAiMemoryRevisionCounter(chatId);
   pendingAiMemoryTeardowns.delete(chatId);
 }

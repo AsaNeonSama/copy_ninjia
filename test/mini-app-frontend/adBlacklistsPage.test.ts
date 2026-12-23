@@ -43,10 +43,8 @@ import {
   flushUntil,
   yieldImmediate,
 } from "./helpers/fakeTimerFlush";
-import {
-  AdBlacklistsPage,
-  buildAdBlacklistPackUrl,
-} from "../../packages/mini-app-frontend/pages/AdBlacklistsPage";
+import { buildAdBlacklistPackUrl } from "../../packages/mini-app-frontend/libs/adBlacklistPackInput";
+import { AdBlacklistsPage } from "../../packages/mini-app-frontend/pages/AdBlacklistsPage";
 import { AdBlacklistsSvgIcon, TabSvgIcon } from "../../packages/mini-app-frontend/resource";
 import {
   createAdBlacklistsStore,

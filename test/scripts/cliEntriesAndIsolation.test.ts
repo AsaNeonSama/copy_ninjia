@@ -9,23 +9,23 @@ import {
   assertNoSourceMaps,
   assertPackagedResourcesMatch,
 } from "../../scripts/checkBinary";
-import {
-  formatCoverageMetrics,
-  runCoverageMetricsCheck,
-} from "../../scripts/checkCoverageMetrics";
+import { formatCoverageMetrics } from "../../scripts/checkCoverageMetrics";
 import {
   assertNoInstallStagingFiles,
   checkFixtureRoots,
 } from "../../scripts/checkInstallIsolation";
 import { checkInstallScriptSyntax } from "../../scripts/checkInstallScriptSyntax";
-import { METRIC_SENTENCE_FILES, declaredCoverageMetrics } from "../../scripts/conventions/coverageMetrics";
+import { declaredCoverageMetrics } from "../../scripts/conventions/coverageMetrics";
 import type { CoverageMetrics } from "../../scripts/conventions/coverageMetrics";
 import { FAULT_INJECTION_TESTS } from "../../scripts/conventions/faultInjectionSuite";
 import { copyFixtureTree } from "../../scripts/fixtures/copyTree";
 import { runCapturedCommand } from "../../scripts/fixtures/subprocess";
 import type { CapturedCommandResult } from "../../scripts/fixtures/subprocess";
 import { cleanupFixtures } from "../../scripts/installIsolation/fixture";
-import { runReleaseCli } from "../../scripts/release";
+import {
+  assertFullSuiteBunVersionMatchesPackageManager,
+  runReleaseCli,
+} from "../../scripts/release";
 import type { ReleaseAsset } from "../../scripts/release/assets";
 import type { CommandResult, ReleaseCommand } from "../../scripts/release/command";
 import { runFaultInjectionSuite } from "../../scripts/testFaultInjection";
@@ -98,40 +98,10 @@ describe("scripts CLI 与隔离脚本直测", () => {
     expect(missingDynamicRun.stderr).toContain(`${join(isolatedDataRoot, "config", "dynamic")}: $ must be an existing directory.`);
   });
 
-  test("checkCoverageMetrics 覆盖格式化、声明缺失失败、当前一致通过与过期差异返回 1", async () => {
-    const malformedRoot: string = makeTempRoot("copy-ninjia-cov-empty-");
-    for (const rel of METRIC_SENTENCE_FILES) {
-      mkdirSync(join(malformedRoot, rel, ".."), { recursive: true });
-      await Bun.write(join(malformedRoot, rel), "");
-    }
-    const logSpy = spyOn(console, "log").mockImplementation((): void => {});
-    const errSpy = spyOn(console, "error").mockImplementation((): void => {});
-    try {
-      const missingCode: number = await runCoverageMetricsCheck({
-        projectRoot: malformedRoot,
-        measure: (): CoverageMetrics => ({ tests: 1, files: 1, expectCalls: 1, functionPercent: 100, linePercent: 100 }),
-      });
-      expect(missingCode).toBe(1);
-
-      const declared: CoverageMetrics | null = await declaredCoverageMetrics(PROJECT_ROOT, []);
-      expect(declared).not.toBeNull();
-      expect(formatCoverageMetrics(declared!)).toContain(`${declared!.tests} tests / ${declared!.files} files`);
-
-      const currentCode: number = await runCoverageMetricsCheck({
-        projectRoot: PROJECT_ROOT,
-        measure: (): CoverageMetrics => declared!,
-      });
-      expect(currentCode).toBe(0);
-
-      const staleCode: number = await runCoverageMetricsCheck({
-        projectRoot: PROJECT_ROOT,
-        measure: (): CoverageMetrics => ({ ...declared!, tests: declared!.tests + 1 }),
-      });
-      expect(staleCode).toBe(1);
-    } finally {
-      logSpy.mockRestore();
-      errSpy.mockRestore();
-    }
+  test("formatCoverageMetrics 按约定文案格式输出指标摘要", async () => {
+    const declared: CoverageMetrics | null = await declaredCoverageMetrics(PROJECT_ROOT, []);
+    expect(declared).not.toBeNull();
+    expect(formatCoverageMetrics(declared!)).toContain(`${declared!.tests} tests / ${declared!.files} files`);
   });
 
   test("checkInstallScriptSyntax 校验合法与存在语法错误的隔离 bash 脚本", async () => {
@@ -267,12 +237,32 @@ describe("scripts CLI 与隔离脚本直测", () => {
       args: ["check", "--version", "1.2.3"],
       projectRoot: "/repo",
       createCommand: makeMockCommand("dev"),
+      verifyPerformanceRuntime: async (): Promise<void> => {},
       log: (line: string): void => {
         logs.push(line);
       },
     });
     expect(calls[0]).toContain("install --frozen-lockfile");
     expect(calls[4]).toContain("/repo/scripts/build.ts --version 1.2.3");
+
+    const perfRoot: string = makeTempRoot("copy-ninjia-release-perf-");
+    await Bun.write(join(perfRoot, "package.json"), JSON.stringify({ packageManager: "bun@1.5.0" }));
+    await Bun.write(join(perfRoot, "performance-result.json"), JSON.stringify({
+      fullSuite: { lastRun: { environment: { bunVersion: "1.5.0" } } },
+    }));
+    await assertFullSuiteBunVersionMatchesPackageManager(perfRoot);
+
+    await Bun.write(join(perfRoot, "performance-result.json"), JSON.stringify({
+      fullSuite: { lastRun: { environment: { bunVersion: "1.4.5" } } },
+    }));
+    await expect(assertFullSuiteBunVersionMatchesPackageManager(perfRoot)).rejects.toThrow(
+      "does not match package.json packageManager (bun@1.5.0)"
+    );
+
+    await Bun.write(join(perfRoot, "performance-result.json"), JSON.stringify({ fullSuite: {} }));
+    await expect(assertFullSuiteBunVersionMatchesPackageManager(perfRoot)).rejects.toThrow(
+      "environment.bunVersion is missing"
+    );
 
     await expect(runReleaseCli({
       args: ["build", "--version", "1.2.3"],

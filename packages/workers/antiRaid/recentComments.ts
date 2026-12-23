@@ -2,6 +2,7 @@
  * 频道评论区留言的暂存：评论先到、入群更新后到时的关联缓冲，供
  * verificationEvents.ts 的 handleJoinEvent/handleTrackedMessageEvent 消费。
  */
+import { isRecordedWithinExclusive } from "../../libs/clockWindow";
 import { verificationKey } from "../../libs/verificationKey";
 import {
   recentChannelComments,
@@ -56,17 +57,6 @@ export function rememberRecentComment({
 }
 
 /**
- * 判断评论观察时刻是否仍在关联窗口 `[0, COMMENT_JOIN_CORRELATE_MS)` 内。
- * @param observedAt 评论观察毫秒时间戳。
- * @param now 基准毫秒时间戳。
- * @returns 在关联窗口内时返回 true，否则返回 false。
- */
-function isCommentInWindow(observedAt: number, now: number): boolean {
-  const age: number = now - observedAt;
-  return age >= 0 && age < COMMENT_JOIN_CORRELATE_MS;
-}
-
-/**
  * 消费（取出并删除）某人最近暂存的评论区留言，没有则返回 undefined。
  * @param chatId 群组 ID。
  * @param userId 成员 ID。
@@ -78,7 +68,7 @@ export function takeRecentComment(chatId: number, userId: number, now: number = 
   const entry: RecentChannelComment | undefined = recentChannelComments.get(key);
   if (!entry) return undefined;
   recentChannelComments.delete(key);
-  if (!isCommentInWindow(entry.observedAt, now)) return undefined;
+  if (!isRecordedWithinExclusive(entry.observedAt, now, COMMENT_JOIN_CORRELATE_MS)) return undefined;
   return { messageId: entry.messageId, observedAt: entry.observedAt };
 }
 
@@ -94,7 +84,10 @@ export function sweepRecentComments(now: number = Date.now(), discardFuture: boo
   let deleted: number = 0;
   let minObservedAt: number = Number.POSITIVE_INFINITY;
   recentChannelComments.forEach((entry: RecentChannelComment, key: string): void => {
-    if (!isCommentInWindow(entry.observedAt, now) && (discardFuture || entry.observedAt <= now)) {
+    if (
+      !isRecordedWithinExclusive(entry.observedAt, now, COMMENT_JOIN_CORRELATE_MS) &&
+      (discardFuture || entry.observedAt <= now)
+    ) {
       recentChannelComments.delete(key);
       deleted++;
     } else if (entry.observedAt < minObservedAt) {

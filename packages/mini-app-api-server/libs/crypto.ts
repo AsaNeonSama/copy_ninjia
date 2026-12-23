@@ -1,9 +1,11 @@
+import { miniAppRouteAadCache } from "../../cache/main/miniApp";
 import { MINI_APP_SHA256_HEX_PATTERN } from "../../consts/miniApp/auth";
 import {
   MINI_APP_AES_GCM_ALGORITHM,
   MINI_APP_AES_GCM_IV_BYTES,
   MINI_APP_AES_GCM_TAG_BITS,
   MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH,
+  MINI_APP_ROUTE_AAD_CACHE_MAX_ENTRIES,
   MINI_APP_SESSION_KEY_BITS,
 } from "../../consts/miniAppCrypto";
 import { isPlainRecord } from "../../libs/record";
@@ -326,6 +328,40 @@ export function parseMiniAppEncryptedEnvelope(
 }
 
 /**
+ * 读取或缓存指定 AAD 文本对应的 UTF-8 字节数组（调用方不得原地改写返回视图）。
+ * @param aadText 规范化 AAD 文本。
+ * @returns UTF-8 编码的 AAD 字节数组。
+ */
+export function cachedMiniAppAadBytes(aadText: string): Uint8Array<ArrayBuffer> {
+  const cached: Uint8Array<ArrayBuffer> | undefined = miniAppRouteAadCache.get(aadText);
+  if (cached !== undefined) return cached;
+  const encoded: Uint8Array<ArrayBuffer> = UTF8_ENCODER.encode(aadText);
+  if (miniAppRouteAadCache.size < MINI_APP_ROUTE_AAD_CACHE_MAX_ENTRIES) {
+    miniAppRouteAadCache.set(aadText, encoded);
+  }
+  return encoded;
+}
+
+/**
+ * 使用调用方已切分好的 `{ iv, payload }` 解封 URL 查询参数 `e`，避免重复校验长度与切分分隔点。
+ * @param cryptoKey 会话 256-bit `AES-GCM` 对称密钥。
+ * @param encrypted 已预切分出的 `{ iv, payload }` 对象。
+ * @param aadBytes 已编码的请求上下文 AAD 字节数组（`${METHOD} ${canonicalApiRoutePath}`）。
+ * @returns 解密还原的原始查询串（不含前导 `?`）；解密或认证失败时返回 `null`。
+ */
+export async function unsealPrevalidatedMiniAppQuery(
+  cryptoKey: CryptoKey,
+  encrypted: Readonly<MiniAppEncryptedPayload>,
+  aadBytes: Uint8Array<ArrayBuffer>
+): Promise<string | null> {
+  return decryptMiniAppText({
+    cryptoKey,
+    encrypted,
+    additionalData: aadBytes,
+  });
+}
+
+/**
  * 校验并解封 URL 查询参数 `e` 解码后的 `<ivBase64>.<cipherBase64>` 令牌，核验长度上限、唯一分隔点与 `${method} ${canonicalApiRoutePath}` AAD 绑定。
  * @param cryptoKey 会话 256-bit `AES-GCM` 对称密钥。
  * @param sealedQuery URL 查询参数 `e` 解码后的 `<ivBase64>.<cipherBase64>` 字符串。
@@ -351,13 +387,14 @@ export async function unsealMiniAppQuery(
   ) {
     return null;
   }
-  const iv: string = sealedQuery.slice(0, dotIndex);
-  const payload: string = sealedQuery.slice(dotIndex + 1);
-  return decryptMiniAppText({
+  return unsealPrevalidatedMiniAppQuery(
     cryptoKey,
-    encrypted: { iv, payload },
-    additionalData: UTF8_ENCODER.encode(aadText),
-  });
+    {
+      iv: sealedQuery.slice(0, dotIndex),
+      payload: sealedQuery.slice(dotIndex + 1),
+    },
+    cachedMiniAppAadBytes(aadText)
+  );
 }
 
 /**
@@ -430,5 +467,5 @@ export function buildMiniAppEnvelopeAad(
   routePath: string,
   direction: "req" | "res"
 ): Uint8Array<ArrayBuffer> {
-  return UTF8_ENCODER.encode(`${method.toUpperCase()} ${routePath}:${direction}`);
+  return cachedMiniAppAadBytes(`${method.toUpperCase()} ${routePath}:${direction}`);
 }

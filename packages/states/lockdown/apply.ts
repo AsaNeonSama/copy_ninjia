@@ -2,6 +2,7 @@ import { LOCKDOWN_MS, NO_LOCKDOWN_EFFECTS } from "../../consts/antiRaid/lockdown
 import {
   activeOf,
   appendAnnouncementCleanup,
+  isPersistable,
   preparedOf,
   preparingOf,
   restoringOf,
@@ -104,7 +105,8 @@ export function handleApplyCommitPreparationFailed(
 }
 
 /**
- * setChatPermissions 结果：成功进 ACTIVE 并设定恢复延迟，失败转入 RESTORING 恢复对账。
+ * setChatPermissions 结果：仅匹配当前 `applying`（`prepared`）意图时推进状态，
+ * 成功进 ACTIVE 并设定恢复延迟，失败转入 RESTORING 恢复对账。
  * @param state 当前群聊的私密模式状态，未激活时为 undefined。
  * @param event 收紧群权限调用结果事件。
  * @returns 进入 active 或转入 restoring 对账的转移结果。
@@ -113,7 +115,11 @@ export function handleApplyResult(
   state: LockdownState | undefined,
   event: Extract<LockdownMachineEvent, { type: "applyResult" }>
 ): LockdownTransition {
-  if (state?.kind !== "applying" || state.stage !== "prepared") {
+  if (
+    state?.kind !== "applying" ||
+    state.stage !== "prepared" ||
+    state.intentId !== event.intentId
+  ) {
     return { next: state, effects: NO_LOCKDOWN_EFFECTS };
   }
   if (!event.ok) {
@@ -135,4 +141,38 @@ export function handleApplyResult(
       { kind: "persistState" },
     ],
   };
+}
+
+/**
+ * 封锁公告的发送结果；未激活或当前不等待公告结果时无操作。轮次已结束时的公告由解释器
+ * （workers/antiRaid/lockdownApi.ts）沿串行链直接删除，不派发本事件。
+ * @param state 当前群聊的私密模式状态，未激活时为 undefined。
+ * @param event 封锁公告发送结果事件。
+ * @returns 记录公告消息 ID 并按需持久化，或保持无操作的状态转移结果。
+ */
+export function handleAnnouncementResult(
+  state: LockdownState | undefined,
+  event: Extract<LockdownMachineEvent, { type: "announcementResult" }>
+): LockdownTransition {
+  if (state === undefined || state.announced || !state.announcementPending) {
+    return { next: state, effects: NO_LOCKDOWN_EFFECTS };
+  }
+  if (event.messageId === undefined) {
+    return {
+      next: {
+        ...state,
+        announced: false,
+        announcementPending: false,
+        announcementMessageId: undefined,
+      },
+      effects: NO_LOCKDOWN_EFFECTS,
+    };
+  }
+  const next: LockdownState = {
+    ...state,
+    announced: true,
+    announcementPending: false,
+    announcementMessageId: event.messageId,
+  };
+  return { next, effects: isPersistable(next) ? [{ kind: "persistState" }] : NO_LOCKDOWN_EFFECTS };
 }

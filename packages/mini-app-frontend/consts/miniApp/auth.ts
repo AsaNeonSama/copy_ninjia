@@ -20,14 +20,10 @@ export const MINI_APP_SIGNED_INTEGER_PATTERN: Readonly<RegExp> = /^-?\d+$/u;
 export const MINI_APP_BIDI_CONTROL_CHARS_PATTERN: Readonly<RegExp> =
   /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
-/** Unicode 双向文本控制字符的非全局前置检测规则，与 `MINI_APP_BIDI_CONTROL_CHARS_PATTERN` 字符类完全一致。不变量：不带 `g`/`y` 标志，`test()` 不受 `lastIndex` 影响也不改写它，可无状态复用；取值与 `packages/consts/text.ts` 的 `BIDI_CONTROL_TEST_PATTERN` 一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/libs/formatters.ts`。 */
-export const MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN: Readonly<RegExp> =
-  /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
-
 /** Mini App API 请求携带 Telegram WebApp `initData` 原始查询串的 HTTP 请求头名（小写）。不变量：所有 `/api/*` 鉴权统一读取该请求头；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */
 export const MINI_APP_INIT_DATA_HEADER: string = "x-telegram-init-data";
 
-/** Mini App 二次认证（密码或 TOTP 动态码）通过并完成临时密钥协商后签发的会话令牌 HTTP 请求头名（小写）。不变量：除 `/api/auth/precheck`、`/api/auth/login` 与 `/api/auth/logout` 外，所有业务 `/api/*` 接口均要求携带有效会话令牌；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts` 与 `packages/mini-app-frontend/api/authLogout.ts`。 */
+/** Mini App 二次认证（密码或 TOTP 动态码）通过并完成临时密钥协商后签发的会话令牌 HTTP 请求头名（小写）。不变量：除 `/api/auth/precheck`、`/api/auth/login` 与 `/api/auth/logout` 外，所有业务 `/api/*` 接口均要求携带有效会话令牌；取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts` 与 `packages/mini-app-frontend/api/authLogin.ts`。 */
 export const MINI_APP_SESSION_HEADER: string = "x-mini-app-session";
 
 /** Mini App 会话令牌自动刷新时下发新到期毫秒时间戳的 HTTP 响应头名（小写）。不变量：取值与 `packages/consts/miniApp/auth.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/request.ts`。 */

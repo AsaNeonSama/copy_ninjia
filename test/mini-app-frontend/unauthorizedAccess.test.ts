@@ -10,9 +10,11 @@ import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "../../packages/mini-app-frontend/App";
-import { downloadMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/galleryDownload";
-import { fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/galleryFile";
-import { uploadMiniAppGalleryImageBytes } from "../../packages/mini-app-frontend/api/galleryUpload";
+import {
+  downloadMiniAppGalleryImageByName,
+  fetchMiniAppGalleryImageObjectUrl,
+  uploadMiniAppGalleryImageBytes,
+} from "../../packages/mini-app-frontend/api/gallery";
 import { buildMiniAppAuthHeaders, miniAppFetchJson } from "../../packages/mini-app-frontend/api/request";
 import {
   MINI_APP_INIT_DATA_HEADER,

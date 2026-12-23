@@ -184,7 +184,8 @@ export async function deleteRandomImageFile(directory: string, fileName: string)
 }
 
 /**
- * 将图片按魔数嗅探格式与内容 SHA-256 命名写入图库并同步维护两边的内存缓存：目标已存在时返回 `existing`；
+ * 将图片按魔数嗅探格式与内容 SHA-256 命名写入图库并同步维护两边的内存缓存。
+ * 目标是已有普通文件时返回 `existing`，目标被非普通文件占用时剔除缓存并报错。
  * 新增时先写同目录隐藏临时文件再原子改名，失败时清理临时文件并上抛。
  * @param directory 专用图库目录的绝对路径。
  * @param bytes 待存入的图片原始字节。
@@ -195,9 +196,19 @@ export async function storeRandomImage(directory: string, bytes: Uint8Array): Pr
   if (extension === undefined) return { status: "unsupportedFormat" };
   const fileName: string = `${Bun.SHA256.hash(bytes, "hex")}${extension}`;
   const target: string = join(directory, fileName);
-  if (await Bun.file(target).exists()) {
-    await recordCachedRandomImage(directory, fileName);
-    return { status: "existing", fileName };
+  let existingStat: Stats | null = null;
+  try {
+    existingStat = await lstat(target);
+  } catch (error: unknown) {
+    if (!isErrno(error, "ENOENT")) throw error;
+  }
+  if (existingStat !== null) {
+    if (existingStat.isFile()) {
+      await recordCachedRandomImage(directory, fileName);
+      return { status: "existing", fileName };
+    }
+    removeCachedRandomImageName(directory, fileName);
+    throw new Error("Gallery image path is occupied by a non-regular file.");
   }
   const temporary: string = join(directory, `${RANDOM_IMAGE_TEMP_PREFIX}${Bun.randomUUIDv7()}${extension}`);
   try {

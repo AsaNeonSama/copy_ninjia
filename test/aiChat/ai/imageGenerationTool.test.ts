@@ -60,7 +60,7 @@ mock.module("../../../packages/infra/telegram", () => ({ ...realTelegram, sendPh
 mock.module("../../../packages/workers/aiChat/ai/telegramImage", () => ({ downloadTelegramVisionImage }));
 mock.module("../../../packages/cache/workers/aiChat/mediaTasks", () => ({ mediaTaskRunner: { run: runMediaTask } }));
 
-const { buildGenerateImageToolDefinition, createGenerateImageExecutor } = await import("../../../packages/workers/aiChat/ai/tools/replyToolset/imageGeneration");
+const { GENERATE_IMAGE_TOOL_DEFINITION, createGenerateImageExecutor } = await import("../../../packages/workers/aiChat/ai/tools/replyToolset/imageGeneration");
 const { createSimulatedPause } = await import("../../../packages/workers/aiChat/ai/tools/replyToolset/pacing");
 const { buildToolStatusBlock } = await import("../../../packages/workers/aiChat/ai/tools/replyToolset/toolStatus");
 const {
@@ -156,15 +156,15 @@ afterEach(() => {
 
 describe("generate_image 工具执行器", () => {
   test("工具声明逐字恒定：冷却与参考素材都不进 schema", () => {
-    const baseline = JSON.stringify(buildGenerateImageToolDefinition());
-    expect(buildGenerateImageToolDefinition().description).toContain(GENERATE_IMAGE_TOOL_INSTRUCTION);
-    expect(buildGenerateImageToolDefinition().description).toContain(IMAGE_REFERENCE_POINTER);
+    const baseline = JSON.stringify(GENERATE_IMAGE_TOOL_DEFINITION);
+    expect(GENERATE_IMAGE_TOOL_DEFINITION.description).toContain(GENERATE_IMAGE_TOOL_INSTRUCTION);
+    expect(GENERATE_IMAGE_TOOL_DEFINITION.description).toContain(IMAGE_REFERENCE_POINTER);
 
     // 冷却推进、superAdmin 旁路、带不带参考图，都不改变声明的任何一个字节；前缀缓存约束见 docs/cn/04-invariants.md。
     claimImageGeneration({ chatId: -1001, bypassCooldown: false });
-    expect(JSON.stringify(buildGenerateImageToolDefinition())).toBe(baseline);
+    expect(JSON.stringify(GENERATE_IMAGE_TOOL_DEFINITION)).toBe(baseline);
     resetImageGenerationCache();
-    expect(JSON.stringify(buildGenerateImageToolDefinition())).toBe(baseline);
+    expect(JSON.stringify(GENERATE_IMAGE_TOOL_DEFINITION)).toBe(baseline);
   });
 
   test("本轮工具状态的生图行：可用时带参考素材说明，冷却中给剩余秒数，superAdmin 不受冷却", () => {
@@ -647,7 +647,7 @@ describe("generate_image 工具执行器", () => {
   });
 
   test("工具说明告诉模型图注与图同属一条消息、超长会被拆开", () => {
-    const definition = buildGenerateImageToolDefinition();
+    const definition = GENERATE_IMAGE_TOOL_DEFINITION;
     const schema = definition.parametersJsonSchema as {
       properties: { caption: { description: string; maxLength: number } };
       required: string[];

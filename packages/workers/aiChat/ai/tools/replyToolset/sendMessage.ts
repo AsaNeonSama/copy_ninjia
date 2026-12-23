@@ -73,11 +73,13 @@ export function createSendMessageExecutor(
       typo.correctionText !== null;
     const replyToTrigger: boolean = readBooleanField(parsedArgs, "reply_to_trigger");
     const replyToMessageId: number | undefined = replyToTrigger ? ctx.replyToMessageId : undefined;
+    const usedActions: number = correctTypo ? 2 : 1;
     return {
+      actionsUsed: usedActions,
       result: JSON.stringify({
         success: true,
         queued: true,
-        actions_used: correctTypo ? 2 : 1,
+        actions_used: usedActions,
         typo_rejected: typo.rejectedReason ?? undefined,
       }),
       run: async (chatAction: ChatActionControl, pause: ReplyActionPause): Promise<string> => {

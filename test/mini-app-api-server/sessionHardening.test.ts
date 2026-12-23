@@ -55,7 +55,7 @@ const {
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
 const { revokeMiniAppAuthSession } = await import(
-  "../../packages/mini-app-api-server/auth/session"
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
 );
 const {
   buildMiniAppEnvelopeAad,

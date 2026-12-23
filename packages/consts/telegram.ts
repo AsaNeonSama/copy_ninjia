@@ -301,7 +301,7 @@ export const CODE_FENCE: string = "```";
  * 无富文本实体时共用的空实体表，调用方不分配新数组。
  * 所属模块：packages/libs/codeFence.ts。
  */
-export const EMPTY_MESSAGE_ENTITIES: readonly MessageEntity[] = [];
+export const EMPTY_MESSAGE_ENTITIES: readonly Readonly<MessageEntity>[] = [];
 
 /** Telegram 发送边界关闭链接预览的共享只读载荷。 */
 export const DISABLED_LINK_PREVIEW: Readonly<{ is_disabled: true }> = { is_disabled: true };

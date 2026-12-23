@@ -45,8 +45,8 @@ import type { CommitStorageDatabaseChangesOptions } from
   "../../packages/database/interact/transaction";
 import type { StorageDatabase, StorageDatabaseChange } from
   "../../packages/types/storageDatabase";
-import type { StoredTemporaryAdBypassActivity } from
-  "../../packages/types/temporaryAdBypass";
+import type { TemporaryAdBypassGrantedActivity } from
+  "../../packages/types/states/temporaryAdBypass";
 import { chatStateOf } from "../helpers/chatState";
 import { readStoredAdPackBlacklists } from "../helpers/storageDatabase";
 
@@ -65,7 +65,7 @@ const NEW_CHAT_ID: number = -1_003;
 let temporaryRoot: string | null = null;
 let database: StorageDatabase;
 
-function bypassActivity(id: number): StoredTemporaryAdBypassActivity {
+function bypassActivity(id: number): TemporaryAdBypassGrantedActivity & { readonly id: number } {
   return {
     id, adBypass: true, adBypassGrantedAt: 1_000,
     qualifiedDays: 1, sendCount: 8, countedAt: 3_000, qualifiedAt: 2_000,

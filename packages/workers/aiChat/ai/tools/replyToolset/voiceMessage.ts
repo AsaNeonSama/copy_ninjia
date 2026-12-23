@@ -23,6 +23,8 @@ import {
 } from "../../../../../consts/tools";
 import { agentTtsConfig } from "../../../../../config/agent";
 import { voiceToolPromptCache } from "../../../../../cache/perThread/config";
+import { sendVoiceDefinitionCache } from "../../../../../cache/workers/aiChat/replies";
+import type { SendVoiceDefinitionSlot } from "../../../../../cache/workers/aiChat/replies";
 import { logger } from "../../../../../infra/logger";
 import { sendVoiceWithResult } from "../../../../../infra/telegram";
 import { sanitizeInline } from "../../../../../libs/text";
@@ -61,14 +63,22 @@ export function isSendVoiceAvailable(): boolean {
 }
 
 /**
- * 构造 send_voice 工具声明；说明优先取本线程 `prompt/voice_tool.md` 缓存，未放置时取 prompts.sendVoiceInstruction。
+ * 构造或复用 send_voice 只读工具声明；说明优先取本线程 `prompt/voice_tool.md` 缓存，未放置时取 prompts.sendVoiceInstruction。
  * @param prompts 当前台词语言对应的语音工具说明与字段描述。
- * @returns send_voice 工具定义对象。
+ * @returns 只读的 send_voice 工具定义对象。
  */
-export function buildSendVoiceToolDefinition(prompts: Readonly<VoiceLanguagePrompts>): AiToolDefinition {
-  return {
+export function buildSendVoiceToolDefinition(prompts: Readonly<VoiceLanguagePrompts>): Readonly<AiToolDefinition> {
+  const description: string = voiceToolPromptCache.current ?? prompts.sendVoiceInstruction;
+  const cached: Readonly<SendVoiceDefinitionSlot> | null = sendVoiceDefinitionCache.current;
+  if (
+    cached?.description === description &&
+    cached.prompts === prompts
+  ) {
+    return cached.definition;
+  }
+  const definition: Readonly<AiToolDefinition> = {
     name: SEND_VOICE_TOOL,
-    description: voiceToolPromptCache.current ?? prompts.sendVoiceInstruction,
+    description,
     parametersJsonSchema: {
       type: "object",
       properties: {
@@ -90,6 +100,8 @@ export function buildSendVoiceToolDefinition(prompts: Readonly<VoiceLanguageProm
       required: ["text"],
     },
   };
+  sendVoiceDefinitionCache.current = { description, prompts, definition };
+  return definition;
 }
 
 /** 解析后的语音入参；tone 缺省、为 null 或清洗后为空时是 undefined。 */
@@ -355,6 +367,6 @@ export function createSendVoiceExecutor(
         },
       }),
     };
-    return { result: acceptanceReceipt(), run: voiceStep(accepted) };
+    return { actionsUsed: 1, result: acceptanceReceipt(), run: voiceStep(accepted) };
   };
 }

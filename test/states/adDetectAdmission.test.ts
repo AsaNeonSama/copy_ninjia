@@ -10,7 +10,7 @@ import {
   isAdDispatchSaturated,
   isKnownAdminCandidate,
   isNewAdBundleAtCapacity,
-} from "../../packages/states/adDetectAdmission";
+} from "../../packages/states/adDetect";
 import {
   AD_DETECT_MAX_IN_FLIGHT,
   AD_DETECT_MAX_PENDING_SENDERS,

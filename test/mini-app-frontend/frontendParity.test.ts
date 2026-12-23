@@ -166,6 +166,7 @@ describe("Mini App 前端副本与服务端定义一致", () => {
     expect(frontendMiniAppConsts.RANDOM_IMAGE_MAX_BYTES).toBe(serverImageGalleryConsts.RANDOM_IMAGE_MAX_BYTES);
     expect(frontendMiniAppConsts.MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE).toBe(serverMiniAppConsts.MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE);
     expect(frontendMiniAppConsts.MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE).toBe(serverMiniAppConsts.MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE);
+    expect(frontendMiniAppConsts.MINI_APP_IDENTITY_QUERY_MAX_LENGTH).toBe(serverMiniAppFeatureConsts.MINI_APP_IDENTITY_QUERY_MAX_LENGTH);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_KINDS).toEqual(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_KINDS);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE).toBe(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE);
     expect(frontendMiniAppConsts.MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH).toBe(serverMiniAppFeatureConsts.MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH);
@@ -242,7 +243,6 @@ describe("Mini App 前端副本与服务端定义一致", () => {
       [frontendMiniAppConsts.MINI_APP_SHA256_HEX_PATTERN, serverMiniAppConsts.MINI_APP_SHA256_HEX_PATTERN],
       [frontendMiniAppConsts.MINI_APP_SIGNED_INTEGER_PATTERN, serverMiniAppConsts.MINI_APP_SIGNED_INTEGER_PATTERN],
       [frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_PATTERN, serverTextConsts.BIDI_CONTROL_PATTERN],
-      [frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN, serverTextConsts.BIDI_CONTROL_TEST_PATTERN],
       [frontendMiniAppCryptoConsts.MINI_APP_HANDSHAKE_ID_HEX_PATTERN, serverMiniAppCryptoConsts.MINI_APP_HANDSHAKE_ID_HEX_PATTERN],
       [frontendMiniAppConsts.STICKER_PACK_NAME_PATTERN, serverStickersConsts.STICKER_PACK_NAME_PATTERN],
     ];
@@ -250,16 +250,12 @@ describe("Mini App 前端副本与服务端定义一致", () => {
       expect(frontend.source).toBe(server.source);
       expect(frontend.flags).toBe(server.flags);
     }
-    expect(frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN.source).toBe(
-      frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_PATTERN.source
-    );
-    expect(frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN.flags).toBe("");
     expect(serverTextConsts.BIDI_CONTROL_TEST_PATTERN.source).toBe(
       serverTextConsts.BIDI_CONTROL_PATTERN.source
     );
     expect(serverTextConsts.BIDI_CONTROL_TEST_PATTERN.flags).toBe("");
 
-    // 前置非全局检测对全 BMP 逐码元及连续/交错调用均与全局替换逐字等价，且不推进 lastIndex。
+    // 前置字符码扫描对全 BMP 逐码元及连续/交错调用均与全局替换逐字等价。
     let mismatches: number = 0;
     let firstMismatch: string = "";
     for (let code: number = 0; code <= 0xffff; code += 1) {
@@ -275,7 +271,6 @@ describe("Mini App 前端副本与服务端定义一致", () => {
       expect(frontendSanitizeBidiText("plain-name")).toBe("plain-name");
       expect(frontendSanitizeBidiText("\u202EDoro\u200F\u2066!\u2069")).toBe("Doro!");
     }
-    expect(frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN.lastIndex).toBe(0);
   });
 
   test("服务端单页上限等于前端每页档位的最大档，前端缺省页大小落在档位内", () => {
@@ -834,6 +829,15 @@ describe("Mini App 前端副本与服务端定义一致", () => {
         expect(noticeText).toContain(restartFragment);
         expect(noticeText).not.toContain(underscoreServiceName);
       }
+    }
+  });
+
+  test("前端 sanitizeBidiText 码元预检在全 65536 BMP 码元上与正则逐字等价", async () => {
+    const { sanitizeBidiText } = await import("../../packages/mini-app-frontend/libs/formatters");
+    const pattern: Readonly<RegExp> = frontendMiniAppConsts.MINI_APP_BIDI_CONTROL_CHARS_PATTERN;
+    for (let code: number = 0; code <= 0xffff; code += 1) {
+      const sample: string = `a${String.fromCharCode(code)}b`;
+      expect(sanitizeBidiText(sample)).toBe(sample.replace(pattern, ""));
     }
   });
 });

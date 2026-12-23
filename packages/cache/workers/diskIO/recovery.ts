@@ -5,7 +5,7 @@
  */
 export const diskIOReplayWindow: { current: boolean } = { current: false };
 
-/** Disk I/O Worker 串行异步操作链尾节点：新操作入队时写入最新未结算 Promise 并覆盖旧尾节点，结算后释放历史节点；单例 Promise，Worker 重建后恢复为已结算初始值。 */
+/** Disk I/O Worker 串行异步操作链尾节点：新操作入队时写入吸收结果与异常后的尾 Promise 并覆盖旧尾节点，结算后释放历史节点；单例 Promise，Worker 重建后恢复为已结算初始值。 */
 export const diskIOOperationTail: { current: Promise<void> } = {
   current: Promise.resolve(),
 };

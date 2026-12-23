@@ -6,12 +6,12 @@ import type { ExportedConstDeclaration } from "./constsProgram";
 export interface ConstImmutabilityParams {
   /** 仓库根目录绝对路径。 */
   readonly projectRoot: string;
-  /** 以 `packages/consts/` 与 `packages/mini-app-frontend/consts/` 为入口经 createTypeCheckProgram 建的 program 的类型检查器。 */
+  /** 以 `packages/consts/`、`packages/mini-app-frontend/consts/` 与 `test/` 为入口经 createTypeCheckProgram 建的 program 的类型检查器。 */
   readonly checker: ts.TypeChecker;
   /** `packages/consts/` 与 `packages/mini-app-frontend/consts/` 的全部导出常量声明（exportedConstDeclarations）。 */
   readonly declarations: readonly ExportedConstDeclaration[];
-  /** test/consts/immutability.test.ts 的全文。 */
-  readonly assertionSource: string;
+  /** `test/consts/immutability.test.ts` 在同一 TypeScript Program 中的源文件 AST。 */
+  readonly assertionSourceFile: ts.SourceFile;
 }
 
 /**
@@ -133,10 +133,65 @@ function followsExpectError(lines: readonly string[], index: number): boolean {
 }
 
 /**
+ * 剥离括号与非空断言表达式，取出被属性/下标访问的基础目标表达式。
+ *
+ * @param expression 原始表达式节点
+ * @returns 去掉括号与 `!` 包装后的目标表达式
+ */
+function unwrapAccessTarget(expression: ts.Expression): ts.Expression {
+  let current: ts.Expression = expression;
+  while (ts.isParenthesizedExpression(current) || ts.isNonNullExpression(current)) {
+    current = current.expression;
+  }
+  return current;
+}
+
+/**
+ * 借助 TypeChecker 收集断言文件中紧跟 `@ts-expect-error` 的属性/下标访问所解析出的原始 `VariableDeclaration` 集合。
+ * 按 `(源文件, 声明节点)` 精确匹配，避免同名不同模块导出互相遮蔽。
+ *
+ * @param checker TypeScript 类型检查器
+ * @param assertionSourceFile 断言源文件 AST
+ * @returns 已被 `@ts-expect-error` 断言覆盖的常量声明节点集合
+ */
+function collectAssertedConstDeclarations(
+  checker: ts.TypeChecker,
+  assertionSourceFile: ts.SourceFile
+): ReadonlySet<ts.VariableDeclaration> {
+  const lines: readonly string[] = assertionSourceFile.getFullText().split("\n");
+  const asserted: Set<ts.VariableDeclaration> = new Set<ts.VariableDeclaration>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const lineIndex: number = assertionSourceFile.getLineAndCharacterOfPosition(
+        node.getStart(assertionSourceFile)
+      ).line;
+      if (followsExpectError(lines, lineIndex)) {
+        const target: ts.Expression = unwrapAccessTarget(node.expression);
+        const rawSymbol: ts.Symbol | undefined = ts.isPropertyAccessExpression(target)
+          ? checker.getSymbolAtLocation(target.name)
+          : checker.getSymbolAtLocation(target);
+        const resolved: ts.Symbol | undefined =
+          rawSymbol !== undefined && (rawSymbol.flags & ts.SymbolFlags.Alias) !== 0
+            ? checker.getAliasedSymbol(rawSymbol)
+            : rawSymbol;
+        if (resolved?.declarations !== undefined) {
+          for (const decl of resolved.declarations) {
+            if (ts.isVariableDeclaration(decl)) asserted.add(decl);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(assertionSourceFile);
+  return asserted;
+}
+
+/**
  * 校验导出常量的编译期不可变性：
  * 1. 任何导出正则常量或容器/属性中暴露的 `RegExp` 必须声明为 `Readonly<RegExp>`；
  * 2. 带对象元素的导出常量表必须在 `test/consts/immutability.test.ts` 里有 `@ts-expect-error` 改写断言
- *    （按 `NAME.` 或 `NAME[` 访问且紧跟在带 `@ts-expect-error` 的注释之后）。
+ *    （经 TypeChecker 解析到该导出声明本身的属性或下标访问，且紧跟在带 `@ts-expect-error` 的注释之后）。
  *
  * @param params 常量不可变断言检查入参
  * @returns 可变正则或缺少不可变断言的违规信息列表
@@ -145,9 +200,10 @@ export function collectConstImmutabilityAssertionProblems({
   projectRoot,
   checker,
   declarations,
-  assertionSource,
+  assertionSourceFile,
 }: ConstImmutabilityParams): string[] {
-  const lines: readonly string[] = assertionSource.split("\n");
+  const assertedDeclarations: ReadonlySet<ts.VariableDeclaration> =
+    collectAssertedConstDeclarations(checker, assertionSourceFile);
   const problems: string[] = [];
   for (const { path, name, declaration } of declarations) {
     const type: ts.Type = checker.getTypeAtLocation(declaration.name);
@@ -158,8 +214,7 @@ export function collectConstImmutabilityAssertionProblems({
     }
     if (isRegExpType(type)) continue;
     if (!elementTypes(checker, type).some(isObjectLike)) continue;
-    const access: RegExp = new RegExp(`\\b${name}[.[]`);
-    if (lines.some((line: string, index: number): boolean => access.test(line) && followsExpectError(lines, index))) continue;
+    if (assertedDeclarations.has(declaration)) continue;
     problems.push(
       `${relative(projectRoot, path)}: ${name} holds object elements; add a @ts-expect-error immutability ` +
       "assertion to test/consts/immutability.test.ts"

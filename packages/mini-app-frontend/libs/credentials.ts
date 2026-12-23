@@ -22,6 +22,9 @@ interface StoredSessionMetadata {
 /** 单调递增的会话变更世代号，防止过期异步 IndexedDB 水合结果覆盖较新的登录或登出态。 */
 let sessionGeneration: number = 0;
 
+/** 单调递增的显式凭据清除代际号（仅在显式调用 `clearMiniAppSessionToken` 时递增，时钟过期自清不递增），供在途预检区分显式登出/锁定与本机时钟跳变。 */
+let explicitClearGeneration: number = 0;
+
 /** 仅保存在模块私有闭包中的当前活跃 64 位十六进制会话令牌（绝不挂到 `globalThis`）。 */
 let activeSessionToken: string = "";
 
@@ -152,7 +155,7 @@ export async function hydrateMiniAppSessionFromStorage(): Promise<void> {
       readStoredSessionMetadata(Date.now());
     if (metadata === null) {
       if (sessionGeneration === startGeneration) {
-        clearMiniAppSessionToken();
+        clearSessionStateInternal(false);
       }
       return;
     }
@@ -162,7 +165,7 @@ export async function hydrateMiniAppSessionFromStorage(): Promise<void> {
       return;
     }
     if (persisted === null || metadata.expiresAt <= Date.now()) {
-      clearMiniAppSessionToken();
+      clearSessionStateInternal(false);
       return;
     }
     activeSessionToken = persisted.token;
@@ -185,6 +188,15 @@ export async function hydrateMiniAppSessionFromStorage(): Promise<void> {
 }
 
 /**
+ * 读取当前显式凭据清除代际号，供 `precheckMiniAppAccess` 判定在途预检期间是否发生过显式登出、锁定或门禁拒绝。
+ *
+ * @returns 单调递增的显式清除代际号
+ */
+export function readMiniAppExplicitClearGeneration(): number {
+  return explicitClearGeneration;
+}
+
+/**
  * 读取当前浏览器会话在私有闭包中已解锁的 Mini App 45 分钟认证令牌。
  *
  * @returns 64 位十六进制会话令牌；未解锁或已过期时清除本地凭据并返回空字符串
@@ -194,7 +206,7 @@ export function readMiniAppSessionToken(): string {
     return "";
   }
   if (activeSessionExpiresAt <= Date.now()) {
-    clearMiniAppSessionToken();
+    clearSessionStateInternal(false);
     return "";
   }
   return activeSessionToken;
@@ -333,10 +345,15 @@ export function restoreMiniAppSessionCryptoKey(
 }
 
 /**
- * 清除模块私有闭包、`sessionStorage`（及任何历史 `localStorage` 残留）和 IndexedDB 中保存的认证令牌、到期时间与 `CryptoKey` 句柄。
+ * 清除模块私有闭包、`sessionStorage`（及历史 `localStorage` 残留）和 IndexedDB 中保存的认证令牌、到期时间与 `CryptoKey` 句柄。
+ *
+ * @param explicit 是否由显式登出、锁定、门禁拒绝或非法凭据触发（`true` 时递增 `explicitClearGeneration`，时钟到期自清为 `false`）
  */
-export function clearMiniAppSessionToken(): void {
+function clearSessionStateInternal(explicit: boolean): void {
   sessionGeneration += 1;
+  if (explicit) {
+    explicitClearGeneration += 1;
+  }
   activeHydrationPromise = null;
   activeSessionToken = "";
   activeSessionExpiresAt = 0;
@@ -355,4 +372,11 @@ export function clearMiniAppSessionToken(): void {
     // 忽略受限 WebView 禁用 sessionStorage 的异常
   }
   void clearPersistedMiniAppSessionKey();
+}
+
+/**
+ * 清除模块私有闭包、`sessionStorage`（及任何历史 `localStorage` 残留）和 IndexedDB 中保存的认证令牌、到期时间与 `CryptoKey` 句柄，并推进显式清除代际号。
+ */
+export function clearMiniAppSessionToken(): void {
+  clearSessionStateInternal(true);
 }

@@ -47,6 +47,10 @@ beforeEach(() => {
   for (const mocked of [handleAdDetected, handleAdVerdictTrue]) mocked.mockClear();
   settleBlockedRemoval.mockReset();
   recordBlocklistParticipantReadability.mockReset();
+  getOrCreateChatState.mockReset();
+  getOrCreateChatState.mockImplementation(
+    (chatId: number) => realChatStateStorage.getOrCreateChatState(chatId)
+  );
 });
 
 test("黑名单移除回执先结算 outbox，再记录销号可读性", () => {

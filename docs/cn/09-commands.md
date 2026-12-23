@@ -173,7 +173,7 @@
 #### 2. `/bot_status` 指标采集
 - **各行文案随通知语气**：CPU、运行时长、内存占用、各模型能力名称与 Telegram 出站等行的标签取自当前通知语气的文案表（`packages/consts/atmosphere/{plain,teasing}/notices.ts`），克制风与调侃风各一套，数值与取舍规则相同。
 - **模型能力列表**：仅列出当前配置已就绪的能力，以“能力名: 模型名”格式输出；模型名会自动去除前缀命名空间，xAI 语音合成会标注具体音色。未配置的图片生成、语音合成或独立联网检索不予展示；AI 对话或广告识别模块不可用时亦不展示该项。若无任何模型能力就绪，则省略该区块。
-- **真实内存占用**：执行命令时调用 `Bun.unsafe.memoryFootprint()` 采样整个机器人进程（含所有 Worker 线程）的物理驻留内存；Linux 下采用 PSS 指标，共享只读库按比例分摊。百分比以 Docker/cgroup 内存限制为分母；若无容器限制，以宿主机物理内存为分母；若无法读取则展示“不可用”。
+- **真实内存占用**：执行命令时调用 `Bun.unsafe.memoryFootprint()` 采样整个机器人进程（含所有 Worker 线程）的物理驻留内存；Linux 下采用 PSS 指标，共享只读库按比例分摊。百分比以 Docker/cgroup 内存限制为分母；若无容器限制，以宿主机物理内存为分母；若无法读取则展示“不可用”。计算同机/同容器其他进程占用时，Linux 下先沿 `/proc/self/cgroup` 向上解析最紧的有限 cgroup v2 `memory.max` 并读取对应 `memory.current`，无容器限额时优先读取 `/proc/meminfo` 的 `MemAvailable`（排除可回收 page cache），其余环境回退 `os.totalmem() - os.freemem()`。
 - **群上下文记忆饱和度**：根据近期的热记忆条数（以 `VERBATIM_CONTEXT_MAX` 为上限）与冷记忆摘要轮数（以 `MAX_SUMMARY_ROUNDS` 为上限）分别计算占比，并按照 `BOT_STATUS_HOT_MEMORY_WEIGHT` 与 `BOT_STATUS_COLD_MEMORY_WEIGHT` 权重加权计算出一个综合百分比展示。该统计数据由 AI Worker 随记忆快照（周期 `AI_SNAPSHOT_INTERVAL_MS`）定期上报，主线程仅读取快照缓存。
 - **权限与功能状态**：以 JSON 代码块形式列出机器人在当前群组所持有的各项管理权限，并以中文能力名称（`BOT_STATUS_FEATURE_LABELS`）为键逐项输出本群内所有功能模块的布尔开启状态（`true` / `false`）。
 

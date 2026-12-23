@@ -115,7 +115,7 @@ describe("fault-injection 清单门禁", (): void => {
 
   test.each([
     'import { deleteMessageWithOutcome, deleteMessageAfter } from "../../packages/infra/telegram/actions/messageLifecycle";',
-    'import { resetPendingMessageDeletions } from "../../packages/infra/telegram/actions/messageLifecycle";',
+    'import { resetPendingMessageDeletionsForTest } from "../../packages/infra/telegram/actions/messageLifecycle";',
     'const { deleteMessageWithOutcome } = await import("../../packages/infra/telegram/actions/messageLifecycle");',
     'import "../../packages/infra/telegram/actions/messageLifecycle";',
     'import type { drainPendingMessageDeletions } from "../../packages/infra/telegram/actions/messageLifecycle";',

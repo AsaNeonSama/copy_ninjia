@@ -29,7 +29,7 @@ mock.module("../../packages/infra/selfSentTracker", () => ({
 
 const { claimQaFieldMessage } = await import("../../packages/commands/qa/ingress");
 const { closeQaFormSession, openQaFormSession }: typeof QaSession = await import("../../packages/commands/qa/session");
-const { resetChatQaCache, qaFormSessions } = await import("../../packages/cache/main/qa");
+const { resetChatQaCacheForTest, qaFormSessions } = await import("../../packages/cache/main/qa");
 
 const CHAT_ID: number = -1001;
 const OWNER: number = 42;
@@ -88,10 +88,10 @@ beforeEach((): void => {
   deleteMessageWithOutcome.mockClear();
   botOwnMessage = false;
   lateBotOwnMessage = false;
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 
-afterEach((): void => { resetChatQaCache(); });
+afterEach((): void => { resetChatQaCacheForTest(); });
 
 test("等待频道自发标记期间会话关闭，消息尚未认领且不删除", async (): Promise<void> => {
   openForm(CHAT_ID);

@@ -1,6 +1,5 @@
 import {
   MINI_APP_BIDI_CONTROL_CHARS_PATTERN,
-  MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN,
 } from "../consts/miniApp/auth";
 import type {
   MiniAppCapabilityDetailItem,
@@ -9,14 +8,59 @@ import type {
 import type { MiniAppLanguage } from "../types/miniApp/ui";
 
 /**
- * 剔除昵称或用户名中的 Unicode 双向文本控制字符（RLO/LRO/PDF 等）；先用非全局正则检测，不含双向控制字符时原样返回。
+ * 零正则扫描判断文本是否包含 Unicode 双向文本控制字符（与 `MINI_APP_BIDI_CONTROL_CHARS_PATTERN` 全 BMP 严格等价）。
+ *
+ * @param raw 原始文本
+ * @returns 存在双向控制字符时返回 `true`
+ */
+function hasBidiControlChar(raw: string): boolean {
+  for (let index: number = 0; index < raw.length; index += 1) {
+    const code: number = raw.charCodeAt(index);
+    if (code < 0x061c || code > 0x2069) continue;
+    if (
+      code === 0x061c ||
+      code === 0x200e ||
+      code === 0x200f ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 剔除昵称或用户名中的 Unicode 双向文本控制字符（RLO/LRO/PDF 等）；先按码元预检，不含双向控制字符时原样返回。
  *
  * @param raw 原始文本
  * @returns 剥离双向控制字符后的安全展示文本
  */
 export function sanitizeBidiText(raw: string): string {
-  if (!MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN.test(raw)) return raw;
+  if (!hasBidiControlChar(raw)) return raw;
   return raw.replace(MINI_APP_BIDI_CONTROL_CHARS_PATTERN, "");
+}
+
+/**
+ * 按 UTF-16 码元上限安全截断字符串，绝不在合法代理对中间切开（避免孤立高代理导致 `encodeURIComponent` 抛出 `URIError`）。
+ *
+ * @param raw 原始文本
+ * @param maxCodeUnits 允许的最大 UTF-16 码元长度
+ * @returns 长度不超过 `maxCodeUnits` 且不拆断代理对的前缀子串
+ */
+export function sliceUtf16Safe(raw: string, maxCodeUnits: number): string {
+  if (maxCodeUnits <= 0) return "";
+  if (raw.length <= maxCodeUnits) return raw;
+  let end: number = maxCodeUnits;
+  const lastCode: number = raw.charCodeAt(end - 1);
+  if (
+    lastCode >= 0xd800 &&
+    lastCode <= 0xdbff &&
+    (raw.charCodeAt(end) & 0xfc00) === 0xdc00
+  ) {
+    end -= 1;
+  }
+  return raw.slice(0, end);
 }
 
 /**

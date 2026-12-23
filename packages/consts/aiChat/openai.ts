@@ -196,3 +196,15 @@ export const OPENAI_STORE_RESPONSES: boolean = false;
 
 /** OpenAI 响应缺省 output 时复用的只读空列表。 */
 export const EMPTY_OUTPUT_ITEMS: readonly [] = [];
+
+/**
+ * OpenAI Responses API 内建服务端联网检索工具声明单例。
+ * 不变量：静态只读对象，供跨轮次复用；所属模块：`packages/workers/aiChat/openai/replySession.ts`。
+ */
+export const OPENAI_WEB_SEARCH_TOOL: Readonly<OpenAI.Responses.Tool> = { type: "web_search" };
+
+/**
+ * `OPENAI_WEB_SEARCH_TOOL` 预序列化的 JSON 字符串片段，用于稳定前缀指纹拼接免重复 `JSON.stringify`。
+ * 不变量：恒等于 `JSON.stringify(OPENAI_WEB_SEARCH_TOOL)`；所属模块：`packages/workers/aiChat/openai/replySession.ts`。
+ */
+export const OPENAI_WEB_SEARCH_TOOL_JSON: string = JSON.stringify(OPENAI_WEB_SEARCH_TOOL);

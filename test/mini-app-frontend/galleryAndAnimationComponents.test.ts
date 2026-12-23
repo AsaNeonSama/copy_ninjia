@@ -3,7 +3,7 @@
  */
 
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import type React from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -465,18 +465,25 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
       const reopenPrevTabRef: { current: MiniAppChatTargetKind | null } = { current: "translate" };
       const reopenPrevHadTargetsRef = { current: true };
       await act(async (): Promise<void> => {
-        root.render(createElement(TabHeightSizer, {
-          activeTab: "translate",
+        root.render(createSizer("translate", true, "closing"));
+      });
+      function createSizer(
+        activeTab: MiniAppChatTargetKind,
+        isClosing: boolean,
+        content: string
+      ): React.JSX.Element {
+        return createElement(StrictMode, null, createElement(TabHeightSizer, {
+          activeTab,
           hasTargets: true,
           sizerRef: reopenSizerRef,
           paneRef: reopenPaneRef,
           lastHeightRef: reopenLastHeightRef,
           prevTabRef: reopenPrevTabRef,
           prevHadTargetsRef: reopenPrevHadTargetsRef,
-          isClosing: true,
-          children: createElement("div", null, "closing"),
+          isClosing,
+          children: createElement("div", null, content),
         }));
-      });
+      }
       if (reopenSizerRef.current?.style !== undefined) {
         reopenSizerRef.current.style.height = "240px";
         reopenSizerRef.current.style.overflow = "hidden";
@@ -485,23 +492,17 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
       reopenLastHeightRef.current = 240;
 
       await act(async (): Promise<void> => {
-        root.render(createElement(TabHeightSizer, {
-          activeTab: "qa",
-          hasTargets: true,
-          sizerRef: reopenSizerRef,
-          paneRef: reopenPaneRef,
-          lastHeightRef: reopenLastHeightRef,
-          prevTabRef: reopenPrevTabRef,
-          prevHadTargetsRef: reopenPrevHadTargetsRef,
-          isClosing: false,
-          children: createElement("div", null, "reopened"),
-        }));
+        root.render(createSizer("qa", false, "reopened"));
       });
       expect(reopenPrevTabRef.current).toBe("qa");
       expect(reopenLastHeightRef.current).toBe(0);
       expect(reopenSizerRef.current?.style).toEqual({ height: "", overflow: "", transition: "" });
       const paneNode: MiniDomNode | null = reopenPaneRef.current as unknown as MiniDomNode | null;
       expect(paneNode?.attributes.get("class") ?? "").toBe("chat-targets-tab-pane");
+      await act(async (): Promise<void> => {
+        root.render(createSizer("translate", false, "next tab"));
+      });
+      expect(paneNode?.getAttribute("class")).toBe("chat-targets-tab-pane tab-slide-forward");
     });
 
     syncChatTargetsModalCloseReset({ isModalOpen: false, prevTabRef, prevHadTargetsRef, lastHeightRef });

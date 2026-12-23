@@ -123,7 +123,6 @@ export async function sweepExpiredAdSampleArchives({
 }: SweepExpiredAdSampleArchivesParams): Promise<void> {
   const previousDay: string | null = adSampleArchiveSweepDay.current;
   if (previousDay !== null && today <= previousDay) return;
-  adSampleArchiveSweepDay.current = today;
   const earliestRetainedDay: string = shiftDateKey(today, 1 - AD_SAMPLE_ARCHIVE_RETENTION_DAYS);
   let entries: AdSampleArchiveEntry[];
   try {
@@ -132,6 +131,7 @@ export async function sweepExpiredAdSampleArchives({
     console.error("[diskIOWorker] failed to sweep expired ad sample archives:", error);
     return;
   }
+  adSampleArchiveSweepDay.current = today;
   let occupiedTodayIndexes: Set<number> | null = null;
   for (const entry of entries) {
     if (!entry.isFile) continue;

@@ -406,7 +406,7 @@ export async function drainPendingMessageDeletions(timeoutMs: number): Promise<F
 }
 
 /** 测试隔离/线程销毁时清理尚未触发的 timer；已发出的请求只能自然结算。 */
-export function resetPendingMessageDeletions(): void {
+export function resetPendingMessageDeletionsForTest(): void {
   for (const entry of pendingMessageDeletions) clearTimeout(entry.timer);
   pendingMessageDeletions.clear();
 }

@@ -1,6 +1,8 @@
-import { triggerMiniAppChatBatchKick } from "../api/chatBatchKick";
-import { fetchMiniAppChatDetail } from "../api/chatDetail";
-import { toggleMiniAppChatFeature } from "../api/chatFeature";
+import {
+  fetchMiniAppChatDetail,
+  toggleMiniAppChatFeature,
+  triggerMiniAppChatBatchKick,
+} from "../api/chats";
 import {
   MINI_APP_BATCH_KICK_MAX_HOURS,
   MINI_APP_BATCH_KICK_MIN_HOURS,

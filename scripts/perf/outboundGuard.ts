@@ -38,8 +38,15 @@ const CANNED_TELEGRAM_RESULTS: Readonly<Record<string, (payload: Record<string, 
   deleteMessage: (): true => true,
   deleteMessages: (): true => true,
   deleteEphemeralMessage: (): true => true,
+  editMessageText: (payload: Record<string, unknown>): unknown => cannedMessage(payload),
   getChat: (payload: Record<string, unknown>): unknown =>
     ({ id: Number(payload.chat_id), type: "supergroup" }),
+  getFile: (payload: Record<string, unknown>): unknown =>
+    ({
+      file_id: typeof payload.file_id === "string" ? payload.file_id : "benchmark-file",
+      file_unique_id: "benchmark-unique",
+      file_path: "photos/benchmark.jpg",
+    }),
   getChatAdministrators: (): readonly unknown[] => [],
   /**
    * 只有机器人自己算管理员：其余成员返回 `member`，机器人自己返回
@@ -62,6 +69,8 @@ const CANNED_TELEGRAM_RESULTS: Readonly<Record<string, (payload: Record<string, 
   getStickerSet: (): unknown => ({ stickers: [] }),
   restrictChatMember: (): true => true,
   sendChatAction: (): true => true,
+  sendDocument: (payload: Record<string, unknown>): unknown => cannedMessage(payload),
+  sendMediaGroup: (payload: Record<string, unknown>): readonly unknown[] => [cannedMessage(payload)],
   sendMessage: (payload: Record<string, unknown>): unknown => cannedMessage(payload),
   sendPhoto: (payload: Record<string, unknown>): unknown => cannedMessage(payload),
   sendSticker: (payload: Record<string, unknown>): unknown => cannedMessage(payload),

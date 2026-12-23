@@ -87,15 +87,6 @@ export function normalizedFinishReason(response: OpenAI.Responses.Response): str
 }
 
 /**
- * 判断响应是否因达到 `max_output_tokens` 而截断。
- * @param response OpenAI Responses 响应对象。
- * @returns 因达到输出 token 上限而截断时返回 `true`，否则返回 `false`。
- */
-export function isTruncatedByTokenLimit(response: OpenAI.Responses.Response): boolean {
-  return response.incomplete_details?.reason === "max_output_tokens";
-}
-
-/**
  * 判断输出项是否为带非空 `call_id` 的函数调用。
  * @param item OpenAI Responses 单个输出项。
  * @returns 为带非空字符串 `call_id` 的函数调用项时返回 `true`，否则返回 `false`。

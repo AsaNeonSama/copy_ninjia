@@ -114,33 +114,51 @@ async function importSharedCandidates(
       return { addedIds, skippedIds, duplicateIds };
     }
     for (const candidate of candidates) {
-      cacheIdentityMetadataInBot(candidate.id, candidate.meta);
-      const mutation: Readonly<MiniAppChatTargetsMutationResult> =
-        targetList === "deleteMessage"
-          ? await mutateManagedChatTargets(chatId, {
-            action: "addDeleteTarget",
-            target: String(candidate.id),
-          })
-          : await mutateManagedChatTargets(chatId, {
-            action: "addTranslateTarget",
-            target: String(candidate.id),
-            language: language ?? "ja",
-          });
-      if (
-        mutation.ok &&
-        (mutation.message === "DELETE_TARGET_ADDED" ||
-          mutation.message === "TRANSLATE_TARGET_ADDED" ||
-          mutation.message === "TRANSLATE_TARGET_UPDATED")
-      ) {
-        addedIds.push(candidate.id);
-      } else if (
-        mutation.message === "DELETE_TARGET_ALREADY_EXISTS" ||
-        mutation.message === "TRANSLATE_TARGET_ALREADY_EXISTS"
-      ) {
-        duplicateIds.push(candidate.id);
-        skippedIds.push(candidate.id);
-      } else {
-        firstFailureMessage ??= mutation.message;
+      try {
+        cacheIdentityMetadataInBot(candidate.id, candidate.meta);
+        const mutation: Readonly<MiniAppChatTargetsMutationResult> =
+          targetList === "deleteMessage"
+            ? await mutateManagedChatTargets(
+              chatId,
+              {
+                action: "addDeleteTarget",
+                target: String(candidate.id),
+              },
+              { includeDetail: false }
+            )
+            : await mutateManagedChatTargets(
+              chatId,
+              {
+                action: "addTranslateTarget",
+                target: String(candidate.id),
+                language: language ?? "ja",
+              },
+              { includeDetail: false }
+            );
+        if (
+          mutation.ok &&
+          (mutation.message === "DELETE_TARGET_ADDED" ||
+            mutation.message === "TRANSLATE_TARGET_ADDED" ||
+            mutation.message === "TRANSLATE_TARGET_UPDATED")
+        ) {
+          addedIds.push(candidate.id);
+        } else if (
+          mutation.message === "DELETE_TARGET_ALREADY_EXISTS" ||
+          mutation.message === "TRANSLATE_TARGET_ALREADY_EXISTS"
+        ) {
+          duplicateIds.push(candidate.id);
+          skippedIds.push(candidate.id);
+        } else {
+          firstFailureMessage ??= mutation.message;
+          skippedIds.push(candidate.id);
+        }
+      } catch (error: unknown) {
+        logger.error(
+          "[MiniApp] Failed to import shared candidate into chat targets:",
+          { chatId, targetList, candidateId: candidate.id },
+          error
+        );
+        firstFailureMessage ??= "PICKER_IMPORT_EMPTY";
         skippedIds.push(candidate.id);
       }
     }
@@ -153,26 +171,39 @@ async function importSharedCandidates(
   }
 
   for (const candidate of candidates) {
-    cacheIdentityMetadataInBot(candidate.id, candidate.meta);
-    const mutation: Readonly<MiniAppIdentityMutationResult> =
-      targetList === "whitelist"
-        ? await setWhitelistEntryMembership({
-          id: candidate.id,
-          enabled: true,
-          meta: candidate.meta,
-        })
-        : await setBlocklistEntryMembership({
-          id: candidate.id,
-          enabled: true,
-          meta: candidate.meta,
-        });
-    if (mutation.ok && mutation.changed) {
-      addedIds.push(candidate.id);
-    } else if (mutation.duplicate === true || (mutation.ok && !mutation.changed)) {
-      duplicateIds.push(candidate.id);
-      skippedIds.push(candidate.id);
-    } else {
-      firstFailureMessage ??= mutation.message;
+    try {
+      cacheIdentityMetadataInBot(candidate.id, candidate.meta);
+      const mutation: Readonly<MiniAppIdentityMutationResult> =
+        targetList === "whitelist"
+          ? await setWhitelistEntryMembership({
+            id: candidate.id,
+            enabled: true,
+            meta: candidate.meta,
+          })
+          : await setBlocklistEntryMembership({
+            id: candidate.id,
+            enabled: true,
+            meta: candidate.meta,
+          });
+      if (mutation.ok && mutation.changed) {
+        addedIds.push(candidate.id);
+      } else if (mutation.duplicate === true || (mutation.ok && !mutation.changed)) {
+        duplicateIds.push(candidate.id);
+        skippedIds.push(candidate.id);
+      } else {
+        firstFailureMessage ??= mutation.message;
+        skippedIds.push(candidate.id);
+      }
+    } catch (error: unknown) {
+      logger.error(
+        "[MiniApp] Failed to import shared candidate into identity list:",
+        { targetList, candidateId: candidate.id },
+        error
+      );
+      firstFailureMessage ??=
+        targetList === "whitelist"
+          ? "WHITELIST_PERSIST_FAILED"
+          : "BLOCKLIST_PERSIST_FAILED";
       skippedIds.push(candidate.id);
     }
   }
@@ -227,7 +258,29 @@ export async function handleMiniAppSharedMessage(
   if (candidates === null) return null;
   miniAppPendingPickers.delete(requestId);
 
-  const tally: PickerImportTally = await importSharedCandidates(session, candidates);
+  let tally: PickerImportTally;
+  try {
+    tally = await importSharedCandidates(session, candidates);
+  } catch (error: unknown) {
+    logger.error(
+      "[MiniApp] Unexpected error while importing shared picker candidates:",
+      { requestId, targetList: session.targetList },
+      error
+    );
+    tally = {
+      addedIds: [],
+      skippedIds: candidates.map(
+        (candidate: SharedIdentityCandidate): number => candidate.id
+      ),
+      duplicateIds: [],
+      firstFailureMessage:
+        session.targetList === "whitelist"
+          ? "WHITELIST_PERSIST_FAILED"
+          : session.targetList === "blocklist"
+            ? "BLOCKLIST_PERSIST_FAILED"
+            : "PICKER_IMPORT_EMPTY",
+    };
+  }
   const resultEvent: Readonly<MiniAppPickerResultEvent> = {
     requestId,
     targetList: session.targetList,

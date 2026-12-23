@@ -249,7 +249,7 @@ export class ApplicationLifecycle {
     await this.dependencies.stopMiniAppServer().catch((error: unknown): void => {
       this.dependencies.logger.error("Error stopping Mini App server during wait:", error);
     });
-    const runnerDrained: boolean = await this.waitForRunnerDrain(runner);
+    const runnerDrained: boolean = await this.waitForRunnerDrain(runner, NORMAL_FLUSH_TIMEOUTS);
 
     // 标题刷新可能产生 chat_states 写入，须在全量落盘前结算。
     const maintenanceSettled: boolean = await this.waitForBackgroundMaintenance(
@@ -324,7 +324,7 @@ export class ApplicationLifecycle {
       }
       const runnerDrained: boolean = runner === null
         ? true
-        : await settler.gate("runner drain", (): Promise<boolean> => this.waitForRunnerDrain(runner));
+        : await settler.gate("runner drain", (): Promise<boolean> => this.waitForRunnerDrain(runner, timeouts));
       const backgroundMaintenanceSettled: boolean = await settler.gate(
         "background maintenance",
         (): Promise<boolean> => this.waitForBackgroundMaintenance(
@@ -440,29 +440,25 @@ export class ApplicationLifecycle {
   private exitAfterEmergencyDispose(): void {
     if (this.fatalExitStarted) return;
     this.fatalExitStarted = true;
-    const reusesActiveDisposal: boolean = this.disposePromise !== null;
     let exitRequested: boolean = false;
-    let hardDeadlineTimer: ReturnType<typeof setTimeout> | undefined;
     const exitWithFailure = (): void => {
       if (exitRequested) return;
       exitRequested = true;
       process.exit(1);
     };
 
-    // disposePromise 固定首次调用的预算：普通关停已在途时，传入紧急预算不缩短它。
-    // 仅在复用分支设置独立绝对截止；该 timer 保持 ref，清理卡死时仍执行最后的强制退出。
-    if (reusesActiveDisposal) {
-      hardDeadlineTimer = setTimeout((): void => {
-        this.dependencies.logger.error(
-          "Emergency shutdown exceeded hard deadline; forcing exit.",
-          { deadlineMs: EMERGENCY_REUSED_DISPOSE_DEADLINE_MS }
-        );
-        exitWithFailure();
-      }, EMERGENCY_REUSED_DISPOSE_DEADLINE_MS);
-    }
+    // 无论独立发起应急停机还是复用已在途普通关停，均安装保持 ref 的绝对硬截止，
+    // 确保 stopMiniAppServer / runner.stop / Worker 终止 / 释锁任一步卡死时仍强制退出。
+    const hardDeadlineTimer: ReturnType<typeof setTimeout> = setTimeout((): void => {
+      this.dependencies.logger.error(
+        "Emergency shutdown exceeded hard deadline; forcing exit.",
+        { deadlineMs: EMERGENCY_REUSED_DISPOSE_DEADLINE_MS }
+      );
+      exitWithFailure();
+    }, EMERGENCY_REUSED_DISPOSE_DEADLINE_MS);
 
     void this.dispose(EMERGENCY_FLUSH_TIMEOUTS).finally((): void => {
-      if (hardDeadlineTimer !== undefined) clearTimeout(hardDeadlineTimer);
+      clearTimeout(hardDeadlineTimer);
       exitWithFailure();
     });
   }
@@ -470,13 +466,15 @@ export class ApplicationLifecycle {
   /**
    * 等待 runner 在途更新排空，若取消后仍未结算则标记 `runnerCancellationUnsettled`。
    * @param runner 已确认更新批处理 runner。
+   * @param timeouts 本次停机的排空与取消结算超时预算。
    * @returns 在预算内自然排空返回 `true`，超时取消或未结算返回 `false`。
    */
   private async waitForRunnerDrain(
-    runner: AcknowledgedUpdateRunner
+    runner: AcknowledgedUpdateRunner,
+    timeouts: Readonly<Pick<FlushTimeouts, "runnerDrainMs" | "runnerCancelMs">>
   ): Promise<boolean> {
     const result: "drained" | "aborted" | "unsettled" =
-      await drainAcknowledgedUpdateRunner(runner, this.dependencies);
+      await drainAcknowledgedUpdateRunner(runner, this.dependencies, timeouts);
     if (result === "unsettled") this.runnerCancellationUnsettled = true;
     return result === "drained";
   }

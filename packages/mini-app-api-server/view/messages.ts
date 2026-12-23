@@ -1,4 +1,5 @@
 import { latestAiMemories } from "../../cache/main/aiChat";
+import { miniAppParsedChatMessagesCache } from "../../cache/main/miniApp";
 import { VERBATIM_CONTEXT_MAX } from "../../consts/aiChat/memory";
 import {
   MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE,
@@ -91,7 +92,10 @@ export function readManagedChatMessages({
   pageSize = MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE,
 }: ReadManagedChatMessagesParams): Readonly<MiniAppMessagePage> | null {
   const state: Readonly<ChatState> = getChatState(chatId);
-  if (state.isInitEnabled !== true) return null;
+  if (state.isInitEnabled !== true) {
+    miniAppParsedChatMessagesCache.delete(chatId);
+    return null;
+  }
 
   const normalizedPageSize: number = clampPageSize(
     pageSize,
@@ -101,15 +105,30 @@ export function readManagedChatMessages({
 
   const rawSnapshot: string | undefined = latestAiMemories.get(chatId);
   let hotBuffer: readonly Readonly<BufferedMessage>[] = [];
-  if (rawSnapshot !== undefined) {
-    try {
-      const parsed: AiMemorySnapshot = parseAiMemorySnapshot(
-        rawSnapshot,
-        `AI memory snapshot for chat ${chatId}`
-      );
-      hotBuffer = parsed.buffer.slice(-VERBATIM_CONTEXT_MAX);
-    } catch (_error: unknown) {
-      hotBuffer = [];
+  if (rawSnapshot === undefined) {
+    miniAppParsedChatMessagesCache.delete(chatId);
+  } else {
+    const cached: Readonly<{
+      readonly raw: string;
+      readonly buffer: readonly Readonly<BufferedMessage>[];
+    }> | undefined = miniAppParsedChatMessagesCache.get(chatId);
+    if (cached?.raw === rawSnapshot) {
+      hotBuffer = cached.buffer;
+    } else {
+      try {
+        const parsed: AiMemorySnapshot = parseAiMemorySnapshot(
+          rawSnapshot,
+          `AI memory snapshot for chat ${chatId}`
+        );
+        hotBuffer = parsed.buffer.slice(-VERBATIM_CONTEXT_MAX);
+        miniAppParsedChatMessagesCache.set(chatId, {
+          raw: rawSnapshot,
+          buffer: hotBuffer,
+        });
+      } catch (_error: unknown) {
+        miniAppParsedChatMessagesCache.delete(chatId);
+        hotBuffer = [];
+      }
     }
   }
 

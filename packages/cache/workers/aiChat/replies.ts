@@ -6,6 +6,8 @@ import {
   RATE_LIMIT_LONG_WINDOW_MS,
   RATE_LIMIT_NOTICE_COOLDOWN_MS,
 } from "../../../consts/aiChat/rateLimit";
+import type { AiToolDefinition } from "../../../types/aiChat/provider";
+import type { VoiceLanguagePrompts } from "../../../types/aiChat/voiceMessage";
 import type { QueuedReplyTrigger, ReplyDeliveryWindow } from "../../../types/aiChat/replies";
 
 /**
@@ -98,6 +100,34 @@ export const replyAbortControllers: Map<number, AbortController> = new Map();
 export const replyGenerationTasks: Map<number, Set<Promise<void>>> = new Map();
 
 /**
+ * 按台词语言说明字符串缓存的只读 `send_message` 工具声明表（`workers/aiChat/ai/tools/replyToolset/definitions.ts`）。
+ * - 填充：`buildSendMessageToolDefinition` 首次遇到某台词语言的说明字符串时在未达 `SEND_MESSAGE_DEFINITION_CACHE_MAX` 上限时写入。
+ * - 清理：`resetAiChatReplyCache` 清空；正常运行时台词语言枚举有限不淘汰。
+ * - 重建与容量：Worker 重启后从空表开始按需填充；容量上界固定为 `SEND_MESSAGE_DEFINITION_CACHE_MAX`。
+ */
+export const sendMessageDefinitionCache: Map<string, Readonly<AiToolDefinition>> = new Map();
+
+/** `buildSendVoiceToolDefinition` 单槽缓存条目结构。 */
+export interface SendVoiceDefinitionSlot {
+  /** 当前生效的 `send_voice` 工具说明文本。 */
+  readonly description: string;
+  /** 当前台词语言对应的语音提示语对象引用。 */
+  readonly prompts: Readonly<VoiceLanguagePrompts>;
+  /** 构造完成的只读 `send_voice` 工具定义。 */
+  readonly definition: Readonly<AiToolDefinition>;
+}
+
+/**
+ * `buildSendVoiceToolDefinition` 单槽缓存（`workers/aiChat/ai/tools/replyToolset/voiceMessage.ts`）。
+ * - 填充：说明文本与语言配置对象引用变化时构造并覆写单槽。
+ * - 清理：`resetAiChatReplyCache` 置空。
+ * - 重建与容量：Worker 重启后为空；固定单槽（容量 1）。
+ */
+export const sendVoiceDefinitionCache: { current: Readonly<SendVoiceDefinitionSlot> | null } = {
+  current: null,
+};
+
+/**
  * 读取指定群当前回复代际编号；未登记时分配新代际。
  *
  * @param chatId 群聊 ID
@@ -167,4 +197,6 @@ export function resetAiChatReplyCache(): void {
   for (const controller of replyAbortControllers.values()) controller.abort();
   replyAbortControllers.clear();
   replyGenerationTasks.clear();
+  sendMessageDefinitionCache.clear();
+  sendVoiceDefinitionCache.current = null;
 }

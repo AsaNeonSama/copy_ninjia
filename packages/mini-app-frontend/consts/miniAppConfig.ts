@@ -117,6 +117,12 @@ export const MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX: number = 20;
 /** JSON 代码编辑器纵横双向滑条同时可见时纵向滑轨底部为交汇角预留的像素间距。不变量：大于 `MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX` 的正整数。所属模块：`packages/mini-app-frontend/components/JsonCodeEditor.tsx`。 */
 export const MINI_APP_JSON_EDITOR_CORNER_CLEARANCE_PX: number = 24;
 
+/** JSON 代码编辑器触发语法高亮与校验防抖的文本字符长度阈值（小文本同步计算零额外渲染，大文本走防抖防键入卡顿）。不变量：正整数字符数。所属模块：`packages/mini-app-frontend/components/JsonCodeEditor.tsx`。 */
+export const MINI_APP_JSON_EDITOR_DEBOUNCE_THRESHOLD_CHARS: number = 4_096;
+
+/** JSON 代码编辑器大文本高亮与语法校验的防抖延迟毫秒数（80ms）。不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/components/JsonCodeEditor.tsx`。 */
+export const MINI_APP_JSON_EDITOR_DEBOUNCE_MS: number = 80;
+
 /** JSON 词法高亮静态左花括号 Token 常量。不变量：只读对象且 `kind` 为 `"brace"`、`text` 为 `"{"`。所属模块：`packages/mini-app-frontend/libs/jsonHighlight.ts`。 */
 export const MINI_APP_JSON_TOKEN_LBRACE: Readonly<JsonHighlightToken> = {
   kind: "brace",

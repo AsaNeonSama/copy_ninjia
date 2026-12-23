@@ -17,6 +17,7 @@ import {
   TEST_SESSION_KEY,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import { flushUntil } from "./helpers/fakeTimerFlush";
 import {
   installPrecheckTestEnvironment,
   precheckTestEnvironment,
@@ -352,24 +353,45 @@ describe("Mini App 前端门禁预检序号化与重预检死锁防护", () => {
     }
   });
 
-  test("已解锁态收到并发 accessDenied 失败时，后续重复 accessDenied 不得作废已在途的重预检并造成 checking 死锁", async () => {
+  test("checking 阶段收到并发 accessDenied 时递增 precheckSeq 作废旧预检并自动补发重预检，既防旧结果回写又不死锁", async () => {
     (globalThis as { Telegram?: unknown }).Telegram = {
       WebApp: { initData: "valid-superadmin-initdata" },
     };
     const activeToken: string = "e".repeat(64);
     const activeExpiresAt: number = Date.now() + MINI_APP_SESSION_TTL_MS;
 
-    // 1. 重预检返回 403 PASSWORD_LOCKED：在途期间抵达的第 2 个并发 accessDenied（含 EXPIRED_AUTH_DATE）不得递增 precheckSeq，重预检必须干净进入 denied。
+    // 1. 重预检在途期间抵达并发 accessDenied：自动补发的新重预检必须干净进入 denied，无 checking 死锁。
     {
       resetMiniAppStoreForTest();
       seedTestMiniAppSession(activeToken, activeExpiresAt, TEST_SESSION_KEY);
       useMiniAppStore.setState({ gateState: "unlocked", sessionExpiresAt: activeExpiresAt });
 
+      let callCount: number = 0;
       const recheckEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
-      const recheckGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
-      precheckTestEnvironment.handler = (): Promise<Response> => {
-        recheckEntered.resolve();
-        return recheckGate.promise;
+      const recheckGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      precheckTestEnvironment.handler = async (): Promise<Response> => {
+        callCount += 1;
+        if (callCount === 1) {
+          recheckEntered.resolve();
+          await recheckGate.promise;
+          return Response.json({
+            ok: true,
+            ttlMs: MINI_APP_SESSION_TTL_MS,
+            totpEnabled: false,
+            authMode: "password",
+            sessionValid: false,
+          });
+        }
+        await recheckGate.promise;
+        return Response.json(
+          {
+            ok: false,
+            code: "PASSWORD_LOCKED",
+            error: "PASSWORD_LOCKED",
+            hint: "locked",
+          },
+          { status: 403 }
+        );
       };
 
       // 请求 #1 命中 accessDenied -> 进入 checking 并清空本地会话令牌。
@@ -379,11 +401,12 @@ describe("Mini App 前端门禁预检序号化与重预检死锁防护", () => {
       expect(useMiniAppStore.getState().gateState).toBe("checking");
       expect(readMiniAppSessionToken()).toBe("");
 
-      // 模拟 App.tsx 订阅 gateState === "checking" 发起重预检。
+      // 模拟 App.tsx 订阅 gateState === "checking" 发起重预检 #1。
       const recheckPromise: Promise<void> = useMiniAppStore.getState().runAccessPrecheck();
       await recheckEntered.promise;
 
-      // 重预检在途期间，并发请求 #2 与 #3 接连携带 accessDenied 落地：不得作废当前重预检。
+      // 重预检 #1 在途期间，并发请求 #2 与 #3 接连携带 accessDenied 落地：
+      // 递增 precheckSeq 作废旧预检 #1 并自动补发新重预检，不卡死在 checking。
       useMiniAppStore
         .getState()
         .notify("PASSWORD_LOCKED", "info", { code: "PASSWORD_LOCKED" });
@@ -392,33 +415,31 @@ describe("Mini App 前端门禁预检序号化与重预检死锁防护", () => {
         .notify("EXPIRED_AUTH_DATE", "info", { code: "EXPIRED_AUTH_DATE" });
       expect(useMiniAppStore.getState().gateState).toBe("checking");
 
-      recheckGate.resolve(
-        Response.json(
-          {
-            ok: false,
-            code: "PASSWORD_LOCKED",
-            error: "PASSWORD_LOCKED",
-            hint: "locked",
-          },
-          { status: 403 }
-        )
-      );
+      recheckGate.resolve();
       await recheckPromise;
+      await flushUntil((): boolean => useMiniAppStore.getState().gateState === "denied");
       expect(useMiniAppStore.getState().gateState).toBe("denied");
       expect(useMiniAppStore.getState().deniedDiag?.code).toBe("PASSWORD_LOCKED");
     }
 
-    // 2. 重预检返回 ok: true（需要重新输入密码）：同样不会被并发 accessDenied 吞掉，干净进入 password。
+    // 2. 重预检返回 ok: true（需要重新输入密码）：补发后的最新重预检干净进入 password。
     {
       resetMiniAppStoreForTest();
       seedTestMiniAppSession(activeToken, activeExpiresAt, TEST_SESSION_KEY);
       useMiniAppStore.setState({ gateState: "unlocked", sessionExpiresAt: activeExpiresAt });
 
       const recheckEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
-      const recheckGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
-      precheckTestEnvironment.handler = (): Promise<Response> => {
+      const recheckGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      precheckTestEnvironment.handler = async (): Promise<Response> => {
         recheckEntered.resolve();
-        return recheckGate.promise;
+        await recheckGate.promise;
+        return Response.json({
+          ok: true,
+          ttlMs: MINI_APP_SESSION_TTL_MS,
+          totpEnabled: false,
+          authMode: "password",
+          sessionValid: false,
+        });
       };
 
       useMiniAppStore
@@ -432,30 +453,44 @@ describe("Mini App 前端门禁预检序号化与重预检死锁防护", () => {
       useMiniAppStore
         .getState()
         .notify("EXPIRED_AUTH_DATE", "info", { code: "EXPIRED_AUTH_DATE" });
-      recheckGate.resolve(
-        Response.json({
-          ok: true,
-          ttlMs: MINI_APP_SESSION_TTL_MS,
-          totpEnabled: false,
-          authMode: "password",
-          sessionValid: false,
-        })
-      );
+      recheckGate.resolve();
       await recheckPromise;
+      await flushUntil((): boolean => useMiniAppStore.getState().gateState === "password");
       expect(useMiniAppStore.getState().gateState).toBe("password");
     }
 
-    // 3. 首次预检在途（gateState 已是 checking）时收到 accessDenied：在途预检即为重预检，不得被作废而停留在 checking。
+    // 3. 首次预检在途（gateState 已是 checking）时收到 PASSWORD_LOCKED：
+    //    先前的旧预检即便返回 ok: true 也必须被 precheckSeq 丢弃，自动补发的新预检将门禁落入 denied。
     {
       resetMiniAppStoreForTest();
       clearMiniAppSessionToken();
       expect(useMiniAppStore.getState().gateState).toBe("checking");
 
+      let callIndex: number = 0;
       const initialEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
-      const initialGate: PromiseWithResolvers<Response> = Promise.withResolvers<Response>();
-      precheckTestEnvironment.handler = (): Promise<Response> => {
-        initialEntered.resolve();
-        return initialGate.promise;
+      const initialGate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      precheckTestEnvironment.handler = async (): Promise<Response> => {
+        callIndex += 1;
+        if (callIndex === 1) {
+          initialEntered.resolve();
+          await initialGate.promise;
+          return Response.json({
+            ok: true,
+            ttlMs: MINI_APP_SESSION_TTL_MS,
+            totpEnabled: false,
+            authMode: "password",
+            sessionValid: false,
+          });
+        }
+        return Response.json(
+          {
+            ok: false,
+            code: "PASSWORD_LOCKED",
+            error: "PASSWORD_LOCKED",
+            hint: "locked",
+          },
+          { status: 403 }
+        );
       };
 
       const initialPrecheck: Promise<void> = useMiniAppStore.getState().runAccessPrecheck();
@@ -463,17 +498,11 @@ describe("Mini App 前端门禁预检序号化与重预检死锁防护", () => {
       useMiniAppStore
         .getState()
         .notify("PASSWORD_LOCKED", "info", { code: "PASSWORD_LOCKED" });
-      initialGate.resolve(
-        Response.json(
-          {
-            ok: false,
-            code: "PASSWORD_LOCKED",
-            error: "PASSWORD_LOCKED",
-            hint: "locked",
-          },
-          { status: 403 }
-        )
-      );
+      await flushUntil((): boolean => useMiniAppStore.getState().gateState === "denied");
+      expect(useMiniAppStore.getState().deniedDiag?.code).toBe("PASSWORD_LOCKED");
+
+      // 迟到的首次预检返回 ok: true，已被 precheckSeq 作废，不得将 denied 退回 password。
+      initialGate.resolve();
       await initialPrecheck;
       expect(useMiniAppStore.getState().gateState).toBe("denied");
       expect(useMiniAppStore.getState().deniedDiag?.code).toBe("PASSWORD_LOCKED");

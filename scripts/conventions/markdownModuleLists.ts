@@ -11,15 +11,15 @@ import { withoutMarkdownCodeFences } from "./markdownSource";
  *
  * 判据只做一件事：括号里点名的文件在那个目录下还在不在。歧义一律放过：
  * - 目录名在仓库里解析不到唯一一处 → 跳过整段。
- * - 括号里出现占位符（`<domain>` 之类）或非 `.ts` 条目 → 那一项跳过。
+ * - 括号里出现占位符（`<domain>` 之类）或非 `.ts`/`.tsx`/`.css`/`.html` 条目 → 那一项跳过。
  * - 只认紧跟在 `` `<目录>/` `` 之后的那一对括号，不扫散落全文的文件名。
  */
 
 /** 只认「反引号包起来、以 / 结尾的单段目录名」，紧跟一个左括号。 */
 const DIRECTORY_LIST_PATTERN: RegExp = /`([A-Za-z][A-Za-z0-9_.-]*)\/`\s*[（(]/g;
 
-/** 括号内的候选条目；占位符与非 .ts 名字不会命中。 */
-const MEMBER_PATTERN: RegExp = /`([A-Za-z][A-Za-z0-9_.-]*\.ts)`/g;
+/** 括号内的候选条目；占位符与非源码/前端资产名不会命中。 */
+const MEMBER_PATTERN: RegExp = /`([A-Za-z][A-Za-z0-9_.-]*\.(?:ts|tsx|css|html))`/g;
 
 /**
  * 从左括号起截到配对的右括号；不配对时返回 undefined，整段跳过。

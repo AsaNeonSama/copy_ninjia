@@ -1,6 +1,6 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { updateMiniAppWhitelistPermission } from "../api/permission";
+import { updateMiniAppWhitelistPermission } from "../api/identities";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
 import type { WhitelistPermissionKey } from "../types/identityPolicy";

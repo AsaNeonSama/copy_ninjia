@@ -498,6 +498,7 @@ function ConfigFileSelectorView({
                 onPointerMove={handleScrollbarPointerMove}
                 onPointerUp={handleScrollbarPointerEnd}
                 onPointerCancel={handleScrollbarPointerEnd}
+                onLostPointerCapture={handleScrollbarPointerEnd}
               >
                 <div
                   ref={setThumbNode}

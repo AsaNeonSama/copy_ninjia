@@ -302,7 +302,7 @@ export function lastEphemeralText(): string {
 
 /**
  * 清空会话表、在途后台任务与全部 timer。等价于 commands/gag/runtime.ts 的
- * resetGagSessions，但只碰 cache/main/gag，不需要先 await import 被测模块。
+ * resetGagSessionsForTest，但只碰 cache/main/gag，不需要先 await import 被测模块。
  */
 function resetGagTestState(): void {
   for (const sessions of gagSessionsByChat.values()) {

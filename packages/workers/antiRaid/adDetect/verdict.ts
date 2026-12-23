@@ -11,7 +11,10 @@ import {
   matchStickerBlacklistFastPath,
 } from "./blacklistFastPath";
 import type { CustomEmojiBlacklistMatchResult } from "./blacklistFastPath";
-import { isAdDetectDecisionEnabled } from "./ai/decisionShared";
+import {
+  filterAllowedAdDetectPackNames,
+  isAdDetectDecisionEnabled,
+} from "./ai/decisionShared";
 import { classifyAdText } from "./classifier";
 import { disposeAdSender } from "./disposal";
 import { resolveAdBundleMedia } from "./media";
@@ -29,12 +32,12 @@ import {
   referencedAdWarningStates,
 } from "../../../cache/workers/antiRaid/adDetect";
 import { EMPTY_RESOLVED_AD_BUNDLE_MEDIA } from "../../../consts/antiRaid/adDetect/limits";
-import { collectValidStickerPackNames } from "../../../libs/stickerPackNames";
 import {
   containsReferencedAdContent,
   formatAdBundleText,
   formatDirectAdBundleText,
   selectAdBundleEntries,
+  settlePendingDeleteIdsOnNotAd,
 } from "./bundle";
 import {
   deletePendingAdBundle,
@@ -147,26 +150,6 @@ function buildClassifyOptions(
 }
 
 /**
- * 将模型返回的广告包归因列表与本轮候选集合求交集，并按 `STICKER_PACK_NAME_PATTERN` 校验后去重。
- *
- * @param returned 模型返回的原始包名列表。
- * @param candidates 本轮送检实际附带视觉素材的合法候选包名列表。
- * @returns 过滤后的去重包名列表；无有效条目时返回 `undefined`。
- */
-function filterAttributedPacks(
-  returned: readonly string[] | undefined,
-  candidates: readonly string[]
-): readonly string[] | undefined {
-  if (returned === undefined || returned.length === 0 || candidates.length === 0) {
-    return undefined;
-  }
-  const filtered: string[] = collectValidStickerPackNames(returned, {
-    allowed: new Set<string>(candidates),
-  });
-  return filtered.length > 0 ? filtered : undefined;
-}
-
-/**
  * 清洗模型广告判定结果中的贴纸包与自定义表情包归因字段：仅保留本轮候选内且合法的包名，空数组省略。
  *
  * @param verdict 模型返回的原始广告判定结果。
@@ -178,9 +161,9 @@ function sanitizePackAttribution(
   slice: AdBundleMediaSlice
 ): AdVerdict {
   const adStickerPacks: readonly string[] | undefined =
-    filterAttributedPacks(verdict.adStickerPacks, slice.stickerPackCandidates);
+    filterAllowedAdDetectPackNames(verdict.adStickerPacks, slice.stickerPackCandidates);
   const adEmojiPacks: readonly string[] | undefined =
-    filterAttributedPacks(verdict.adEmojiPacks, slice.emojiPackCandidates);
+    filterAllowedAdDetectPackNames(verdict.adEmojiPacks, slice.emojiPackCandidates);
   return {
     isAd: verdict.isAd,
     reason: verdict.reason,
@@ -338,7 +321,12 @@ export async function detectOne(
     return;
   }
   bundle.checkedSeq = Math.max(bundle.checkedSeq, selection.checkedToSeq);
-  if (outcome.kind === "notAd" || outcome.kind === "unknown") {
+  if (outcome.kind === "notAd") {
+    settlePendingDeleteIdsOnNotAd(bundle, selection.checkedToSeq);
+    requeueIfUnchecked(key, bundle);
+    return;
+  }
+  if (outcome.kind === "unknown") {
     requeueIfUnchecked(key, bundle);
     return;
   }

@@ -80,7 +80,28 @@ function parseInitDataUser(rawUser: string): Readonly<MiniAppInitDataUser> | nul
 }
 
 /**
+ * 按 `application/x-www-form-urlencoded` 规则解码单个参数键或值片段：
+ * 无 `%` 且无 `+` 时零分配原样返回；仅在遇到畸形百分号序列或非法 UTF-8 字节序列时回退 `URLSearchParams`
+ * 以保证与标准库完全一致的 `\uFFFD` 替代语义。
+ * @param raw 原始未解码片段。
+ * @returns 解码后的 UTF-16 字符串。
+ */
+function decodeFormUrlComponent(raw: string): string {
+  const hasPlus: boolean = raw.includes("+");
+  const hasPercent: boolean = raw.includes("%");
+  if (!hasPlus && !hasPercent) return raw;
+  const plusDecoded: string = hasPlus ? raw.replaceAll("+", " ") : raw;
+  if (!hasPercent) return plusDecoded;
+  try {
+    return decodeURIComponent(plusDecoded);
+  } catch {
+    return new URLSearchParams(`v=${raw}`).get("v") ?? "";
+  }
+}
+
+/**
  * 按 Telegram Mini Apps 官方规范校验 `initData` 的 HMAC-SHA256 签名、`auth_date` 时效与超级管理员身份。
+ * 单趟扫描 `&`/`=` 分隔并剥离单个前导 `?`，保持 `missing_hash` 优先于重复键与完整 `URLSearchParams` 百分号解码等价。
  * @param options 验签与身份核验参数。
  * @returns 验签与超级管理员核验结果。
  */
@@ -106,7 +127,7 @@ export function verifyMiniAppInitData({
   if (!trimmedInitData.includes("hash=")) {
     return { ok: false, reason: "missing_hash" };
   }
-  const params: URLSearchParams = new URLSearchParams(trimmedInitData);
+
   const seenKeys: Set<string> = new Set<string>();
   const dataCheckLines: string[] = [];
   let hashHex: string | undefined;
@@ -114,19 +135,36 @@ export function verifyMiniAppInitData({
   let userRaw: string | undefined;
   let chatTypeRaw: string | undefined;
 
-  for (const [key, value] of params) {
-    if (key.length === 0 || seenKeys.has(key)) {
-      return { ok: false, reason: "malformed_init_data" };
+  const length: number = trimmedInitData.length;
+  // 与 URLSearchParams 一致：仅剥离单个前导 `?`。
+  let start: number = trimmedInitData.charCodeAt(0) === 0x3f ? 1 : 0;
+  while (start < length) {
+    let end: number = trimmedInitData.indexOf("&", start);
+    if (end === -1) end = length;
+    if (end > start) {
+      const eqIndex: number = trimmedInitData.indexOf("=", start);
+      const hasEq: boolean = eqIndex !== -1 && eqIndex < end;
+      const rawKey: string = hasEq
+        ? trimmedInitData.slice(start, eqIndex)
+        : trimmedInitData.slice(start, end);
+      const key: string = decodeFormUrlComponent(rawKey);
+      if (key.length === 0 || seenKeys.has(key)) {
+        return { ok: false, reason: "malformed_init_data" };
+      }
+      seenKeys.add(key);
+      const value: string = hasEq
+        ? decodeFormUrlComponent(trimmedInitData.slice(eqIndex + 1, end))
+        : "";
+      if (key === "hash") {
+        hashHex = value;
+      } else {
+        if (key === "auth_date") authDateRaw = value;
+        else if (key === "user") userRaw = value;
+        else if (key === "chat_type") chatTypeRaw = value;
+        dataCheckLines.push(`${key}=${value}`);
+      }
     }
-    seenKeys.add(key);
-    if (key === "hash") {
-      hashHex = value;
-      continue;
-    }
-    if (key === "auth_date") authDateRaw = value;
-    if (key === "user") userRaw = value;
-    if (key === "chat_type") chatTypeRaw = value;
-    dataCheckLines.push(`${key}=${value}`);
+    start = end + 1;
   }
 
   if (hashHex === undefined) {

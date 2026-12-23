@@ -239,32 +239,6 @@ export function lookupMiniAppSessionState(
 }
 
 /**
- * 查找给定的会话令牌对应的未过期会话（不触发滑动续期，供首屏 `precheck` 及免加密路由核验）。
- * @param sessionToken 待核验的候选会话令牌。
- * @param nowMs 当前毫秒时间戳。
- * @returns 未过期会话记录；格式非法、缺失或已过期时返回 `null`。
- */
-export function findActiveMiniAppAuthSession(
-  sessionToken: string,
-  nowMs: number = Date.now()
-): Readonly<MiniAppAuthSession> | null {
-  return lookupMiniAppSessionState(sessionToken, nowMs)?.session ?? null;
-}
-
-/**
- * 判断给定的会话令牌在当前时刻是否对应未过期的二次认证会话（含宽限期内的 `previousToken`）。
- * @param sessionToken 待核验的 64 位十六进制会话令牌。
- * @param nowMs 当前毫秒时间戳。
- * @returns 会话存在且未过期时返回 `true`。
- */
-export function hasActiveMiniAppAuthSession(
-  sessionToken: string,
-  nowMs: number = Date.now()
-): boolean {
-  return findActiveMiniAppAuthSession(sessionToken, nowMs) !== null;
-}
-
-/**
  * 判断给定的内部会话谱系标识在当前时刻是否对应未过期的二次认证会话。
  * @param lineageId 待核验的会话内部谱系标识。
  * @param nowMs 当前毫秒时间戳。

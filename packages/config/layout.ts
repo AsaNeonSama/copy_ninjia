@@ -24,6 +24,8 @@ import {
   STICKERS_CONFIG_PATH,
 } from "../consts/paths";
 import { DYNAMIC_CONFIG_DIR_NAME, STATIC_CONFIG_DIR_NAME } from "../consts/configLayout";
+import { parseAtomicTempFileName } from "../libs/atomicFile";
+import type { ParsedAtomicTempFileName } from "../types/storage";
 import { isErrno } from "../libs/errno";
 import { InputValidationError, invalidInput, isMissingLeaf } from "../libs/inputValidation";
 
@@ -188,7 +190,7 @@ export async function assertNoMisplacedConfigFiles(root: string): Promise<void> 
 /**
  * 扫描 `dynamic/` 内部的非白名单目录项，返回与启动总闸同一期望形态的拒绝诊断列表，不抛出异常。
  * 目录真正暂缺（`ENOENT` 且非悬空链接）返回空列表；目录路径被非目录或悬空链接占用返回 `"an existing directory"` 诊断，
- * 其余目录读取失败返回单条 `"a readable directory"` 诊断。
+ * 其余目录读取失败返回单条 `"a readable directory"` 诊断；忽略本进程针对白名单动态配置文件生成的在途原子临时文件（同 PID `.tmp`）。
  * @param directory 动态配置目录路径，默认为 `DYNAMIC_CONFIG_DIR`。
  * @returns 按目录项名称排序的英文拒绝诊断列表。
  */
@@ -202,6 +204,15 @@ export async function readDynamicConfigLayoutRejections(
   const rejections: string[] = [];
   for (const name of listed.names) {
     if (DYNAMIC_LAYOUT_RULE.allowedNames.includes(name)) continue;
+    // 忽略本进程正在对白名单动态配置文件执行原子写入时产生的瞬态 `.tmp` 文件，避免热重载竞态误报。
+    const parsedTemp: Readonly<ParsedAtomicTempFileName> | null =
+      parseAtomicTempFileName(name);
+    if (
+      parsedTemp?.pid === process.pid &&
+      DYNAMIC_LAYOUT_RULE.allowedNames.includes(parsedTemp.targetFileName)
+    ) {
+      continue;
+    }
     const expected: string = expectedEntryShape(DYNAMIC_LAYOUT_RULE, DYNAMIC_CONFIG_DIR_NAME, name);
     rejections.push(new InputValidationError(join(directory, name), "$", expected).message);
   }

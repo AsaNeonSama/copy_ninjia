@@ -75,7 +75,13 @@ export const MINI_APP_GALLERY_CACHED_AT_HEADER: string =
 export const RANDOM_IMAGE_MAX_BYTES: number = 10 * 1_024 * 1_024;
 
 /**
+ * 调用 Telegram WebApp 原生 `downloadFile` 弹窗等待回调的最大毫秒数（30 秒），防止宿主异常丢回调导致下载按钮永久卡死。
+ * 不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/api/gallery.ts`。
+ */
+export const MINI_APP_NATIVE_DOWNLOAD_TIMEOUT_MS: number = 30_000;
+
+/**
  * 不支持 Telegram 原生 `downloadFile` 时，图库附件以 `blob:` 对象 URL 经隐藏链接保存后，延迟释放该对象 URL 的毫秒数。
- * 不变量：正整数毫秒数，须留足浏览器开始读取下载内容的时间。所属模块：`packages/mini-app-frontend/api/galleryDownload.ts`。
+ * 不变量：正整数毫秒数，须留足浏览器开始读取下载内容的时间。所属模块：`packages/mini-app-frontend/api/gallery.ts`。
  */
 export const MINI_APP_DOWNLOAD_OBJECT_URL_REVOKE_DELAY_MS: number = 60_000;

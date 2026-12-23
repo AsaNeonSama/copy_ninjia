@@ -4,10 +4,9 @@
  * 状态对象的缺省字段一律写成必填的 `T | undefined`，不用 `field?:`：每个构造点一次写全，
  * 同一个 kind 的对象形状恒定（见 docs/cn/04-invariants.md，口径同
  * types/aiChat/speaker.ts 与 workers/aiChat/bufferedMessage.ts），构造顺序由声明顺序固定。
- * 除 pending 外各 kind 的构造统一收在 states/verification/shared.ts（exemptOf、
+ * 各 kind 的构造统一收在 states/verification/shared.ts（pendingOf、exemptOf、
  * kickPendingOf、kickedOf、checkingInviterOf、expellingOf），adopt 重建与状态机新建共用
- * 同一份；pending 以同一字段顺序的对象字面量分别构造于 states/verification/join.ts（新建）
- * 与 adopt.ts（重建）。所有状态变体均为只读 Copy-on-Write 对象，以单调递增的 `tokenId`
+ * 同一份。所有状态变体均为只读 Copy-on-Write 对象，以单调递增的 `tokenId`
  * 标识一次验证代际（同代更新保持 `tokenId` 不变，换代分配新 `tokenId`）。值为 undefined 的字段在
  * `JSON.stringify` 时照常省略。
  *
@@ -336,18 +335,18 @@ export type VerificationEvent =
 
 /** 状态机只描述意图；antiRaid Worker 按顺序解释这些副作用。 */
 export type VerificationEffect =
-  | { kind: "deleteMessage"; messageId: number }
-  | { kind: "kickMember" }
-  | { kind: "sendReminder"; label: string; isBot: boolean }
-  | { kind: "sendReplyReminder"; label: string; isBot: boolean; targetMessageId: number }
-  | { kind: "sendWelcome"; variant: "verified" | "approved" | "vouchedBot" | "channelComment"; targetLabel: string; fromLabel?: string; anchorMessageId?: number }
-  | { kind: "answerCallback"; callbackQueryId: string; reply: "ok" | "invalid" | "notYourButton" | "useSelfButton" | "notApprover" | "approverUnknown" | "staleReminder" | "wrongAnswer" | "challengeRefreshed" }
-  | { kind: "deleteReminders"; reminderMessageId?: number; replyReminderMessageId?: number }
-  | { kind: "startAdminCheck"; actorId: number }
-  | { kind: "logUncancelableKickExemption"; label: string }
-  | { kind: "retractJoinCount"; joinedAt: number }
-  | { kind: "recheckInviter"; inviterId: number; snapshot: ExpelSnapshot }
-  | { kind: "expel"; reason: VerificationExpelReason; snapshot: ExpelSnapshot };
+  | { readonly kind: "deleteMessage"; readonly messageId: number }
+  | { readonly kind: "kickMember" }
+  | { readonly kind: "sendReminder"; readonly label: string; readonly isBot: boolean }
+  | { readonly kind: "sendReplyReminder"; readonly label: string; readonly isBot: boolean; readonly targetMessageId: number }
+  | { readonly kind: "sendWelcome"; readonly variant: "verified" | "approved" | "vouchedBot" | "channelComment"; readonly targetLabel: string; readonly fromLabel?: string; readonly anchorMessageId?: number }
+  | { readonly kind: "answerCallback"; readonly callbackQueryId: string; readonly reply: "ok" | "invalid" | "notYourButton" | "useSelfButton" | "notApprover" | "approverUnknown" | "staleReminder" | "wrongAnswer" | "challengeRefreshed" }
+  | { readonly kind: "deleteReminders"; readonly reminderMessageId?: number; readonly replyReminderMessageId?: number }
+  | { readonly kind: "startAdminCheck"; readonly actorId: number }
+  | { readonly kind: "logUncancelableKickExemption"; readonly label: string }
+  | { readonly kind: "retractJoinCount"; readonly joinedAt: number }
+  | { readonly kind: "recheckInviter"; readonly inviterId: number; readonly snapshot: ExpelSnapshot }
+  | { readonly kind: "expel"; readonly reason: VerificationExpelReason; readonly snapshot: ExpelSnapshot };
 
 /** 入群验证状态机单步转移的输出：下一状态、待执行副作用及快照/计时器重排标记。 */
 export interface VerificationTransition {

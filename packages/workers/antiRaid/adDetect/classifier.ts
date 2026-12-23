@@ -5,7 +5,11 @@
  * 请求失败、超时或响应形态不符时统一返回 null。
  */
 
-import { isAdDetectDecisionEnabled, parseAdDetectPackNameList } from "./ai/decisionShared";
+import {
+  filterAllowedAdDetectPackNames,
+  isAdDetectDecisionEnabled,
+  parseAdDetectPackNameList,
+} from "./ai/decisionShared";
 import { requestAdDetectDecision, requestAdDetectJson } from "./ai/provider";
 import { adDetectPrompts, adDetectVisionSupport } from "../../../cache/workers/antiRaid/adDetect";
 import { getAdDetectConfig } from "../../../config/adDetectConfig";
@@ -92,25 +96,6 @@ function currentAdDetectPrompts(): AdDetectPrompts {
 }
 
 /**
- * 将模型返回的单类归因包列表按本轮候选集合过滤。
- * @param packs 模型返回的包名列表。
- * @param candidates 本轮允许归因的候选包名列表。
- * @returns 命中候选集合的非空包名列表；无命中或任一侧为空时返回 undefined。
- */
-function filterAllowedPacks(
-  packs: readonly string[] | undefined,
-  candidates: readonly string[]
-): readonly string[] | undefined {
-  if (packs === undefined || packs.length === 0 || candidates.length === 0) return undefined;
-  const allowed: ReadonlySet<string> = new Set<string>(candidates);
-  const matched: string[] = [];
-  for (const pack of packs) {
-    if (allowed.has(pack)) matched.push(pack);
-  }
-  return matched.length > 0 ? matched : undefined;
-}
-
-/**
  * 按本轮候选集合过滤模型返回的贴纸包与自定义表情包归因列表；非广告结论一律剥离包归因。
  * @param verdict 模型解析出的原始判定结果。
  * @param stickerCandidates 本轮允许归因的贴纸包候选列表。
@@ -128,11 +113,11 @@ function filterVerdictPacks(
   if (!verdict.isAd) {
     return { isAd: false, reason: verdict.reason };
   }
-  const adStickerPacks: readonly string[] | undefined = filterAllowedPacks(
+  const adStickerPacks: readonly string[] | undefined = filterAllowedAdDetectPackNames(
     verdict.adStickerPacks,
     stickerCandidates
   );
-  const adEmojiPacks: readonly string[] | undefined = filterAllowedPacks(
+  const adEmojiPacks: readonly string[] | undefined = filterAllowedAdDetectPackNames(
     verdict.adEmojiPacks,
     emojiCandidates
   );

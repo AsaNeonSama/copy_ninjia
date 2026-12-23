@@ -16,6 +16,7 @@ import {
   AI_CACHE_TOTALS_FIELDS,
 } from "../../consts/diskIO/aiCache";
 import { isAgentProvider } from "../../consts/agent";
+import { isNonNegativeSafeInteger } from "../../libs/inputValidation";
 import { hasExactKeys, hasOnlyKeys, isPlainRecord } from "../../libs/record";
 import { isCanonicalDateKey } from "../../libs/time";
 import type { AiCacheCapability, AiCacheDocument, AiCacheRow, AiCacheSummary, AiCacheTotals } from "../../types/aiCache";
@@ -39,15 +40,6 @@ interface MutableTotals {
   costInUsdTicks: number | undefined;
   /** 累计联网搜索工具调用次数（有搜索记录时才出现）。 */
   searchCalls: number | undefined;
-}
-
-/**
- * 判断候选值是否为非负安全整数计数。
- * @param value 待校验的候选计数值。
- * @returns 非负安全整数时返回 true，否则返回 false。
- */
-function isTokenCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /**
@@ -79,7 +71,7 @@ function decodeRow(path: string, index: number, value: unknown): AiCacheRow {
     return invalid(path, `contains an invalid usage record at entry[${index}]; expected a supported capability/provider and non-empty model.`);
   }
   if (hasExactKeys(value, AI_CACHE_SEARCH_ROW_FIELDS)) {
-    if (!isTokenCount(value.searchCalls) || value.searchCalls === 0) {
+    if (!isNonNegativeSafeInteger(value.searchCalls) || value.searchCalls === 0) {
       return invalid(path, `contains an invalid usage record at entry[${index}].searchCalls; expected a positive safe integer.`);
     }
     return {
@@ -90,7 +82,7 @@ function decodeRow(path: string, index: number, value: unknown): AiCacheRow {
     };
   }
   if (hasExactKeys(value, AI_CACHE_COST_ROW_FIELDS)) {
-    if (!isTokenCount(value.costInUsdTicks)) return invalid(path, `contains an invalid usage record at entry[${index}].costInUsdTicks; expected a non-negative safe integer.`);
+    if (!isNonNegativeSafeInteger(value.costInUsdTicks)) return invalid(path, `contains an invalid usage record at entry[${index}].costInUsdTicks; expected a non-negative safe integer.`);
     return {
       capability: capability as AiCacheCapability,
       provider,
@@ -101,14 +93,14 @@ function decodeRow(path: string, index: number, value: unknown): AiCacheRow {
   if (
     !AI_CACHE_ROW_FIELDS.every((field: string): boolean => Object.hasOwn(value, field)) ||
     !hasOnlyKeys(value, AI_CACHE_TOKEN_ROW_ALLOWED_FIELDS) ||
-    (Object.hasOwn(value, "searchCalls") && (!isTokenCount(value.searchCalls) || value.searchCalls === 0)) ||
-    !isTokenCount(value.inputTokens) ||
+    (Object.hasOwn(value, "searchCalls") && (!isNonNegativeSafeInteger(value.searchCalls) || value.searchCalls === 0)) ||
+    !isNonNegativeSafeInteger(value.inputTokens) ||
     (value.cachedInputTokens !== null &&
-      (!isTokenCount(value.cachedInputTokens) || value.cachedInputTokens > value.inputTokens)) ||
+      (!isNonNegativeSafeInteger(value.cachedInputTokens) || value.cachedInputTokens > value.inputTokens)) ||
     (Object.hasOwn(value, "cacheWriteInputTokens") &&
-      (!isTokenCount(value.cacheWriteInputTokens) ||
+      (!isNonNegativeSafeInteger(value.cacheWriteInputTokens) ||
         value.cacheWriteInputTokens > value.inputTokens - (value.cachedInputTokens ?? 0))) ||
-    !isTokenCount(value.outputTokens)
+    !isNonNegativeSafeInteger(value.outputTokens)
   ) {
     return invalid(path, `contains an invalid usage record at entry[${index}]; expected non-negative safe-integer token counts, cachedInputTokens null or at most inputTokens, optional cacheWriteInputTokens at most inputTokens minus cachedInputTokens, and optional positive searchCalls.`);
   }
@@ -168,17 +160,17 @@ function decodeTotals(path: string, value: unknown, field: string): AiCacheTotal
   if (
     !isPlainRecord(value) ||
     !hasTotalsKeys(value, keys, allowed) ||
-    (value.costInUsdTicks !== undefined && !isTokenCount(value.costInUsdTicks)) ||
-    (value.searchCalls !== undefined && !isTokenCount(value.searchCalls)) ||
-    !isTokenCount(value.requests) ||
-    !isTokenCount(value.inputTokens) ||
-    !isTokenCount(value.reportedInputTokens) ||
-    !isTokenCount(value.cachedInputTokens) ||
-    !isTokenCount(value.outputTokens) ||
+    (value.costInUsdTicks !== undefined && !isNonNegativeSafeInteger(value.costInUsdTicks)) ||
+    (value.searchCalls !== undefined && !isNonNegativeSafeInteger(value.searchCalls)) ||
+    !isNonNegativeSafeInteger(value.requests) ||
+    !isNonNegativeSafeInteger(value.inputTokens) ||
+    !isNonNegativeSafeInteger(value.reportedInputTokens) ||
+    !isNonNegativeSafeInteger(value.cachedInputTokens) ||
+    !isNonNegativeSafeInteger(value.outputTokens) ||
     value.reportedInputTokens > value.inputTokens ||
     value.cachedInputTokens > value.reportedInputTokens ||
     (value.cacheWriteInputTokens !== undefined &&
-      (!isTokenCount(value.cacheWriteInputTokens) ||
+      (!isNonNegativeSafeInteger(value.cacheWriteInputTokens) ||
         value.cacheWriteInputTokens > value.inputTokens - value.cachedInputTokens)) ||
     value.cacheHitRate !== hitRate(value.cachedInputTokens, value.reportedInputTokens)
   ) {

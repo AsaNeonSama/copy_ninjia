@@ -119,6 +119,8 @@ const setBusinessWorkerFatalHandler = mock((handler: ((error: Error) => void) | 
   businessWorkerFatalHandler = handler;
 });
 const loggerLog = mock((..._args: unknown[]): void => {});
+const loggerOperation = mock((..._args: unknown[]): void => {});
+const loggerWarn = mock((..._args: unknown[]): void => {});
 const loggerError = mock((..._args: unknown[]): void => {});
 const getUpdates = mock(async (
   _params?: { offset: number; limit: number; timeout: number },
@@ -203,8 +205,8 @@ const testDependencies = {
   loadPersistedData,
   logger: {
     info: loggerLog,
-    operation: mock((..._args: unknown[]): void => {}),
-    warn: mock((..._args: unknown[]): void => {}),
+    operation: loggerOperation,
+    warn: loggerWarn,
     error: loggerError,
   },
   monotonicNow,
@@ -348,8 +350,12 @@ export function installLifecycleFixtureHooks(): void {
       setStatePersistenceFatalHandler,
       registerCommandMenu,
       registerHandlers,
+      getChatStateCache,
+      getGlobalCopyState,
       monotonicNow,
       loggerLog,
+      loggerOperation,
+      loggerWarn,
       loggerError,
       getUpdates,
       botInit,
@@ -360,12 +366,42 @@ export function installLifecycleFixtureHooks(): void {
       runnerAbortActive,
       runnerHasFailedUpdate,
       runAcknowledgedUpdateBatches,
-    ]) mocked.mockClear();
+    ]) mocked.mockReset();
+
     acquireSingleInstanceLock.mockImplementation(async (): Promise<void> => { calls.push("acquireLock"); });
+    assertDeploymentConfigLayout.mockImplementation(async (): Promise<void> => { calls.push("assertConfigLayout"); });
+    releaseSingleInstanceLock.mockImplementation(async (): Promise<void> => { calls.push("releaseLock"); });
+    initTelegramClients.mockImplementation((): void => { calls.push("initTelegram"); });
+    initDiskIO.mockImplementation((options?: { onFatal?: (error: Error) => void }): void => {
+      calls.push("initDiskIO");
+      diskIOFatalHandler = options?.onFatal;
+    });
+    cleanupOrphanedTempFiles.mockImplementation(async (): Promise<void> => { calls.push("cleanupTemps"); });
+    validateExistingDeploymentInputs.mockImplementation(async (): Promise<void> => {
+      calls.push("validateDeploymentInputs");
+    });
+    loadState.mockImplementation(async (): Promise<void> => { calls.push("loadState"); });
     refreshAllChatTitles.mockImplementation(async (): Promise<void> => { calls.push("refreshTitles"); });
+    loadPersistedData.mockImplementation(async () => ({
+      wedMembers: new Map<number, Map<number, number>>(),
+      aiMemories: new Map<number, string>(),
+      stickerCatalogs: new Map<string, string>(),
+      luckDay: null,
+      luckReceiptSecret: { day: "2026-07-19", secret: "test-secret" },
+      verifications: new Map<string, never>(),
+      pendingBlockedRemovals: new Map(),
+      blocklistEntryCount: 0,
+      chatStates: new Map<number, never>(),
+      chatQa: new Map<number, Map<string, string>>(),
+      adPackBlacklistCounts: { sticker: 0, emoji: 0 },
+      permissionEntryCount: 0,
+    }));
     flushDiskIO.mockImplementation(async () => { calls.push("flushDiskIO"); return "flushed" as const; });
     flushStateToDisk.mockImplementation(async () => { calls.push("flushState"); return "flushed" as const; });
     flushAiMemory.mockImplementation(async () => { calls.push("flushAiMemory"); return "flushed" as const; });
+    terminateDiskIO.mockImplementation(async (): Promise<void> => { calls.push("terminateDiskIO"); });
+    terminateAiChat.mockImplementation(async (): Promise<void> => { calls.push("terminateAiChat"); });
+    terminateAntiRaid.mockImplementation(async (): Promise<void> => { calls.push("terminateAntiRaid"); });
     drainAntiRaid.mockImplementation(async () => { calls.push("drainAntiRaid"); return "flushed" as const; });
     drainAvatarUpdates.mockImplementation(async () => { calls.push("drainAvatar"); return "flushed" as const; });
     drainWedRuntime.mockImplementation(async () => { calls.push("drainWed"); return "flushed" as const; });
@@ -387,10 +423,65 @@ export function installLifecycleFixtureHooks(): void {
       return "flushed" as const;
     });
     closeTranslate.mockImplementation(async () => { calls.push("closeTranslate"); return "flushed" as const; });
+    initAvatarUpdates.mockImplementation((): void => { calls.push("initAvatar"); });
+    initGagRuntime.mockImplementation((): void => { calls.push("initGag"); });
+    initWedRuntime.mockImplementation((): void => { calls.push("initWed"); });
+    initDeferredCommandRuntime.mockImplementation((): void => { calls.push("initDeferredCommands"); });
+    prepareRandomImageDirectory.mockImplementation(async (): Promise<void> => { calls.push("prepareImageDir"); });
+    enableWedMemberReview.mockImplementation((): void => { calls.push("enableWedMemberReview"); });
+    initChatTitleRefresh.mockImplementation((): void => { calls.push("initTitles"); });
+    initTranslate.mockImplementation((): void => { calls.push("initTranslate"); });
+    quiesceAvatarUpdates.mockImplementation((): void => { calls.push("quiesceAvatar"); });
+    quiesceChatTitleRefresh.mockImplementation((): void => { calls.push("quiesceTitles"); });
+    quiesceTranslate.mockImplementation((): void => { calls.push("quiesceTranslate"); });
+    quiesceGagRuntime.mockImplementation((): void => { calls.push("quiesceGag"); });
+    quiesceWedRuntime.mockImplementation((): void => { calls.push("quiesceWed"); });
+    quiesceDeferredCommandRuntime.mockImplementation((): void => { calls.push("quiesceDeferredCommands"); });
+    quiesceCronScheduler.mockImplementation((): void => { calls.push("quiesceCron"); });
+    startCronScheduler.mockImplementation((): void => { calls.push("startCron"); });
+    abortChatTitleRefresh.mockImplementation((): void => { calls.push("abortTitles"); });
+    hydrateAiMemory.mockImplementation((_value: unknown): void => { calls.push("hydrateAiMemory"); });
+    hydrateStickerCatalog.mockImplementation((_value: unknown): void => { calls.push("hydrateStickerCatalog"); });
+    initAiChat.mockImplementation((_value: unknown): void => { calls.push("initAiChat"); });
+    hydratePendingVerifications.mockImplementation((_value: unknown): void => { calls.push("hydrateVerifications"); });
+    hydrateChatStateCache.mockImplementation((_value: unknown): void => { calls.push("hydrateChatStates"); });
+    hydrateWedMembers.mockImplementation((_value: unknown): void => { calls.push("hydrateWedMembers"); });
+    hydrateChatQaCache.mockImplementation((_value: unknown): void => { calls.push("hydrateChatQa"); });
+    hydrateAdPackBlacklistCounts.mockImplementation((_value: unknown): void => { calls.push("hydrateAdPackBlacklistCounts"); });
+    hydrateIdentityStorageCounts.mockImplementation((..._args: unknown[]): void => { calls.push("hydrateIdentityCounts"); });
+    assertSuperAdminNotBlocked.mockImplementation(async (..._args: unknown[]): Promise<void> => { calls.push("assertSuperAdminNotBlocked"); });
+    assertSuperAdminNotDeleteMessageTarget.mockImplementation((..._args: unknown[]): void => { calls.push("assertSuperAdminNotDeleteMessageTarget"); });
+    hydrateBlocklist.mockImplementation((..._args: unknown[]): void => { calls.push("hydrateBlocklist"); });
+    initAntiRaid.mockImplementation((): void => { calls.push("initAntiRaid"); });
+    initBlocklistSweepScheduler.mockImplementation((): void => { calls.push("initBlocklistScheduler"); });
+    quiesceBlocklistSweepScheduler.mockImplementation((): void => { calls.push("quiesceBlocklistScheduler"); });
+    sweepManagedBlocklistChats.mockImplementation(async (): Promise<void> => { calls.push("sweepBlocklist"); });
+    startConfigReload.mockImplementation((): void => { calls.push("startConfigReload"); });
+    quiesceConfigReload.mockImplementation((): void => { calls.push("quiesceConfigReload"); });
+    startMiniAppServer.mockImplementation((): null => null);
+    stopMiniAppServer.mockImplementation(async (): Promise<void> => {});
+    restoreLuckState.mockImplementation((..._args: unknown[]): void => { calls.push("restoreLuck"); });
+    seedSenderCache.mockImplementation((_value: unknown): void => { calls.push("seedSender"); });
+    registerCommandMenu.mockImplementation(async (): Promise<void> => { calls.push("registerMenu"); });
+    registerHandlers.mockImplementation(() => ({ getLastSeenUpdateId: (): number => lastSeenUpdateId }));
+    getChatStateCache.mockImplementation(() => new Map<number, unknown>());
+    getGlobalCopyState.mockImplementation(() => ({ copiedUser }));
+    monotonicNow.mockImplementation((): number => monotonicTime);
+    setStatePersistenceFatalHandler.mockImplementation((_handler: ((error: Error) => void) | undefined): void => {});
+    setBusinessWorkerFatalHandler.mockImplementation((handler: ((error: Error) => void) | undefined): void => {
+      businessWorkerFatalHandler = handler;
+    });
+    botInit.mockImplementation(async (): Promise<void> => { calls.push("botInit"); });
+    runnerStop.mockImplementation(async (): Promise<void> => { calls.push("runnerStop"); });
     runnerTask.mockImplementation(async (): Promise<void> => {});
     runnerActiveTask.mockImplementation((): Promise<void> | null => null);
     runnerSize.mockImplementation((): number => 0);
+    runnerAbortActive.mockImplementation((): number => 0);
     runnerHasFailedUpdate.mockImplementation((): boolean => false);
+    runAcknowledgedUpdateBatches.mockImplementation((_bot: unknown, _updates: unknown) => {
+      calls.push("runUpdates");
+      return runnerHandle;
+    });
     getUpdates.mockImplementation(async (): Promise<unknown[]> => {
       calls.push("getUpdates");
       return [];

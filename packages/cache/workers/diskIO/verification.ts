@@ -1,9 +1,16 @@
 /** owner: workers/diskIO。入群验证按日追加文件落盘状态（packages/workers/diskIO/verificationWrites.ts）。 */
 
+import { VERIFICATION_RECORD_CAPACITY } from "../../../consts/antiRaid/verification";
+import { LruCache } from "../../../libs/lruCache";
 import type { VerificationSnapshot } from
   "../../../types/antiRaid/verification";
 import type { VerificationFileChange } from "../../../types/diskIO/messages";
-import type { DayFileState, VerificationFlushTarget } from "../../../types/diskIO/storage";
+import type { VerificationPersistedReply } from "../../../types/diskIO/replies";
+import type {
+  DayFileState,
+  VerificationDeletionVersion,
+  VerificationFlushTarget,
+} from "../../../types/diskIO/storage";
 
 /**
  * 待验证记录的活跃镜像表（`"chatId:userId"` -> `VerificationSnapshot`）：
@@ -19,6 +26,18 @@ export const verificationWorkerCache: Map<string, VerificationSnapshot> = new Ma
  * 容量上限为 `VERIFICATION_RECORD_CAPACITY`，Worker 重建后由主线程重投未确认 revision。
  */
 export const verificationPendingChanges: Map<string, VerificationFileChange> = new Map();
+/**
+ * 仍只含磁盘恢复快照的验证键。由 `adoptVerificationDay` 在 Worker 启动和重建时填充，
+ * 收到同代消息确认版本或接纳写入时移除，重置验证缓存时清空。容量不超过活跃镜像的 `VERIFICATION_RECORD_CAPACITY`。
+ */
+export const verificationRecoveredKeys: Set<string> = new Set();
+/**
+ * 本代 Worker 接纳的验证删除版本。接纳删除时写入，接纳同键新记录时移除，重置或重建时清空；
+ * 仅保留最近使用的 `VERIFICATION_RECORD_CAPACITY` 个删除版本，待刷变更由独立表保留。
+ */
+export const verificationDeletionVersions: LruCache<string, VerificationDeletionVersion> =
+  new LruCache<string, VerificationDeletionVersion>(VERIFICATION_RECORD_CAPACITY);
+
 /**
  * 当日验证追加文件游标与已追加条数/字节计数：
  * 打开或追加写入时更新，收敛重写、跨日、恢复或 `resetVerificationPersistenceCache` 时重置；
@@ -49,6 +68,28 @@ export const verificationRolloverRetryTimer: {
 } = { timer: null };
 
 /**
+ * 最近一次普通验证增量定时落盘使用的回执出口与目录目标单例（供稳定具名回调复用，确保 `dueTimedDiskIOOperations` Set 去重生效）：
+ * 排期定时刷盘时覆盖写入，由 `resetVerificationPersistenceCache` 清空为 `null`；Worker 重建后从 `null` 开始。
+ */
+export const verificationScheduledFlushTarget: {
+  current: {
+    readonly reply: (reply: VerificationPersistedReply) => void;
+    readonly dir: string;
+  } | null;
+} = { current: null };
+
+/**
+ * 最近一次待验证跨日轮换重试使用的回执出口与目录目标单例（供稳定具名回调复用，确保 `dueTimedDiskIOOperations` Set 去重生效）：
+ * 轮换失败排期重试时覆盖写入，由 `resetVerificationPersistenceCache` 清空为 `null`；Worker 重建后从 `null` 开始。
+ */
+export const verificationScheduledRolloverTarget: {
+  current: {
+    readonly reply: (reply: VerificationPersistedReply) => void;
+    readonly dir: string;
+  } | null;
+} = { current: null };
+
+/**
  * 跨日整理或收敛时最新旧日文件的连续解码失败路径与次数：
  * 同一文件连续解码失败时递增、切换文件时覆盖为单次计数，解码成功、隔离改名或 `resetVerificationPersistenceCache` 时清零；
  * 单例固定字段，Worker 重建后从初始值开始。
@@ -76,7 +117,7 @@ export function takeVerificationWriteRejection(): boolean {
   return rejected;
 }
 
-/** 取消验证刷盘与轮换重试 timer，并清空活跃镜像、待刷增量、文件游标、解码失败计数与批内合并状态。 */
+/** 取消验证刷盘与轮换重试 timer，并清空活跃镜像、恢复键、待刷增量、删除版本、文件游标、解码失败计数、批内合并状态与延迟回调目标。 */
 export function resetVerificationPersistenceCache(): void {
   if (verificationFlushTimer.timer !== null) clearTimeout(verificationFlushTimer.timer);
   if (verificationRolloverRetryTimer.timer !== null) {
@@ -86,6 +127,8 @@ export function resetVerificationPersistenceCache(): void {
   verificationRolloverRetryTimer.timer = null;
   verificationWorkerCache.clear();
   verificationPendingChanges.clear();
+  verificationRecoveredKeys.clear();
+  verificationDeletionVersions.clear();
   verificationFileState.current = null;
   verificationFileState.appendedEntries = 0;
   verificationFileState.appendedBytes = 0;
@@ -94,4 +137,6 @@ export function resetVerificationPersistenceCache(): void {
   verificationWriteRejected.current = false;
   verificationBatchFlush.active = false;
   verificationBatchFlush.target = null;
+  verificationScheduledFlushTarget.current = null;
+  verificationScheduledRolloverTarget.current = null;
 }

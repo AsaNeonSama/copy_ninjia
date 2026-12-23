@@ -59,6 +59,13 @@ export const MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE: number = 10;
 export const MINI_APP_IDENTITY_MAX_PAGE_SIZE: number = 20;
 
 /**
+ * 白名单与黑名单列表搜索关键字（`query` / `q`）经首尾裁剪后允许的最大字符长度（128 字符）。
+ * 不变量：正整数上界，超出时返回 `400 INVALID_IDENTITY_PARAMS`，由 `test/mini-app-frontend/frontendParity.test.ts` 与前端副本核对一致。
+ * 所属模块：`packages/mini-app-api-server/handlers/identities.ts`。
+ */
+export const MINI_APP_IDENTITY_QUERY_MAX_LENGTH: number = 128;
+
+/**
  * `savePreparedKeyboardButton` 预备选择器会话在主线程缓存中的存活时长（10 分钟）。
  * 不变量：到期后未消费的 `request_id` 记录自动淘汰。所属模块：`packages/mini-app-api-server/picker/sessions.ts`。
  */
@@ -250,3 +257,15 @@ export const MINI_APP_AD_BLACKLIST_PREVIEW_BATCH_TIMEOUT_MS: number = 15_000;
  */
 export const MINI_APP_AD_BLACKLIST_STICKERSET_INVALID_PATTERN: Readonly<RegExp> =
   /STICKERSET_INVALID/iu;
+
+/**
+ * 内容黑名单包预览 `getStickerSet` 元数据短时缓存 TTL（30 秒），避免两段式加载（`metaOnly=1` -> `metaOnly=0`）与翻页重复调用 Telegram API。
+ * 不变量：正整数毫秒数。所属模块：`packages/cache/main/miniApp.ts` 与 `packages/mini-app-api-server/view/adBlacklistsPreview.ts`。
+ */
+export const MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_TTL_MS: number = 30_000;
+
+/**
+ * 主线程内容黑名单包预览元数据短时缓存的最大包数上限（16 个）。
+ * 不变量：有界 `FifoMap` 容量上限。所属模块：`packages/cache/main/miniApp.ts`。
+ */
+export const MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_MAX: number = 16;

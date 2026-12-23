@@ -286,28 +286,31 @@ describe("Telegram 主线程出站总闸", () => {
   test("多个 drain waiter 在最后任务结算时一起完成并清除各自 timer", async () => {
     const response: DeferredApiResponse = deferredApiResponse();
     const clearTimeoutSpy = spyOn(globalThis, "clearTimeout");
-    const request: Promise<unknown> = runTelegramCategorizedRequest({
-      category: "query",
-      execute: (_signal: AbortSignal): Promise<unknown> => response.promise,
-    });
-    const firstDrain: Promise<"flushed" | "timedOut" | "failed"> =
-      drainTelegramOutbound(10_000, { quiesce: false });
-    const secondDrain: Promise<"flushed" | "timedOut" | "failed"> =
-      drainTelegramOutbound(10_000, { quiesce: false });
-    const waiterTimers: readonly ReturnType<typeof setTimeout>[] = [
-      ...telegramOutboundGateState.drainWaiters,
-    ].map((waiter): ReturnType<typeof setTimeout> => waiter.timer);
+    try {
+      const request: Promise<unknown> = runTelegramCategorizedRequest({
+        category: "query",
+        execute: (_signal: AbortSignal): Promise<unknown> => response.promise,
+      });
+      const firstDrain: Promise<"flushed" | "timedOut" | "failed"> =
+        drainTelegramOutbound(10_000, { quiesce: false });
+      const secondDrain: Promise<"flushed" | "timedOut" | "failed"> =
+        drainTelegramOutbound(10_000, { quiesce: false });
+      const waiterTimers: readonly ReturnType<typeof setTimeout>[] = [
+        ...telegramOutboundGateState.drainWaiters,
+      ].map((waiter): ReturnType<typeof setTimeout> => waiter.timer);
 
-    expect(waiterTimers).toHaveLength(2);
-    response.resolve();
-    await expect(request).resolves.toEqual({ ok: true, result: true });
-    await expect(firstDrain).resolves.toBe("flushed");
-    await expect(secondDrain).resolves.toBe("flushed");
-    expect(telegramOutboundGateState.drainWaiters.size).toBe(0);
-    for (const timer of waiterTimers) {
-      expect(clearTimeoutSpy).toHaveBeenCalledWith(timer);
+      expect(waiterTimers).toHaveLength(2);
+      response.resolve();
+      await expect(request).resolves.toEqual({ ok: true, result: true });
+      await expect(firstDrain).resolves.toBe("flushed");
+      await expect(secondDrain).resolves.toBe("flushed");
+      expect(telegramOutboundGateState.drainWaiters.size).toBe(0);
+      for (const timer of waiterTimers) {
+        expect(clearTimeoutSpy).toHaveBeenCalledWith(timer);
+      }
+    } finally {
+      clearTimeoutSpy.mockRestore();
     }
-    clearTimeoutSpy.mockRestore();
   });
 
   test("预算耗尽时把其余 drain waiter 一并结算并清除各自 timer", async () => {
@@ -323,21 +326,24 @@ describe("Telegram 主线程出站总闸", () => {
     );
 
     const clearTimeoutSpy = spyOn(globalThis, "clearTimeout");
-    const expiring: Promise<"flushed" | "timedOut" | "failed"> =
-      drainTelegramOutbound(1);
-    const waiting: Promise<"flushed" | "timedOut" | "failed"> =
-      drainTelegramOutbound(60_000, { quiesce: false });
-    const waiterTimers: readonly ReturnType<typeof setTimeout>[] = [
-      ...telegramOutboundGateState.drainWaiters,
-    ].map((waiter): ReturnType<typeof setTimeout> => waiter.timer);
-    expect(waiterTimers).toHaveLength(2);
+    try {
+      const expiring: Promise<"flushed" | "timedOut" | "failed"> =
+        drainTelegramOutbound(1);
+      const waiting: Promise<"flushed" | "timedOut" | "failed"> =
+        drainTelegramOutbound(60_000, { quiesce: false });
+      const waiterTimers: readonly ReturnType<typeof setTimeout>[] = [
+        ...telegramOutboundGateState.drainWaiters,
+      ].map((waiter): ReturnType<typeof setTimeout> => waiter.timer);
+      expect(waiterTimers).toHaveLength(2);
 
-    // 先到期的那个 waiter 自己出队并触发全局 abort；剩下的由 settleAllDrainWaiters 一起结算。
-    await expect(expiring).resolves.toBe("timedOut");
-    await expect(waiting).resolves.toBe("timedOut");
-    expect(clearTimeoutSpy).toHaveBeenCalledWith(waiterTimers[1]!);
-    expect(telegramOutboundGateState.drainWaiters.size).toBe(0);
-    clearTimeoutSpy.mockRestore();
+      // 先到期的那个 waiter 自己出队并触发全局 abort；剩下的由 settleAllDrainWaiters 一起结算。
+      await expect(expiring).resolves.toBe("timedOut");
+      await expect(waiting).resolves.toBe("timedOut");
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(waiterTimers[1]!);
+      expect(telegramOutboundGateState.drainWaiters.size).toBe(0);
+    } finally {
+      clearTimeoutSpy.mockRestore();
+    }
 
     expect(await outcome).toMatchObject({ name: "AbortError" });
     expect(telegramOutboundGateState.activeCount).toBe(0);

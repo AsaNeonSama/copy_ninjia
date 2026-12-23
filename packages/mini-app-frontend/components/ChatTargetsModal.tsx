@@ -204,6 +204,7 @@ function selectChatTargetsModalShellState(
     chatTargets: state.chatTargets,
     loadingTargets: state.loadingTargets,
     mutatingTargets: state.mutatingTargets,
+    preparingPickerMode: state.preparingPickerMode,
     translateLangMenuOpen: state.translateLangMenuOpen,
     qaEditorOpen: state.qaEditorOpen,
     targetAddMenuOpen: state.targetAddMenuOpen,
@@ -508,6 +509,9 @@ function ChatTargetsModalDialog({
         ? t.chats.deleteTargetAddButton
         : t.chats.translateTargetAddButton;
 
+  const isBlockingMutation: boolean =
+    panelState.mutatingTargets && panelState.preparingPickerMode === null;
+
   return (
     <div
       className={`confirm-backdrop chat-targets-backdrop ${isClosing ? "closing" : ""}`}
@@ -516,7 +520,7 @@ function ChatTargetsModalDialog({
       aria-hidden={isClosing}
       aria-label={t.chats.targetsKindLabel[displayModalKind]}
       onClick={(): void => {
-        if (!panelState.mutatingTargets && !isClosing) {
+        if (!isBlockingMutation && !isClosing) {
           closeTargetsModal();
         }
       }}
@@ -577,7 +581,7 @@ function ChatTargetsModalDialog({
             <button
               type="button"
               className="btn icon-btn"
-              disabled={panelState.mutatingTargets}
+              disabled={isBlockingMutation}
               tabIndex={isClosing ? -1 : undefined}
               aria-label={t.chats.targetsCloseButton}
               onClick={(): void => {
@@ -608,13 +612,13 @@ function ChatTargetsModalDialog({
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  disabled={panelState.mutatingTargets}
+                  disabled={isBlockingMutation}
                   tabIndex={isClosing ? -1 : undefined}
                   className={`chat-targets-tab ${isActive ? "active" : ""}`}
                   onClick={(): void => {
                     if (
                       isClosing ||
-                      panelState.mutatingTargets ||
+                      isBlockingMutation ||
                       kind === activeTargetsModal
                     ) {
                       return;
@@ -810,13 +814,15 @@ export function ChatTargetsModal({
   const isModalOpen: boolean =
     displayModalKind !== null && displayChatDetail !== null;
   const handleEscape: () => boolean = useCallback((): boolean => {
+    const currentState: MiniAppChatsStoreState = store.getState();
+    const isBlockingMutation: boolean =
+      currentState.mutatingTargets && currentState.preparingPickerMode === null;
     if (
       useMiniAppStore.getState().confirmModal !== null ||
-      store.getState().mutatingTargets
+      isBlockingMutation
     ) {
       return false;
     }
-    const currentState: MiniAppChatsStoreState = store.getState();
     if (currentState.translateLangMenuOpen) {
       currentState.closeTranslateLangMenu();
       return true;

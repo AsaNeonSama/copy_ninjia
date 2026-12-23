@@ -1,5 +1,6 @@
 import { Fragment, useEffect } from "react";
 import type React from "react";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { AppShell } from "./components/AppShell";
 import { ConfirmModal } from "./components/ConfirmModal";
 import { getMiniAppTranslations } from "./i18n";
@@ -31,14 +32,14 @@ function renderGateView(
 }
 
 /**
- * Copy Ninja Mini App 根应用组件：
+ * Copy Ninja Mini App 根应用主体视图：
  * 1. 同步文档主题、页面标题与 `<html lang>` 属性，卸载时清理全局定时器。
  * 2. `checking` 阶段请求服务端预检接口且不渲染骨架；预检完成后按门禁状态切换拦截页、登录门禁或控制台外壳。
  * 3. 顶层 `<Fragment>` 常驻同级挂载 `<ConfirmModal />`，跨门禁状态切换时保持确认弹窗的退场过渡。
  *
- * @returns React 根视图
+ * @returns React 根内容视图
  */
-export function App(): React.JSX.Element | null {
+function AppContent(): React.JSX.Element | null {
   const language: MiniAppLanguage = useMiniAppStore(
     (state: MiniAppUiStoreState): MiniAppLanguage => state.language
   );
@@ -86,5 +87,18 @@ export function App(): React.JSX.Element | null {
       {renderGateView(gateState)}
       <ConfirmModal />
     </Fragment>
+  );
+}
+
+/**
+ * Copy Ninja Mini App 顶层入口组件，以 `AppErrorBoundary` 兜底渲染与生命周期异常。
+ *
+ * @returns 受错误边界保护的 React 根视图
+ */
+export function App(): React.JSX.Element {
+  return (
+    <AppErrorBoundary>
+      <AppContent />
+    </AppErrorBoundary>
   );
 }

@@ -69,8 +69,9 @@ function dispatchLockdown(chatId: number, event: LockdownMachineEvent): void {
         lockdownEntries.delete(chatId);
       }
     } else if (entry) {
+      const previousKind: LockdownState["kind"] = entry.state.kind;
       entry.state = next;
-      reconcileLockdownEntryTimers(entry, next);
+      reconcileLockdownEntryTimers(entry, previousKind, next);
     } else {
       lockdownEntries.set(chatId, {
         state: next,
@@ -162,16 +163,26 @@ function clearLockdownEntryTimers(entry: LockdownEntry): void {
 }
 
 /**
- * 状态切换至 `applying` 或 `restoring` 时清除不再属于新阶段的计时器。
+ * 状态切换至 `applying` 或 `restoring` 时清除不再属于新阶段的计时器；
+ * `restoring -> restoring` 同阶段更新保留既有 `retryTimer`。
  * @param entry 私密模式运行态条目。
+ * @param previousKind 转移前的私密模式阶段。
  * @param next 转移后的私密模式状态。
  */
 function reconcileLockdownEntryTimers(
   entry: LockdownEntry,
+  previousKind: LockdownState["kind"],
   next: LockdownState
 ): void {
-  if (next.kind === "restoring" || next.kind === "applying") {
+  if (next.kind === "applying") {
     clearLockdownEntryTimers(entry);
+    return;
+  }
+  if (next.kind === "restoring") {
+    clearRestoreTimer(entry);
+    if (previousKind !== "restoring") {
+      clearRetryTimer(entry);
+    }
   }
 }
 

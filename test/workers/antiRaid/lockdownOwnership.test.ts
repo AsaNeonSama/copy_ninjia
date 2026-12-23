@@ -394,6 +394,7 @@ describe("lockdownApi 公告、提交与恢复换代边界", () => {
     ]]);
     expect(dispatched).toEqual([{
       type: "applyResult",
+      intentId: 21,
       ok: false,
       restoreIntentId: expect.any(Number),
     }]);
@@ -412,6 +413,7 @@ describe("lockdownApi 公告、提交与恢复换代边界", () => {
     expect(loggedErrors).toEqual([]);
     expect(dispatched).toEqual([{
       type: "applyResult",
+      intentId: 22,
       ok: false,
       restoreIntentId: expect.any(Number),
     }]);
@@ -473,5 +475,25 @@ describe("lockdownApi 公告、提交与恢复换代边界", () => {
       expect(loggedErrors).toEqual([]);
       expect(loggedWarns).toEqual([]);
     }
+  });
+
+  test("beginRestoreLockdown 同一条目内 intentId 切换后，旧恢复调用返回不回投也不修改失败计数", async () => {
+    const dispatched: LockdownMachineEvent[] = [];
+    const entry: LockdownEntry = entryOf(restoringState(41), 1);
+    lockdownEntries.set(CHAT_ID, entry);
+    onRestore = async (): Promise<void> => {
+      entry.state = restoringState(42);
+    };
+
+    beginRestoreLockdown(
+      CHAT_ID,
+      { can_invite_users: true },
+      (_chatId: number, event: LockdownMachineEvent): void => { dispatched.push(event); }
+    );
+    await drain();
+
+    expect(dispatched).toEqual([]);
+    expect(entry.restorePermanentFailures).toBe(1);
+    expect(loggedInfos).toEqual([]);
   });
 });

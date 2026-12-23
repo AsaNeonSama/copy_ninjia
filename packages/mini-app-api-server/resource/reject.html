@@ -879,6 +879,8 @@ body {
                   canReload = false;
                 }
                 if (canReload) window.sessionStorage.setItem(RELOAD_GUARD_KEY, String(nowMs));
+              } else {
+                canReload = false;
               }
             } catch { canReload = false; }
             if (!canReload) {

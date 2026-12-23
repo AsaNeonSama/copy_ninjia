@@ -41,7 +41,7 @@ import type {
 } from "../helpers/gagHarness";
 
 const gag = await import("../../packages/commands/gag");
-const { resetGagSessions, teardownGagInChat } = await import("../../packages/commands/gag/runtime");
+const { resetGagSessionsForTest, teardownGagInChat } = await import("../../packages/commands/gag/runtime");
 
 installGagTestHooks();
 
@@ -782,7 +782,7 @@ describe("gag 消息与 inline 入口", () => {
     let results: readonly InlineResult[] = answerInlineQuery.mock.calls[0]?.[0] ?? [];
     expect(results).toHaveLength(0);
 
-    resetGagSessions();
+    resetGagSessionsForTest();
     answerInlineQuery.mockClear();
     await gag.handleGagInlineQuery({
       inlineQuery: {

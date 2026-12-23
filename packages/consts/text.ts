@@ -24,9 +24,7 @@ export const BIDI_CONTROL_PATTERN: Readonly<RegExp> = /[\u061C\u200E\u200F\u202A
 
 /**
  * Unicode 双向文本控制字符的非全局前置检测规则，与 `BIDI_CONTROL_PATTERN` 字符类完全一致。
- * 不变量：不带 `g`/`y` 标志，`test()` 不受 `lastIndex` 影响也不改写它，可安全共享复用；取值与
- * `packages/mini-app-frontend/consts/miniApp/auth.ts` 的 `MINI_APP_BIDI_CONTROL_CHARS_TEST_PATTERN` 一致，由
- * `test/mini-app-frontend/frontendParity.test.ts` 核对。
+ * 不变量：不带 `g`/`y` 标志，`test()` 不受 `lastIndex` 影响也不改写它，可安全共享复用。
  * 所属模块：`packages/libs/text.ts` 的 `sanitizeDisplayName`。
  */
 export const BIDI_CONTROL_TEST_PATTERN: Readonly<RegExp> = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;

@@ -27,6 +27,66 @@ export function exemptOf(tokenId: number, label: string, isBot: boolean): Exempt
   return { kind: "exempt", tokenId, label, isBot };
 }
 
+/** pendingOf 的入参；缺失的可选引用字段统一显式设为 undefined 以保持固定对象形状。 */
+export interface PendingParams {
+  /** 单调递增的执行令牌编号。 */
+  readonly tokenId: number;
+  /** 成员显示标签。 */
+  readonly label: string;
+  /** 成员是否为机器人账号。 */
+  readonly isBot: boolean;
+  /** 入群公告消息 ID，无公告时为 undefined。 */
+  readonly announcementMessageId: number | undefined;
+  /** 最近 JOIN_WINDOW_MS 内由该成员发送的消息时间列表。 */
+  readonly trackedMessageTimes: readonly number[];
+  /** 拉人者用户 ID，自主入群或未知时为 undefined。 */
+  readonly invitedBy: number | undefined;
+  /** 首次验证提醒消息 ID，未落地时为 undefined。 */
+  readonly reminderMessageId?: number | undefined;
+  /** 回复式验证提醒消息 ID，未落地时为 undefined。 */
+  readonly replyReminderMessageId?: number | undefined;
+  /** 成员首次发言后登记的回复锚点消息 ID，未登记时为 undefined。 */
+  readonly welcomeAnchorMessageId?: number | undefined;
+  /** 创建记录的入群时刻（毫秒）。 */
+  readonly joinedAt: number;
+  /** 验证结束的绝对毫秒时刻。 */
+  readonly expiresAt: number;
+}
+
+/**
+ * 构造 pending 待验证状态；所有可选字段按固定顺序显式写入，保持单态对象形状。
+ * @param params 构造 pending 状态所需的令牌、成员、消息跟踪与时间参数。
+ * @returns 初始化完成的 PendingState。
+ */
+export function pendingOf({
+  tokenId,
+  label,
+  isBot,
+  announcementMessageId,
+  trackedMessageTimes,
+  invitedBy,
+  reminderMessageId = undefined,
+  replyReminderMessageId = undefined,
+  welcomeAnchorMessageId = undefined,
+  joinedAt,
+  expiresAt,
+}: PendingParams): PendingState {
+  return {
+    kind: "pending",
+    tokenId,
+    label,
+    isBot,
+    announcementMessageId,
+    trackedMessageTimes,
+    invitedBy,
+    reminderMessageId,
+    replyReminderMessageId,
+    welcomeAnchorMessageId,
+    joinedAt,
+    expiresAt,
+  };
+}
+
 /** kickPendingOf 的入参；Worker 本地幂等标志在构造时固定初始化为 false。 */
 export interface KickPendingParams {
   /** 单调递增的执行令牌编号。 */

@@ -132,7 +132,6 @@ describe("排过 Once 的替身必须用 mockReset 复位", () => {
         "});",
         'test("x", () => {',
         "  send.mockReturnValueOnce(2);",
-        "  read.mockReturnValueOnce(3);",
         "  read.mockClear();",
         "});",
         "",
@@ -193,6 +192,38 @@ describe("排过 Once 的替身必须用 mockReset 复位", () => {
     });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toStartWith("a.test.ts:3:20: send is reset with mockClear()");
+  });
+
+  test("对象字面量 fixture 简写/别名属性追踪到底层 mock 声明，并拦截未复位的共享 mock 改写", async () => {
+    const problems: readonly string[] = await problemsFor({
+      "fixture.ts": [
+        'import { beforeEach, mock } from "bun:test";',
+        "const loadState = mock(async (): Promise<void> => {});",
+        "const abortActive = mock((): number => 0);",
+        "const orphanedOnce = mock((): number => 1);",
+        "export function installHooks(): void {",
+        "  beforeEach(() => { loadState.mockClear(); abortActive.mockClear(); });",
+        "}",
+        "export const fixture = { loadState, abort: abortActive, orphanedOnce };",
+        "",
+      ].join("\n"),
+      "a.test.ts": [
+        'import { test } from "bun:test";',
+        'import { fixture, installHooks } from "./fixture";',
+        "installHooks();",
+        'test("x", () => {',
+        "  fixture.loadState.mockRejectedValueOnce(new Error('boom'));",
+        "  fixture.abort.mockImplementation((): number => 2);",
+        "  fixture.orphanedOnce.mockReturnValueOnce(9);",
+        "});",
+        "",
+      ].join("\n"),
+    });
+    expect(problems).toEqual([
+      "a.test.ts:6:3: shared mock abortActive is mutated via mockImplementation() without mockReset() or default reinstall in beforeEach/afterEach",
+      "a.test.ts:7:3: shared mock orphanedOnce queues *Once values without mockReset() in beforeEach/afterEach; reset it with mockReset() and reinstall its default implementation",
+      "fixture.ts:6:22: loadState is reset with mockClear() but queues *Once values (a.test.ts:5:3); reset it with mockReset() and reinstall its default implementation",
+    ]);
   });
 
   test("afterEach 与 beforeAll 同样算复位钩子，钩子经多层函数调用到的 mockClear 也算", async () => {
@@ -442,6 +473,59 @@ describe("套件级 spyOn 必须在同文件恢复", () => {
     });
     expect(problems).toEqual([
       spyProblem("a.test.ts:15:22", "beforeEach", "spyOn(...)"),
+    ]);
+  });
+
+  test("用例内对全局或导入目标 spyOn 必须经 try/finally 或 afterEach 还原（拒绝 afterAll 与 try 前 await），用例局部对象与链式集合追踪放行", async () => {
+    const problems: readonly string[] = await problemsFor({
+      "dep.ts": [
+        "export const dep = { ping: (): number => 1 };",
+        "",
+      ].join("\n"),
+      "a.test.ts": [
+        'import { afterAll, afterEach, describe, mock, spyOn, test } from "bun:test";',
+        'import { dep } from "./dep";',
+        'test("unguarded global and imported spies", () => {',
+        '  const s1 = spyOn(Date, "now");',
+        '  const s2 = spyOn(dep, "ping");',
+        "  s1.mockRestore();",
+        "  s2.mockRestore();",
+        "});",
+        'test("guarded by try/finally and local object", () => {',
+        '  const s = spyOn(Date, "now");',
+        "  const local = { ok: (): number => 1 };",
+        '  spyOn(local, "ok");',
+        "  try { Date.now(); } finally { s.mockRestore(); }",
+        "});",
+        'test("await before try/finally leaks on rejection", async () => {',
+        '  const s3 = spyOn(Date, "now");',
+        "  await Promise.resolve();",
+        "  try { Date.now(); } finally { s3.mockRestore(); }",
+        "});",
+        'describe("tracked by afterEach collection", () => {',
+        "  const tracked: { mockRestore(): void }[] = [];",
+        "  afterEach(() => { while (tracked.length > 0) tracked.pop()?.mockRestore(); });",
+        '  test("pushed including chained mockReturnValue", () => {',
+        '    const s = spyOn(dep, "ping");',
+        "    tracked.push(s);",
+        '    tracked.push(spyOn(Date, "now").mockReturnValue(123));',
+        "  });",
+        "});",
+        'describe("afterAll does not protect test-local spy", () => {',
+        "  afterAll(() => { mock.restore(); });",
+        '  test("leaks to sibling", () => {',
+        '    const s4 = spyOn(Date, "now");',
+        "    s4.mockReturnValue(1);",
+        "  });",
+        "});",
+        "",
+      ].join("\n"),
+    });
+    expect(problems).toEqual([
+      "a.test.ts:16:14: test-local s3 spies on a shared/global target without try/finally or afterEach restoration: wrap it in try/finally calling .mockRestore(), or restore it in afterEach",
+      "a.test.ts:32:16: test-local s4 spies on a shared/global target without try/finally or afterEach restoration: wrap it in try/finally calling .mockRestore(), or restore it in afterEach",
+      "a.test.ts:4:14: test-local s1 spies on a shared/global target without try/finally or afterEach restoration: wrap it in try/finally calling .mockRestore(), or restore it in afterEach",
+      "a.test.ts:5:14: test-local s2 spies on a shared/global target without try/finally or afterEach restoration: wrap it in try/finally calling .mockRestore(), or restore it in afterEach",
     ]);
   });
 });

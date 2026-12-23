@@ -1,4 +1,5 @@
 import {
+  handleAnnouncementResult,
   handleApplyCommitPreparationFailed,
   handleApplyPrepared,
   handleApplyPreparationFailed,
@@ -6,7 +7,6 @@ import {
   handleThresholdExceeded,
 } from "./lockdown/apply";
 import { handleAdopt } from "./lockdown/adopt";
-import { handleAnnouncementResult } from "./lockdown/announcement";
 import { handlePersistFailed, handleStatePersisted } from "./lockdown/persistence";
 import {
   handleChatGone,
@@ -23,7 +23,7 @@ import type {
 
 /**
  * 反刷群私密模式的纯状态转移入口；状态与副作用归 antiRaid Worker。
- * apply / persistence / restore / announcement / adopt 处理对应事件，本文件穷尽路由。
+ * apply / persistence / restore / adopt 处理对应事件，本文件穷尽路由。
  * 跨线程持久化、公告及迟到结果约束见 docs/cn/04-invariants.md。
  *
  * INACTIVE 表示没有该群状态；adopt 可接管任一持久化阶段。

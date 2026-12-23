@@ -238,14 +238,15 @@ function assertOppositePolicyAbsent(message: IdentityPolicyWriteDiskMessage): vo
 
 /**
  * 批量读取指定身份的已提交临时广告免检累计并叠加未提交变更。
+ * @param reader 已打开的共享数据库只读句柄
  * @param ids 待查询的去重身份 ID 列表
  * @returns 叠加未提交变更后的临时广告免检累计行列表
  */
 function temporaryAdBypassRowsWithPending(
+  reader: StorageDatabaseReader,
   ids: readonly number[]
 ): readonly StoredTemporaryAdBypassActivity[] {
   if (ids.length === 0) return [];
-  const reader: StorageDatabaseReader = requireStorageDatabaseReader();
   if (ids.length === 1) {
     const id: number = ids[0]!;
     const pending: PendingTemporaryAdBypassWrite | undefined = pendingTemporaryAdBypassWrites.get(id);
@@ -317,16 +318,17 @@ export function handleIdentityPolicyWrite(
 
 /**
  * 批量读取指定名单的已提交行并叠加未提交变更。
+ * @param reader 已打开的共享数据库只读句柄
  * @param table 名单类型（白名单或黑名单）
  * @param ids 待查询的去重身份 ID 列表
  * @returns 叠加未提交变更后的 `[id, data]` 键值对列表
  */
 function policyRowsWithPending(
+  reader: StorageDatabaseReader,
   table: IdentityPolicyTable,
   ids: readonly number[]
 ): readonly (readonly [number, string])[] {
   if (ids.length === 0) return [];
-  const reader: StorageDatabaseReader = requireStorageDatabaseReader();
   const pendingWrites: Map<number, PendingIdentityPolicyWrite> = pendingPolicyMap(table);
   if (ids.length === 1) {
     const id: number = ids[0]!;
@@ -362,6 +364,41 @@ function policyRowsWithPending(
 }
 
 /**
+ * 对批量冷身份预取的 ID 列表去重：小数组（<= 8）用线性查重跳过 `Set` 分配，大数组回退 `Set`。
+ * @param rawIds 原始待查询的身份 ID 列表。
+ * @returns 去重后的只读 ID 列表。
+ */
+function deduplicateIdentityIds(rawIds: readonly number[]): readonly number[] {
+  const length: number = rawIds.length;
+  if (length <= 1) return rawIds;
+  if (length === 2) {
+    return rawIds[0] === rawIds[1] ? [rawIds[0]!] : rawIds;
+  }
+  if (length <= 8) {
+    let unique: number[] | null = null;
+    for (let index: number = 0; index < length; index += 1) {
+      const id: number = rawIds[index]!;
+      let duplicate: boolean = false;
+      const limit: number = unique === null ? index : unique.length;
+      const source: readonly number[] = unique ?? rawIds;
+      for (let scan: number = 0; scan < limit; scan += 1) {
+        if (source[scan] === id) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) {
+        unique ??= rawIds.slice(0, index);
+      } else if (unique !== null) {
+        unique.push(id);
+      }
+    }
+    return unique ?? rawIds;
+  }
+  return [...new Set<number>(rawIds)];
+}
+
+/**
  * 批量读取永久策略与临时累计；结果包含 Worker 尚未提交的最终值。
  * @param message 批量读取身份策略请求消息
  * @returns 包含白名单、黑名单与临时广告免检累计结果的应答消息
@@ -370,18 +407,26 @@ export function readIdentityPolicies(
   message: ReadIdentityPoliciesRequest
 ): IdentityPoliciesReadReply {
   try {
-    const ids: readonly number[] = message.ids.length === 1
-      ? message.ids
-      : [...new Set<number>(message.ids)];
+    const ids: readonly number[] = deduplicateIdentityIds(message.ids);
     for (const id of ids) {
       assertTelegramIdentityId(id, `${IDENTITY_DATABASE_PATH}:readIdentityPolicies`);
     }
+    if (ids.length === 0) {
+      return {
+        type: "identityPoliciesRead",
+        requestId: message.requestId,
+        whitelist: [],
+        blocklist: [],
+        temporaryAdBypass: [],
+      };
+    }
+    const reader: StorageDatabaseReader = requireStorageDatabaseReader();
     return {
       type: "identityPoliciesRead",
       requestId: message.requestId,
-      whitelist: policyRowsWithPending("whitelist", ids),
-      blocklist: policyRowsWithPending("blocklist", ids),
-      temporaryAdBypass: temporaryAdBypassRowsWithPending(ids),
+      whitelist: policyRowsWithPending(reader, "whitelist", ids),
+      blocklist: policyRowsWithPending(reader, "blocklist", ids),
+      temporaryAdBypass: temporaryAdBypassRowsWithPending(reader, ids),
     };
   } catch (error: unknown) {
     return {

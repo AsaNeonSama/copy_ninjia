@@ -10,10 +10,13 @@ import {
   OPENAI_REPLY_ERROR_LABEL,
   OPENAI_REPLY_MAX_TOKENS,
   OPENAI_STORE_RESPONSES,
+  OPENAI_WEB_SEARCH_TOOL,
+  OPENAI_WEB_SEARCH_TOOL_JSON,
 } from "../../../consts/aiChat/openai";
 import { getAgentDeploymentConfig } from "../../../config/agent";
 import { getOpenAiClient, requestOpenAiResult } from "./client";
 import { stablePrefixFingerprintWithSlot } from "../../../libs/prefixFingerprint";
+import { openAiFunctionToolCache, openAiToolJsonCache } from "../../../cache/workers/aiChat/openai";
 import { openAiReplyPrefixSlot } from "../../../cache/workers/aiChat/replyPrefix";
 import {
   countWebSearchCalls,
@@ -35,18 +38,22 @@ import type {
 import type { AgentCapabilityConfig } from "../../../types/config";
 
 /**
- * 将中立工具声明转换为 OpenAI Responses 的函数工具定义。
+ * 将中立工具声明转换为 OpenAI Responses 的函数工具定义（按引用缓存复用）。
  * @param definition 厂商中立的函数工具声明。
  * @returns OpenAI Responses 函数工具定义。
  */
 function toFunctionTool(definition: AiToolDefinition): OpenAI.Responses.Tool {
-  return {
+  const cached: OpenAI.Responses.Tool | undefined = openAiFunctionToolCache.get(definition);
+  if (cached !== undefined) return cached;
+  const tool: OpenAI.Responses.Tool = {
     type: "function",
     name: definition.name,
     description: definition.description,
     parameters: definition.parametersJsonSchema,
     strict: false,
   };
+  openAiFunctionToolCache.set(definition, tool);
+  return tool;
 }
 
 /**
@@ -56,7 +63,7 @@ function toFunctionTool(definition: AiToolDefinition): OpenAI.Responses.Tool {
  */
 function buildTools(request: AiReplyTurnRequest): OpenAI.Responses.Tool[] {
   const tools: OpenAI.Responses.Tool[] = [];
-  if (request.webSearchEnabled) tools.push({ type: "web_search" });
+  if (request.webSearchEnabled) tools.push(OPENAI_WEB_SEARCH_TOOL);
   for (const definition of request.functions) tools.push(toFunctionTool(definition));
   return tools;
 }
@@ -130,6 +137,35 @@ export function createOpenAiReplySession(
   let keyedSystemPrompt: string | undefined;
 
   /**
+   * 序列化工具列表供前缀指纹使用：按每个 `AiToolDefinition` 对象引用在 `WeakMap` 中缓存转换结果与 JSON 片段，
+   * 静态只读工具定义跨轮次零重复 `JSON.stringify`。
+   * @param request 当前回复轮次请求参数。
+   * @param tools 当前轮次挂载的 OpenAI 工具声明列表。
+   * @returns 与 `JSON.stringify(tools)` 逐字节等价的序列化文本。
+   */
+  function serializeToolsForFingerprint(
+    request: AiReplyTurnRequest,
+    tools: readonly OpenAI.Responses.Tool[]
+  ): string {
+    const parts: string[] = new Array<string>(tools.length);
+    const offset: number = request.webSearchEnabled ? 1 : 0;
+    if (request.webSearchEnabled) {
+      parts[0] = OPENAI_WEB_SEARCH_TOOL_JSON;
+    }
+    const fnCount: number = request.functions.length;
+    for (let index: number = 0; index < fnCount; index += 1) {
+      const def: AiToolDefinition = request.functions[index]!;
+      let serialized: string | undefined = openAiToolJsonCache.get(def);
+      if (serialized === undefined) {
+        serialized = JSON.stringify(tools[offset + index]!);
+        openAiToolJsonCache.set(def, serialized);
+      }
+      parts[offset + index] = serialized;
+    }
+    return `[${parts.join(",")}]`;
+  }
+
+  /**
    * 计算或复用当前请求的 `prompt_cache_key`。
    * @param request 当前回复轮次请求参数。
    * @param tools 当前轮次挂载的 OpenAI 工具声明列表。
@@ -146,7 +182,7 @@ export function createOpenAiReplySession(
     }
     const fingerprint: string = stablePrefixFingerprintWithSlot(
       openAiReplyPrefixSlot,
-      [request.systemPrompt, JSON.stringify(tools)],
+      [request.systemPrompt, serializeToolsForFingerprint(request, tools)],
       stableBlocks
     );
     cacheKey = OPENAI_PROMPT_CACHE_KEY_PREFIX + ":" + fingerprint;

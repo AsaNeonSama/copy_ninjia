@@ -8,20 +8,23 @@ step "6/8 填写配置"
 # 首次填写（含仍是示例占位值的文件）固定仅属主可读写；重新填写已填过的文件沿用原 mode。
 CONFIGURE_TELEGRAM=1
 BOT_CONFIG_SETTINGS="$(bun -e '
-  import { loadInstallerBotConfig } from "./scripts/install/runtime";
+  import { loadInstallerBotConfig, TELEGRAM_BOT_TOKEN_PLACEHOLDER } from "./scripts/install/runtime";
   const config = await loadInstallerBotConfig("config/static/bot.json");
   console.log(config.atmosphere ?? "");
   console.log(config.timeZone);
   console.log(config.logLevel);
+  console.log(TELEGRAM_BOT_TOKEN_PLACEHOLDER);
 ')" || die "config/static/bot.json 严格校验未通过，原文件未改动。"
 BOT_ATMOSPHERE="${BOT_CONFIG_SETTINGS%%$'\n'*}"
 BOT_CONFIG_SETTINGS_REST="${BOT_CONFIG_SETTINGS#*$'\n'}"
 BOT_TIME_ZONE="${BOT_CONFIG_SETTINGS_REST%%$'\n'*}"
-BOT_LOG_LEVEL="${BOT_CONFIG_SETTINGS_REST#*$'\n'}"
+BOT_CONFIG_SETTINGS_REST="${BOT_CONFIG_SETTINGS_REST#*$'\n'}"
+BOT_LOG_LEVEL="${BOT_CONFIG_SETTINGS_REST%%$'\n'*}"
+BOT_TOKEN_PLACEHOLDER="${BOT_CONFIG_SETTINGS_REST#*$'\n'}"
 unset BOT_CONFIG_SETTINGS BOT_CONFIG_SETTINGS_REST
 BOT_CONFIG_MODE_POLICY=new
 if [ -e config/static/bot.json ] &&
-   ! grep -q 'replace-with-telegram-bot-token' config/static/bot.json; then
+   ! grep -Fq -- "$BOT_TOKEN_PLACEHOLDER" config/static/bot.json; then
   if confirm "config/static/bot.json 已经填过，是否重新填写？" n; then
     BOT_CONFIG_MODE_POLICY=preserve
   else
@@ -48,20 +51,18 @@ if [ "$CONFIGURE_TELEGRAM" -eq 1 ]; then
   BOT_CONFIG_TARGET_PATH=""
   resolve_config_target_path config/static/bot.json BOT_CONFIG_TARGET_PATH
   create_config_staging_path "$BOT_CONFIG_TARGET_PATH" BOT_CONFIG_STAGING_PATH
-  BOT_ATMOSPHERE_FIELD=""
-  if [ -n "$BOT_ATMOSPHERE" ]; then
-    BOT_ATMOSPHERE_FIELD="  \"atmosphere\": \"${BOT_ATMOSPHERE}\","
-  fi
-  cat > "$BOT_CONFIG_STAGING_PATH" <<JSON
-{
-  "bot_token": "${BOT_TOKEN}",
-  "super_admin_user_id": ${SUPER_ADMIN_USER_ID},
-${BOT_ATMOSPHERE_FIELD}
-  "time_zone": "${BOT_TIME_ZONE}",
-  "log_level": "${BOT_LOG_LEVEL}"
-}
-JSON
-  unset BOT_TOKEN SUPER_ADMIN_USER_ID BOT_ATMOSPHERE BOT_ATMOSPHERE_FIELD BOT_TIME_ZONE BOT_LOG_LEVEL
+  {
+    printf '{\n'
+    printf '  "bot_token": "%s",\n' "$BOT_TOKEN"
+    printf '  "super_admin_user_id": %s,\n' "$SUPER_ADMIN_USER_ID"
+    if [ -n "$BOT_ATMOSPHERE" ]; then
+      printf '  "atmosphere": "%s",\n' "$BOT_ATMOSPHERE"
+    fi
+    printf '  "time_zone": "%s",\n' "$BOT_TIME_ZONE"
+    printf '  "log_level": "%s"\n' "$BOT_LOG_LEVEL"
+    printf '}\n'
+  } > "$BOT_CONFIG_STAGING_PATH"
+  unset BOT_TOKEN SUPER_ADMIN_USER_ID BOT_ATMOSPHERE BOT_TIME_ZONE BOT_LOG_LEVEL BOT_TOKEN_PLACEHOLDER
   bun -e '
     import { carryOverMiniAppConfig } from "./scripts/install/runtime";
     await carryOverMiniAppConfig(Bun.argv[1], Bun.argv[2]);
@@ -143,7 +144,7 @@ elif confirm "现在配置 AI 能力（AI 闲聊、广告检测、生图、语�
       done
     fi
     if [ "$capability" = "tts" ]; then
-      voice_prompt="  tts 的 voice（Google 预置音色名如 Leda，或 AI Studio Voice design 的 voice_ 音色 ID）："
+      voice_prompt="  tts 的 voice（Google 预置音色名如 en-us-nika、Leda，或 AI Studio Voice design 的 voice_ 音色 ID）："
       if [ "$provider" = "openai" ] && [ "$speech_protocol" = "xai" ]; then
         voice_prompt="  tts 的 voice（xAI 音色名如 ara、eve、rex、sal、leo）："
       elif [ "$provider" = "openai" ]; then

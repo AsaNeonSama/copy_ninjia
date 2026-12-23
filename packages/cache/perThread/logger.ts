@@ -44,7 +44,7 @@ export const loggerSecretsMemo: {
 } = { current: null };
 
 /** 主线程已启用级别日志（`>= log_level`）转投 Disk I/O 的回调单例：initDiskIO 注入 relayLogMessage，terminateDiskIO 在仍指向 relayLogMessage 时清回 null，Worker 线程保持为 null；容量上限 1（单槽位引用），进程重启后从 null 重新安装。 */
-export const logRelaySink: { current: ((message: LogMessage) => boolean) | null } = { current: null };
+export const logRelaySink: { current: ((message: LogMessage, argsBytes?: number) => boolean) | null } = { current: null };
 
 /**
  * 当前线程生效的最低输出与持久化日志级别阈值单例（默认 `DEFAULT_LOG_LEVEL`）：

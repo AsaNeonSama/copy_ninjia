@@ -65,20 +65,6 @@ function resolveRefreshedLocalExpiresAt(response: Response): number {
 }
 
 /**
- * 在不轮换密钥的非加密响应（预检与附件下载探测）上同步同一会话令牌的新到期时刻；
- * 未携带 `X-Mini-App-Session-Key` 时仅接受与当前内存令牌一致的续期头，忽略不匹配的令牌值。
- *
- * @param response HTTP 响应对象
- */
-export function syncRefreshedMiniAppSession(response: Response): void {
-  const refreshedToken: string =
-    response.headers.get(MINI_APP_SESSION_HEADER)?.trim() ?? "";
-  if (!MINI_APP_SHA256_HEX_PATTERN.test(refreshedToken)) return;
-  if (refreshedToken !== readMiniAppSessionToken()) return;
-  setMiniAppSessionToken(refreshedToken, resolveRefreshedLocalExpiresAt(response));
-}
-
-/**
  * 在已认证加密 API 响应上同步滑动续期下发的新会话令牌与 `X-Mini-App-Session-Key` 封装的新 256-bit 会话密钥：
  * - 新密钥以本次请求发出时持有的会话密钥解封，并以新会话令牌作为 AEAD 附加认证数据校验绑定；
  * - 仅当本地活跃令牌仍等于本次请求发出的 `sentSessionToken` 时写入新令牌与新密钥；若同批并发请求已率先切至同一 `refreshedToken` 则仅单调顺延到期时刻；若本地已登出清空或已轮换至更新一代令牌则不回退覆盖；

@@ -227,9 +227,11 @@ describe("install.sh 与代码共享同一份事实", () => {
     expect([typesMajor, typesMinor]).toEqual([major, minor]);
   });
 
-  test("重填问卷的判据用的就是 TELEGRAM_BOT_TOKEN_PLACEHOLDER", () => {
-    // install.sh 靠 grep 这个串判断「bot.json 还是示例值、需要问」。
-    expect(INSTALL_SCRIPT).toContain(`'${TELEGRAM_BOT_TOKEN_PLACEHOLDER}'`);
+  test("重填问卷的判据用的就是 TELEGRAM_BOT_TOKEN_PLACEHOLDER", async () => {
+    // configure.sh 直接从 scripts/install/runtime 读取 TELEGRAM_BOT_TOKEN_PLACEHOLDER，不硬编码字面量。
+    expect(INSTALL_SCRIPT).toContain("TELEGRAM_BOT_TOKEN_PLACEHOLDER");
+    const runtime = await import("../../scripts/install/runtime");
+    expect(runtime.TELEGRAM_BOT_TOKEN_PLACEHOLDER).toBe(TELEGRAM_BOT_TOKEN_PLACEHOLDER);
   });
 });
 

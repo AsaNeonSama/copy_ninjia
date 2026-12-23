@@ -3,7 +3,7 @@ import {
   QA_FORM_SESSION_MAX,
   QA_FORM_SESSION_TTL_MS,
 } from "../../packages/consts/qa";
-import { qaFormSessions, resetChatQaCache } from "../../packages/cache/main/qa";
+import { qaFormSessions, resetChatQaCacheForTest } from "../../packages/cache/main/qa";
 import {
   closeQaFormSession,
   closeQaFormSessionsInChat,
@@ -17,10 +17,10 @@ const OWNER_ID: number = 42;
 const noop: (session: QaFormSession) => void = (): void => {};
 
 beforeEach((): void => {
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 afterEach((): void => {
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 
 describe("/qa set 表单会话", () => {
@@ -94,7 +94,7 @@ describe("/qa set 表单会话", () => {
   test("整表复位清掉全部会话", () => {
     openQaFormSession({ chatId: CHAT_ID, openedById: OWNER_ID, messageThreadId: undefined, onDiscard: noop });
 
-    resetChatQaCache();
+    resetChatQaCacheForTest();
 
     expect(qaFormSessions.size).toBe(0);
   });

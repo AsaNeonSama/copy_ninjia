@@ -29,6 +29,12 @@ export const BOT_CHAT_PERMISSION_KEYS: readonly (keyof BotChatPermissions)[] = e
 ]);
 
 /**
+ * `BOT_CHAT_PERMISSION_KEYS` 的只读集合视图，供 `hasOnlyKeys` O(1) 成员核对。
+ * 不变量：与 `BOT_CHAT_PERMISSION_KEYS` 元素完全一致；所属模块：`packages/database/codec/chatState.ts`。
+ */
+export const BOT_CHAT_PERMISSION_KEY_SET: ReadonlySet<string> = new Set<string>(BOT_CHAT_PERMISSION_KEYS);
+
+/**
  * 权限位的中文名。`/bot_status` 与 Mini App 群详情的权限块只列**已经拥有**的位，缺权限提示点名
  * 机器人缺的那一位（见 libs/botPermissionGap.ts），各处读同一张表。
  *

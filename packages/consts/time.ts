@@ -1,3 +1,5 @@
+import type { LocalDayRelation } from "../types/time";
+
 /** 东京天气工具的 IANA 时区名，与所查询的东京地理位置一致。所属模块：时间。 */
 export const TOKYO_TIME_ZONE: string = "Asia/Tokyo";
 
@@ -33,3 +35,15 @@ export const FORMAT_MIN_TIMESTAMP_MS: number = -30_610_224_000_000 + DAY_MS;
  * 与 FORMAT_MIN_TIMESTAMP_MS 一起限定四位年份。所属模块：时间。
  */
 export const FORMAT_MAX_TIMESTAMP_MS: number = 253_402_300_799_999 - DAY_MS;
+
+/** `resolveLocalDayRelation`：当前时刻与基准计数时刻处于同一配置时区自然日。所属模块：时间与临时广告免检状态机。 */
+export const LOCAL_DAY_RELATION_SAME: LocalDayRelation = 0;
+
+/** `resolveLocalDayRelation`：当前时刻所在自然日早于基准计数时刻（墙钟回拨或未来记录）。所属模块：时间与临时广告免检状态机。 */
+export const LOCAL_DAY_RELATION_PAST: LocalDayRelation = 1;
+
+/** `resolveLocalDayRelation`：当前时刻处于基准计数时刻的次日，且基准自然日已达标。所属模块：时间与临时广告免检状态机。 */
+export const LOCAL_DAY_RELATION_NEXT_QUALIFIED: LocalDayRelation = 2;
+
+/** `resolveLocalDayRelation`：已跨日断档或上一自然日未达标。所属模块：时间与临时广告免检状态机。 */
+export const LOCAL_DAY_RELATION_EXPIRED: LocalDayRelation = 3;

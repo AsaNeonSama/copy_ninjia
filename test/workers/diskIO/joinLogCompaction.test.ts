@@ -8,7 +8,7 @@ import {
   joinLogBuffer,
   joinLogFileCaches,
   joinLogRetryAt,
-  resetJoinLogCache,
+  resetJoinLogCacheForTest,
   JOIN_LOG_COMPACT_CHECK_BYTES,
   JOIN_LOG_COMPACT_MIN_RECLAIM_BYTES,
   JOIN_LOG_COMPACT_REDUNDANT_ENTRIES,
@@ -183,7 +183,7 @@ describe("入群日志压缩故障", () => {
       expect(kept.state.size).toBeGreaterThan(written);
       expect((await expectFileMatchesCache(-1001))[`${now}:41`]).toEqual({ userId: 41, joinedAt: now });
 
-      resetJoinLogCache();
+      resetJoinLogCacheForTest();
       await writeRedundantJoinLogFile(-1001, 40, JOIN_LOG_COMPACT_CHECK_BYTES + 64 * 1_024);
       snapshotRewriteFault.current = "afterRename";
       await handleJoinLogMessage(joinMessage(-1001, 41, now));

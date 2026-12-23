@@ -99,7 +99,7 @@ export function createChatTargetsMutations({
         result.message === "QA_NOT_FOUND" ||
         result.message === "DELETE_TARGET_NOT_FOUND" ||
         result.message === "TRANSLATE_TARGET_NOT_FOUND";
-      if (get().selectedChatId === selectedChatId) {
+      if (get().selectedChatId === selectedChatId && reqId === currentTargetsReqSeq()) {
         if (result.ok && !isNoOpWarning && onSuccess !== undefined) {
           onSuccess();
         }
@@ -109,7 +109,7 @@ export function createChatTargetsMutations({
         set({
           ...(result.targets !== null ? { chatTargets: result.targets } : {}),
           mutatingTargets: false,
-          ...(reqId === currentTargetsReqSeq() ? { loadingTargets: false } : {}),
+          loadingTargets: false,
         });
       } else if (reqId === currentTargetsReqSeq()) {
         set({ mutatingTargets: false, loadingTargets: false });

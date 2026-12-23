@@ -148,6 +148,22 @@ export const storageWriteFlushTimer: {
 /** 本轮发生过写入拒收的 SQLite 领域集合：写入被拒时加入，对应领域或全量 flush 读取后清除，resetStorageDatabaseCache 时清空；容量上限为 StorageDatabaseDomain 枚举数，Worker 重建后从空集开始。 */
 export const rejectedStorageDomains: Set<StorageDatabaseDomain> = new Set();
 
+/**
+ * 已提交到 SQLite 的 `chat_states` 群主键集合（commit-only 缓存）：
+ * 仅在首次容量校验时按 `readStoredChatStateIds` 懒加载，仅在 `flushStorageDatabase` 事务提交成功后同步增删；
+ * `adoptStorageDatabase`、`closeStorageDatabaseForShutdown` 与 `resetStorageDatabaseCache` 清空为 `null`。
+ * 容量上限 `STATE_MANAGED_CHAT_LIMIT`。
+ */
+export const knownChatStateIds: { current: Set<number> | null } = { current: null };
+
+/**
+ * 已提交到 SQLite 的 `chat_qa` 按群问题集合缓存（commit-only，`chatId -> Set<question>`）：
+ * 仅在首次单群容量校验时按 `readStoredChatQaQuestions` 懒加载，仅在 `flushStorageDatabase` 事务提交成功后同步增删；
+ * `adoptStorageDatabase`、`closeStorageDatabaseForShutdown` 与 `resetStorageDatabaseCache` 清空。
+ * 容量上限 `STATE_MANAGED_CHAT_LIMIT * CHAT_QA_MAX_PER_CHAT`。
+ */
+export const knownQaByChat: Map<number, Set<string>> = new Map();
+
 /** 关闭当前 SQLite 连接、取消定时刷盘 timer 并清空全部未提交写缓冲与预算状态。 */
 export function resetStorageDatabaseCache(): void {
   resetStoragePendingBudgets();
@@ -172,6 +188,8 @@ export function resetStorageDatabaseCache(): void {
   pendingAiContextWrites.clear();
   removalRowTargets.clear();
   rejectedStorageDomains.clear();
+  knownChatStateIds.current = null;
+  knownQaByChat.clear();
   storageFlushHold.current = false;
   if (storageWriteFlushTimer.current !== null) {
     clearTimeout(storageWriteFlushTimer.current);

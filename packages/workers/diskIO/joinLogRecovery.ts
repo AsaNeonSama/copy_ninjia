@@ -140,7 +140,16 @@ export function purgeChatJoinLogFiles(chatId: number): void {
     joinLogFileCaches.delete(key);
     joinLogRetryAt.delete(key);
   }
-  if (purged) joinLogDeletions.delete(chatId);
+  if (purged) {
+    const keyPrefix: string = `${chatId}:`;
+    for (const key of joinLogRetryAt.keys()) {
+      if (key.startsWith(keyPrefix)) joinLogRetryAt.delete(key);
+    }
+    for (const key of joinLogFileCaches.keys()) {
+      if (key.startsWith(keyPrefix)) joinLogFileCaches.delete(key);
+    }
+    joinLogDeletions.delete(chatId);
+  }
 }
 
 /**

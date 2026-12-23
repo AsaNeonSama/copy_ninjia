@@ -209,7 +209,7 @@ export async function cleanupOrphanedTempFiles({
     const lockFileName: string | null = target.lockFileName;
     const guardCandidatePattern: RegExp | null = lockFileName === null ? null : new RegExp(
       `^${lockFileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.guard\\.candidate\\.[1-9]\\d*\\.` +
-      "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+      "[0-9a-f]{8}-[0-9a-f]{4}-[1-7][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     );
     for (const entry of entries) {
       const isRuntimeAtomicTemp: boolean = entry.endsWith(TMP_FILE_SUFFIX) &&

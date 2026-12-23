@@ -190,7 +190,7 @@ export function hydrateMemories(memories: Map<number, string>): void {
       snapshotJson,
       `AI memory hydrate payload for chat ${chatId}`
     );
-    if (chatBuffers.has(chatId)) continue;
+    if (hasChatMemory(chatId)) continue;
     parsedMemories.push({ chatId, snapshot });
   }
 
@@ -199,7 +199,6 @@ export function hydrateMemories(memories: Map<number, string>): void {
   let memoryChatCount: number = chatMemoryIds().size;
   const usages: Map<number, AiMemoryUsage> = new Map();
   for (const { chatId, snapshot } of parsedMemories) {
-    if (hasChatMemory(chatId)) continue;
     if (memoryChatCount >= AI_MEMORY_MAX_CHATS) {
       skippedOverCapacity++;
       continue;

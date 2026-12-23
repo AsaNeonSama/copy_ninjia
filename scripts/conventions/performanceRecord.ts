@@ -74,10 +74,9 @@ export async function collectPerformanceRecordProblems(
     );
   }
 
-  const raw: string = await Bun.file(
+  const parsed: PerformanceResultFile = await Bun.file(
     join(projectRoot, "performance-result.json")
-  ).text();
-  const parsed: PerformanceResultFile = JSON.parse(raw) as PerformanceResultFile;
+  ).json() as PerformanceResultFile;
   const fullSuite: unknown = parsed.fullSuite;
   if (
     typeof fullSuite !== "object" ||

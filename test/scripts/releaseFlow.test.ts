@@ -1,6 +1,6 @@
 /** 二进制发行包构建、冷迁移入口打包、谱系清单与 GitHub 发布前置核验测试。 */
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
@@ -10,7 +10,7 @@ import {
   tryListTrackedBundledSourceFiles,
 } from "../../scripts/release/command";
 import type { CommandResult, ReleaseCommand } from "../../scripts/release/command";
-import { stageBundledSourceFiles } from "../../scripts/build";
+import { packReleaseArchive, stageBundledSourceFiles } from "../../scripts/build";
 import { ACTIVE_COLD_MIGRATION_EDGES } from "../../scripts/migrations/active";
 import { fileSha256 } from "../../scripts/fileSha256";
 import { verifyReleaseAssets } from "../../scripts/release/assets";
@@ -358,6 +358,32 @@ describe("发布资产与谱系", (): void => {
   test("本地未提交改动不能获得发布用 Git tree", (): void => {
     expect(readBuildSourceTree(() => ({ exitCode: 0, stdout: " M scripts/build.ts\n" }))).toBeNull();
     expect(readBuildSourceTree((args) => ({ exitCode: 0, stdout: args[1] === "status" ? "" : TREE }))).toBe(TREE);
+  });
+
+  test("packReleaseArchive 使用 Bun.Archive.write 保留可执行位与 dotfiles，并显式拒绝符号链接", async (): Promise<void> => {
+    const workRoot: string = mkdtempSync(join(tmpdir(), "copy-ninjia-pack-archive-"));
+    roots.push(workRoot);
+    const pkgDir: string = join(workRoot, "copy-ninjia");
+    mkdirSync(join(pkgDir, "nested"), { recursive: true });
+    const binPath: string = join(pkgDir, "copy-ninjia");
+    await Bun.write(binPath, "#!/bin/sh\n");
+    chmodSync(binPath, 0o755);
+    await Bun.write(join(pkgDir, "nested", ".keep"), "ok\n");
+
+    const archivePath: string = join(workRoot, "out.tar.gz");
+    await packReleaseArchive(workRoot, archivePath);
+    const listing: CapturedCommandResult = await runCapturedCommand({
+      cmd: ["tar", "-tvzf", archivePath],
+      cwd: workRoot,
+    });
+    expect(listing.exitCode).toBe(0);
+    expect(listing.stdout).toContain("copy-ninjia/");
+    expect(listing.stdout).toMatch(/-rwxr-xr-x .* copy-ninjia\/copy-ninjia/);
+    expect(listing.stdout).toContain("copy-ninjia/nested/.keep");
+
+    symlinkSync(binPath, join(pkgDir, "evil-link"));
+    await expect(packReleaseArchive(workRoot, join(workRoot, "bad.tar.gz")))
+      .rejects.toThrow("Refusing to archive non-regular entry: copy-ninjia/evil-link");
   });
 });
 

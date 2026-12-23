@@ -4,8 +4,7 @@ import {
   classifyMiniAppAuthError,
   isSuppressedStaleMiniAppAuthError,
 } from "../api/authError";
-import { fetchMiniAppConfigFile } from "../api/configsFile";
-import { fetchMiniAppConfigList } from "../api/configsList";
+import { fetchMiniAppConfigFile, fetchMiniAppConfigList } from "../api/configs";
 import {
   MINI_APP_DYNAMIC_CONFIG_FILES,
   MINI_APP_STATIC_CONFIG_FILES,
@@ -90,6 +89,8 @@ export interface MiniAppConfigsStoreState {
   readonly resetDraft: () => Promise<void>;
   /** 对实际发生改动的已有文件或新建缺失文件预检语法后，在会话加密下直接保存配置；静态配置保存成功后以专属重启确认按钮文案询问是否立即重启服务。 */
   readonly saveCurrentConfig: () => Promise<void>;
+  /** 卸载组件时作废在途配置加载序号。 */
+  readonly dispose: () => void;
 }
 
 /** 一个 `ConfigsPage` 实例独占的状态仓库。 */
@@ -418,6 +419,10 @@ export function createConfigsStore(): MiniAppConfigsStore {
 
         dismissErrorBanner: (): void => {
           set({ errorBanner: null });
+        },
+
+        dispose: (): void => {
+          loadSeq += 1;
         },
 
         ...createConfigsPersistenceActions({

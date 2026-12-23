@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { NO_VERIFICATION_EFFECTS } from "../../../packages/consts/antiRaid/verification";
-import { handleGuardDisabled } from "../../../packages/states/verification/disable";
+import { handleGuardDisabled } from "../../../packages/states/verification/terminal";
 import type {
   ExpelSnapshot,
   PendingState,

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type React from "react";
-import { fetchMiniAppGalleryImageObjectUrl } from "../api/galleryFile";
+import { fetchMiniAppGalleryImageObjectUrl } from "../api/gallery";
 import { MINI_APP_GALLERY_BLOB_CACHE_MAX } from "../consts/miniApp/gallery";
 import { notifyMiniAppIfAuthError } from "../store/app";
 import type { MiniAppGalleryItem } from "../types/miniApp/gallery";

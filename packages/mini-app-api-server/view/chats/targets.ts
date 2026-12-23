@@ -164,19 +164,38 @@ export function getManagedChatTargets(
   };
 }
 
+/** `mutateManagedChatTargets` 的可选行为选项。 */
+export interface MutateManagedChatTargetsOptions {
+  /** 是否在回执中附带完整群详情（含 24 小时入群日志统计）；默认为 `true`，批量 picker 导入可设 `false` 跳过冗余日志扫描。 */
+  readonly includeDetail?: boolean;
+}
+
+/** `buildMutationResult` 构造目标变更返回载荷的内部参数。 */
+interface BuildMutationResultParams {
+  /** 目标群 ID。 */
+  readonly chatId: number;
+  /** 是否执行成功。 */
+  readonly ok: boolean;
+  /** 服务端回执编码。 */
+  readonly message: string;
+  /** 是否附带完整群详情（默认 `true`）。 */
+  readonly includeDetail?: boolean;
+}
+
 /**
- * 构造目标管理变更后的统一返回载荷（含最新群详情与目标管理视图）。
- * @param chatId 目标群 ID。
- * @param ok 是否执行成功。
- * @param message 服务端回执编码。
+ * 构造目标管理变更后的统一返回载荷（按 `includeDetail` 决定是否附带完整群详情，始终附带目标管理视图）。
+ * @param params 群 ID、成功标志、回执码与是否附带群详情选项。
  * @returns 完整变更结果。
  */
-async function buildMutationResult(
-  chatId: number,
-  ok: boolean,
-  message: string
-): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
-  const detail: Readonly<MiniAppChatDetail> | null = await getManagedChatDetail(chatId);
+async function buildMutationResultWithOptions({
+  chatId,
+  ok,
+  message,
+  includeDetail = true,
+}: BuildMutationResultParams): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
+  const detail: Readonly<MiniAppChatDetail> | null = includeDetail
+    ? await getManagedChatDetail(chatId)
+    : null;
   const targets: Readonly<MiniAppChatTargetsView> | null = getManagedChatTargets(chatId);
   return {
     ok,
@@ -184,6 +203,21 @@ async function buildMutationResult(
     targets,
     detail,
   };
+}
+
+/**
+ * 构造目标管理变更后的统一返回载荷（附带完整群详情与目标管理视图）。
+ * @param chatId 目标群 ID。
+ * @param ok 是否执行成功。
+ * @param message 服务端回执编码。
+ * @returns 完整变更结果。
+ */
+function buildMutationResult(
+  chatId: number,
+  ok: boolean,
+  message: string
+): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
+  return buildMutationResultWithOptions({ chatId, ok, message, includeDetail: true });
 }
 
 /**
@@ -278,30 +312,42 @@ async function removeQaPair(
  * 新增一个追着删目标：拦截超级管理员与缺少删消息权限的情形，异步核验在群并复核群仍开启 `/init` 后去重写入（上限 `DELETE_MESSAGE_CHAT_TARGET_MAX`）。
  * @param chatId 目标群 ID。
  * @param request 变更请求（读取 `target`）。
+ * @param includeDetail 是否在回执中附带完整群详情（批量 picker 导入可关闭以跳过 24h 入群日志扫描）。
  * @returns 变更结果。
  */
 async function addDeleteMessageTarget(
   chatId: number,
-  request: Readonly<MiniAppChatTargetsMutationRequest>
+  request: Readonly<MiniAppChatTargetsMutationRequest>,
+  includeDetail: boolean
 ): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
   const resolved: ResolvedTargetInput = resolveTargetInput(chatId, request.target);
   if (!resolved.ok) {
-    return buildMutationResult(chatId, false, resolved.message);
+    return buildMutationResultWithOptions({ chatId, ok: false, message: resolved.message, includeDetail });
   }
   if (resolved.user.id === SUPER_ADMIN_USER_ID) {
-    return buildMutationResult(chatId, false, "DELETE_TARGET_SUPER_ADMIN_FORBIDDEN");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "DELETE_TARGET_SUPER_ADMIN_FORBIDDEN",
+      includeDetail,
+    });
   }
   const permissions: Readonly<BotChatPermissions> | undefined =
     await botChatPermissionsIn(chatId);
   if (permissions?.canDeleteMessages !== true) {
-    return buildMutationResult(chatId, false, "DELETE_TARGET_MISSING_BOT_PERMISSION");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "DELETE_TARGET_MISSING_BOT_PERMISSION",
+      includeDetail,
+    });
   }
   const verified: ResolvedTargetInput = await verifyTargetUserInChat(
     chatId,
     resolved.user
   );
   if (!verified.ok) {
-    return buildMutationResult(chatId, false, verified.message);
+    return buildMutationResultWithOptions({ chatId, ok: false, message: verified.message, includeDetail });
   }
   const latestState: ChatState | undefined = initializedChatState(chatId);
   if (latestState === undefined) return chatNotFound();
@@ -311,12 +357,12 @@ async function addDeleteMessageTarget(
   );
   if (!addition.ok) {
     return addition.reason === "exists"
-      ? buildMutationResult(chatId, true, "DELETE_TARGET_ALREADY_EXISTS")
-      : buildMutationResult(chatId, false, "DELETE_TARGET_LIMIT_REACHED");
+      ? buildMutationResultWithOptions({ chatId, ok: true, message: "DELETE_TARGET_ALREADY_EXISTS", includeDetail })
+      : buildMutationResultWithOptions({ chatId, ok: false, message: "DELETE_TARGET_LIMIT_REACHED", includeDetail });
   }
   latestState.deleteMessageTargets = addition.next;
   await persistChatState(chatId, "delete_message target added via Mini App");
-  return buildMutationResult(chatId, true, "DELETE_TARGET_ADDED");
+  return buildMutationResultWithOptions({ chatId, ok: true, message: "DELETE_TARGET_ADDED", includeDetail });
 }
 
 /**
@@ -347,67 +393,109 @@ async function removeDeleteMessageTarget(
   return buildMutationResult(chatId, true, "DELETE_TARGET_REMOVED");
 }
 
+/** `addTranslateTarget` 新增或更新追着翻目标的内部入参。 */
+interface AddTranslateTargetParams {
+  /** 目标群 ID。 */
+  readonly chatId: number;
+  /** 入口已确认启用 `/init` 的群状态。 */
+  readonly state: ChatState;
+  /** 变更请求（读取 `target`、`language`）。 */
+  readonly request: Readonly<MiniAppChatTargetsMutationRequest>;
+  /** 是否在回执中附带完整群详情。 */
+  readonly includeDetail: boolean;
+}
+
 /**
  * 新增或修改追着翻目标的目标语言：要求全局翻译能力就绪且本群已开启翻译，异步核验在群并复核开关后写入（上限 `TRANSLATE_CHAT_USER_LIMIT`）。
- * @param chatId 目标群 ID。
- * @param state 入口已确认启用 `/init` 的群状态。
- * @param request 变更请求（读取 `target`、`language`）。
+ * @param params 目标群 ID、群状态、变更请求与是否附带完整群详情选项。
  * @returns 变更结果。
  */
-async function addTranslateTarget(
-  chatId: number,
-  state: ChatState,
-  request: Readonly<MiniAppChatTargetsMutationRequest>
-): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
+async function addTranslateTarget({
+  chatId,
+  state,
+  request,
+  includeDetail,
+}: AddTranslateTargetParams): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
   if (!translateConfigReadiness().ok) {
-    return buildMutationResult(chatId, false, "TRANSLATE_CAPABILITY_UNAVAILABLE");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "TRANSLATE_CAPABILITY_UNAVAILABLE",
+      includeDetail,
+    });
   }
   if (!state.isTranslationEnabled) {
-    return buildMutationResult(chatId, false, "TRANSLATE_FEATURE_DISABLED");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "TRANSLATE_FEATURE_DISABLED",
+      includeDetail,
+    });
   }
   const language: MiniAppTranslateLanguage | undefined = request.language;
   if (
     language === undefined ||
     !MINI_APP_TRANSLATE_LANGUAGES.includes(language)
   ) {
-    return buildMutationResult(chatId, false, "TRANSLATE_LANGUAGE_INVALID");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "TRANSLATE_LANGUAGE_INVALID",
+      includeDetail,
+    });
   }
   const resolved: ResolvedTargetInput = resolveTargetInput(chatId, request.target);
   if (!resolved.ok) {
-    return buildMutationResult(chatId, false, resolved.message);
+    return buildMutationResultWithOptions({ chatId, ok: false, message: resolved.message, includeDetail });
   }
   const verified: ResolvedTargetInput = await verifyTargetUserInChat(
     chatId,
     resolved.user
   );
   if (!verified.ok) {
-    return buildMutationResult(chatId, false, verified.message);
+    return buildMutationResultWithOptions({ chatId, ok: false, message: verified.message, includeDetail });
   }
   const latestState: ChatState | undefined = initializedChatState(chatId);
   if (latestState === undefined) return chatNotFound();
   if (!latestState.isTranslationEnabled) {
-    return buildMutationResult(chatId, false, "TRANSLATE_FEATURE_DISABLED");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "TRANSLATE_FEATURE_DISABLED",
+      includeDetail,
+    });
   }
   const currentList: readonly TranslateState[] = latestState.translate ?? [];
   const existing: TranslateState | undefined = currentList.find(
     (item: TranslateState): boolean => item.translatedUser.id === verified.user.id
   );
+  if (existing?.language === language) {
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: true,
+      message: "TRANSLATE_TARGET_ALREADY_EXISTS",
+      includeDetail,
+    });
+  }
   if (existing === undefined && currentList.length >= TRANSLATE_CHAT_USER_LIMIT) {
-    return buildMutationResult(chatId, false, "TRANSLATE_TARGET_LIMIT_REACHED");
+    return buildMutationResultWithOptions({
+      chatId,
+      ok: false,
+      message: "TRANSLATE_TARGET_LIMIT_REACHED",
+      includeDetail,
+    });
   }
   setTranslateState(chatId, {
     translatedUser: verified.user,
     language,
   });
   await persistChatState(chatId, "translation target updated via Mini App");
-  if (existing?.language === language) {
-    return buildMutationResult(chatId, true, "TRANSLATE_TARGET_ALREADY_EXISTS");
-  }
-  return buildMutationResult(
+  return buildMutationResultWithOptions({
     chatId,
-    true,
-    existing !== undefined ? "TRANSLATE_TARGET_UPDATED" : "TRANSLATE_TARGET_ADDED"
-  );
+    ok: true,
+    message: existing !== undefined ? "TRANSLATE_TARGET_UPDATED" : "TRANSLATE_TARGET_ADDED",
+    includeDetail,
+  });
 }
 
 /**
@@ -441,25 +529,28 @@ async function removeTranslateTarget(
  * 在指定已 `/init` 群内执行问答对、追着删目标或追着翻目标的新增/修改/删除操作。
  * @param chatId 目标群 ID。
  * @param request 变更动作及对应字段。
- * @returns 变更执行结果（含最新 `detail` 与 `targets` 快照）。
+ * @param options 可选行为选项（例如 picker 批量导入可设 `includeDetail: false` 跳过 24h 入群日志查询）。
+ * @returns 变更执行结果（含 `targets` 与按需附带的 `detail` 快照）。
  */
 export async function mutateManagedChatTargets(
   chatId: number,
-  request: Readonly<MiniAppChatTargetsMutationRequest>
+  request: Readonly<MiniAppChatTargetsMutationRequest>,
+  options?: Readonly<MutateManagedChatTargetsOptions>
 ): Promise<Readonly<MiniAppChatTargetsMutationResult>> {
   const state: ChatState | undefined = initializedChatState(chatId);
   if (state === undefined) return chatNotFound();
+  const includeDetail: boolean = options?.includeDetail !== false;
   switch (request.action) {
     case "setQa":
       return setQaPair(chatId, request);
     case "removeQa":
       return removeQaPair(chatId, request);
     case "addDeleteTarget":
-      return addDeleteMessageTarget(chatId, request);
+      return addDeleteMessageTarget(chatId, request, includeDetail);
     case "removeDeleteTarget":
       return removeDeleteMessageTarget(chatId, state, request);
     case "addTranslateTarget":
-      return addTranslateTarget(chatId, state, request);
+      return addTranslateTarget({ chatId, state, request, includeDetail });
     case "removeTranslateTarget":
       return removeTranslateTarget(chatId, state, request);
   }

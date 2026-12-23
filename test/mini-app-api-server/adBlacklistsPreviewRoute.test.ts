@@ -438,10 +438,8 @@ describe("Mini App 内容黑名单页内预览路由 GET /api/ad-blacklists/prev
           }
         )
       );
-      expect(res.status).toBe(200);
-      const body: MiniAppAdBlacklistPreviewResponse =
-        (await res.json()) as MiniAppAdBlacklistPreviewResponse;
-      expect(body.items).toHaveLength(MINI_APP_AD_BLACKLIST_PREVIEW_PAGE_SIZE);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE" });
       expect(requestedFileIds.length).toBeLessThan(MINI_APP_AD_BLACKLIST_PREVIEW_PAGE_SIZE);
       expect(observedSignals.length).toBeGreaterThan(0);
       expect(observedSignals.every((sig: AbortSignal): boolean => sig.aborted)).toBeTrue();
@@ -484,6 +482,33 @@ describe("Mini App 内容黑名单页内预览路由 GET /api/ad-blacklists/prev
       getStickerSetSpy.mockRestore();
       getFileSpy.mockRestore();
       warnSpy.mockRestore();
+    }
+  });
+
+  test("元数据请求在 Telegram 返回前取消时返回 503，且不缓存取消请求的结果", async (): Promise<void> => {
+    const controller: AbortController = new AbortController();
+    const pack: string = "aborted_before_metadata_pack";
+    const stickerSet: StickerSet = { name: pack, title: "Fixture", sticker_type: "regular", stickers: [] };
+    let requestCount: number = 0;
+    const getStickerSetSpy = spyOn(telegramApi, "getStickerSet").mockImplementation(
+      async (): Promise<StickerSet> => {
+        requestCount += 1;
+        if (requestCount === 1) controller.abort();
+        return stickerSet;
+      }
+    );
+    const url: string = `http://127.0.0.1:3000/api/ad-blacklists/preview?kind=sticker&pack=${pack}&metaOnly=1`;
+    try {
+      const cancelled: Response = await handleMiniAppHttpRequest(
+        new Request(url, { headers: superAdminHeaders(), signal: controller.signal })
+      );
+      expect(cancelled.status).toBe(503);
+      expect(await cancelled.json()).toEqual({ error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE" });
+      const active: Response = await handleMiniAppHttpRequest(new Request(url, { headers: superAdminHeaders() }));
+      expect(active.status).toBe(200);
+      expect(requestCount).toBe(2);
+    } finally {
+      getStickerSetSpy.mockRestore();
     }
   });
 });

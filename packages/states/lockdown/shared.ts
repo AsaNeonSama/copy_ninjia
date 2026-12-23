@@ -29,7 +29,7 @@ export function preparingOf(): LockdownPreparingState {
 /** preparedOf 的入参。 */
 export interface LockdownPreparedParams {
   /** 进入私密模式前读取到的群原始权限。 */
-  readonly originalPermissions: ChatPermissions;
+  readonly originalPermissions: Readonly<ChatPermissions>;
   /** 本轮私密模式意图序号。 */
   readonly intentId: number;
   /** 是否已派发 commitApply。 */
@@ -49,15 +49,27 @@ export function preparedOf({
   commitStarted,
   announcement,
 }: LockdownPreparedParams): LockdownPreparedState {
+  if (announcement.announced) {
+    return {
+      kind: "applying",
+      stage: "prepared",
+      originalPermissions,
+      intentId,
+      commitStarted,
+      announced: true,
+      announcementPending: false,
+      announcementMessageId: announcement.announcementMessageId,
+    };
+  }
   return {
     kind: "applying",
     stage: "prepared",
     originalPermissions,
     intentId,
     commitStarted,
-    announced: announcement.announced,
+    announced: false,
     announcementPending: announcement.announcementPending,
-    announcementMessageId: announcement.announcementMessageId,
+    announcementMessageId: undefined,
   };
 }
 
@@ -69,24 +81,34 @@ export function preparedOf({
  * @returns 初始化完成的 LockdownActiveState。
  */
 export function activeOf(
-  originalPermissions: ChatPermissions,
+  originalPermissions: Readonly<ChatPermissions>,
   intentId: number,
   announcement: LockdownAnnouncement
 ): LockdownActiveState {
+  if (announcement.announced) {
+    return {
+      kind: "active",
+      originalPermissions,
+      intentId,
+      announced: true,
+      announcementPending: false,
+      announcementMessageId: announcement.announcementMessageId,
+    };
+  }
   return {
     kind: "active",
     originalPermissions,
     intentId,
-    announced: announcement.announced,
+    announced: false,
     announcementPending: announcement.announcementPending,
-    announcementMessageId: announcement.announcementMessageId,
+    announcementMessageId: undefined,
   };
 }
 
 /** restoringOf 的入参。 */
 export interface LockdownRestoringParams {
   /** 进入私密模式前读取到的群原始权限。 */
-  readonly originalPermissions: ChatPermissions;
+  readonly originalPermissions: Readonly<ChatPermissions>;
   /** 本轮恢复意图序号。 */
   readonly intentId: number;
   /** 是否等待本阶段落盘回执后再启动权限恢复。 */
@@ -109,15 +131,27 @@ export function restoringOf({
   restoreReason,
   announcement,
 }: LockdownRestoringParams): LockdownRestoringState {
+  if (announcement.announced) {
+    return {
+      kind: "restoring",
+      originalPermissions,
+      intentId,
+      restoreAfterPersist,
+      restoreReason,
+      announced: true,
+      announcementPending: false,
+      announcementMessageId: announcement.announcementMessageId,
+    };
+  }
   return {
     kind: "restoring",
     originalPermissions,
     intentId,
     restoreAfterPersist,
     restoreReason,
-    announced: announcement.announced,
+    announced: false,
     announcementPending: announcement.announcementPending,
-    announcementMessageId: announcement.announcementMessageId,
+    announcementMessageId: undefined,
   };
 }
 

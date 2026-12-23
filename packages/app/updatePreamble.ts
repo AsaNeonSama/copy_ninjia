@@ -12,7 +12,7 @@
 
 import { matchFilter } from "grammy";
 import type { Context, Filter, MiddlewareFn, NextFunction } from "grammy";
-import type { Chat, Message } from "grammy/types";
+import type { Chat, Message, User } from "grammy/types";
 import type { ChatState } from "../types/chatState";
 import { handleIncomingMessageMiddleware } from "../auto";
 import {
@@ -77,18 +77,23 @@ function appendColdIdentityId(
  * 覆盖发送者或频道马甲（纯频道帖取频道自身）、被回复者及其马甲、消息与被回复消息的转发来源、
  * 外部回复来源、新入群成员、退群成员以及 `chat_member` 目标成员。全部已缓存时返回 `null`。
  * @param ctx 当前 grammY 更新上下文。
+ * @param message 可选的已缓存 `ctx.msg`。
  * @returns 尚未缓存的身份 ID 数组；全部命中缓存或无可见身份时返回 `null`。
  */
-export function collectColdIdentityIds(ctx: Context): number[] | null {
-  const message: Message | undefined = ctx.msg;
+export function collectColdIdentityIds(
+  ctx: Context,
+  message: Message | undefined = ctx.msg
+): number[] | null {
   const repliedTo: Message | undefined = message?.reply_to_message;
+  const from: User | undefined =
+    ctx.callbackQuery !== undefined ? ctx.callbackQuery.from : (message?.from ?? ctx.from);
   let ids: number[] | null = null;
-  if (ctx.from !== undefined) ids = appendColdIdentityId(ids, ctx.from.id);
+  if (from !== undefined) ids = appendColdIdentityId(ids, from.id);
   if (message?.sender_chat !== undefined) {
     ids = appendColdIdentityId(ids, message.sender_chat.id);
   } else {
     // 纯频道帖无 from 与 sender_chat，行为主体即频道自身（ctx.chat.id）。
-    const chat: Chat | undefined = ctx.chat;
+    const chat: Chat | undefined = message?.chat ?? ctx.chat;
     if (chat?.type === "channel") ids = appendColdIdentityId(ids, chat.id);
   }
   if (repliedTo?.from !== undefined) {
@@ -250,7 +255,11 @@ export function createUpdatePreamble({
    * @param chatState 当前会话的只读状态快照。
    * @returns 已认领或短路处理的结果，否则转交下一阶段。
    */
-  function afterIdentityPrefetch(ctx: Context, next: NextFunction, chatState: Readonly<ChatState>): unknown {
+  function afterIdentityPrefetch(
+    ctx: Context,
+    next: NextFunction,
+    chatState: Readonly<ChatState>
+  ): unknown {
     const message: Message | undefined = ctx.message;
     if (
       message !== undefined &&
@@ -258,7 +267,9 @@ export function createUpdatePreamble({
     ) {
       return handleMiniAppSharedMessage(message).then((): undefined => undefined);
     }
-    if (shouldRoutePrivateProxyMessage(ctx)) return handleIncomingMessageMiddleware(ctx, chatState);
+    if (shouldRoutePrivateProxyMessage(ctx, message?.chat)) {
+      return handleIncomingMessageMiddleware(ctx, chatState);
+    }
     if (message === undefined) return afterAntiRaidIngress(ctx, next, chatState);
     const claimed: boolean | Promise<boolean> = handleAntiRaidMessageIngress(message, ctx.me.id, chatState);
     if (typeof claimed === "boolean") return claimed ? undefined : afterAntiRaidIngress(ctx, next, chatState);
@@ -273,17 +284,18 @@ export function createUpdatePreamble({
    * - 身份预热：一次性向 Disk I/O 批量预取本条 update 的冷身份正/负缓存，冷读降级时由下游按 fail-closed 处理。
    * @param ctx 当前 Telegram 更新上下文。
    * @param next grammY 下游中间件延续函数。
+   * @param msg 链首已读好的 `ctx.msg`（避免重复求值 grammY getter 链）。
    * @returns 网关拦截或迁移收尾结果，或转交身份预热后的下一阶段。
    */
-  function afterLuckReceipt(ctx: Context, next: NextFunction): unknown {
-    // ctx.chat 为逐次求值的 getter 链，此处只读一次并将群状态沿同步调用链透传。
-    const chat: Chat | undefined = ctx.chat;
+  function afterLuckReceipt(ctx: Context, next: NextFunction, msg: Message | undefined): unknown {
+    // ctx.chat 为逐次求值的 getter 链，此处优先从已读 msg 直接取属性并沿同步调用链透传。
+    const chat: Chat | undefined = msg?.chat ?? ctx.chat;
     const chatState: Readonly<ChatState> = chatStateOf(chat);
     if (!shouldPassInitGate(ctx, chat, chatState)) {
       observeWedMemberDeparture(ctx, chat);
       return undefined;
     }
-    if (!shouldPassPrivateCommandGate(ctx)) return undefined;
+    if (!shouldPassPrivateCommandGate(ctx, chat)) return undefined;
     const message: Message | undefined = ctx.message;
     if (message?.migrate_to_chat_id !== undefined) {
       logger.info("Chat upgraded to supergroup; tearing down the old chat.", {
@@ -293,7 +305,7 @@ export function createUpdatePreamble({
       return completeChatDeparture(message.chat.id, "gone");
     }
     observeWedMembers(ctx, chat, chatState);
-    const ids: number[] | null = collectColdIdentityIds(ctx);
+    const ids: number[] | null = collectColdIdentityIds(ctx, msg);
     if (ids === null) return afterIdentityPrefetch(ctx, next, chatState);
     return prefetchIdentityPolicies(ids).then((): unknown => afterIdentityPrefetch(ctx, next, chatStateOf(chat)));
   }
@@ -301,7 +313,7 @@ export function createUpdatePreamble({
   /**
    * 链首（bot 发言外闸之后）：运势签名回执是 chosen_inline_result 之外的确认路径，转发副本同样
    * 有效，在初始化网关前检查。`ctx.msg` 是每次求值的 getter 链（grammy/out/context.js 的
-   * `get msg()`），只读一次。
+   * `get msg()`），只读一次并透传给后续阶段。
    * @param ctx 当前 Telegram 更新上下文。
    * @param next grammY 下游中间件延续函数。
    * @returns 运势确认及后续中间件链的处理结果。
@@ -309,8 +321,8 @@ export function createUpdatePreamble({
   function afterBotMessageGate(ctx: Context, next: NextFunction): unknown {
     const message: Message | undefined = ctx.msg;
     const confirmation: Promise<void> | undefined = confirmLuckDraw(message?.text, message?.entities);
-    if (confirmation === undefined) return afterLuckReceipt(ctx, next);
-    return confirmation.then((): unknown => afterLuckReceipt(ctx, next));
+    if (confirmation === undefined) return afterLuckReceipt(ctx, next, message);
+    return confirmation.then((): unknown => afterLuckReceipt(ctx, next, message));
   }
 
   return afterBotMessageGate;

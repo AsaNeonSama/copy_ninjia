@@ -195,7 +195,7 @@ export function assertStorageDatabaseIntegrity(
  * @param expected 期望的内置迁移谱系条目列表。
  * @returns 两段迁移谱系完全一致时返回 true。
  */
-function isSameMigrationLineage(
+export function isSameMigrationLineage(
   actual: readonly StorageDatabaseMigrationJournalEntry[],
   expected: readonly StorageDatabaseMigrationJournalEntry[]
 ): boolean {

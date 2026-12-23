@@ -60,10 +60,12 @@ const { issueMiniAppAuthSession } = await import(
 const { issueMiniAppGalleryDownloadTicket } = await import(
   "../../packages/mini-app-api-server/auth/downloadTicket"
 );
-const {
-  clearPendingMiniAppSessionKey,
-  commitMiniAppSessionAccess,
-} = await import("../../packages/mini-app-api-server/auth/session");
+const { clearPendingMiniAppSessionKey } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
+);
+const { commitMiniAppSessionAccess } = await import(
+  "../../packages/mini-app-api-server/auth/sessionCommit"
+);
 const {
   evaluateMiniAppSessionRequestIvs,
   purgeExpiredAuthSessions,

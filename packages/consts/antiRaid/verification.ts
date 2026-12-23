@@ -12,7 +12,7 @@ export const VERIFICATION_CALLBACK_REPLY_MAX: number = 10_000;
  * 状态不变或无需副作用的验证转移共用的空效果表；只读，任何转移都不得向它追加。
  * 所属模块：states/verification/。
  */
-export const NO_VERIFICATION_EFFECTS: readonly VerificationEffect[] = [];
+export const NO_VERIFICATION_EFFECTS: readonly Readonly<VerificationEffect>[] = [];
 
 /** 入群没有任何豁免来源时的结论；全局共享，只读。所属模块：states/verification/join.ts。 */
 export const NO_JOIN_EXEMPTION: Readonly<JoinExemption> = { exempt: false, viaChannelComment: false };

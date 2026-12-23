@@ -23,6 +23,9 @@ export const MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE: number = 10;
 /** 白名单与黑名单列表可选的每页条数档位（默认 10 条，可切换 15、20 条）。不变量：升序正整数只读数组，仅包含 10、15、20 三档。所属模块：`packages/mini-app-frontend/pages/IdentitiesPage.tsx`。 */
 export const MINI_APP_IDENTITY_PAGE_SIZE_OPTIONS: readonly number[] = [10, 15, 20];
 
+/** 白名单与黑名单搜索关键字允许的最大字符数（128 字符）。不变量：正整数；取值与 `packages/consts/miniApp/features.ts` 同名常量一致，由 `test/mini-app-frontend/frontendParity.test.ts` 核对。所属模块：`packages/mini-app-frontend/api/identities.ts`。 */
+export const MINI_APP_IDENTITY_QUERY_MAX_LENGTH: number = 128;
+
 /**
  * Mini App 首页实时状态轮询的间隔毫秒数（3 秒），自上一次响应结算起计时。
  * 不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/store/status.ts`。
@@ -58,13 +61,13 @@ export const MINI_APP_MESSAGE_AVATAR_TONE_COUNT: number = 6;
 
 /**
  * Mini App 原生选择器在等待 `users_shared` / `chat_shared` 回执时的轮询间隔毫秒数。
- * 不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/api/pickerResult.ts`。
+ * 不变量：正整数毫秒数。所属模块：`packages/mini-app-frontend/api/picker.ts`。
  */
 export const MINI_APP_PICKER_POLL_INTERVAL_MS: number = 600;
 
 /**
  * Mini App 原生选择器在等待 `users_shared` / `chat_shared` 回执时的最大轮询次数。
- * 不变量：正整数。所属模块：`packages/mini-app-frontend/api/pickerResult.ts`。
+ * 不变量：正整数。所属模块：`packages/mini-app-frontend/api/picker.ts`。
  */
 export const MINI_APP_PICKER_POLL_MAX_ATTEMPTS: number = 25;
 

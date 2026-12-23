@@ -48,7 +48,7 @@ const {
 const {
   clearAllMiniAppAuthSessions,
   revokeOtherMiniAppAuthSessions,
-} = await import("../../packages/mini-app-api-server/auth/session");
+} = await import("../../packages/mini-app-api-server/auth/sessionLifecycle");
 const {
   handleGetMiniAppPageRoute,
   materializeBundledMiniAppAssets,

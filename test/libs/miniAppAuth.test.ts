@@ -474,4 +474,69 @@ describe("verifyMiniAppInitData", () => {
     expect(svg.endsWith("</svg>")).toBeTrue();
     expect(svg).toContain("<path d=\"M");
   });
+
+  test("单趟 initData 解析与 URLSearchParams 在前导 ?、空段、+ 空格、多字节 UTF-8 与畸形百分号下完全等价", () => {
+    const signRawParams = (rawQuery: string): string => {
+      const params: URLSearchParams = new URLSearchParams(rawQuery);
+      const lines: string[] = [];
+      for (const [k, v] of params) {
+        if (k !== "hash") lines.push(`${k}=${v}`);
+      }
+      lines.sort();
+      const expectedHash: string = new Bun.CryptoHasher("sha256", secretKey)
+        .update(lines.join("\n"), "utf8")
+        .digest("hex");
+      return `${rawQuery}&hash=${expectedHash}`;
+    };
+
+    const userJson: string = JSON.stringify({
+      id: superAdminUserId,
+      first_name: "卡卡西 + A/B",
+      last_name: "🚀テスト",
+      username: "copy_ninja",
+    });
+    const encodedUser: string = encodeURIComponent(userJson).replaceAll("%20", "+");
+    const withLeadingQuestionAndEmptySegs: string = signRawParams(
+      `?&&auth_date=${nowSec}&user=${encodedUser}&query_id=AA+BB%2FCC&bare_flag&&`
+    );
+    expect(
+      verifyMiniAppInitData({
+        initData: withLeadingQuestionAndEmptySegs,
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toMatchObject({
+      ok: true,
+      user: {
+        id: superAdminUserId,
+        firstName: "卡卡西 + A/B",
+        lastName: "🚀テスト",
+        username: "copy_ninja",
+      },
+    });
+
+    // 畸形百分号序列与非法 UTF-8 字节序列按 URLSearchParams 规范退化为 \uFFFD，签名仍可验通且不抛 URIError。
+    const malformedPercentSigned: string = signRawParams(
+      `auth_date=${nowSec}&user=${encodeURIComponent(JSON.stringify({ id: superAdminUserId, first_name: "ok" }))}&extra=%E0%A4%A%ZZ%`
+    );
+    expect(
+      verifyMiniAppInitData({
+        initData: malformedPercentSigned,
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toMatchObject({ ok: true });
+
+    // missing_hash 优先级必须高于重复键（即使存在重复 auth_date 也优先报 missing_hash）。
+    expect(
+      verifyMiniAppInitData({
+        initData: `auth_date=${nowSec}&auth_date=${nowSec}&user=1`,
+        secretKey,
+        superAdminUserId,
+        nowMs,
+      })
+    ).toEqual({ ok: false, reason: "missing_hash" });
+  });
 });

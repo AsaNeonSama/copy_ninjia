@@ -10,6 +10,7 @@ export type ChatTargetsModalShellSlice = Pick<
   | "chatTargets"
   | "loadingTargets"
   | "mutatingTargets"
+  | "preparingPickerMode"
   | "translateLangMenuOpen"
   | "qaEditorOpen"
   | "targetAddMenuOpen"

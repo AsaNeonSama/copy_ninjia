@@ -15,9 +15,8 @@ import {
   isStaleMiniAppSessionToken,
   isSuppressedStaleMiniAppAuthError,
 } from "../../packages/mini-app-frontend/api/authError";
-import { downloadMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/galleryDownload";
-import { fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/galleryFile";
-import { waitForMiniAppPickerResult } from "../../packages/mini-app-frontend/api/pickerResult";
+import { downloadMiniAppGalleryImageByName, fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/gallery";
+import { waitForMiniAppPickerResult } from "../../packages/mini-app-frontend/api/picker";
 import {
   miniAppFetchJson,
   resolveMiniAppSessionCryptoSnapshot,
@@ -305,7 +304,7 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
 
   test("一层门禁拒绝（EXPIRED_AUTH_DATE / FORBIDDEN_USER 等）在已解锁态与登录提交态均清除凭据并重定向至 AccessDeniedPage，且不被后续重认证错误降级", async () => {
     const gatewayDenyCases: readonly (readonly [string, number])[] = [
-      ["EXPIRED_AUTH_DATE", 401],
+      [MINI_APP_EXPIRED_AUTH_DATE_CODE, 401],
       ["FORBIDDEN_USER", 403],
       ["INVALID_SIGNATURE", 401],
       ["MISSING_INIT_DATA", 401],
@@ -353,11 +352,11 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
       deniedDiag: null,
     });
     registerRoute("GET /api/auth/precheck", (): Response =>
-      jsonRes({ ok: false, status: 401, code: "EXPIRED_AUTH_DATE", error: "EXPIRED_AUTH_DATE" }, 401)
+      jsonRes({ ok: false, status: 401, code: MINI_APP_EXPIRED_AUTH_DATE_CODE, error: MINI_APP_EXPIRED_AUTH_DATE_CODE }, 401)
     );
     await useMiniAppStore.getState().submitCredential();
     expect(useMiniAppStore.getState().gateState).toBe("denied");
-    expect(useMiniAppStore.getState().deniedDiag?.code).toBe("EXPIRED_AUTH_DATE");
+    expect(useMiniAppStore.getState().deniedDiag?.code).toBe(MINI_APP_EXPIRED_AUTH_DATE_CODE);
     assertRenderedGateView("denied");
   });
 
@@ -376,7 +375,7 @@ describe("Mini App 密钥吊销、登录过期与门禁重定向", () => {
       expect(readMiniAppSessionToken()).toBe("");
     }
     for (const bareDeniedCode of [
-      "EXPIRED_AUTH_DATE",
+      MINI_APP_EXPIRED_AUTH_DATE_CODE,
       "PASSWORD_LOCKED",
       "FORBIDDEN_USER",
       MINI_APP_WEBCRYPTO_UNSUPPORTED_CODE,

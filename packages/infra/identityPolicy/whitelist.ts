@@ -11,7 +11,7 @@ import {
   cachedWhitelistEntry,
   queueIdentityPolicyWrite,
 } from "../identityStorage";
-import { resolveLocalDayIndices } from "../../libs/time";
+import { resolveLocalDayRelation } from "../../libs/time";
 import { isTemporaryAdBypassActive } from "../../states/temporaryAdBypass";
 import type {
   TelegramIdentityMetadata,
@@ -99,10 +99,44 @@ function effectiveWhitelistPermissionsFromEntry(
   const effectiveNow: number = now ?? Date.now();
   return isTemporaryAdBypassActive(
     activity,
-    resolveLocalDayIndices(effectiveNow, activity.countedAt, activity.qualifiedAt)
+    resolveLocalDayRelation(effectiveNow, activity.countedAt, activity.qualifiedAt)
   )
     ? TEMPORARY_AD_BYPASS_PERMISSIONS
     : undefined;
+}
+
+/**
+ * 读取主线程合并身份缓存条目并刷新 LRU 热度；供同条消息跨阶段复用单次缓存命中。
+ *
+ * @param id 待查询的用户或频道身份 ID。
+ * @returns 缓存中的合并身份策略条目；冷缺失时返回 `undefined`。
+ */
+export function lookupIdentityPolicyEntry(
+  id: number
+): IdentityPolicyCacheEntry | undefined {
+  return identityPolicyCache.get(id);
+}
+
+/**
+ * 基于调用方已读好的合并身份缓存条目判定有效白名单保护或黑名单状态（不再次查询 LRU）。
+ *
+ * @param id 待检查的用户或频道身份 ID。
+ * @param entry 调用方已从合并身份缓存读取到的条目（冷缺失为 `undefined`）。
+ * @param now 可选的墙钟毫秒时间戳；未传时仅在确有临时免检记录时惰性读取 `Date.now()`。
+ * @returns 受有效白名单保护返回 `"allowed"`，否则命中黑名单返回 `"blocked"`，其余返回 `"none"`。
+ */
+export function readEffectiveWhitelistOrBlockedFromEntry(
+  id: number,
+  entry: Readonly<IdentityPolicyCacheEntry> | undefined,
+  now?: number
+): WhitelistOrBlocklistStatus {
+  if (id === SUPER_ADMIN_USER_ID) return "allowed";
+  if (effectiveWhitelistPermissionsFromEntry(entry, now) !== undefined) {
+    return "allowed";
+  }
+  return entry?.blocklist !== undefined && entry.blocklist !== null
+    ? "blocked"
+    : "none";
 }
 
 /**
@@ -138,13 +172,7 @@ export function readEffectiveWhitelistOrBlocked(
   now?: number
 ): WhitelistOrBlocklistStatus {
   if (id === SUPER_ADMIN_USER_ID) return "allowed";
-  const entry: Readonly<IdentityPolicyCacheEntry> | undefined = identityPolicyCache.get(id);
-  if (effectiveWhitelistPermissionsFromEntry(entry, now) !== undefined) {
-    return "allowed";
-  }
-  return entry?.blocklist !== undefined && entry.blocklist !== null
-    ? "blocked"
-    : "none";
+  return readEffectiveWhitelistOrBlockedFromEntry(id, identityPolicyCache.get(id), now);
 }
 
 /**

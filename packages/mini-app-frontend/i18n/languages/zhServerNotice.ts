@@ -165,6 +165,8 @@ export function formatZhServerNotice(
       return `杂鱼♡，ID ${idText} 原本就不在白名单里哦。`;
     case "WHITELIST_PERSIST_FAILED":
       return "啧，白名单变更落盘失败了，杂鱼快去检查数据库写入状态♡";
+    case "BLOCKLIST_PERSIST_FAILED":
+      return "啧，黑名单变更落盘或跨群处置失败了，杂鱼快去检查数据库写入与群状态♡";
     case "BLOCKLIST_DUPLICATE": {
       const fanOutNote: string =
         params?.totalChats !== undefined && params.totalChats > 0

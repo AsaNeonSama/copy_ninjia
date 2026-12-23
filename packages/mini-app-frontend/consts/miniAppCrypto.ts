@@ -81,7 +81,7 @@ export const MINI_APP_ENCRYPTED_QUERY_PARAM: string = "e";
 /** Mini App 已认证加密路由 URL 查询参数 `e` 解码后的封装密文最大字符长度上限。不变量：正整数 `4_096`，与 `packages/consts/miniAppCrypto.ts` 同名常量一致（由 `test/mini-app-frontend/frontendParity.test.ts` 核对）。所属模块：`packages/mini-app-frontend/libs/crypto.ts`。 */
 export const MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH: number = 4_096;
 
-/** `GET|HEAD /api/gallery/download` 通过一次性下载票据完成原生文件下载时使用的唯一 URL 查询参数名。不变量：固定为 `"ticket"`，与 `packages/consts/miniAppCrypto.ts` 同名常量一致（由 `test/mini-app-frontend/frontendParity.test.ts` 核对）。所属模块：`packages/mini-app-frontend/api/galleryDownload.ts`。 */
+/** `GET|HEAD /api/gallery/download` 通过一次性下载票据完成原生文件下载时使用的唯一 URL 查询参数名。不变量：固定为 `"ticket"`，与 `packages/consts/miniAppCrypto.ts` 同名常量一致（由 `test/mini-app-frontend/frontendParity.test.ts` 核对）。所属模块：`packages/mini-app-frontend/api/gallery.ts`。 */
 export const MINI_APP_DOWNLOAD_TICKET_PARAM: string = "ticket";
 
 /** 标准 RFC 4648 Base64 编码的 64 字符字母表。不变量：长度固定为 64。所属模块：`packages/mini-app-frontend/libs/crypto.ts`。 */

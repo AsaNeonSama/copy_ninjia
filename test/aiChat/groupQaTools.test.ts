@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  buildGroupQaToolDefinitions,
+  GROUP_QA_TOOL_DEFINITIONS,
   executeGroupQaAnswer,
   executeGroupQaQuery,
   parseChatQaJson,
@@ -17,9 +17,9 @@ const ENTRIES: string = JSON.stringify([...ENTRY_MAP]);
 
 describe("群问答的两个模型工具", () => {
   test("两个纯查询工具恒挂、逐字恒定，都不占动作预算，并指向本轮工具状态", async () => {
-    const definitions = buildGroupQaToolDefinitions();
+    const definitions = GROUP_QA_TOOL_DEFINITIONS;
     expect(definitions.map((d) => d.name)).toEqual([GROUP_QA_QUERY_TOOL, GROUP_QA_ANSWER_TOOL]);
-    expect(JSON.stringify(buildGroupQaToolDefinitions())).toBe(JSON.stringify(definitions));
+    expect(JSON.stringify(GROUP_QA_TOOL_DEFINITIONS)).toBe(JSON.stringify(definitions));
     expect(definitions[0]!.description).toContain(TOOL_STATUS_POINTER);
     // 校验这两个工具名不在 ACTION_TOOL_NAMES 动作预算清单中。
     const { ACTION_TOOL_NAMES } = await import("../../packages/consts/tools");

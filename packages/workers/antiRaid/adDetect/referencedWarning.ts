@@ -78,17 +78,21 @@ function retainPostWarningContent(
       );
     }
     if (warningSentAt !== undefined) {
+      // 保留条目均满足 messageId > warning.messageId，Telegram 序号已证明其晚于公开警告；
+      // 在途更新的本机接收时刻可能略早于 HTTP 回执 sentAt，放行窗口内负差同时拦住大跨度时钟回拨。
+      const deltaMs: number = entry.receivedAt - warningSentAt;
       entry.withinReferencedWarning =
-        entry.receivedAt - warningSentAt < AD_REFERENCE_WARNING_WINDOW_MS;
+        deltaMs > -AD_REFERENCE_WARNING_WINDOW_MS &&
+        deltaMs < AD_REFERENCE_WARNING_WINDOW_MS;
     }
     retainedEntries.push(entry);
   }
   bundle.entries = retainedEntries;
 
   let pendingIdWriteIndex: number = 0;
-  for (const messageId of bundle.pendingDeleteIds) {
-    if (messageId <= messageIdThrough) continue;
-    bundle.pendingDeleteIds[pendingIdWriteIndex] = messageId;
+  for (const entry of bundle.pendingDeleteIds) {
+    if (entry.messageId <= messageIdThrough) continue;
+    bundle.pendingDeleteIds[pendingIdWriteIndex] = entry;
     pendingIdWriteIndex++;
   }
   bundle.pendingDeleteIds.length = pendingIdWriteIndex;

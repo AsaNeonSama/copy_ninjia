@@ -17,10 +17,13 @@ import {
 import type { OverlaidCursorPage } from "../../../libs/pagination";
 import { stripLeadingAtSigns } from "../../../libs/text";
 import {
+  cacheIdentityMetadataInBot,
   cleanIdentityUsername,
   formatIdentityDisplayName,
+  resolveIdentityMetadataWithBotCache,
   syncIdentityMetadataWithBotCache,
 } from "./metadata";
+import type { ResolvedIdentityMetadataWithBotCache } from "./metadata";
 import type {
   BlocklistEntryData,
   IdentityPolicyTable,
@@ -93,7 +96,11 @@ async function collectAllIdentityIds(
     for (const id of sweep.ids) {
       allIds.push(id);
     }
-    if (sweep.done || sweep.nextCursor === null) {
+    if (
+      sweep.done ||
+      sweep.nextCursor === null ||
+      (cursor !== null && sweep.nextCursor <= cursor)
+    ) {
       break;
     }
     cursor = sweep.nextCursor;
@@ -215,8 +222,10 @@ async function collectIdentityPageIds(
     }
     const knownTotal: number = getIdentityEntryCount(table);
     const sliceIds: readonly number[] = collected.slice(0, pageSize);
+    const sweepExhausted: boolean =
+      sweep.done || sweep.nextCursor === null || sweep.nextCursor <= cursor;
     const hasMore: boolean =
-      collected.length > sliceIds.length || !sweep.done;
+      collected.length > sliceIds.length || !sweepExhausted;
     const nextAfterId: number | null =
       hasMore && sliceIds.length > 0 ? sliceIds[sliceIds.length - 1]! : null;
     const total: number = Math.max(knownTotal, collected.length);
@@ -234,7 +243,7 @@ async function collectIdentityPageIds(
   const firstSweep: IdentityIdPage = await readOverlaySweepPage(table, null);
   const knownTotal: number = getIdentityEntryCount(table);
   if (firstSweep.done) {
-    const total: number = Math.max(knownTotal, firstSweep.ids.length);
+    const total: number = firstSweep.ids.length;
     const totalPages: number = totalPagesFor(total, pageSize);
     const page: number = Math.min(requestedPage, totalPages);
     const offset: number = (page - 1) * pageSize;
@@ -242,7 +251,7 @@ async function collectIdentityPageIds(
       offset,
       offset + pageSize
     );
-    const hasMore: boolean = offset + sliceIds.length < firstSweep.ids.length;
+    const hasMore: boolean = offset + sliceIds.length < total;
     const nextAfterId: number | null =
       hasMore && sliceIds.length > 0 ? sliceIds[sliceIds.length - 1]! : null;
     return {
@@ -255,42 +264,61 @@ async function collectIdentityPageIds(
     };
   }
 
-  let total: number = Math.max(knownTotal, firstSweep.ids.length);
+  let total: number = Math.max(knownTotal, firstSweep.ids.length + 1);
   let totalPages: number = totalPagesFor(total, pageSize);
-  const page: number = Math.min(requestedPage, totalPages);
-  const offset: number = (page - 1) * pageSize;
+  let page: number = Math.min(requestedPage, totalPages);
+  let offset: number = (page - 1) * pageSize;
   const targetEnd: number = offset + pageSize;
   const sliceIds: number[] = [];
+  let lastPageIds: number[] = [];
   let scanned: number = 0;
+  let cursor: number | null = null;
   let currentSweep: IdentityIdPage = firstSweep;
+  let sweepExhausted: boolean;
 
   while (true) {
     for (const id of currentSweep.ids) {
+      if (scanned % pageSize === 0) {
+        lastPageIds = [];
+      }
+      lastPageIds.push(id);
       if (scanned >= offset && sliceIds.length < pageSize) {
         sliceIds.push(id);
       }
       scanned += 1;
     }
-    if (
-      scanned >= targetEnd ||
+    sweepExhausted =
       currentSweep.done ||
-      currentSweep.nextCursor === null
-    ) {
+      currentSweep.nextCursor === null ||
+      (cursor !== null && currentSweep.nextCursor <= cursor);
+    if (scanned >= targetEnd || sweepExhausted) {
       break;
     }
-    currentSweep = await readOverlaySweepPage(table, currentSweep.nextCursor);
+    cursor = currentSweep.nextCursor!;
+    currentSweep = await readOverlaySweepPage(table, cursor);
   }
 
-  if (scanned > total) {
+  let finalSliceIds: readonly number[] = sliceIds;
+  if (sweepExhausted) {
     total = scanned;
+    totalPages = totalPagesFor(total, pageSize);
+    if (page > totalPages) {
+      page = totalPages;
+      offset = (page - 1) * pageSize;
+      finalSliceIds = total === 0 ? [] : lastPageIds;
+    }
+  } else {
+    total = Math.max(total, scanned + 1);
     totalPages = totalPagesFor(total, pageSize);
   }
   const hasMore: boolean =
-    offset + sliceIds.length < total || !currentSweep.done;
+    offset + finalSliceIds.length < total || !sweepExhausted;
   const nextAfterId: number | null =
-    hasMore && sliceIds.length > 0 ? sliceIds[sliceIds.length - 1]! : null;
+    hasMore && finalSliceIds.length > 0
+      ? finalSliceIds[finalSliceIds.length - 1]!
+      : null;
   return {
-    sliceIds,
+    sliceIds: finalSliceIds,
     page,
     pageSize,
     total,
@@ -320,7 +348,27 @@ export interface IdentityPolicyEntryBaseView {
 }
 
 /**
- * 将持久化身份元数据与 Bot 发送者缓存对齐后构造列表项共用基础展示字段。
+ * 由已对齐的有效身份元数据构造列表项共用基础展示字段（纯函数，无缓存写入副作用）。
+ *
+ * @param id 身份数字 ID。
+ * @param effectiveMeta 已与 Bot 缓存对齐的有效身份元数据。
+ * @returns 列表项共用基础展示视图。
+ */
+function buildIdentityEntryBaseView(
+  id: number,
+  effectiveMeta: Readonly<TelegramIdentityMetadata>
+): Readonly<IdentityPolicyEntryBaseView> {
+  const cleanUsername: string = cleanIdentityUsername(effectiveMeta.username);
+  return {
+    id,
+    isChannel: id < 0,
+    displayName: formatIdentityDisplayName(id, effectiveMeta),
+    username: cleanUsername.length > 0 ? cleanUsername : undefined,
+  };
+}
+
+/**
+ * 将持久化身份元数据与 Bot 发送者缓存对齐（按需回填 Bot 缓存）后构造列表项共用基础展示字段。
  *
  * @param id 身份数字 ID。
  * @param meta 条目持久化的身份展示元数据。
@@ -330,15 +378,10 @@ function toIdentityEntryBaseView(
   id: number,
   meta: Readonly<TelegramIdentityMetadata>
 ): Readonly<IdentityPolicyEntryBaseView> {
-  const effectiveMeta: Readonly<TelegramIdentityMetadata> =
-    syncIdentityMetadataWithBotCache(id, meta);
-  const cleanUsername: string = cleanIdentityUsername(effectiveMeta.username);
-  return {
+  return buildIdentityEntryBaseView(
     id,
-    isChannel: id < 0,
-    displayName: formatIdentityDisplayName(id, effectiveMeta),
-    username: cleanUsername.length > 0 ? cleanUsername : undefined,
-  };
+    syncIdentityMetadataWithBotCache(id, meta)
+  );
 }
 
 /** `listIdentityPolicyPage` 的入参。 */
@@ -405,10 +448,7 @@ export async function listIdentityPolicyPage<
     );
     const requestedPage: number = clampRequestedPage(params.page);
     const allIds: readonly number[] = await collectAllIdentityIds(table);
-    const tableTotal: number = Math.max(
-      getIdentityEntryCount(table),
-      allIds.length
-    );
+    const tableTotal: number = allIds.length;
     const otherTableTotal: number = getIdentityEntryCount(otherTable);
     const entries: ReadonlyMap<
       number,
@@ -421,15 +461,19 @@ export async function listIdentityPolicyPage<
       toIdentitySearchQuery(normalizedQuery);
     const matchedBases: Readonly<IdentityPolicyEntryBaseView>[] = [];
     const matchedEntries: Readonly<IdentityPolicyEntryDataMap[TTable]>[] = [];
+    const matchedResolved: Readonly<ResolvedIdentityMetadataWithBotCache>[] = [];
     for (const id of allIds) {
       const entry: Readonly<IdentityPolicyEntryDataMap[TTable]> | undefined =
         entries.get(id);
       if (entry === undefined) continue;
+      const resolved: Readonly<ResolvedIdentityMetadataWithBotCache> =
+        resolveIdentityMetadataWithBotCache(id, entry.meta);
       const base: Readonly<IdentityPolicyEntryBaseView> =
-        toIdentityEntryBaseView(id, entry.meta);
+        buildIdentityEntryBaseView(id, resolved.meta);
       if (!matchesIdentitySearchQuery(searchQuery, base)) continue;
       matchedBases.push(base);
       matchedEntries.push(entry);
+      matchedResolved.push(resolved);
     }
     const total: number = matchedBases.length;
     const totalPages: number = totalPagesFor(total, pageSize);
@@ -438,7 +482,13 @@ export async function listIdentityPolicyPage<
     const end: number = Math.min(offset + pageSize, total);
     const items: Readonly<TView>[] = [];
     for (let index: number = offset; index < end; index += 1) {
-      items.push(toView(matchedBases[index]!, matchedEntries[index]!));
+      const base: Readonly<IdentityPolicyEntryBaseView> = matchedBases[index]!;
+      const resolved: Readonly<ResolvedIdentityMetadataWithBotCache> =
+        matchedResolved[index]!;
+      if (resolved.shouldBackfillBotCache) {
+        cacheIdentityMetadataInBot(base.id, resolved.meta);
+      }
+      items.push(toView(base, matchedEntries[index]!));
     }
     return {
       items,

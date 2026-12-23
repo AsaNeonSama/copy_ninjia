@@ -296,8 +296,11 @@ test("复核中某群被停管只跳过该群，其余群照常复核", async ()
   expect(wedMemberReview.current!.chatId).toBe(-1001);
   // `/init disable` 与离群 teardown 摘除成员滑窗的同一边界。
   const flush = spyOn(diskIO, "flushDiskIODomain").mockResolvedValue({ result: "flushed" });
-  await purgeWedMembers(-1001);
-  flush.mockRestore();
+  try {
+    await purgeWedMembers(-1001);
+  } finally {
+    flush.mockRestore();
+  }
   gate.resolve(member(1, "left"));
   await tick();
   expect(wedMemberReview.current!.chatId).toBeNull();

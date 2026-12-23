@@ -169,7 +169,7 @@ describe("sender identity cache", () => {
   });
 
   test("username 不变但资料字段变化时照样刷新：守住快路径的比较清单", () => {
-    // cacheSender 的快路径逐字段比对缓存条目，字段清单需覆盖 resolveSenderIdentity
+    // cacheSender 的快路径逐字段比对缓存条目，字段清单需覆盖 resolveVisibleIdentity
     // 构造的全部字段；下面逐一改变 first_name、last_name、title 后核对缓存已刷新。
     const user: Message = userMessage(41, "ProfileUser");
     cacheSender(user);

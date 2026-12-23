@@ -181,7 +181,7 @@
 #### 2. `/bot_status` 指標収集
 - **通知口調に応じたラベル**：CPU、稼働時間、メモリ使用量、各モデル能力名、Telegram 送信ゲートなどの行ラベルは現在の通知口調テーブル（`packages/consts/atmosphere/{plain,teasing}/notices.ts`）から取得します（数値や表示条件は共通）。
 - **モデル能力一覧**：準備完了している能力のみを「能力名：モデル名」形式で表示します（最後の `/` より前の名前空間を除去し、xAI 音声合成は音色名を表示）。未設定の画像生成・音声合成・独立ウェブ検索や、未準備の AI 雑談・広告検出は表示せず、該当項目が 0 件ならセクションごと省略します。
-- **実メモリ使用量**：実行時に `Bun.unsafe.memoryFootprint()` を呼び出し、Worker を含むプロセス全体の物理常駐メモリ（Linux では共有ページを按分した PSS）を計測します。使用率の分母にはコンテナの cgroup メモリ上限（制限なしの場合はホスト物理メモリ総量）を用い、取得不能時は「利用不可」と表示します。
+- **実メモリ使用量**：実行時に `Bun.unsafe.memoryFootprint()` を呼び出し、Worker を含むプロセス全体の物理常駐メモリ（Linux では共有ページを按分した PSS）を計測します。使用率の分母にはコンテナの cgroup メモリ上限（制限なしの場合はホスト物理メモリ総量）を用い、取得不能時は「利用不可」と表示します。同一ホスト／コンテナ上の他プロセス使用量を算出する際、Linux ではまず `/proc/self/cgroup` から上位へ最厳格な有限 cgroup v2 `memory.max` を探索して該当ディレクトリの `memory.current` を参照し、無制限ホストでは `/proc/meminfo` の `MemAvailable`（回収可能ページキャッシュ除外）を優先、その他環境では `os.totalmem() - os.freemem()` へフォールバックします。
 - **グループ AI コンテキスト飽和度**：直近のホット逐語メモリ（上限 `VERBATIM_CONTEXT_MAX`）とコールド要約ラウンド（上限 `MAX_SUMMARY_ROUNDS`）の使用率を `BOT_STATUS_HOT_MEMORY_WEIGHT` と `BOT_STATUS_COLD_MEMORY_WEIGHT` で加重平均し、単一のパーセンテージとして表示します。AI Worker がメモリ snapshot（周期 `AI_SNAPSHOT_INTERVAL_MS`）で報告した値をメインスレッドの読み取り専用ミラーから参照します。
 - **権限と機能スイッチ**：本グループで Bot が保持している管理者権限と、中国語の機能ラベル（`BOT_STATUS_FEATURE_LABELS`）をキーにした各グループ機能スイッチの真偽値（`true` / `false`）をそれぞれ JSON コードブロックで出力します。
 

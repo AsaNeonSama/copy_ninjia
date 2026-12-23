@@ -72,7 +72,7 @@ const {
   joinLogPersistedNotifier,
   joinLogRetryAt,
   markJoinLogDirty,
-  resetJoinLogCache,
+  resetJoinLogCacheForTest,
 } = await import("../../../packages/cache/workers/diskIO/joinLog");
 const {
   JOIN_LOG_COMPACT_CHECK_BYTES,
@@ -140,7 +140,7 @@ async function recoverJoinLogFiles(today?: string): Promise<void> {
 
 beforeEach(() => {
   rmSync(joinLogDir, { recursive: true, force: true });
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
   joinSequence.current = 0;
   persistedReplies.length = 0;
   joinLogPersistedNotifier.current = (reply: JoinLogPersistedReply): void => {
@@ -150,7 +150,7 @@ beforeEach(() => {
 
 afterEach(() => {
   snapshotRewriteFault.current = null;
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
   rmSync(joinLogDir, { recursive: true, force: true });
 });
 
@@ -221,7 +221,7 @@ export {
   joinLogRetryAt,
   markJoinLogDirty,
   persistedReplies,
-  resetJoinLogCache,
+  resetJoinLogCacheForTest,
   JOIN_LOG_COMPACT_CHECK_BYTES,
   JOIN_LOG_COMPACT_MIN_RECLAIM_BYTES,
   JOIN_LOG_COMPACT_REDUNDANT_ENTRIES,

@@ -17,6 +17,7 @@ import {
   isIdentityPolicyCached,
   prefetchIdentityPolicies,
 } from "../../../infra/identityStorage";
+import { logger } from "../../../infra/logger";
 import type {
   BlocklistEntryData,
   TelegramIdentityMetadata,
@@ -118,22 +119,67 @@ export async function setBlocklistEntryMembership({
   return blocklistIdentityMutationRunner.run(
     id,
     async (): Promise<Readonly<MiniAppIdentityMutationResult>> => {
-      if (enabled) {
-        const resolvedMeta: Readonly<TelegramIdentityMetadata> =
-          await resolveIdentityMetadataForMiniApp(id, meta);
-        const mutationKind: "unavailable" | "whitelisted" | "duplicate" | "blocked" =
+      try {
+        if (enabled) {
+          const resolvedMeta: Readonly<TelegramIdentityMetadata> =
+            await resolveIdentityMetadataForMiniApp(id, meta);
+          const mutationKind: "unavailable" | "whitelisted" | "duplicate" | "blocked" =
+            await runProtectedIdentityMutation(
+              async (): Promise<"unavailable" | "whitelisted" | "duplicate" | "blocked"> => {
+                if (!isIdentityPolicyCached(id) && !await prefetchIdentityPolicies([id])) {
+                  return "unavailable";
+                }
+                if (isWhitelisted(id)) return "whitelisted";
+                if (isUserBlocked(id)) return "duplicate";
+                blockUser(id, resolvedMeta);
+                return "blocked";
+              }
+            );
+          if (mutationKind === "unavailable") {
+            return {
+              ok: false,
+              changed: false,
+              id,
+              message: "IDENTITY_STORAGE_UNAVAILABLE",
+            };
+          }
+          if (mutationKind === "whitelisted") {
+            return {
+              ok: false,
+              changed: false,
+              id,
+              message: "IDENTITY_IN_WHITELIST",
+            };
+          }
+          const isDuplicate: boolean = mutationKind === "duplicate";
+          const persisted: boolean = await confirmBlocklistPersisted(id, isDuplicate);
+          const targetChatIds: number[] = managedAdminChatIds(0, false);
+          // 没有受管群时不进入扇出，也就不做扇出后的停机撤销检查。
+          const bannedCount: number = targetChatIds.length === 0
+            ? 0
+            : await banBlockedIdentityInManagedChats({ chatIds: targetChatIds, identityId: id, isChannel });
+          return {
+            ok: true,
+            changed: !isDuplicate,
+            duplicate: isDuplicate,
+            id,
+            persisted,
+            affectedChats: bannedCount,
+            totalChats: targetChatIds.length,
+            message: isDuplicate ? "BLOCKLIST_DUPLICATE" : "BLOCKLIST_ADDED",
+          };
+        }
+
+        const unblockOutcome: "unavailable" | "removed" | "absent" =
           await runProtectedIdentityMutation(
-            async (): Promise<"unavailable" | "whitelisted" | "duplicate" | "blocked"> => {
+            async (): Promise<"unavailable" | "removed" | "absent"> => {
               if (!isIdentityPolicyCached(id) && !await prefetchIdentityPolicies([id])) {
                 return "unavailable";
               }
-              if (isWhitelisted(id)) return "whitelisted";
-              if (isUserBlocked(id)) return "duplicate";
-              blockUser(id, resolvedMeta);
-              return "blocked";
+              return unblockUser(id) ? "removed" : "absent";
             }
           );
-        if (mutationKind === "unavailable") {
+        if (unblockOutcome === "unavailable") {
           return {
             ok: false,
             changed: false,
@@ -141,65 +187,34 @@ export async function setBlocklistEntryMembership({
             message: "IDENTITY_STORAGE_UNAVAILABLE",
           };
         }
-        if (mutationKind === "whitelisted") {
-          return {
-            ok: false,
-            changed: false,
-            id,
-            message: "IDENTITY_IN_WHITELIST",
-          };
-        }
-        const isDuplicate: boolean = mutationKind === "duplicate";
-        const persisted: boolean = await confirmBlocklistPersisted(id, isDuplicate);
+        const removedFromList: boolean = unblockOutcome === "removed";
+        const persisted: boolean = await confirmBlocklistPersisted(id, !removedFromList);
         const targetChatIds: number[] = managedAdminChatIds(0, false);
-        // 没有受管群时不进入扇出，也就不做扇出后的停机撤销检查。
-        const bannedCount: number = targetChatIds.length === 0
+        const unbannedCount: number = targetChatIds.length === 0
           ? 0
-          : await banBlockedIdentityInManagedChats({ chatIds: targetChatIds, identityId: id, isChannel });
+          : await liftBlockedIdentityBanInManagedChats({ chatIds: targetChatIds, identityId: id, isChannel });
         return {
           ok: true,
-          changed: !isDuplicate,
-          duplicate: isDuplicate,
+          changed: removedFromList,
           id,
           persisted,
-          affectedChats: bannedCount,
+          affectedChats: unbannedCount,
           totalChats: targetChatIds.length,
-          message: isDuplicate ? "BLOCKLIST_DUPLICATE" : "BLOCKLIST_ADDED",
+          message: removedFromList ? "BLOCKLIST_REMOVED" : "BLOCKLIST_NOT_FOUND",
         };
-      }
-
-      const unblockOutcome: "unavailable" | "removed" | "absent" =
-        await runProtectedIdentityMutation(
-          async (): Promise<"unavailable" | "removed" | "absent"> => {
-            if (!isIdentityPolicyCached(id) && !await prefetchIdentityPolicies([id])) {
-              return "unavailable";
-            }
-            return unblockUser(id) ? "removed" : "absent";
-          }
+      } catch (error: unknown) {
+        logger.error(
+          "Failed to persist or apply the blocklist membership change:",
+          { identityId: id, enabled },
+          error
         );
-      if (unblockOutcome === "unavailable") {
         return {
           ok: false,
           changed: false,
           id,
-          message: "IDENTITY_STORAGE_UNAVAILABLE",
+          message: "BLOCKLIST_PERSIST_FAILED",
         };
       }
-      const removedFromList: boolean = unblockOutcome === "removed";
-      const persisted: boolean = await confirmBlocklistPersisted(id, !removedFromList);
-      const targetChatIds: number[] = managedAdminChatIds(0, false);
-      const unbannedCount: number = targetChatIds.length === 0
-        ? 0
-        : await liftBlockedIdentityBanInManagedChats({ chatIds: targetChatIds, identityId: id, isChannel });
-      return {
-        ok: true,
-        changed: removedFromList,
-        id,
-        persisted,
-        affectedChats: unbannedCount,
-        totalChats: targetChatIds.length,
-        message: removedFromList ? "BLOCKLIST_REMOVED" : "BLOCKLIST_NOT_FOUND",
-      };
     }
   );
 }

@@ -1,6 +1,8 @@
 import type { Sticker, StickerSet } from "grammy/types";
+import { miniAppAdBlacklistPreviewSetCache } from "../../cache/main/miniApp";
 import {
   MINI_APP_AD_BLACKLIST_PREVIEW_BATCH_TIMEOUT_MS,
+  MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_TTL_MS,
   MINI_APP_AD_BLACKLIST_PREVIEW_DOWNLOAD_CONCURRENCY,
   MINI_APP_AD_BLACKLIST_PREVIEW_FILE_DOWNLOAD_TIMEOUT_MS,
   MINI_APP_AD_BLACKLIST_PREVIEW_FILE_META_TIMEOUT_MS,
@@ -19,6 +21,7 @@ import type {
   BoundedBatchExecution,
   BoundedBatchResult,
 } from "../../libs/boundedSettledBatch";
+import { isRecordedWithinExclusive } from "../../libs/clockWindow";
 import { sniffImageFormat } from "../../libs/imageFormat";
 import type { SniffedImageFormat } from "../../libs/imageFormat";
 import { telegramSignal } from "../../libs/telegramSignal";
@@ -197,8 +200,11 @@ async function buildPreviewItem(
 }
 
 /**
- * 通过 Bot API `getStickerSet` 拉取指定贴纸包或自定义表情包元数据，按 `offset` 分页切片；
+ * 通过 Bot API `getStickerSet`（经 30 秒有界缓存 `miniAppAdBlacklistPreviewSetCache` 复用元数据）
+ * 拉取指定贴纸包或自定义表情包元数据，按 `offset` 分页切片；
  * `metaOnly: true` 时立即返回元数据与 `hasImage` 标志，`metaOnly: false` 时以有界并发下载本页缩略图内联返回。
+ * 调用方已中止时固定 fail-closed 返回 `503`；批量下载总超时但已有部分缩略图成功时优雅降级返回 `200`，
+ * 全部未能产出缩略图时返回 `503`。
  *
  * @param params 目标种类、short name、起始偏移、是否仅元数据与可选取消信号。
  * @returns 携带状态码的预览分页响应或错误码结论。
@@ -213,31 +219,61 @@ export async function fetchMiniAppAdBlacklistPackPreview({
   Readonly<AdBlacklistPreviewOutcome>
 > {
   const normalizedOffset: number = Math.max(0, Math.trunc(offset));
-  const setSignal: AbortSignal = signalWithTimeout(
-    signal,
-    MINI_APP_AD_BLACKLIST_PREVIEW_SET_TIMEOUT_MS
-  );
-  let stickerSet: StickerSet;
-  try {
-    stickerSet = await telegramApi.getStickerSet(pack, telegramSignal(setSignal));
-  } catch (error: unknown) {
-    if (isStickerSetInvalidError(error)) {
+  const now: number = Date.now();
+  const cachedEntry: Readonly<{
+    readonly stickerSet: Readonly<StickerSet>;
+    readonly cachedAt: number;
+  }> | undefined = miniAppAdBlacklistPreviewSetCache.get(pack);
+  let stickerSet: Readonly<StickerSet>;
+  if (
+    cachedEntry !== undefined &&
+    isRecordedWithinExclusive(
+      cachedEntry.cachedAt,
+      now,
+      MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_TTL_MS
+    )
+  ) {
+    if (signal?.aborted === true) {
       return {
-        status: 404,
-        error: "AD_BLACKLIST_PREVIEW_NOT_FOUND",
+        status: 503,
+        error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE",
       };
     }
-    if (signal?.aborted !== true) {
-      logger.warn(
-        "[MiniApp] Failed to fetch sticker set preview:",
-        { kind, pack, offset: normalizedOffset },
-        error
-      );
+    stickerSet = cachedEntry.stickerSet;
+  } else {
+    if (cachedEntry !== undefined) {
+      miniAppAdBlacklistPreviewSetCache.delete(pack);
     }
-    return {
-      status: 503,
-      error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE",
-    };
+    const setSignal: AbortSignal = signalWithTimeout(
+      signal,
+      MINI_APP_AD_BLACKLIST_PREVIEW_SET_TIMEOUT_MS
+    );
+    try {
+      stickerSet = await telegramApi.getStickerSet(pack, telegramSignal(setSignal));
+      setSignal.throwIfAborted();
+      miniAppAdBlacklistPreviewSetCache.set(pack, {
+        stickerSet,
+        cachedAt: Date.now(),
+      });
+    } catch (error: unknown) {
+      if (!setSignal.aborted && isStickerSetInvalidError(error)) {
+        return {
+          status: 404,
+          error: "AD_BLACKLIST_PREVIEW_NOT_FOUND",
+        };
+      }
+      if (signal?.aborted !== true) {
+        logger.warn(
+          "[MiniApp] Failed to fetch sticker set preview:",
+          { kind, pack, offset: normalizedOffset },
+          error
+        );
+      }
+      return {
+        status: 503,
+        error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE",
+      };
+    }
   }
 
   const totalCount: number = stickerSet.stickers.length;
@@ -295,12 +331,34 @@ export async function fetchMiniAppAdBlacklistPackPreview({
     > => buildPreviewItem(item, batchSignal),
   });
 
+  if (signal?.aborted === true) {
+    return {
+      status: 503,
+      error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE",
+    };
+  }
+
   const items: MiniAppAdBlacklistPreviewItem[] = [];
+  let succeededImages: number = 0;
   for (const entry of settled) {
     if (entry.status === "fulfilled") {
+      if (entry.value.imageDataUrl !== null) succeededImages += 1;
       items.push(entry.value);
     } else {
       items.push(buildPreviewMetaItem(entry.item));
+    }
+  }
+
+  if (batchSignal.aborted) {
+    logger.warn(
+      "[MiniApp] Timed out downloading sticker set preview batch:",
+      { kind, pack, offset: normalizedOffset, succeededImages }
+    );
+    if (pageStickers.length > 0 && succeededImages === 0) {
+      return {
+        status: 503,
+        error: "AD_BLACKLIST_PREVIEW_UNAVAILABLE",
+      };
     }
   }
 

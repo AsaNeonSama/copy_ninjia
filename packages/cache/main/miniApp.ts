@@ -1,7 +1,9 @@
 /** owner: main。Mini App HTTP 服务实例、按需物化前端产物快照、独立拒绝页模板、运行时配置镜像、每次启动内存生成的 Ed25519 签名密钥对、临时 X25519 登录握手、二次认证会话与 256-bit 临时密钥、服务重启执行器替身及预备选择器缓存（packages/mini-app-api-server/）。 */
 
+import type { StickerSet } from "grammy/types";
 import { MINI_APP_SESSION_MAX } from "../../consts/miniApp/auth";
 import {
+  MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_MAX,
   MINI_APP_PICKER_MAX_PENDING,
   MINI_APP_PICKER_MAX_RESULTS,
 } from "../../consts/miniApp/features";
@@ -9,7 +11,9 @@ import {
   MINI_APP_DOWNLOAD_TICKET_MAX,
   MINI_APP_HANDSHAKE_MAX,
 } from "../../consts/miniAppCrypto";
+import { STATE_MANAGED_CHAT_LIMIT } from "../../consts/storage";
 import { FifoMap } from "../../libs/fifoMap";
+import type { BufferedMessage } from "../../types/aiChat/memory";
 import type { BotMiniAppConfig } from "../../types/config";
 import type {
   MiniAppAuthHandshakeRecord,
@@ -253,6 +257,17 @@ export const miniAppTotpMutationChainHolder: {
 } = { current: Promise.resolve() };
 
 /**
+ * Mini App `/send` 私聊代发目标群切换操作的进程内单链串行尾节点句柄（经 `libs/serialChain.ts` 的 `runSerialChain` 读写），
+ * 确保停用旧目标群并落盘与启用新目标群并落盘严格按序完成，避免并发切换产生双群 `isProxySendEnabled = true` 脏态。
+ * - 填充：调用 `setProxySendTarget` 时把 `current` 推进到本次变更吸收结果与异常后的链尾。
+ * - 清理：链尾随本次任务结算自然兑现，句柄只保留当前尾节点。
+ * - 容量与重建：恒为单个尾节点 Promise；与 Worker 崩溃无关，进程重启后从已兑现的空 Promise 开始。
+ */
+export const miniAppProxySendChainHolder: {
+  current: Promise<void>;
+} = { current: Promise.resolve() };
+
+/**
  * 主线程内存中的 Mini App 60 秒一次性图库文件下载票据缓存（键为 64 位十六进制 `ticket`）。
  * - 填充：`POST /api/gallery/download-ticket` 在当前活跃会话鉴权通过后写入并绑定已提交会话的 `sessionLineageId`（跨滑动轮换保持有效）。
  * - 清理：`GET /api/gallery/download?ticket=` 首次成功读取时即刻消费删除；超过 `MINI_APP_DOWNLOAD_TICKET_TTL_MS` 过期、
@@ -277,3 +292,39 @@ export const miniAppGalleryDownloadTickets: FifoMap<
 export const miniAppLastConsumedTotpStepHolder: {
   current: Readonly<MiniAppConsumedTotpStep> | null;
 } = { current: null };
+
+/**
+ * Mini App 业务路由规范化 AAD 文本到只读 UTF-8 字节视图的缓存（键形如 `${METHOD} ${routePath}[:req|:res]`，供 `packages/mini-app-api-server/libs/crypto.ts` 免重复 `TextEncoder.encode`）。
+ * - 填充：`cachedMiniAppAadBytes` 在未达 `MINI_APP_ROUTE_AAD_CACHE_MAX_ENTRIES` 上限时按需编码写入。
+ * - 清理：`stopMiniAppServer` 停机时清空全表。
+ * - 容量与重建：硬上限为 `MINI_APP_ROUTE_AAD_CACHE_MAX_ENTRIES`（256），满额后直接跳过写回以防无界增长；与 Worker 崩溃无关，进程重启后从空表开始按需填充。
+ */
+export const miniAppRouteAadCache: Map<string, Uint8Array<ArrayBuffer>> = new Map();
+
+/**
+ * 内容黑名单包预览 `getStickerSet` 短时元数据缓存（键为 `pack`，值为 `{ stickerSet, cachedAt }`，TTL 为 `MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_TTL_MS`）。
+ * - 填充：`fetchMiniAppAdBlacklistPackPreview` 成功拉取 `StickerSet` 元数据时写入，供紧随其后的图片拉取与翻页复用。
+ * - 清理：读取时超期自动淘汰，或由 `stopMiniAppServer` 停机时清空全表。
+ * - 容量与重建：受限于 `MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_MAX`（16）的有界 `FifoMap`；与 Worker 崩溃无关，进程重启后从空表开始。
+ */
+export const miniAppAdBlacklistPreviewSetCache: FifoMap<
+  string,
+  Readonly<{ readonly stickerSet: Readonly<StickerSet>; readonly cachedAt: number }>
+> = new FifoMap<
+  string,
+  Readonly<{ readonly stickerSet: Readonly<StickerSet>; readonly cachedAt: number }>
+>(MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_MAX);
+
+/**
+ * Mini App 群热发言分页视图按群缓存的最近一次已解析 `latestAiMemories` 快照切片（键为 `chatId`，按原始 JSON 字符串引用命中复用，避免同快照翻页重复 `JSON.parse` 256 条记录）。
+ * - 填充：`readManagedChatMessages` 在命中未缓存或已变化的快照 JSON 字符串时解析写入。
+ * - 清理：`readManagedChatMessages` 检测到群未启用、快照缺失或解析失败时惰性移除，`FifoMap` 满额时按插入顺序淘汰，`stopMiniAppServer` 停机时清空全表。
+ * - 容量与重建：受限于 `STATE_MANAGED_CHAT_LIMIT` 的有界 `FifoMap`；与 Worker 崩溃无关，进程重启后从空表开始。
+ */
+export const miniAppParsedChatMessagesCache: FifoMap<
+  number,
+  Readonly<{ readonly raw: string; readonly buffer: readonly Readonly<BufferedMessage>[] }>
+> = new FifoMap<
+  number,
+  Readonly<{ readonly raw: string; readonly buffer: readonly Readonly<BufferedMessage>[] }>
+>(STATE_MANAGED_CHAT_LIMIT);

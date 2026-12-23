@@ -137,8 +137,8 @@ export async function prepareWedMemberWindowMigration({ sourceRoot, outputRoot }
   }
   const finalSnapshot: WedMemberSourceSnapshot = await readSourceMemberSnapshot(source);
   if (
-    JSON.stringify(finalSnapshot.sourceFiles) !== JSON.stringify(initialSnapshot.sourceFiles) ||
-    JSON.stringify(finalSnapshot.mtimesMs) !== JSON.stringify(initialSnapshot.mtimesMs)
+    !Bun.deepEquals(finalSnapshot.sourceFiles, initialSnapshot.sourceFiles, true) ||
+    !Bun.deepEquals(finalSnapshot.mtimesMs, initialSnapshot.mtimesMs, true)
   ) {
     return invalidInput(source, "$snapshot", "an unchanged cold backup including metadata");
   }

@@ -45,8 +45,7 @@ function runtime(): CronRuntime {
 
 /** 推进假时钟并让 cron handler 的 Promise 链走完。 */
 async function advance(ms: number): Promise<void> {
-  jest.advanceTimersByTime(ms);
-  for (let index: number = 0; index < 10; index++) await Promise.resolve();
+  await jest.advanceTimersByTimeAsync(ms);
 }
 
 beforeEach(() => {

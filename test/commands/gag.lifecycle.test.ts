@@ -61,7 +61,7 @@ const {
   failGagNotice,
   initGagRuntime,
   requestGagCleanupRetry,
-  resetGagSessions,
+  resetGagSessionsForTest,
   teardownGagInChat,
 } = await import("../../packages/commands/gag/runtime");
 const {
@@ -312,7 +312,7 @@ describe("/gag 与 /ungag 状态机", () => {
     expect(sendEphemeralMessage).toHaveBeenCalledTimes(1);
     expect(lastCommandText()).toContain("已经被管教");
 
-    resetGagSessions();
+    resetGagSessionsForTest();
     sendCommandMessage.mockClear();
     for (let index: number = 0; index < GAG_SESSION_MAX; index++) {
       const chatId: number = -10_000 - index;
@@ -332,7 +332,7 @@ describe("/gag 与 /ungag 状态机", () => {
     await gag.handleGagCommand(commandContext());
     expect(sendEphemeralMessage).toHaveBeenCalledTimes(1);
 
-    resetGagSessions();
+    resetGagSessionsForTest();
     probeChatMembership.mockImplementationOnce(async (_chatId: number, _userId: number): Promise<boolean> => false);
     await gag.handleGagCommand(commandContext());
     expect(sendEphemeralMessage).toHaveBeenCalledTimes(1);
@@ -367,7 +367,7 @@ describe("/gag 与 /ungag 状态机", () => {
       });
     expect(lastStateText()).toContain(NOTICES.gagChannelEntry);
 
-    resetGagSessions();
+    resetGagSessionsForTest();
     resolveCommandTarget.mockResolvedValueOnce({ id: -1002233445566, isChannel: true, title: "测试频道" });
     sendMessage.mockResolvedValueOnce(undefined);
     await gag.handleGagCommand(commandContext({ match: "-1002233445566" }));

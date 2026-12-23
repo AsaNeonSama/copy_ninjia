@@ -1,7 +1,7 @@
 /**
  * Mini App 图库缓存后台非阻塞初始过期清扫与写入收口串行队列回归测试：
  * - 验证首屏 `readCachedMiniAppGalleryImage` 绝不阻塞在后台 `keys()+match()` 清扫上；
- * - 验证后台初始清扫、显式 `pruneExpiredMiniAppGalleryCache` 与 `writeCachedMiniAppGalleryImage`
+ * - 验证后台初始清扫与 `writeCachedMiniAppGalleryImage`
  *   触发的条数收口严格串行排队，永不重叠 `bucket.keys()`、不误删并发回写的新条目，也不被陈旧清扫覆写条目计数。
  */
 
@@ -15,7 +15,6 @@ import {
 } from "../../packages/mini-app-frontend/consts/miniApp/gallery";
 import {
   clearMiniAppGalleryImageCacheForTest,
-  pruneExpiredMiniAppGalleryCache,
   readCachedMiniAppGalleryImage,
   waitForMiniAppGalleryCacheTrimForTest,
   writeCachedMiniAppGalleryImage,
@@ -152,8 +151,7 @@ describe("图库缓存后台初始清扫与写入收口串行队列", () => {
     expect(activeKeysInFlight).toBe(1);
     expect(keysCallCount).toBe(1);
 
-    // 2. 在后台清扫仍停在 keys() 期间并发回写覆盖项与新增超限条目，外加显式 prune 排队。
-    const explicitPrunePromise: Promise<void> = pruneExpiredMiniAppGalleryCache(nowMs);
+    // 2. 在后台清扫仍停在 keys() 期间并发回写覆盖项与新增超限条目。
     const concurrentWrites: PromiseSettledResult<void>[] = await Promise.allSettled([
       writeCachedMiniAppGalleryImage({
         fileName: "overwrite-expired.png",
@@ -190,7 +188,6 @@ describe("图库缓存后台初始清扫与写入收口串行队列", () => {
 
     // 3. 放行门闸并等待串行队列全部落定：未读过期项被清理、并发覆盖项未被误删、条目数精准压回上限。
     gateRef.resolve();
-    await explicitPrunePromise;
     await waitForMiniAppGalleryCacheTrimForTest();
 
     expect(maxConcurrentKeysInFlight).toBe(1);

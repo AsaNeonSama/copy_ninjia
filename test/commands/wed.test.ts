@@ -38,7 +38,7 @@ mock.module("../../packages/libs/abortSignal", () => ({
 const { bot } = await import("../../packages/infra/telegram/mainClient");
 const { telegramApiState } = await import("../../packages/cache/perThread/telegramApi");
 const { pendingMessageDeletions } = await import("../../packages/cache/perThread/messageDeletion");
-const { resetPendingMessageDeletions } = await import("../../packages/infra/telegram/actions/messageLifecycle");
+const { resetPendingMessageDeletionsForTest } = await import("../../packages/infra/telegram/actions/messageLifecycle");
 const { wedAvatarProbes, wedChats } = await import("../../packages/cache/main/wed");
 const { getOrCreateWedChat } = await import("../../packages/commands/wed/chats");
 const { observeWedMembers } = await import("../../packages/commands/wed/members");
@@ -110,7 +110,7 @@ beforeEach(() => {
   budgets.length = 0;
   wedChats.clear();
   resetWedMemberStates();
-  resetPendingMessageDeletions();
+  resetPendingMessageDeletionsForTest();
   sentId = 100;
   for (const fn of [member, removeMany, notice, setProfile]) fn.mockClear();
   for (const fn of [avatar, photo, edit, markup, remove, answer]) fn.mockReset();
@@ -133,7 +133,7 @@ beforeEach(() => {
 afterEach(() => {
   expect(budgets).toBeEmpty();
   expect(setProfile).not.toHaveBeenCalled();
-  resetPendingMessageDeletions();
+  resetPendingMessageDeletionsForTest();
   wedChats.clear();
   resetWedMemberStates();
 });

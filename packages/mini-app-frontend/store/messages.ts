@@ -1,6 +1,6 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { fetchMiniAppChatMessages } from "../api/chatMessages";
+import { fetchMiniAppChatMessages } from "../api/chats";
 import { MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE } from "../consts/miniApp/chats";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
@@ -24,6 +24,8 @@ export interface MiniAppMessagesStoreState {
   readonly setPageNumber: (page: number) => void;
   /** 切换每页条数并回到第 1 页。 */
   readonly setPageSize: (pageSize: number) => void;
+  /** 卸载组件时作废在途分页请求。 */
+  readonly dispose: () => void;
 }
 
 /** 一个 `MessagesView` 实例独占的状态仓库。 */
@@ -101,6 +103,10 @@ export function createMessagesStore(): MiniAppMessagesStore {
 
         setPageSize: (pageSize: number): void => {
           set({ pageNumber: 1, pageSize });
+        },
+
+        dispose: (): void => {
+          requestSeq += 1;
         },
       };
     }

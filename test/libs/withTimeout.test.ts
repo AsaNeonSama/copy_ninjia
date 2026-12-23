@@ -43,17 +43,20 @@ function trackTimers(): {
 describe("withTimeout 超时竞速", () => {
   test("超时以约定文案拒绝，且不打断底层任务", async () => {
     let settledAfterTimeout: boolean = false;
+    let resolveLate!: (value: string) => void;
     const task = new Promise<string>((resolve) => {
-      setTimeout((): void => {
+      resolveLate = (value: string): void => {
         settledAfterTimeout = true;
-        resolve("late");
-      }, 60).unref();
+        resolve(value);
+      };
     });
 
     await expect(withTimeout(task, 5, "disk flush")).rejects.toThrow(
       "disk flush timed out after 5ms"
     );
     // 超时只结束调用方的等待；本函数不负责取消，底层任务照常跑完。
+    expect(settledAfterTimeout).toBeFalse();
+    resolveLate("late");
     await expect(task).resolves.toBe("late");
     expect(settledAfterTimeout).toBeTrue();
   });

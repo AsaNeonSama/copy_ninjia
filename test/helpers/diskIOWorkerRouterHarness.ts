@@ -343,9 +343,12 @@ beforeEach(() => {
   // 重放窗口是 Worker 独占的模块级状态，每个用例复位。
   diskIOReplayWindow.current = false;
   storageDatabaseClosed.current = false;
+  rejectedStorageDomains.clear();
   diskIOOperationTail.current = Promise.resolve();
   luckWorkerCache.current = null;
   hydratedLuckEntries.current = new Map();
+  setStorageFlushHold.mockReset();
+  setStorageFlushHold.mockImplementation((): RecoveryReplayFailedReply | null => null);
   // 默认实现返回 undefined 的几个，reset 后的空实现与之等价，无需装回。
   for (const fn of [
     deleteAiMemorySnapshot,

@@ -204,6 +204,22 @@ class MiniDomDocument {
     node.textContentValue = text;
     return node;
   }
+  /**
+   * 按元素 `id` 属性深度优先查找节点。
+   * @param id 目标元素 ID。
+   * @returns 命中的元素节点，不存在时返回 `null`。
+   */
+  getElementById(id: string): MiniDomNode | null {
+    const visit = (node: MiniDomNode): MiniDomNode | null => {
+      if (node.nodeType === 1 && node.getAttribute("id") === id) return node;
+      for (const child of node.childNodes) {
+        const hit: MiniDomNode | null = visit(child);
+        if (hit !== null) return hit;
+      }
+      return null;
+    };
+    return visit(this.documentElement);
+  }
 }
 
 /**

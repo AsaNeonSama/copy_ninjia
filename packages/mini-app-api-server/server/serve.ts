@@ -1,10 +1,13 @@
 import {
   miniAppActiveConfigHolder,
   miniAppActiveUrlPartsHolder,
+  miniAppAdBlacklistPreviewSetCache,
   miniAppBundledAssetsHolder,
   miniAppBundledAssetsPromiseHolder,
+  miniAppParsedChatMessagesCache,
   miniAppPasswordGuardHolder,
   miniAppRejectHtmlHolder,
+  miniAppRouteAadCache,
   miniAppServerHolder,
   miniAppServiceRestartRunnerHolder,
 } from "../../cache/main/miniApp";
@@ -40,18 +43,25 @@ export function startMiniAppServer(
 
   miniAppActiveConfigHolder.current = config;
   miniAppActiveUrlPartsHolder.current = deriveMiniAppPublicUrlParts(config);
-  const server: ReturnType<typeof Bun.serve> = Bun.serve({
-    hostname: config.host,
-    port: config.port,
-    development: false,
-    maxRequestBodySize: MINI_APP_MAX_UPLOAD_BODY_BYTES,
-    routes: createMiniAppBunRoutes(),
-    fetch: handleMiniAppHttpRequest,
-    error(error: Bun.ErrorLike): Response {
-      logger.error("Mini App HTTP server failed to handle request:", error);
-      return jsonResponse({ error: "Internal server error" }, 500);
-    },
-  });
+  let server: ReturnType<typeof Bun.serve>;
+  try {
+    server = Bun.serve({
+      hostname: config.host,
+      port: config.port,
+      development: false,
+      maxRequestBodySize: MINI_APP_MAX_UPLOAD_BODY_BYTES,
+      routes: createMiniAppBunRoutes(),
+      fetch: handleMiniAppHttpRequest,
+      error(error: Bun.ErrorLike): Response {
+        logger.error("Mini App HTTP server failed to handle request:", error);
+        return jsonResponse({ error: "Internal server error" }, 500);
+      },
+    });
+  } catch (error: unknown) {
+    miniAppActiveConfigHolder.current = null;
+    miniAppActiveUrlPartsHolder.current = null;
+    throw error;
+  }
   miniAppServerHolder.current = server;
   miniAppBundledAssetsHolder.current = null;
   miniAppBundledAssetsPromiseHolder.current = null;
@@ -79,6 +89,9 @@ export async function stopMiniAppServer(): Promise<void> {
   miniAppBundledAssetsHolder.current = null;
   miniAppBundledAssetsPromiseHolder.current = null;
   miniAppRejectHtmlHolder.current = null;
+  miniAppRouteAadCache.clear();
+  miniAppAdBlacklistPreviewSetCache.clear();
+  miniAppParsedChatMessagesCache.clear();
   clearAllMiniAppAuthSessions();
   clearMiniAppRuntimeSigningKeyPair();
   miniAppServiceRestartRunnerHolder.current = null;

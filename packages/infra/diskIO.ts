@@ -139,13 +139,19 @@ export function isDiskIOInitialized(): boolean {
  * `error` 日志、汇总日志与显式 flush 立即推送落盘；DiskIO Worker 不可写、崩溃或同步拒收时延后重投；
  * 容量越界时释放原消息引用并记入后续汇总，本函数仍返回已接管，来源 Worker 随即释放原批。
  * @param message 已序列化且达到 `log_level` 阈值的日志消息。
+ * @param argsBytes 可选的 `message.args` JSON UTF-8 字节数，提供时跳过二次 `JSON.stringify`。
  * @returns 已由诊断通道接管时返回 true，Disk I/O 尚未初始化时返回 false。
  */
-export function relayLogMessage(message: LogMessage): boolean {
+export function relayLogMessage(message: LogMessage, argsBytes?: number): boolean {
   // DiskIO owner 未初始化时返回 false，不建立积压。业务 Worker 在 DiskIO
   // 初始化完成后才启动，运行期转发不经过这个分支。
   if (!diskIORuntime.initialized) return false;
-  return enqueueDiskIODiagnostic({ type: "log", id: crypto.randomUUID(), ...message });
+  const id: string = crypto.randomUUID();
+  // `{"type":"log","id":"<id>","timestamp":<ts>,"level":"<level>","args":<args>}` 固定开销 54 字节。
+  const precomputedBytes: number | undefined = argsBytes === undefined
+    ? undefined
+    : 54 + id.length + String(message.timestamp).length + message.level.length + argsBytes;
+  return enqueueDiskIODiagnostic({ type: "log", id, ...message }, precomputedBytes);
 }
 
 /**

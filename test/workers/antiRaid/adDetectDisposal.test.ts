@@ -400,7 +400,10 @@ describe("广告处置副作用", () => {
   test("被挤出上下文、从没判过的消息也并入待删消息 ID 列表", () => {
     const live: AdMessageBundle = bundle();
     // 爆发式刷屏：上限撑满时只剩没判过的可丢，正文不留但 id 转存下来。
-    live.pendingDeleteIds = [9, 10];
+    live.pendingDeleteIds = [
+      { messageId: 9, seq: 1, receivedAt: 1_000 },
+      { messageId: 10, seq: 2, receivedAt: 1_001 },
+    ];
 
     const events: AdDetectedEvent[] = [];
     adDetectPublishHolder.current = (event: AdDetectedEvent): void => { events.push(event); };
@@ -416,7 +419,7 @@ describe("广告处置副作用", () => {
     // 爆发式刷屏攒出的待删 id 可以超过 TELEGRAM_DELETE_MESSAGES_BATCH_MAX（见 AD_DETECT_MAX_PENDING_DELETE_IDS）。
     live.pendingDeleteIds = Array.from(
       { length: 150 },
-      (_value, index): number => 1_000 + index
+      (_value, index) => ({ messageId: 1_000 + index, seq: index + 1, receivedAt: 1_000 + index })
     );
 
     const events: AdDetectedEvent[] = [];
@@ -560,7 +563,10 @@ describe("广告处置副作用", () => {
       quote: undefined,
       replyTo: undefined,
     });
-    live.pendingDeleteIds = [10, 557];
+    live.pendingDeleteIds = [
+      { messageId: 10, seq: 1, receivedAt: 1_000 },
+      { messageId: 557, seq: 4, receivedAt: 4_000 },
+    ];
 
     deleteReferencedAdMessages({
       bundle: live,

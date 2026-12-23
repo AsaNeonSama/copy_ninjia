@@ -61,8 +61,8 @@ flowchart TD
   - AI 模块：通过 [`workerBridge.ts`](../../packages/aiChat/workerBridge.ts) 管理 Worker 生命周期与状态镜像，通过 [`messageIngress.ts`](../../packages/aiChat/messageIngress.ts) 接收并分发待处理的消息。
   - Anti-Raid 模块：通过 [`workerBridge/controller.ts`](../../packages/antiRaid/workerBridge/controller.ts) 监控 Worker 状态，并通过 [`durableDelivery.ts`](../../packages/antiRaid/durableDelivery.ts) 保证关键状态的可靠投递。
 - **纯状态机分离**：
-  - 入群验证：按加入（join）、等待（pending）、终态（terminal）、禁用（disable）以及恢复（adopt）阶段拆分为纯函数逻辑（位于 `packages/states/verification/`）。
-  - 防冲群锁定：按生效（apply）、持久化（persistence）、恢复（restore）、播报（announcement）以及重新接纳（adopt）阶段拆分（位于 `packages/states/lockdown/`）。
+  - 入群验证：按加入（join）、等待（pending）、终态（terminal）以及恢复（adopt）阶段拆分为纯函数逻辑（位于 `packages/states/verification/`）。
+  - 防冲群锁定：按生效（apply）、持久化（persistence）、恢复（restore）以及重新接纳（adopt）阶段拆分（位于 `packages/states/lockdown/`）。
 - **故障自愈机制**：
   - AI 与 Anti-Raid Worker 共用 [`packages/infra/supervisedWorker.ts`](../../packages/infra/supervisedWorker.ts)，发生未捕获异常崩溃时，会在设定的重启预算内节流重启，并由主线程重新推送最新镜像恢复状态。
   - Disk I/O Worker 的自愈在 [`packages/infra/diskIO.ts`](../../packages/infra/diskIO.ts) 中独立实现，在数据加载、镜像恢复和等待队列排空完成前保持只读状态；若恢复阶段失败则直接安全停机。

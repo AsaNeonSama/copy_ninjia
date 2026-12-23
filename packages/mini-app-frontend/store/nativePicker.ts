@@ -1,4 +1,4 @@
-import { waitForMiniAppPickerResult } from "../api/pickerResult";
+import { waitForMiniAppPickerResult } from "../api/picker";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
@@ -31,10 +31,14 @@ export interface LaunchMiniAppNativePickerOptions {
   ) => Promise<void> | void;
 }
 
-/** 单个页面仓库持有的原生选择器轮询生命周期控制器。 */
+/** 单个页面仓库持有的原生选择器预备与轮询生命周期控制器。 */
 export interface MiniAppNativePickerController {
   /** 读取当前控制器代次号，用于在异步预备请求前后判断页面是否已卸载或取消。 */
   readonly captureEpoch: () => number;
+  /** 为本次 `POST ./api/picker/prepare` 预备请求创建并登记可由 `cancel()` 中止的 `AbortSignal`。 */
+  readonly beginPrepare: () => AbortSignal;
+  /** 在预备请求结算后清理对应的 `AbortController` 引用。 */
+  readonly endPrepare: (signal: AbortSignal) => void;
   /**
    * 唤起 Telegram 原生选择器，并在用户确认后携带 `AbortSignal` 轮询结果回执：
    * - 若指定了 `expectedEpoch` 且已与当前代次不一致，直接忽略；
@@ -45,7 +49,7 @@ export interface MiniAppNativePickerController {
    */
   readonly launch: (options: Readonly<LaunchMiniAppNativePickerOptions>) => void;
   /**
-   * 推进代次并中止在途轮询，作废尚未触发的原生选择器回调与预备请求返回后的唤起；
+   * 推进代次并中止在途预备请求与轮询，作废尚未触发的原生选择器回调与预备请求返回后的唤起；
    * 页面卸载清理时无条件调用，切换或关闭动作只在原生选择器预备期调用。
    */
   readonly cancel: () => void;
@@ -89,12 +93,20 @@ export function resolveNativePickerWebApp(): NativePickerCapableWebApp | null {
  */
 export function createMiniAppNativePickerController(): MiniAppNativePickerController {
   let activeController: AbortController | null = null;
+  let prepareController: AbortController | null = null;
   let sessionEpoch: number = 0;
 
   const abortActivePoll = (): void => {
     if (activeController !== null) {
       activeController.abort();
       activeController = null;
+    }
+  };
+
+  const abortActivePrepare = (): void => {
+    if (prepareController !== null) {
+      prepareController.abort();
+      prepareController = null;
     }
   };
 
@@ -147,6 +159,19 @@ export function createMiniAppNativePickerController(): MiniAppNativePickerContro
   return {
     captureEpoch: (): number => sessionEpoch,
 
+    beginPrepare: (): AbortSignal => {
+      abortActivePrepare();
+      const controller: AbortController = new AbortController();
+      prepareController = controller;
+      return controller.signal;
+    },
+
+    endPrepare: (signal: AbortSignal): void => {
+      if (prepareController?.signal === signal) {
+        prepareController = null;
+      }
+    },
+
     launch: ({
       webApp,
       preparedButtonId,
@@ -179,6 +204,7 @@ export function createMiniAppNativePickerController(): MiniAppNativePickerContro
 
     cancel: (): void => {
       sessionEpoch += 1;
+      abortActivePrepare();
       abortActivePoll();
     },
   };

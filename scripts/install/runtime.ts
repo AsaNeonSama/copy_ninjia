@@ -11,6 +11,7 @@ export { validateAgentDeploymentConfig } from "../../packages/config/agent";
 import { parseBotConfig } from "../../packages/config/botInput";
 import { MINI_APP_PASSWORD_PLACEHOLDER } from "../../packages/consts/miniApp";
 import { TELEGRAM_BOT_TOKEN_PLACEHOLDER } from "../../packages/consts/telegram";
+export { TELEGRAM_BOT_TOKEN_PLACEHOLDER };
 import { StateStore, loadCurrentGlobalState } from "../../packages/infra/storage/statePersistence";
 import { invalidInput, readJsonInput } from "../../packages/libs/inputValidation";
 import { readMiniAppTotpFile } from "../../packages/libs/miniAppTotpFile";

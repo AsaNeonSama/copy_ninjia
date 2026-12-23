@@ -43,7 +43,7 @@ const {
   chatQaTriggerJson,
   unacknowledgedChatQaTotals,
   unacknowledgedChatQaWrites,
-  resetChatQaCache,
+  resetChatQaCacheForTest,
 } = await import("../../packages/cache/main/qa");
 
 const CHAT_ID: number = -1001;
@@ -51,7 +51,7 @@ const CHAT_ID: number = -1001;
 beforeEach((): void => {
   posted.length = 0;
   postSucceeds = true;
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 
 describe("群问答主线程持久化边界", () => {

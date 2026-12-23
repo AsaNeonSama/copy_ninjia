@@ -1,9 +1,14 @@
 import type { AiToolDefinition } from "../../../../../types/aiChat/provider";
+import { sendMessageDefinitionCache } from "../../../../../cache/workers/aiChat/replies";
 import {
   ABUSE_MARK_TOOL_INSTRUCTION,
   ABUSE_MARK_USER_ID_DESCRIPTION,
   ADD_REACTION_TOOL_INSTRUCTION,
 } from "../../../../../consts/aiChat/prompts/tools";
+import {
+  SEND_MESSAGE_DEFINITION_CACHE_MAX,
+  SEND_MESSAGE_PARAMETERS_SCHEMA,
+} from "../../../../../consts/aiChat/tools";
 import {
   ABUSE_MARK_TOOL,
   ADD_REACTION_TOOL,
@@ -11,68 +16,46 @@ import {
 } from "../../../../../consts/tools";
 
 /**
- * 构造 send_message 工具声明；instruction 为当前台词语言对应的工具说明。
+ * 获取或缓存 `send_message` 只读工具声明；instruction 为当前台词语言对应的工具说明。
  * @param instruction 当前台词语言对应的 send_message 工具说明文本。
- * @returns send_message 工具定义对象。
+ * @returns 只读的 send_message 工具定义对象。
  */
-export function buildSendMessageToolDefinition(instruction: string): AiToolDefinition {
-  return {
+export function buildSendMessageToolDefinition(instruction: string): Readonly<AiToolDefinition> {
+  const cached: Readonly<AiToolDefinition> | undefined = sendMessageDefinitionCache.get(instruction);
+  if (cached !== undefined) return cached;
+  const definition: Readonly<AiToolDefinition> = {
     name: SEND_MESSAGE_TOOL,
     description: instruction,
-    parametersJsonSchema: {
-      type: "object",
-      properties: {
-        text: { type: "string", description: "要发到群里的消息文本。" },
-        reply_to_trigger: {
-          type: "boolean",
-          description: "是否以「回复」形式挂在触发你这次回复的那条消息上；省略视为 false。",
-        },
-        typo_original_char: {
-          type: "string",
-          description: "只在回复任务区块明确要求时填写：从 text 里原样抄的一个字。其余情况省略本字段。",
-        },
-        typo_replacement_char: {
-          type: "string",
-          description: "只在回复任务区块明确要求时填写：替换 typo_original_char 的那一个字。其余情况省略本字段。",
-        },
-      },
-      required: ["text"],
-    },
+    parametersJsonSchema: SEND_MESSAGE_PARAMETERS_SCHEMA,
   };
+  if (sendMessageDefinitionCache.size < SEND_MESSAGE_DEFINITION_CACHE_MAX) {
+    sendMessageDefinitionCache.set(instruction, definition);
+  }
+  return definition;
 }
 
-/**
- * 构造 add_reaction 工具声明。
- * @returns add_reaction 工具定义对象。
- */
-export function buildAddReactionToolDefinition(): AiToolDefinition {
-  return {
-    name: ADD_REACTION_TOOL,
-    description: ADD_REACTION_TOOL_INSTRUCTION,
-    parametersJsonSchema: {
-      type: "object",
-      properties: {
-        emoji: { type: "string", description: "要扣的反应 emoji，必须是清单里列出的其中一个。" },
-      },
-      required: ["emoji"],
+/** 静态只读 `add_reaction` 工具声明常量。 */
+export const ADD_REACTION_TOOL_DEFINITION: Readonly<AiToolDefinition> = {
+  name: ADD_REACTION_TOOL,
+  description: ADD_REACTION_TOOL_INSTRUCTION,
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      emoji: { type: "string", description: "要扣的反应 emoji，必须是清单里列出的其中一个。" },
     },
-  };
-}
+    required: ["emoji"],
+  },
+};
 
-/**
- * 构造 abuse_mark 工具声明。
- * @returns abuse_mark 工具定义对象。
- */
-export function buildAbuseMarkToolDefinition(): AiToolDefinition {
-  return {
-    name: ABUSE_MARK_TOOL,
-    description: ABUSE_MARK_TOOL_INSTRUCTION,
-    parametersJsonSchema: {
-      type: "object",
-      properties: {
-        user_id: { type: "integer", description: ABUSE_MARK_USER_ID_DESCRIPTION },
-      },
-      required: ["user_id"],
+/** 静态只读 `abuse_mark` 工具声明常量。 */
+export const ABUSE_MARK_TOOL_DEFINITION: Readonly<AiToolDefinition> = {
+  name: ABUSE_MARK_TOOL,
+  description: ABUSE_MARK_TOOL_INSTRUCTION,
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      user_id: { type: "integer", description: ABUSE_MARK_USER_ID_DESCRIPTION },
     },
-  };
-}
+    required: ["user_id"],
+  },
+};

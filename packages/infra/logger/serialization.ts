@@ -17,11 +17,28 @@ import {
   LOGGER_SERIALIZATION_LIMIT_VALUE,
   LOGGER_UNSERIALIZABLE_VALUE,
 } from "../../consts/logger";
-import { createLogRedactionReplacer, redactSensitiveFieldsInText, safeStringify } from "./redaction";
+import {
+  createLogRedactionReplacer,
+  redactSensitiveFieldsInText,
+  safeStringify,
+} from "./redaction";
 import { redactSecretsInText } from "../../libs/redaction";
 import { jsonSerializedBytes, jsonTextSerializedBytes } from "../../libs/jsonBytes";
 import type { AdDetectAgentConfig, AgentDeploymentConfig, BotConfig } from "../../types/config";
 import type { LogRedactionSecrets, LoggerSecretsSnapshot } from "../../types/logger";
+
+/** 单条日志已脱敏参数列表及其精确 JSON 序列化 UTF-8 字节数（含外层 `[]` 与逗号）。 */
+export interface SerializedLogArgsResult {
+  /** 已脱敏且断开原对象引用的参数数组。 */
+  readonly args: unknown[];
+  /** `JSON.stringify(args)` 的精确 UTF-8 字节数。 */
+  readonly argsBytes: number;
+}
+
+/** 截断占位符 `LOGGER_SERIALIZATION_LIMIT_VALUE` 的 JSON UTF-8 字节数（模块加载时算一次）。 */
+const LOGGER_SERIALIZATION_LIMIT_BYTES: number = jsonSerializedBytes(
+  LOGGER_SERIALIZATION_LIMIT_VALUE
+);
 
 /** 一次 emit 内共享的展开预算，调用结束即丢弃，不保存到线程缓存。 */
 interface SerializationBudget {
@@ -34,7 +51,7 @@ interface SerializationBudget {
 
 /** 单条日志扣除数组括号、最后一个逗号与截断占位符后的初始剩余字节预算（模块加载时算一次）。 */
 const LOGGER_SERIALIZED_INITIAL_REMAINING_BYTES: number =
-  LOGGER_MAX_SERIALIZED_BYTES - jsonSerializedBytes(LOGGER_SERIALIZATION_LIMIT_VALUE) - 3;
+  LOGGER_MAX_SERIALIZED_BYTES - LOGGER_SERIALIZATION_LIMIT_BYTES - 3;
 
 /** `LOGGER_UNSERIALIZABLE_VALUE` 的 JSON 序列化 UTF-8 字节数（模块加载时算一次）。 */
 const LOGGER_UNSERIALIZABLE_BYTES: number = jsonSerializedBytes(LOGGER_UNSERIALIZABLE_VALUE);
@@ -57,7 +74,7 @@ function currentSecrets(): LogRedactionSecrets {
   const agent: AgentDeploymentConfig | null = agentDeploymentConfigCache.current;
   const previous: LoggerSecretsSnapshot | null = loggerSecretsMemo.current;
   if (
-    previous !== null && previous.telegram === telegram &&
+    previous?.telegram === telegram &&
     previous.adDetect === adDetect && previous.agent === agent
   ) return previous;
 
@@ -144,12 +161,8 @@ function serializePrimitiveLiteral(
 
 /**
  * 把任意日志参数转成可 JSON 序列化的值。Error（含 GrammyError 等子类）
- * 由 serializeError 展开（含嵌套 Error）；其余对象尝试 JSON 序列化，
- * 失败（循环引用等）则退化为字符串。
- *
- * 展开后的整棵结构整体序列化成 JSON，字段名、原文凭据及 URL 脱敏由快照回调覆盖
- * 每一层，再用 JSON 转义后的凭据片段匹配整份 JSON，覆盖对象键中的已登记凭据。
- * 命中精确已知 UTF-8 字节长度的分支同步写入 `budget.lastArgBytes`，免去调用方二次 `JSON.stringify`。
+ * 由 serializeError 展开。字段名与字符串值由 JSON 序列化回调脱敏，
+ * 已登记凭据同时在整份 JSON 文本内替换，覆盖对象键与跨 JSON 边界的匹配。
  *
  * @param arg 单个待序列化并脱敏的原始日志参数。
  * @param budget 本次日志调用共享的节点/条目展开预算与脱敏凭据。
@@ -431,12 +444,13 @@ function serializeArgSafely(
 }
 
 /**
- * 每次 emit 共用配置快照与展开预算，输出只包含已脱敏值及显式截断标记。
+ * 每次 emit 共用配置快照与展开预算，同时返回已脱敏参数列表及其精确 JSON UTF-8 字节数，
+ * 供主线程诊断通道与 Worker 日志转发直接复用字节统计而免除二次 `JSON.stringify`。
  *
  * @param args 传给日志接口的原始参数列表。
- * @returns 经严格脱敏、错误展开与字节/条目预算截断后的可序列化参数数组。
+ * @returns 已脱敏参数数组及对应的 `JSON.stringify(args)` 精确 UTF-8 字节数。
  */
-export function serializeLogArgs(args: readonly unknown[]): unknown[] {
+export function serializeLogArgsWithBytes(args: readonly unknown[]): SerializedLogArgsResult {
   const secrets: LogRedactionSecrets = currentSecrets();
   const budget: SerializationBudget = {
     errors: LOGGER_MAX_ERROR_NODES,
@@ -447,22 +461,38 @@ export function serializeLogArgs(args: readonly unknown[]): unknown[] {
   const serialized: unknown[] = [];
   // 为数组括号、最后一个逗号和截断标记预留空间。
   let remainingBytes: number = LOGGER_SERIALIZED_INITIAL_REMAINING_BYTES;
+  // 空数组 `[]` 为 2 字节；首项贡献 `argBytes`，后续每项贡献 `,` + `argBytes`。
+  let argsBytes: number = 2;
   for (const arg of args) {
     if (budget.items === 0) {
+      argsBytes += (serialized.length === 0 ? 0 : 1) + LOGGER_SERIALIZATION_LIMIT_BYTES;
       serialized.push(LOGGER_SERIALIZATION_LIMIT_VALUE);
       break;
     }
     budget.items--;
     budget.lastArgBytes = -1;
     const value: unknown = serializeArgSafely(arg, budget);
-    const bytes: number =
-      (budget.lastArgBytes >= 0 ? budget.lastArgBytes : jsonSerializedBytes(value)) + 1;
+    const argBytes: number =
+      budget.lastArgBytes >= 0 ? budget.lastArgBytes : jsonSerializedBytes(value);
+    const bytes: number = argBytes + 1;
     if (bytes > remainingBytes) {
+      argsBytes += (serialized.length === 0 ? 0 : 1) + LOGGER_SERIALIZATION_LIMIT_BYTES;
       serialized.push(LOGGER_SERIALIZATION_LIMIT_VALUE);
       break;
     }
+    argsBytes += (serialized.length === 0 ? 0 : 1) + argBytes;
     serialized.push(value);
     remainingBytes -= bytes;
   }
-  return serialized;
+  return { args: serialized, argsBytes };
+}
+
+/**
+ * 每次 emit 共用配置快照与展开预算，输出只包含已脱敏值及显式截断标记。
+ *
+ * @param args 传给日志接口的原始参数列表。
+ * @returns 经严格脱敏、错误展开与字节/条目预算截断后的可序列化参数数组。
+ */
+export function serializeLogArgs(args: readonly unknown[]): unknown[] {
+  return serializeLogArgsWithBytes(args).args;
 }

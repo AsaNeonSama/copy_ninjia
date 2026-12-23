@@ -19,20 +19,21 @@ import { isGlobalReference } from "./staticAccess";
  * 短命 promise race、停机硬截止）不适用本规则。
  */
 
-/** 一次 timer 安装：句柄落点与它所在的函数体范围。 */
+/** 一次 timer 安装：句柄落点、字符偏移与它所在的最近函数/文件作用域节点。 */
 interface TimerInstall {
   readonly line: number;
+  readonly pos: number;
   readonly kind: string;
   /** 句柄落点的源码文本；`null` 表示句柄没有被任何目标接住。 */
   readonly target: string | null;
-  readonly scopeFrom: number;
-  readonly scopeTo: number;
+  readonly scope: ts.Node;
 }
 
-/** 一次 `<目标>.unref()` 调用。 */
+/** 一次 `<目标>.unref()` 调用及其所在的最近函数/文件作用域节点。 */
 interface UnrefCall {
-  readonly line: number;
+  readonly pos: number;
   readonly target: string;
+  readonly scope: ts.Node;
 }
 
 /**
@@ -59,13 +60,12 @@ function installTarget(call: ts.CallExpression, source: ts.SourceFile): string |
 }
 
 /**
- * 找到包住节点的最近函数体范围（行号闭区间）。
+ * 找到包住节点的最近函数体或源文件 AST 节点，以节点引用恒等区分嵌套回调（含同行单行箭头函数）。
  *
  * @param node 待查找外层函数的 AST 节点
- * @param source 源文件 AST
- * @returns 最近函数或源文件范围的起止行号（1-based 闭区间）
+ * @returns 最近函数声明/表达式/箭头函数/方法或源文件节点
  */
-function enclosingScope(node: ts.Node, source: ts.SourceFile): { from: number; to: number } {
+function enclosingScope(node: ts.Node): ts.Node {
   let scope: ts.Node = node;
   while (
     scope.parent !== undefined &&
@@ -74,10 +74,7 @@ function enclosingScope(node: ts.Node, source: ts.SourceFile): { from: number; t
     !ts.isArrowFunction(scope) &&
     !ts.isMethodDeclaration(scope)
   ) scope = scope.parent;
-  return {
-    from: source.getLineAndCharacterOfPosition(scope.getStart()).line + 1,
-    to: source.getLineAndCharacterOfPosition(scope.getEnd()).line + 1,
-  };
+  return scope;
 }
 
 /**
@@ -101,8 +98,9 @@ export function collectWorkerTimerProblems(
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       if (node.expression.name.text === "unref") {
         unrefs.push({
-          line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+          pos: node.getStart(source),
           target: node.expression.expression.getText(source),
+          scope: enclosingScope(node),
         });
       }
     }
@@ -113,13 +111,13 @@ export function collectWorkerTimerProblems(
           ? "setInterval"
           : null;
       if (timerKind !== null) {
-        const scope: { from: number; to: number } = enclosingScope(node, source);
+        const start: number = node.getStart(source);
         installs.push({
-          line: source.getLineAndCharacterOfPosition(node.getStart()).line + 1,
+          line: source.getLineAndCharacterOfPosition(start).line + 1,
+          pos: start,
           kind: timerKind,
           target: installTarget(node, source),
-          scopeFrom: scope.from,
-          scopeTo: scope.to,
+          scope: enclosingScope(node),
         });
       }
     }
@@ -135,22 +133,25 @@ export function collectWorkerTimerProblems(
       );
       continue;
     }
-    // 同一目标被下一次 timer 调用覆盖之前，必须先 unref 掉本次这一个。
-    let boundary: number = install.scopeTo;
+    // 同一作用域内、同一目标被下一次 timer 调用覆盖之前，必须先 unref 掉本次这一个。
+    let boundaryPos: number = Number.POSITIVE_INFINITY;
     for (const other of installs) {
       if (
         other !== install &&
         other.target === install.target &&
-        other.scopeFrom === install.scopeFrom &&
-        other.line > install.line &&
-        other.line < boundary
-      ) boundary = other.line;
+        other.scope === install.scope &&
+        other.pos > install.pos &&
+        other.pos < boundaryPos
+      ) {
+        boundaryPos = other.pos;
+      }
     }
     const unrefed: boolean = unrefs.some(
       (candidate: UnrefCall): boolean =>
         candidate.target === install.target &&
-        candidate.line > install.line &&
-        candidate.line <= boundary
+        candidate.scope === install.scope &&
+        candidate.pos > install.pos &&
+        candidate.pos < boundaryPos
     );
     if (!unrefed) {
       problems.push(

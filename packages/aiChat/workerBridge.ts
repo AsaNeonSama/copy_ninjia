@@ -203,6 +203,9 @@ const { init: initAiChatWorker, post, terminate: terminateAiChatWorker }: Superv
     if (latestAiMemories.size > 0) {
       if (!postToNext({ type: "hydrate", memories: latestAiMemories })) return;
     }
+    for (const chatId of purgedAiMemoryChats) {
+      if (!latestAiMemories.has(chatId)) purgedAiMemoryChats.delete(chatId);
+    }
     if (latestStickerCatalogs.size > 0) {
       if (!postToNext({ type: "hydrateStickerCatalog", catalogs: activeStickerCatalogs() })) {
         logger.error("AI Worker sticker catalog replay was rejected.");

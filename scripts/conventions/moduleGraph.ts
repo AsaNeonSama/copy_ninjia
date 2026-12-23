@@ -2,21 +2,21 @@ import { dirname, join, resolve } from "node:path";
 import type ts from "typescript";
 import { parseSourceFile, runtimeModuleReferences } from "./sourceAnalysis";
 
-/** 相对说明符解析出的基路径与候选 `.ts` 路径列表。 */
+/** 相对说明符解析出的基路径与候选 `.ts`/`.tsx` 路径列表。 */
 export interface RelativeModuleCandidates {
   /** 说明符相对发起文件目录解析出的绝对基路径。 */
   readonly base: string;
-  /** 按优先级排列的探测候选：`<base>.ts`、`<base>/index.ts`、`<base>`。 */
-  readonly candidates: readonly [string, string, string];
+  /** 按优先级排列的探测候选：`<base>.ts`、`<base>.tsx`、`<base>/index.ts`、`<base>/index.tsx`、`<base>`。 */
+  readonly candidates: readonly [string, string, string, string, string];
 }
 
 /**
- * 相对说明符的解析基路径及优先探测的候选路径（`<base>.ts`、`<base>/index.ts`、`<base>`）。
+ * 相对说明符的解析基路径及优先探测的候选路径（`<base>.ts`、`<base>.tsx`、`<base>/index.ts`、`<base>/index.tsx`、`<base>`）。
  * 非相对说明符返回 undefined。
  *
  * @param fromFile 发起引用的源文件绝对路径
  * @param specifier 模块说明符
- * @returns 解析基路径与候选 `.ts` 路径列表，非相对说明符时返回 undefined
+ * @returns 解析基路径与候选 `.ts`/`.tsx` 路径列表，非相对说明符时返回 undefined
  */
 export function relativeModuleCandidates(
   fromFile: string,
@@ -24,17 +24,20 @@ export function relativeModuleCandidates(
 ): RelativeModuleCandidates | undefined {
   if (!specifier.startsWith(".")) return undefined;
   const base: string = resolve(dirname(fromFile), specifier);
-  return { base, candidates: [`${base}.ts`, join(base, "index.ts"), base] };
+  return {
+    base,
+    candidates: [`${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx"), base],
+  };
 }
 
 /**
- * 把相对说明符解析成仓库内的 .ts 文件；解析不到（npm 包等）返回 undefined。
+ * 把相对说明符解析成仓库内的 `.ts`/`.tsx` 文件；解析不到（npm 包等）返回 undefined。
  * 提供 `knownFiles` 时优先查表，未命中再回退 `Bun.file(candidate).exists()`。
  *
  * @param specifier 相对模块说明符
  * @param fromFile 发起引用的源文件绝对路径
  * @param knownFiles 可选的已知仓内文件绝对路径集合或文本映射
- * @returns 解析到的 .ts 文件绝对路径，未命中时返回 undefined
+ * @returns 解析到的 `.ts`/`.tsx` 文件绝对路径，未命中时返回 undefined
  */
 export async function resolveRelativeModule(
   specifier: string,
@@ -44,7 +47,7 @@ export async function resolveRelativeModule(
   const resolved: RelativeModuleCandidates | undefined = relativeModuleCandidates(fromFile, specifier);
   if (resolved === undefined) return undefined;
   for (const candidate of resolved.candidates) {
-    if (!candidate.endsWith(".ts")) continue;
+    if (!candidate.endsWith(".ts") && !candidate.endsWith(".tsx")) continue;
     if (knownFiles?.has(candidate) === true || await Bun.file(candidate).exists()) return candidate;
   }
   return undefined;

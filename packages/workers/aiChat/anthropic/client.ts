@@ -12,7 +12,7 @@ import {
   ANTHROPIC_REQUEST_TIMEOUTS_MS,
 } from "../../../consts/aiChat/anthropic";
 import { runWithTimeoutSignal } from "../../../libs/abortSignal";
-import { classifyAiTextFailure, finalizeAiTextResult } from "../ai/utils/textResult";
+import { settleAiProviderTextResult } from "../ai/utils/textResult";
 import { handleProviderRequestError } from "../ai/utils/mediaSupportError";
 import { anthropicStopDetailsJson, countAnthropicWebSearches, messageText } from "../../../aiProviders/anthropic/response";
 import { anthropicServedModel, createAnthropicClient, logAnthropicFallback, pinnedFallbackIndex } from "../../../aiProviders/anthropic/sdkClient";
@@ -164,7 +164,11 @@ export async function requestAnthropicTextResult({
   signal,
 }: AnthropicTextRequestOptions): Promise<AiTextResult> {
   const result: AnthropicRequestResult = await requestAnthropicMessage({ capability, buildBody, errorLabel, signal });
-  if (signal?.aborted === true) return { ok: false, retryable: false };
-  if (!result.ok) return classifyAiTextFailure(result.failureKind, capability);
-  return finalizeAiTextResult(normalize(messageText(result.message)));
+  return settleAiProviderTextResult({
+    result,
+    capability,
+    extractText: (okResult: Extract<AnthropicRequestResult, { readonly ok: true }>): string => messageText(okResult.message),
+    normalize,
+    signal,
+  });
 }

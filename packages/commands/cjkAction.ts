@@ -17,7 +17,8 @@ import {
   needsBotOwnMessageWait,
   waitForBotOwnMessage,
 } from "../infra/selfSentTracker";
-import { resolveSenderIdentity, updateCachedIdentity } from "../users/senderIdentity";
+import { updateCachedIdentity } from "../users/senderIdentity";
+import { resolveVisibleIdentity } from "../users/visibleSender";
 import { formatFullName, formatProfileUrl } from "../users/userLabel";
 import { resolveCommandTarget } from "./targetResolution";
 import { logger } from "../infra/logger";
@@ -157,7 +158,7 @@ export async function handleCjkActionCommand(ctx: Context, next: NextFunction): 
     return next();
   }
 
-  const actor: CachedUser | undefined = resolveSenderIdentity(message);
+  const actor: CachedUser | undefined = resolveVisibleIdentity(message);
   if (!actor) return next();
   // 被本 handler 认领的消息不再流经 handleIncomingMessageMiddleware（cacheSender 只在
   // 那里调用），这里用 updateCachedIdentity 补记发起人的身份缓存。

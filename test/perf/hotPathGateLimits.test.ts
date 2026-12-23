@@ -56,7 +56,7 @@ describe("热路径 GC 软超限", () => {
       scenario: "steady",
       gcPercent: 25.5,
       budgetPercent: 25,
-      failPercent: 30,
+      failPercent: 25 + HOT_PATH_GC_SOFT_OVERRUN_PERCENT,
     });
   });
 });
@@ -105,6 +105,12 @@ describe("热路径纳秒软上报", () => {
       ["one"],
       { one: 0 }
     )).toThrow("one has no positive median policy");
+    for (const badThreshold of [-5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect((): unknown => assertHotPathMedianPolicyCoverage(
+        ["one"],
+        { one: badThreshold }
+      )).toThrow("one has no positive median policy");
+    }
   });
 
   test("校验通过后交回场景 -> 阈值表，门禁不必再回表查一次", () => {

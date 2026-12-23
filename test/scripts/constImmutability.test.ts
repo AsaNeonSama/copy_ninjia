@@ -14,6 +14,10 @@ const TRANSCRIPT_PROMPTS: string = join(PROJECT_ROOT, "packages", "consts", "aiC
 const FIXTURE_DIR: string = mkdtempSync(join(tmpdir(), "const-immutability-"));
 const FUNCTIONS_FIXTURE: string = join(FIXTURE_DIR, "functions.ts");
 const REGEXP_FIXTURE: string = join(FIXTURE_DIR, "regexp.ts");
+const SHADOW_A_FIXTURE: string = join(FIXTURE_DIR, "shadowA.ts");
+const SHADOW_B_FIXTURE: string = join(FIXTURE_DIR, "shadowB.ts");
+const ASSERTION_FIXTURE: string = join(FIXTURE_DIR, "assertion.ts");
+
 await Bun.write(FUNCTIONS_FIXTURE, [
   "export const HANDLERS: Readonly<Record<string, () => void>> = { tick: (): void => {} };",
   "",
@@ -26,44 +30,78 @@ await Bun.write(REGEXP_FIXTURE, [
   "export const READONLY_PATTERN_LIST: readonly Readonly<RegExp>[] = [/b/];",
   "",
 ].join("\n"));
-const PROGRAM: ts.Program = createTypeCheckProgram(
-  PROJECT_ROOT,
-  [MEMORY_PROMPTS, TRANSCRIPT_PROMPTS, FUNCTIONS_FIXTURE, REGEXP_FIXTURE]
-);
+await Bun.write(SHADOW_A_FIXTURE, [
+  "export const SAME_NAME_TABLE: Readonly<{ readonly inner: Readonly<{ readonly label: string }> }> = { inner: { label: \"a\" } };",
+  "",
+].join("\n"));
+await Bun.write(SHADOW_B_FIXTURE, [
+  "export const SAME_NAME_TABLE: Readonly<{ readonly inner: Readonly<{ readonly label: string }> }> = { inner: { label: \"b\" } };",
+  "",
+].join("\n"));
 
 afterAll((): void => {
   rmSync(FIXTURE_DIR, { recursive: true, force: true });
 });
 
-function problemsFor(file: string, assertionSource: string): readonly string[] {
+async function problemsFor(files: readonly string[], assertionSource: string): Promise<readonly string[]> {
+  await Bun.write(ASSERTION_FIXTURE, assertionSource);
+  const program: ts.Program = createTypeCheckProgram(
+    PROJECT_ROOT,
+    [...files, ASSERTION_FIXTURE]
+  );
+  const assertionSourceFile: ts.SourceFile = program.getSourceFile(ASSERTION_FIXTURE)!;
   return collectConstImmutabilityAssertionProblems({
     projectRoot: PROJECT_ROOT,
-    checker: PROGRAM.getTypeChecker(),
-    declarations: exportedConstDeclarations(PROGRAM, [file]),
-    assertionSource,
+    checker: program.getTypeChecker(),
+    declarations: exportedConstDeclarations(program, files),
+    assertionSourceFile,
   });
 }
 
 describe("带对象元素的常量表必须有不可变性断言", () => {
-  test("断言文件没访问过的对象元素常量逐个报出", () => {
-    const problems: readonly string[] = problemsFor(MEMORY_PROMPTS, "");
+  test("断言文件没访问过的对象元素常量逐个报出", async () => {
+    const problems: readonly string[] = await problemsFor([MEMORY_PROMPTS], "");
     expect(problems.some((problem: string): boolean => problem.includes("REPLY_CONTEXT_SECTION_TEXT holds object elements"))).toBeTrue();
   });
 
-  test("紧跟 @ts-expect-error 注释按 NAME. 访问才算已断言；只在 import、普通读取或注释里出现不算", () => {
-    const flagged = (assertionSource: string): boolean =>
-      problemsFor(MEMORY_PROMPTS, assertionSource).some((problem: string): boolean => problem.includes("REPLY_CONTEXT_SECTION_TEXT"));
-    expect(flagged("import { REPLY_CONTEXT_SECTION_TEXT } from \"x\";")).toBeTrue();
-    expect(flagged("expect(REPLY_CONTEXT_SECTION_TEXT.referenceMemory.header).toBeString();")).toBeTrue();
-    expect(flagged("// @ts-expect-error REPLY_CONTEXT_SECTION_TEXT.referenceMemory 只读\nconst x = 1;")).toBeTrue();
-    expect(flagged("// @ts-expect-error 只读\nREPLY_CONTEXT_SECTION_TEXT.referenceMemory.header = \"x\";")).toBeFalse();
-    expect(flagged("  // @ts-expect-error 只读；多行说明\n  // 接着写第二行。\n  REPLY_CONTEXT_SECTION_TEXT.referenceMemory.header = \"x\";")).toBeFalse();
+  test("紧跟 @ts-expect-error 注释且经 TypeChecker 解析到声明本身的访问才算已断言", async () => {
+    const importLine: string = `import { REPLY_CONTEXT_SECTION_TEXT } from "${MEMORY_PROMPTS.replace(/\.ts$/, "")}";\n`;
+    const flagged = async (assertionSource: string): Promise<boolean> =>
+      (await problemsFor([MEMORY_PROMPTS], assertionSource)).some((problem: string): boolean => problem.includes("REPLY_CONTEXT_SECTION_TEXT"));
+    expect(await flagged(importLine)).toBeTrue();
+    expect(await flagged(`${importLine}void REPLY_CONTEXT_SECTION_TEXT.referenceMemory.header;\n`)).toBeTrue();
+    expect(await flagged(`${importLine}// @ts-expect-error REPLY_CONTEXT_SECTION_TEXT.referenceMemory 只读\nconst x = 1;\nvoid x;\n`)).toBeTrue();
+    expect(await flagged(`${importLine}// @ts-expect-error 只读\nREPLY_CONTEXT_SECTION_TEXT.referenceMemory.header = "x";\n`)).toBeFalse();
+    expect(await flagged(`${importLine}  // @ts-expect-error 只读；多行说明\n  // 接着写第二行。\n  REPLY_CONTEXT_SECTION_TEXT.referenceMemory.header = "x";\n`)).toBeFalse();
   });
 
-  test("只读正则元素与只含函数值的表不要求对象断言，可变正则常量与容器元素直接报错", () => {
-    expect(problemsFor(TRANSCRIPT_PROMPTS, "").some((problem: string): boolean => problem.includes("SELF_ACTION_TAG_PATTERNS"))).toBeFalse();
-    expect(problemsFor(FUNCTIONS_FIXTURE, "")).toEqual([]);
-    const regexpProblems: readonly string[] = problemsFor(REGEXP_FIXTURE, "");
+  test("不同模块的同名导出常量不会互相遮蔽，各自必须独立断言", async () => {
+    const assertionOnlyA: string = [
+      `import { SAME_NAME_TABLE } from "${SHADOW_A_FIXTURE.replace(/\.ts$/, "")}";`,
+      "// @ts-expect-error 只读",
+      "SAME_NAME_TABLE.inner.label = \"x\";",
+      "",
+    ].join("\n");
+    const problems: readonly string[] = await problemsFor([SHADOW_A_FIXTURE, SHADOW_B_FIXTURE], assertionOnlyA);
+    expect(problems.some((problem: string): boolean => problem.includes("shadowA.ts"))).toBeFalse();
+    expect(problems.some((problem: string): boolean => problem.includes("shadowB.ts"))).toBeTrue();
+
+    const assertionBothViaNamespace: string = [
+      `import * as A from "${SHADOW_A_FIXTURE.replace(/\.ts$/, "")}";`,
+      `import { SAME_NAME_TABLE as B_TABLE } from "${SHADOW_B_FIXTURE.replace(/\.ts$/, "")}";`,
+      "// @ts-expect-error 只读",
+      "A.SAME_NAME_TABLE.inner.label = \"x\";",
+      "// @ts-expect-error 只读",
+      "B_TABLE.inner.label = \"y\";",
+      "",
+    ].join("\n");
+    expect(await problemsFor([SHADOW_A_FIXTURE, SHADOW_B_FIXTURE], assertionBothViaNamespace)).toEqual([]);
+  });
+
+  test("只读正则元素与只含函数值的表不要求对象断言，可变正则常量与容器元素直接报错", async () => {
+    expect((await problemsFor([TRANSCRIPT_PROMPTS], "")).some((problem: string): boolean => problem.includes("SELF_ACTION_TAG_PATTERNS"))).toBeFalse();
+    expect(await problemsFor([FUNCTIONS_FIXTURE], "")).toEqual([]);
+    const regexpProblems: readonly string[] = await problemsFor([REGEXP_FIXTURE], "");
     expect(regexpProblems.some((problem: string): boolean => problem.includes("MUTABLE_PATTERN exposes a mutable RegExp"))).toBeTrue();
     expect(regexpProblems.some((problem: string): boolean => problem.includes("MUTABLE_PATTERN_LIST exposes a mutable RegExp"))).toBeTrue();
     expect(regexpProblems.some((problem: string): boolean => problem.includes("MUTABLE_PATTERN_TABLE exposes a mutable RegExp"))).toBeTrue();

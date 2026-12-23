@@ -1,10 +1,12 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
 import { classifyMiniAppAuthError } from "../api/authError";
-import { fetchMiniAppGallery } from "../api/gallery";
-import { deleteMiniAppGalleryImageByName } from "../api/galleryDelete";
-import { downloadMiniAppGalleryImageByName } from "../api/galleryDownload";
-import { uploadMiniAppGalleryImageBytes } from "../api/galleryUpload";
+import {
+  deleteMiniAppGalleryImageByName,
+  downloadMiniAppGalleryImageByName,
+  fetchMiniAppGallery,
+  uploadMiniAppGalleryImageBytes,
+} from "../api/gallery";
 import {
   MINI_APP_GALLERY_DEFAULT_PAGE_SIZE,
   RANDOM_IMAGE_MAX_BYTES,
@@ -73,6 +75,8 @@ export interface MiniAppGalleryStoreState {
   readonly changePageSize: (pageSize: number) => void;
   /** 下载指定图片到系统默认下载目录，确认后以 Toast 回报。 */
   readonly downloadImage: (fileName: string) => Promise<void>;
+  /** 卸载组件时作废在途加载与批次动画序号。 */
+  readonly dispose: () => void;
   /** 确认后删除指定图片并重载当前页；仅在重载成功且鉴权门禁未关闭时提示删除结果。 */
   readonly deleteImage: (fileName: string) => Promise<void>;
   /** 逐张上传选中图片并汇总结果（空文件与超 10 MiB 文件在本地即拦截报错，新增入库或目录缺失时回到第 1 页重载，重载失败或鉴权门禁已关闭时不提示汇总结果）；遇鉴权失败（会话失效或锁定）立即中止并交由全局通知处理。 */
@@ -230,13 +234,18 @@ export function createGalleryStore(): MiniAppGalleryStore {
             getMiniAppTranslations(useMiniAppStore.getState().language);
           set({ downloadingFileName: fileName });
           try {
-            const downloadFileName: string = buildMiniAppGalleryDownloadFileName(fileName);
+            let resolvedFileName: string = buildMiniAppGalleryDownloadFileName(fileName);
             const accepted: boolean = await downloadMiniAppGalleryImageByName(
               fileName,
-              downloadFileName
+              resolvedFileName,
+              (serverFileName: string): void => {
+                if (serverFileName.length > 0) {
+                  resolvedFileName = serverFileName;
+                }
+              }
             );
             if (accepted) {
-              useMiniAppStore.getState().notify(t.gallery.downloadedToast(downloadFileName));
+              useMiniAppStore.getState().notify(t.gallery.downloadedToast(resolvedFileName));
             }
           } catch (error: unknown) {
             const message: string = errorMessage(error);
@@ -401,6 +410,16 @@ export function createGalleryStore(): MiniAppGalleryStore {
           } finally {
             set({ uploading: false, uploadStatusText: null });
           }
+        },
+
+        dispose: (): void => {
+          requestSeq += 1;
+          currentBatchEpoch += 1;
+          previewEpoch += 1;
+          settledPreviewEpoch = previewEpoch;
+          seenThumbFiles.clear();
+          queuedThumbFiles.clear();
+          thumbFlushEpoch = -1;
         },
       };
     }

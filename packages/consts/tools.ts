@@ -111,6 +111,12 @@ export const ACTION_TOOL_NAMES: readonly string[] = [
 ];
 
 /**
+ * 与 `ACTION_TOOL_NAMES` 完全一致的只读集合，供 `replyToolset/orchestrator.ts` 热路径 O(1) 判断动作工具归属。
+ * 所属模块：workers/aiChat/ai/tools/replyToolset/orchestrator.ts。
+ */
+export const ACTION_TOOL_NAME_SET: ReadonlySet<string> = new Set<string>(ACTION_TOOL_NAMES);
+
+/**
  * send_voice 在模型可见的每日额度（`agent.tts` 的 `daily_limit - daily_reserve_quota`）用尽时返回的错误文案：工具调用时
  * 已登记数加在途预留达到上限、预留被拒（见 workers/aiChat/ai/tools/replyToolset/voiceMessage.ts）。
  * 同时要求模型不在群里提起语音、额度或这次失败。

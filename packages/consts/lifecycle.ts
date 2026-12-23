@@ -71,13 +71,15 @@ export const SHUTDOWN_TOTAL_BUDGET_MS: number = 80_000;
 /** 未捕获异常路径的尽力落盘预算。 */
 const EMERGENCY_FLUSH_TIMEOUT_MS: number = 1_000;
 /**
- * 普通关停已在途时发生致命异常，复用该关停 Promise 所允许的绝对最长时间。
+ * 未捕获异常或未处理拒绝触发应急停机所允许的绝对最长时间（同时覆盖独立应急停机与复用已在途普通关停两种路径）。
  * 该截止独立于各 owner 的 flush 预算，属于生命周期模块的最终强制退出边界。
  */
 export const EMERGENCY_REUSED_DISPOSE_DEADLINE_MS: number = 15_000;
 
 /** 正常停机与异常退出路径各自采用一组完整、不可拆散的时间预算。 */
 export const NORMAL_FLUSH_TIMEOUTS: Readonly<FlushTimeouts> = {
+  runnerDrainMs: RUNNER_DRAIN_TIMEOUT_MS,
+  runnerCancelMs: RUNNER_CANCELLATION_SETTLEMENT_TIMEOUT_MS,
   aiMemoryMs: AI_MEMORY_FLUSH_TIMEOUT_MS,
   antiRaidMs: ANTI_RAID_DRAIN_TIMEOUT_MS,
   diskIOMs: DISK_IO_FLUSH_TIMEOUT_MS,
@@ -88,6 +90,8 @@ export const NORMAL_FLUSH_TIMEOUTS: Readonly<FlushTimeouts> = {
 
 /** 未捕获异常路径采用的完整、短预算组合；terminateDiskIO 的关库另按 DISK_IO_STORAGE_CLOSE_TIMEOUT_MS 等待。 */
 export const EMERGENCY_FLUSH_TIMEOUTS: Readonly<FlushTimeouts> = {
+  runnerDrainMs: 0,
+  runnerCancelMs: 0,
   aiMemoryMs: EMERGENCY_FLUSH_TIMEOUT_MS,
   antiRaidMs: 0,
   diskIOMs: EMERGENCY_FLUSH_TIMEOUT_MS,

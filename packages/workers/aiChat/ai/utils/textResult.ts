@@ -43,3 +43,40 @@ export function finalizeAiTextResult(normalizedText: string): AiTextResult {
     ? { ok: true, text: normalizedText }
     : { ok: false, retryable: true };
 }
+
+/** 各供应商文本请求结果收敛入口 `settleAiProviderTextResult` 的统一参数。 */
+export interface SettleAiProviderTextResultOptions<
+  Result extends { readonly ok: true } | { readonly ok: false; readonly failureKind: AiRequestFailureKind }
+> {
+  /** 供应商原始传输结果。 */
+  readonly result: Result;
+  /** 本次请求对应的能力分类。 */
+  readonly capability: "summary" | "media" | "text";
+  /** 从成功响应中提取原始文本的函数。 */
+  readonly extractText: (result: Extract<Result, { readonly ok: true }>) => string;
+  /** 对提取文本做清洗规范化的函数。 */
+  readonly normalize: (text: string) => string;
+  /** 可选外部取消信号。 */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * 统一将各 AI 供应商的原始文本/JSON/视觉请求结果收敛为 `AiTextResult`（处理取消、失败归因与文本规范化）。
+ * @param options 供应商原始结果、能力分类、文本提取函数、规范化函数与取消信号。
+ * @returns 统一的 `AiTextResult`。
+ */
+export function settleAiProviderTextResult<
+  Result extends { readonly ok: true } | { readonly ok: false; readonly failureKind: AiRequestFailureKind }
+>({
+  result,
+  capability,
+  extractText,
+  normalize,
+  signal,
+}: SettleAiProviderTextResultOptions<Result>): AiTextResult {
+  if (signal?.aborted === true) return { ok: false, retryable: false };
+  if (!result.ok) return classifyAiTextFailure(result.failureKind, capability);
+  return finalizeAiTextResult(
+    normalize(extractText(result as Extract<Result, { readonly ok: true }>))
+  );
+}

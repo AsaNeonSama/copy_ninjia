@@ -119,3 +119,34 @@ export const DUPLICATE_REPLY_RESULT: string = JSON.stringify({
  * workers/aiChat/openai/response.ts、aiProviders/anthropic/response.ts 与 workers/aiChat/ai/utils/replyTurn.ts），无调用的轮次不另分配数组。
  */
 export const EMPTY_FUNCTION_CALLS: readonly [] = [];
+
+/**
+ * `send_message` 工具跨语言复用的静态只读 JSON Schema 参数声明。
+ * 不变量：只读对象，字段结构由回复工具编排器消费；所属模块：`packages/workers/aiChat/ai/tools/replyToolset/definitions.ts`。
+ */
+export const SEND_MESSAGE_PARAMETERS_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: "object",
+  properties: {
+    text: { type: "string", description: "要发到群里的消息文本。" },
+    reply_to_trigger: {
+      type: "boolean",
+      description: "是否以「回复」形式挂在触发你这次回复的那条消息上；省略视为 false。",
+    },
+    typo_original_char: {
+      type: "string",
+      description: "只在回复任务区块明确要求时填写：从 text 里原样抄的一个字。其余情况省略本字段。",
+    },
+    typo_replacement_char: {
+      type: "string",
+      description: "只在回复任务区块明确要求时填写：替换 typo_original_char 的那一个字。其余情况省略本字段。",
+    },
+  },
+  required: ["text"],
+};
+
+/**
+ * 按台词语言说明字符串缓存只读 `send_message` 工具定义的最大条目上限。
+ * 不变量：正整数上界，覆盖全部内置台词语言并防止测试或动态说明文本导致缓存无界增长；
+ * 所属模块：`packages/cache/workers/aiChat/replies.ts` 与 `packages/workers/aiChat/ai/tools/replyToolset/definitions.ts`。
+ */
+export const SEND_MESSAGE_DEFINITION_CACHE_MAX: number = 16;

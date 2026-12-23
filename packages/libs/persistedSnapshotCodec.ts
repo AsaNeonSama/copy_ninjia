@@ -9,7 +9,7 @@ import {
   MAX_SUMMARY_ROUNDS,
   REPLY_REFERENCE_MAX_CHARS,
 } from "../consts/aiChat/memory";
-import { assertLocalTimestamp, invalidInput, parseJsonInput } from "./inputValidation";
+import { assertLocalTimestamp, invalidInput, isValidLocalTimestamp, parseJsonInput } from "./inputValidation";
 import { hasExactKeys, hasOnlyKeys, isPlainRecord } from "./record";
 import type {
   AiMemorySnapshot,
@@ -147,9 +147,7 @@ function validateBufferedMessage(value: unknown, source: string, index: number):
   if (speakerError !== null) failField(source, `$.buffer[${index}]`, speakerError);
   if (value.replyTo !== undefined) validateReplyReference(value.replyTo, source, index);
   if (value.pendingImage !== undefined) validatePendingBotImage(value.pendingImage, source, index);
-  try {
-    assertLocalTimestamp(value.at, source, "");
-  } catch {
+  if (!isValidLocalTimestamp(value.at)) {
     assertLocalTimestamp(value.at, source, `$.buffer[${index}].at`);
   }
 }

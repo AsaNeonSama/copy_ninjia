@@ -13,12 +13,11 @@ import {
   OPENAI_REQUEST_TIMEOUTS_MS,
 } from "../../../consts/aiChat/openai";
 import { runWithTimeoutSignal } from "../../../libs/abortSignal";
-import { classifyAiTextFailure, finalizeAiTextResult } from "../ai/utils/textResult";
+import { settleAiProviderTextResult } from "../ai/utils/textResult";
 import { handleProviderRequestError } from "../ai/utils/mediaSupportError";
 import {
   abnormalResponseDiagnostic,
   countWebSearchCalls,
-  isTruncatedByTokenLimit,
   normalizedFinishReason,
   openAiFinishDetails,
   responseOutputText,
@@ -103,7 +102,7 @@ export async function requestOpenAiResult({
     });
   }
 
-  if (isTruncatedByTokenLimit(response)) {
+  if (response.incomplete_details?.reason === "max_output_tokens") {
     logger.error("OpenAI API response was truncated by max_output_tokens.", {
       errorLabel,
       hasPartialText: responseOutputText(response).length > 0,
@@ -166,8 +165,11 @@ export async function requestOpenAiTextResult({
     errorLabel,
     signal,
   });
-  if (signal?.aborted === true) return { ok: false, retryable: false };
-  if (!result.ok) return classifyAiTextFailure(result.failureKind, capability);
-  const text: string = normalize(responseOutputText(result.response));
-  return finalizeAiTextResult(text);
+  return settleAiProviderTextResult({
+    result,
+    capability,
+    extractText: (okResult: Extract<OpenAiRequestResult, { readonly ok: true }>): string => responseOutputText(okResult.response),
+    normalize,
+    signal,
+  });
 }

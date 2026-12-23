@@ -14,7 +14,7 @@ import {
   commitReferencedAdWarning,
   referencedAdWarningWindow,
   sendingReferencedAdWarningState,
-} from "../../../states/adReferenceWarning";
+} from "../../../states/adDetect";
 import type {
   ReferencedAdWarningState,
   ReferencedAdWarningWindow,
@@ -136,9 +136,4 @@ export function sweepReferencedAdWarnings(now: number): void {
       referencedAdWarningStates.delete(key);
     }
   });
-}
-
-/** Worker 停止时清空全部引用类广告警告状态；attempt 序号不得回退。 */
-export function resetReferencedAdWarnings(): void {
-  referencedAdWarningStates.clear();
 }

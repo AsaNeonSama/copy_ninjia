@@ -4,9 +4,11 @@ import {
   classifyMiniAppAuthError,
   isSuppressedStaleMiniAppAuthError,
 } from "../api/authError";
-import { fetchMiniAppMood } from "../api/mood";
-import { switchMiniAppMood } from "../api/moodSwitch";
-import { fetchMiniAppStatus } from "../api/status";
+import {
+  fetchMiniAppMood,
+  fetchMiniAppStatus,
+  switchMiniAppMood,
+} from "../api/status";
 import {
   MINI_APP_STATUS_POLL_INTERVAL_MS,
   MINI_APP_STATUS_SNAPSHOT_HOLD_AFTER_TOGGLE_MS,

@@ -6,18 +6,16 @@ import {
   clearTemporaryAdBypassActivity,
   hasActiveTemporaryAdBypassAt,
   recordTemporaryAdBypassActivity,
+  recordTemporaryAdBypassActivityForEntry,
 } from "../infra/identityPolicy/temporaryAdBypass";
+import type { RecordedTemporaryAdBypassResult } from "../infra/identityPolicy/temporaryAdBypass";
 import {
   isWhitelisted,
   promoteAdBypassWhitelistMembership,
 } from "../infra/identityPolicy/whitelist";
 import { logger } from "../infra/logger";
-import { resolveLocalDayIndices } from "../libs/time";
 import { messageIdentityMetadata } from "../users/identityMetadata";
-import {
-  isTemporaryAdBypassActive,
-  shouldPromoteToPermanentBypass,
-} from "../states/temporaryAdBypass";
+import { shouldPromoteToPermanentBypass } from "../states/temporaryAdBypass";
 import { clearIdentityAdDetection } from "./workerBridge/controller";
 import type { AdDetectionMessageContext } from
   "../types/antiRaid/adDetect";
@@ -36,26 +34,31 @@ import type { TemporaryAdBypassActivity } from
  * @returns 本条发言是否计入了累计。
  */
 export function recordEligibleTemporaryAdBypassActivity(
-  {
+  context: AdDetectionMessageContext
+): boolean {
+  const {
     message,
     now,
     senderId,
     senderChat,
-  }: AdDetectionMessageContext
-): boolean {
-  if (isWhitelisted(senderId)) return false;
-  const wasActive: boolean = hasActiveTemporaryAdBypassAt(senderId, now);
-  const activity: Readonly<TemporaryAdBypassActivity> | undefined =
-    recordTemporaryAdBypassActivity(senderId, now);
-  if (activity === undefined) return false;
-  if (
-    !wasActive &&
-    activity.adBypass &&
-    isTemporaryAdBypassActive(
-      activity,
-      resolveLocalDayIndices(now, activity.countedAt, activity.qualifiedAt)
-    )
-  ) {
+    policyEntry,
+  }: AdDetectionMessageContext = context;
+  let activity: Readonly<TemporaryAdBypassActivity> | undefined;
+  let wasActive: boolean;
+  if (policyEntry !== undefined) {
+    const recorded: RecordedTemporaryAdBypassResult | undefined =
+      recordTemporaryAdBypassActivityForEntry(senderId, policyEntry, now);
+    if (recorded === undefined) return false;
+    activity = recorded.activity;
+    wasActive = recorded.wasActive;
+  } else {
+    if (isWhitelisted(senderId)) return false;
+    wasActive = hasActiveTemporaryAdBypassAt(senderId, now);
+    activity = recordTemporaryAdBypassActivity(senderId, now);
+    if (activity === undefined) return false;
+  }
+  if (!wasActive && activity.adBypass) {
+    // 推进后的当前时刻记录若 adBypass 为 true，必然已在当期保留窗口内。
     // 仅在首次达到免检条件时通知 Worker 清理该身份的在途广告检测状态。
     clearIdentityAdDetection(senderId);
   }
@@ -72,6 +75,9 @@ export function recordEligibleTemporaryAdBypassActivity(
         { senderId }
       );
     }
+    context.resolvedSenderStatus = "allowed";
+    return true;
   }
+  context.resolvedSenderStatus = activity.adBypass ? "allowed" : "none";
   return true;
 }

@@ -104,7 +104,7 @@ async function installBunGuard(binRoot: string, requiredBunVersion: string): Pro
     "  exit 0",
     "fi",
     "if [[ \"$inline_source\" == *\"loadInstallerBotConfig\"* ]]; then",
-    "  exec \"$REAL_BUN_PATH\" -e 'const runtime = await import(Bun.argv[1]); const config = await runtime.loadInstallerBotConfig(\"config/static/bot.json\"); console.log(config.atmosphere ?? \"\"); console.log(config.timeZone); console.log(config.logLevel);' \"$FAKE_INSTALL_RUNTIME_MODULE\"",
+    "  exec \"$REAL_BUN_PATH\" -e 'const runtime = await import(Bun.argv[1]); const config = await runtime.loadInstallerBotConfig(\"config/static/bot.json\"); console.log(config.atmosphere ?? \"\"); console.log(config.timeZone); console.log(config.logLevel); console.log(runtime.TELEGRAM_BOT_TOKEN_PLACEHOLDER);' \"$FAKE_INSTALL_RUNTIME_MODULE\"",
     "fi",
     "if [[ \"$inline_source\" == *\"carryOverMiniAppConfig\"* ]]; then",
     "  exec \"$REAL_BUN_PATH\" -e 'const runtime = await import(Bun.argv[1]); await runtime.carryOverMiniAppConfig(Bun.argv[2], Bun.argv[3]);' \"$FAKE_INSTALL_RUNTIME_MODULE\" \"${3:?}\" \"${4:?}\"",

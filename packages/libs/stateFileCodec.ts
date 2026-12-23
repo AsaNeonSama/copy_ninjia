@@ -1,7 +1,11 @@
 import { hasOnlyKeys, isPlainRecord } from "./record";
 import { isTelegramGroupChatId } from "./telegramId";
 import { decodeCachedUser } from "./cachedUserCodec";
-import { invalidInput, optionalTimestampField } from "./inputValidation";
+import {
+  childInputFieldContext,
+  invalidInput,
+  optionalTimestampField,
+} from "./inputValidation";
 import type { InputFieldContext } from "./inputValidation";
 import type { TtsDailyUsage } from "../types/aiChat/voiceMessage";
 import type {
@@ -15,16 +19,6 @@ import type {
  * unknown 逐项收窄，未知字段、类型错误和跨字段不变量冲突经 invalidInput 拒绝整个
  * 文件，报错只含文件路径、字段路径与期望形态。
  */
-
-/**
- * 子字段的解码上下文。
- * @param context 父级对象的输入上下文。
- * @param key 子字段属性名。
- * @returns 指向 `<path>.<key>` 的子字段输入上下文。
- */
-function at(context: InputFieldContext, key: string): InputFieldContext {
-  return { source: context.source, path: `${context.path}.${key}` };
-}
 
 /**
  * 校验未知值为非数组普通对象。
@@ -99,8 +93,8 @@ function globalCopy(value: unknown, context: InputFieldContext): DecodedGlobalCo
   }
   return {
     lastCopyTime,
-    copiedUser: decodeCachedUser(raw.copiedUser, at(context, "copiedUser")),
-    copyMode: copyMode(raw.copyMode, at(context, "copyMode")),
+    copiedUser: decodeCachedUser(raw.copiedUser, childInputFieldContext(context, "copiedUser")),
+    copyMode: copyMode(raw.copyMode, childInputFieldContext(context, "copyMode")),
     copyChatId: raw.copyChatId,
   };
 }
@@ -147,7 +141,7 @@ export function decodeGlobalStateFile(value: unknown, source: string): DecodedGl
   knownKeys(raw, ["copy", "ttsUsage"], context);
   requiredKey(raw, "copy", context);
   return {
-    copy: globalCopy(raw.copy, at(context, "copy")),
-    ttsUsage: globalTtsUsage(raw.ttsUsage, at(context, "ttsUsage")),
+    copy: globalCopy(raw.copy, childInputFieldContext(context, "copy")),
+    ttsUsage: globalTtsUsage(raw.ttsUsage, childInputFieldContext(context, "ttsUsage")),
   };
 }

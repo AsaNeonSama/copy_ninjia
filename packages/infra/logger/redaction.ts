@@ -3,6 +3,7 @@ import {
   LOGGER_HTTP_URL_PATTERN,
   LOGGER_SENSITIVE_FIELD_MAX_LENGTH,
   LOGGER_SENSITIVE_FIELD_MIN_LENGTH,
+  LOGGER_SENSITIVE_FIELD_NAME_SET,
   LOGGER_UNSERIALIZABLE_VALUE,
 } from "../../consts/logger";
 import { REDACTED_SECRET } from "../../consts/redaction";
@@ -10,47 +11,14 @@ import { redactSecretsInText, redactUrlForLog } from "../../libs/redaction";
 import type { LogRedactionReplacer } from "../../types/logger";
 
 /**
- * 判断一个 JSON 字段名是否直接承载凭据。
- *
- * 不依赖配置值级替换，先按 `LOGGER_SENSITIVE_FIELD_MIN_LENGTH` / `LOGGER_SENSITIVE_FIELD_MAX_LENGTH`
- * 剪枝，再按字段名精确匹配（大小写不敏感），覆盖 SDK 错误对象附带的上游响应头（如 `set-cookie`）；
- * `output_tokens`、request id 等诊断字段不匹配。
- *
- * @param key 待判断的 JSON 属性名或 HTTP 头字段名。
- * @returns 命中敏感凭据字段名列表时返回 `true`，否则返回 `false`。
+ * 按统一清单匹配直接承载凭据的 JSON 属性名或 HTTP 头名，大小写无关。
+ * @param key 待判断的字段名。
+ * @returns 命中敏感字段名时返回 true。
  */
 function isSensitiveLogField(key: string): boolean {
-  if (
-    key.length < LOGGER_SENSITIVE_FIELD_MIN_LENGTH ||
-    key.length > LOGGER_SENSITIVE_FIELD_MAX_LENGTH
-  ) return false;
-  switch (key.toLowerCase()) {
-    case "authorization":
-    case "proxy-authorization":
-    case "cookie":
-    case "set-cookie":
-    case "x-api-key":
-    case "x-goog-api-key":
-    case "api-key":
-    case "apikey":
-    case "api_key":
-    case "token":
-    case "access-token":
-    case "access_token":
-    case "accesstoken":
-    case "refresh-token":
-    case "refresh_token":
-    case "refreshtoken":
-    case "client-secret":
-    case "client_secret":
-    case "clientsecret":
-    case "password":
-    case "passwd":
-    case "secret":
-      return true;
-    default:
-      return false;
-  }
+  return key.length >= LOGGER_SENSITIVE_FIELD_MIN_LENGTH &&
+    key.length <= LOGGER_SENSITIVE_FIELD_MAX_LENGTH &&
+    LOGGER_SENSITIVE_FIELD_NAME_SET.has(key.toLowerCase());
 }
 
 /**

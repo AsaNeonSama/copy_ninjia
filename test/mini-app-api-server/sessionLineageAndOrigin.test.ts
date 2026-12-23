@@ -52,10 +52,12 @@ const { stopMiniAppServer } = await import("../../packages/mini-app-api-server")
 const { issueMiniAppAuthSession } = await import(
   "../../packages/mini-app-api-server/auth/sessionLifecycle"
 );
-const {
-  commitMiniAppSessionAccess,
-  lookupMiniAppSessionState,
-} = await import("../../packages/mini-app-api-server/auth/session");
+const { commitMiniAppSessionAccess } = await import(
+  "../../packages/mini-app-api-server/auth/sessionCommit"
+);
+const { lookupMiniAppSessionState } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLookup"
+);
 const {
   buildMiniAppEnvelopeAad,
   decryptMiniAppText,

@@ -363,24 +363,6 @@ export function scheduleInitialMiniAppGalleryCachePrune(nowMs: number): void {
 }
 
 /**
- * 在串行维护队列中入队一次显式过期清扫并等待该次清扫落定。
- *
- * @param nowMs 判定 7 天过期的本机毫秒时间戳
- */
-export async function enqueueGalleryCacheStoragePrune(
-  nowMs: number
-): Promise<void> {
-  const state: MiniAppGalleryCacheMaintenanceState =
-    ensureGalleryCacheMaintenanceState();
-  const deferred: PromiseWithResolvers<void> = Promise.withResolvers<void>();
-  state.pendingPrunes.push({
-    nowMs,
-    resolve: deferred.resolve,
-  });
-  await deferred.promise;
-}
-
-/**
  * 标记虚拟缓存键在当前维护周期内正在被写入，防止在途过期清扫误删并发回写的新条目。
  *
  * @param cacheUrl 标准化虚拟缓存键 URL

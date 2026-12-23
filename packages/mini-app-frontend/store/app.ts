@@ -18,6 +18,7 @@ import {
   clearMiniAppSessionToken,
   readMiniAppSessionExpiresAt,
 } from "../libs/credentials";
+import { clearMemoryAndPinnedGalleryCache } from "../libs/galleryImageMemoryCache";
 import { errorMessage } from "../libs/errorMessage";
 import type { MiniAppAccessDiagnostics } from "../types/miniApp/auth";
 import type { TelegramWebApp, TelegramWindow } from "../types/miniApp/host";
@@ -222,6 +223,7 @@ export const useMiniAppStore: UseBoundStore<StoreApi<MiniAppUiStoreState>> =
       const clearActiveSessionState = (): void => {
         clearSessionTimer();
         clearMiniAppSessionToken();
+        clearMemoryAndPinnedGalleryCache();
         get().resolveConfirm(false);
       };
 

@@ -13,18 +13,6 @@ import { resolveVisibleIdentity, visibleSenderChat } from "./visibleSender";
  */
 
 /**
- * 解析消息发送者的 `CachedUser` 身份：
- * - 若消息带有可见频道或群组会话身份（`sender_chat` 或 `channel_post` 的 `chat`），返回频道身份；
- * - 否则若存在真实用户 `from`，返回用户身份。
- * 供 `@username` 缓存刷新、被回复消息目标解析及中文动作命令发起人提取共用。
- * @param message 待解析发送者身份的 Telegram 消息。
- * @returns 解析出的用户或频道身份；消息无可用发送者信息时返回 undefined。
- */
-export function resolveSenderIdentity(message: Message): CachedUser | undefined {
-  return resolveVisibleIdentity(message);
-}
-
-/**
  * 删除正向用户名映射，并在反向索引仍指向该用户名时同步删除两张按 ID 索引的表。
  * `senderUsernameCache` 与 `identityById` 键集恒等，必须在同一分支内一并摘除。
  * @param username 待摘除的小写用户名键（不带 `@`）。
@@ -99,7 +87,7 @@ export function cacheSender(message: Message): number | undefined {
   if (username === undefined && cached === undefined) {
     return identityId;
   }
-  // 逐字段比对现值，资料未变时不分配临时对象；比对字段与 resolveSenderIdentity 的两种形态保持一致。
+  // 逐字段比对现值，资料未变时不分配临时对象；比对字段与 resolveVisibleIdentity 的两种形态保持一致。
   if (senderChat !== undefined) {
     const title: string | undefined = "title" in senderChat
       ? senderChat.title
@@ -125,8 +113,8 @@ export function cacheSender(message: Message): number | undefined {
     return identityId;
   }
 
-  // 仅当资料变化或首次缓存时才经 resolveSenderIdentity 构造对象并写入。
-  const identity: CachedUser | undefined = resolveSenderIdentity(message);
+  // 仅当资料变化或首次缓存时才经 resolveVisibleIdentity 构造对象并写入。
+  const identity: CachedUser | undefined = resolveVisibleIdentity(message);
   if (identity !== undefined) updateCachedIdentity(identity);
   return identityId;
 }
@@ -140,7 +128,7 @@ export function cacheSender(message: Message): number | undefined {
 export function resolveReplyTarget(message: Message): CachedUser | undefined {
   const repliedMessage: Message | undefined = explicitReplyTo(message);
   if (!repliedMessage) return undefined;
-  return resolveSenderIdentity(repliedMessage);
+  return resolveVisibleIdentity(repliedMessage);
 }
 
 /**
@@ -171,9 +159,10 @@ export function resolveUsernameTarget(username: string): CachedUser | undefined 
  * @returns 缓存命中且双向一致时返回完整缓存身份，否则返回仅含 id（及负数 isChannel）的最小身份。
  */
 export function resolveIdTarget(targetId: number): CachedUser {
-  const minimalIdentity: CachedUser = targetId < 0 ? { id: targetId, isChannel: true } : { id: targetId };
   const normalizedUsername: string | undefined = senderUsernameCache.get(targetId);
-  if (normalizedUsername === undefined) return minimalIdentity;
-  const identity: CachedUser | undefined = userCache.get(normalizedUsername);
-  return identity?.id === targetId ? identity : minimalIdentity;
+  if (normalizedUsername !== undefined) {
+    const identity: CachedUser | undefined = userCache.get(normalizedUsername);
+    if (identity?.id === targetId) return identity;
+  }
+  return targetId < 0 ? { id: targetId, isChannel: true } : { id: targetId };
 }

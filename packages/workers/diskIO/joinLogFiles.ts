@@ -51,18 +51,20 @@ import { armDiskIOFlushTimer, cancelDiskIOFlushTimer } from "./timedFlush";
 /**
  * 确保当日入群日志清理已完成；跨日时先刷出待写缓冲并在无保留期内失败键时清理过期日文件。
  * @param today 当前配置时区的 `YYYY-MM-DD` 日期键。
+ * @returns 本次实际执行了缓冲刷盘时返回失败的 `chatId:day` 键集合，已准备就绪无需刷盘时返回 null。
  */
-async function ensureCurrentDayPrepared(today: string): Promise<void> {
-  if (joinLogCleanupDay.current === today) return;
-  const failedKeys: ReadonlySet<string> = await flushJoinLogEntries();
+async function ensureCurrentDayPrepared(today: string): Promise<ReadonlySet<string> | null> {
+  if (joinLogCleanupDay.current === today) return null;
+  const failedKeys: ReadonlySet<string> = await flushJoinLogEntries(today);
   if (failedKeys.size > 0) {
     const retainedDays: ReadonlySet<string> =
       retainedJoinLogDayKeys(today);
     for (const key of failedKeys) {
-      if (!retainedDays.has(dayOfFileKey(key))) return;
+      if (!retainedDays.has(dayOfFileKey(key))) return failedKeys;
     }
   }
   await cleanupExpiredJoinLogDays(today);
+  return failedKeys;
 }
 
 /**
@@ -94,17 +96,17 @@ function publishJoinLogPersisted(): void {
 }
 
 /**
- * 按 `chatId:day` 分组刷出缓冲中的入群事实；日期晚于当前自然日的条目与写失败分组留回缓冲重排，
+ * 按 `chatId:day` 分组刷出缓冲中的入群事实；日期晚于当前自然日（`today`）的条目与写失败分组留回缓冲重排，
  * 并发送 `joinLogPersisted` 回执。
+ * @param today 本次刷盘判定超前条目的配置时区 `YYYY-MM-DD` 日期键，缺省为当前时刻。
  * @returns 本次写盘失败的 `chatId:day` 键集合。
  */
-async function flushJoinLogEntries(): Promise<ReadonlySet<string>> {
+async function flushJoinLogEntries(today: string = getDateKey()): Promise<ReadonlySet<string>> {
   cancelDiskIOFlushTimer(joinLogBuffer);
   if (joinLogBuffer.entries.length === 0) {
     publishJoinLogPersisted();
     return new Set<string>();
   }
-  const today: string = getDateKey();
   const entries: BufferedJoinLogEntry[] = joinLogBuffer.entries;
   joinLogBuffer.entries = [];
   let aheadEntries: BufferedJoinLogEntry[] | null = null;
@@ -176,6 +178,9 @@ export function handleJoinLogDeleteMessage(msg: JoinLogDeleteDiskMessage): void 
   joinLogBuffer.entries = joinLogBuffer.entries.filter(
     (entry: BufferedJoinLogEntry): boolean => entry.chatId !== msg.chatId
   );
+  if (joinLogBuffer.entries.length === 0) {
+    cancelDiskIOFlushTimer(joinLogBuffer);
+  }
   joinLogDeletions.add(msg.chatId);
   purgeChatJoinLogFiles(msg.chatId);
   syncJoinLogDeletionRetryTimer();
@@ -237,7 +242,8 @@ export async function handleJoinLogMessage(
 }
 
 /**
- * 刷出待写缓冲后，读取指定群在 `[since, now]` 滚动窗口（跨度不超过 `DAY_MS`）内每名用户的最新入群记录并按入群时间升序返回。
+ * 刷出待写缓冲后，读取指定群在 `[since, now]` 滚动窗口（跨度不超过 `DAY_MS`）内每名用户的最新入群记录
+ * （包含因本机时钟落后跨午夜而留存于内存缓冲中的超前日期条目），并按入群时间升序返回。
  * @param request 包含目标群 ID 与滚动时间窗口边界的读取请求。
  * @returns 窗口内按 `joinedAt` 升序排列的去重入群记录列表。
  */
@@ -254,8 +260,8 @@ export async function readJoinLog(
     throw new RangeError("Join log read window must be a safe rolling interval of at most 24 hours.");
   }
   const today: string = getDateKey();
-  await ensureCurrentDayPrepared(today);
-  const failedKeys: ReadonlySet<string> = await flushJoinLogEntries();
+  const preparedFailedKeys: ReadonlySet<string> | null = await ensureCurrentDayPrepared(today);
+  const failedKeys: ReadonlySet<string> = preparedFailedKeys ?? await flushJoinLogEntries(today);
 
   const lastDay: string = getDateKey(request.now);
   const requestedDays: string[] = [];
@@ -291,6 +297,19 @@ export async function readJoinLog(
       if (current === undefined || record.joinedAt > current.joinedAt) {
         latestByUser.set(record.userId, record);
       }
+    }
+  }
+  // 合并因本机时钟落后跨午夜而留在内存缓冲中的超前日期条目（entry.day > today）。
+  for (const entry of joinLogBuffer.entries) {
+    if (entry.chatId !== request.chatId || entry.day <= today) continue;
+    const record: JoinLogRecord = entry.record;
+    if (record.joinedAt < request.since || record.joinedAt > request.now) {
+      continue;
+    }
+    const current: JoinLogRecord | undefined =
+      latestByUser.get(record.userId);
+    if (current === undefined || record.joinedAt > current.joinedAt) {
+      latestByUser.set(record.userId, record);
     }
   }
   const records: JoinLogRecord[] = [...latestByUser.values()];

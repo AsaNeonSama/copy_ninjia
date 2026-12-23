@@ -19,14 +19,23 @@ export function handleAdopt(
   event: Extract<LockdownMachineEvent, { type: "adopt" }>
 ): LockdownTransition {
   if (state !== undefined) return { next: state, effects: NO_LOCKDOWN_EFFECTS };
-  // 接管方只认落盘下来的 announced 与 messageId：落盘记为未公告且锁定仍要继续时
-  // 补一次公告；RESTORING 阶段不补公告。
-  const announceOnAdopt: boolean = !event.announced && event.phase !== "restoring";
-  const announcement: LockdownAnnouncement = {
-    announced: event.announced,
-    announcementPending: announceOnAdopt,
-    announcementMessageId: event.announcementMessageId,
-  };
+  // 接管方只认落盘下来的 announced 与 messageId 配对：仅两者同时成立视作已公告；
+  // 落盘记为未公告且锁定仍要继续时补一次公告，RESTORING 阶段不补公告。
+  const announcedMessageId: number | undefined =
+    event.announced ? event.announcementMessageId : undefined;
+  const announceOnAdopt: boolean =
+    announcedMessageId === undefined && event.phase !== "restoring";
+  const announcement: LockdownAnnouncement = announcedMessageId !== undefined
+    ? {
+      announced: true,
+      announcementPending: false,
+      announcementMessageId: announcedMessageId,
+    }
+    : {
+      announced: false,
+      announcementPending: announceOnAdopt,
+      announcementMessageId: undefined,
+    };
   const announceEffects: LockdownEffect[] = announceOnAdopt
     ? [{ kind: "beginLockdownAnnouncement" }]
     : [];

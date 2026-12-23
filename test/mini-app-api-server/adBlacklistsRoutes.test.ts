@@ -126,7 +126,7 @@ mock.module("../../packages/infra/diskIO", () =>
 
 const {
   adPackBlacklistCache,
-  resetAdPackBlacklistCache,
+  resetAdPackBlacklistCacheForTest,
 } = await import("../../packages/cache/main/adPackBlacklist");
 const { diskIORuntime } = await import("../../packages/cache/main/diskIO");
 const { miniAppAuthSessions } = await import("../../packages/cache/main/miniApp");
@@ -186,7 +186,7 @@ beforeEach((): void => {
   acknowledgeOnFlush = true;
   failPageReadOnce = false;
   diskIORuntime.fatalSignaled = false;
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
   adoptStickerConfig(null);
 });
 
@@ -200,7 +200,7 @@ afterEach(async (): Promise<void> => {
   acknowledgeOnFlush = true;
   failPageReadOnce = false;
   diskIORuntime.fatalSignaled = false;
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
   adoptStickerConfig(savedStickerConfig);
   miniAppAuthSessions.clear();
 });

@@ -11,8 +11,13 @@ import type {
   FlipFollowScrollResolver,
 } from "../components/animations/flipCollapse";
 import { LoadingDotsWave } from "../components/animations/LoadingDotsWave";
-import { useClosingSnapshot } from "../components/animations/useDelayedUnmount";
+import {
+  useClosingSnapshot,
+  useDelayedUnmount,
+} from "../components/animations/useDelayedUnmount";
+import type { DelayedUnmountState } from "../components/animations/useDelayedUnmount";
 import { TotpSkeleton } from "../components/skeletons/TotpSkeleton";
+import { MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS } from "../consts/miniApp/animation";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
 import { useComponentStore } from "../libs/componentStore";
@@ -91,8 +96,10 @@ export function TotpPage({
     startSetupBusy,
     !setupOpen
   );
-  const displaySetupData: Readonly<MiniAppTotpSetupResponse> | null =
-    useClosingSnapshot(setupData, setupOpen);
+  const {
+    displayValue: displaySetupData,
+  }: Readonly<DelayedUnmountState<Readonly<MiniAppTotpSetupResponse>>> =
+    useDelayedUnmount(setupData, MINI_APP_FLIP_COLLAPSE_CONTENT_RETAIN_MS);
   const displayCodeInput: string = useClosingSnapshot(codeInput, setupOpen);
   const displayVerifyBusy: boolean = useClosingSnapshot(verifyBusy, setupOpen);
   const qrSvgHtml: string = displaySetupData?.qrSvg ?? "";
@@ -197,66 +204,68 @@ export function TotpPage({
             fadeInner
             resolveFollowScroll={resolveSetupFollowScroll}
           >
-            <form
-              className="totp-setup-panel"
-              onSubmit={(e: React.SyntheticEvent<HTMLFormElement>): void => {
-                e.preventDefault();
-                void verifyEnable();
-              }}
-            >
-              <div className="stat-sub">{t.totp.qrGuideText}</div>
-              <div
-                className="totp-qr-box"
-                dangerouslySetInnerHTML={qrInnerHtml}
-              />
-              <div className="totp-secret-line">
-                <span>{t.totp.secretLabel}</span>
-                <code>{displaySetupData?.secret ?? ""}</code>
-              </div>
-              <div className="totp-verify-stack">
-                <input
-                  type="text"
-                  className="totp-verify-input"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder={t.totp.codePlaceholder}
-                  value={displayCodeInput}
-                  disabled={displayVerifyBusy || busy}
-                  tabIndex={setupOpen ? 0 : -1}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>): void => {
-                    const rawVal: string = readEventTargetValue(e);
-                    setCodeInput(rawVal.replace(/\D+/gu, "").slice(0, 6));
-                  }}
+            {displaySetupData !== null ? (
+              <form
+                className="totp-setup-panel"
+                onSubmit={(e: React.SyntheticEvent<HTMLFormElement>): void => {
+                  e.preventDefault();
+                  void verifyEnable();
+                }}
+              >
+                <div className="stat-sub">{t.totp.qrGuideText}</div>
+                <div
+                  className="totp-qr-box"
+                  dangerouslySetInnerHTML={qrInnerHtml}
                 />
-                <div className="totp-verify-actions">
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={displayVerifyBusy || busy}
-                    tabIndex={setupOpen ? 0 : -1}
-                    onClick={cancelSetup}
-                  >
-                    {t.totp.cancelSetupButton}
-                  </button>
-                  <button
-                    type="submit"
-                    className={`btn primary icon-btn totp-verify-submit ${displayVerifyBusy ? "is-loading" : ""}`}
-                    disabled={displayVerifyBusy || busy}
-                    aria-busy={displayVerifyBusy}
-                    tabIndex={setupOpen ? 0 : -1}
-                  >
-                    {displayVerifyBusy ? (
-                      <LoadingDotsWave />
-                    ) : (
-                      <Fragment>
-                        <LockSvgIcon size={14} />
-                        <span>{t.totp.verifyEnableButton}</span>
-                      </Fragment>
-                    )}
-                  </button>
+                <div className="totp-secret-line">
+                  <span>{t.totp.secretLabel}</span>
+                  <code>{displaySetupData.secret}</code>
                 </div>
-              </div>
-            </form>
+                <div className="totp-verify-stack">
+                  <input
+                    type="text"
+                    className="totp-verify-input"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder={t.totp.codePlaceholder}
+                    value={displayCodeInput}
+                    disabled={displayVerifyBusy || busy}
+                    tabIndex={setupOpen ? 0 : -1}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>): void => {
+                      const rawVal: string = readEventTargetValue(e);
+                      setCodeInput(rawVal.replace(/\D+/gu, "").slice(0, 6));
+                    }}
+                  />
+                  <div className="totp-verify-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={displayVerifyBusy || busy}
+                      tabIndex={setupOpen ? 0 : -1}
+                      onClick={cancelSetup}
+                    >
+                      {t.totp.cancelSetupButton}
+                    </button>
+                    <button
+                      type="submit"
+                      className={`btn primary icon-btn totp-verify-submit ${displayVerifyBusy ? "is-loading" : ""}`}
+                      disabled={displayVerifyBusy || busy}
+                      aria-busy={displayVerifyBusy}
+                      tabIndex={setupOpen ? 0 : -1}
+                    >
+                      {displayVerifyBusy ? (
+                        <LoadingDotsWave />
+                      ) : (
+                        <Fragment>
+                          <LockSvgIcon size={14} />
+                          <span>{t.totp.verifyEnableButton}</span>
+                        </Fragment>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : null}
           </CollapseGrid>
         </div>
       )}

@@ -209,11 +209,10 @@ function handleAbuseMark(userId: number): void {
  * @param finalText 模型最终轮输出的正文文本
  */
 function sendFallbackText(toolset: ReplyToolset, request: ReplyRoundRequest, finalText: string): void {
-  const result: string = toolset.execute(
-    SEND_MESSAGE_TOOL,
-    JSON.stringify({ text: finalText, reply_to_trigger: !request.isRandomTrigger })
-  );
-  const error: string | null = parseToolResult(result).error;
+  const argsJson: string = JSON.stringify({ text: finalText, reply_to_trigger: !request.isRandomTrigger });
+  const error: string | null = toolset.executeOutcome !== undefined
+    ? toolset.executeOutcome(SEND_MESSAGE_TOOL, argsJson).error
+    : parseToolResult(toolset.execute(SEND_MESSAGE_TOOL, argsJson)).error;
   if (error !== null) logger.error("AI reply fallback send failed.", { chatId: request.chatId, error });
 }
 
@@ -258,13 +257,12 @@ export function startReplyRound(
   const generation: number = request.generation ?? cachedReplyGeneration(chatId);
   if (!isCachedReplyGenerationCurrent(chatId, generation)) return false;
 
-  const mediaToolsAllowed: boolean = imageGenerationRequested &&
-    !isRandomTrigger &&
+  const isDirectTrigger: boolean = !isRandomTrigger &&
     (mediaComment === undefined || mediaComment.directTriggerReason !== undefined);
-  const directInvokerId: number | undefined =
-    !isRandomTrigger && (mediaComment === undefined || mediaComment.directTriggerReason !== undefined)
-      ? triggerSenderId
-      : undefined;
+  const mediaToolsAllowed: boolean = imageGenerationRequested && isDirectTrigger;
+  const directInvokerId: number | undefined = isDirectTrigger
+    ? triggerSenderId
+    : undefined;
 
   const selfInfo: AiBotInfo | null = botInfoState.current;
   if (!selfInfo) return false;

@@ -58,7 +58,7 @@ export function messageFixture(
  * 频道马甲 / 匿名管理员皮套发的那条消息：只有 `sender_chat`，没有 `from`。
  *
  * 与 `messageFixture` 配对使用，两种身份形态混着到达同一个调用点；两种形态在
- * `users/senderIdentity.ts` 的 `resolveSenderIdentity` 里各产出一个 `CachedUser`
+ * `users/visibleSender.ts` 的 `resolveVisibleIdentity` 里各产出一个 `CachedUser`
  * shape。`index` 区分不同频道。
  *
  * @param index 频道序号

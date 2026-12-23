@@ -43,6 +43,12 @@ export interface LocalDayIndices {
   readonly qualifiedDay: number | null;
 }
 
+/**
+ * `resolveLocalDayRelation` 返回的零分配 SMI 自然日关系枚举：
+ * `0` 同日、`1` 当前日早于基准日、`2` 次日且基准日已达标、`3` 已失效/断档。
+ */
+export type LocalDayRelation = 0 | 1 | 2 | 3;
+
 /** 供模型请求使用的同一时刻的 UTC 时间、配置时区名与本地化描述。 */
 export interface CurrentTimeResult {
   readonly iso: string;

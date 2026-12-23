@@ -19,6 +19,8 @@ export interface CustomScrollbarTrackNode {
   readonly style?: Record<string, string>;
   /** 读取轨道当前视口矩形。 */
   readonly getBoundingClientRect?: () => CustomScrollbarRect;
+  /** 判定轨道当前是否持有指定指针 ID 的捕获权。 */
+  readonly hasPointerCapture?: (pointerId: number) => boolean;
   /** 捕获指定指针 ID。 */
   readonly setPointerCapture?: (pointerId: number) => void;
   /** 释放已捕获指针 ID。 */
@@ -266,12 +268,17 @@ export function engageScrollbarDragCapture(
   thumb: CustomScrollbarThumbNode | null,
   pointerId: number
 ): void {
-  track?.setPointerCapture?.(pointerId);
+  try {
+    track?.setPointerCapture?.(pointerId);
+  } catch (_error: unknown) {
+    // 指针已结束或目标节点失效时忽略 DOMException，保持拖拽清理流程可控。
+  }
   thumb?.classList?.add?.("dragging");
 }
 
 /**
- * 释放自定义滚动条的指针捕获并移除滑块节点上的 `.dragging` 强调类。
+ * 释放自定义滚动条的指针捕获并移除滑块节点上的 `.dragging` 强调类；
+ * 释放前先校验 `hasPointerCapture` 并隔离浏览器隐式失焦抛出的 `NotFoundError`。
  *
  * @param track 轨道节点
  * @param thumb 滑块节点
@@ -282,6 +289,15 @@ export function releaseScrollbarDragCapture(
   thumb: CustomScrollbarThumbNode | null,
   pointerId: number
 ): void {
-  track?.releasePointerCapture?.(pointerId);
+  try {
+    const canRelease: boolean =
+      track?.hasPointerCapture === undefined ||
+      track.hasPointerCapture(pointerId);
+    if (canRelease) {
+      track?.releasePointerCapture?.(pointerId);
+    }
+  } catch (_error: unknown) {
+    // 指针捕获已被浏览器隐式释放时忽略异常，继续清理拖拽态。
+  }
   thumb?.classList?.remove?.("dragging");
 }

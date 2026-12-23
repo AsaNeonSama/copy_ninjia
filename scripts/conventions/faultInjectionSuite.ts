@@ -36,6 +36,8 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/aiChat/voiceSynthesis.test.ts",
   "test/aiChat/webDigest.test.ts",
   "test/antiRaid/adBlacklistPersistence.test.ts",
+  "test/antiRaid/blocklistDelivery.test.ts",
+  "test/antiRaid/blocklistGuard.test.ts",
   "test/antiRaid/durableDeliveryFailure.test.ts",
   "test/antiRaid/durableDrainBudget.test.ts",
   "test/antiRaid/lockdownMirrorIteration.test.ts",
@@ -149,6 +151,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/libs/sleep.test.ts",
   "test/libs/supervisedWorker.test.ts",
   "test/libs/workerDuplex.test.ts",
+  "test/mini-app-api-server/adBlacklistsRoutes.test.ts",
   "test/mini-app-api-server/persistenceAndRestartFaults.test.ts",
   "test/mini-app-api-server/totpStorageConcurrency.test.ts",
   "test/scripts/installMigration.test.ts",
@@ -181,6 +184,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/workers/antiRaid/adDetectAiGoogle.test.ts",
   "test/workers/antiRaid/blocklistEffects.test.ts",
   "test/workers/antiRaid/blocklistEffectsParticipantInvalid.test.ts",
+  "test/workers/antiRaid/blocklistKick.test.ts",
   "test/workers/antiRaid/cacheOwners.test.ts",
   "test/workers/antiRaid/floodControl.test.ts",
   "test/workers/antiRaid/linkedChannelCancellation.test.ts",
@@ -208,6 +212,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/workers/diskIO/blocklistRemovalOutbox.test.ts",
   "test/workers/diskIO/chatQaWrite.test.ts",
   "test/workers/diskIO/identityIdPage.test.ts",
+  "test/workers/diskIO/joinLogAheadEntries.test.ts",
   "test/workers/diskIO/joinLogCompaction.test.ts",
   "test/workers/diskIO/joinLogFiles.test.ts",
   "test/workers/diskIO/joinLogUserCapacity.test.ts",
@@ -229,6 +234,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/workers/diskIO/temporaryAdBypass.test.ts",
   "test/workers/diskIO/timedFlush.test.ts",
   "test/workers/diskIO/verificationFiles.test.ts",
+  "test/workers/diskIO/verificationGeneration.test.ts",
   "test/workers/diskIO/verificationWriteTimers.test.ts",
   "test/workers/diskIO/wedMemberFiles.test.ts",
   "test/workers/diskIOWorker.test.ts",
@@ -309,7 +315,6 @@ export const FAULT_INJECTION_BOUNDARIES: readonly FaultInjectionBoundary[] = [
   { path: "packages/workers/antiRaid/lockdownApi.ts", purpose: "lockdown API ownership and permission compensation" },
   { path: "packages/states/lockdown.ts", purpose: "lockdown recovery and durable state transitions" },
   { path: "packages/states/lockdown/adopt.ts", purpose: "lockdown persisted-state adoption on recovery" },
-  { path: "packages/states/lockdown/announcement.ts", purpose: "lockdown announcement persistence transitions" },
   { path: "packages/states/lockdown/apply.ts", purpose: "lockdown apply and commit transitions" },
   { path: "packages/states/lockdown/persistence.ts", purpose: "lockdown durable persistence acknowledgement and failure transitions" },
   { path: "packages/states/lockdown/restore.ts", purpose: "lockdown restore and reconcile transitions" },
@@ -343,6 +348,23 @@ export const FAULT_INJECTION_BOUNDARIES: readonly FaultInjectionBoundary[] = [
   { path: "packages/antiRaid/adBlacklistPersistence.ts", purpose: "auto-blacklisted ad pack SQLite persistence and flush degradation" },
   { path: "packages/antiRaid/durableDelivery.ts", purpose: "Anti-Raid durable delivery barriers and shutdown drain budget" },
   { path: "packages/antiRaid/workerBridge/controller.ts", purpose: "Anti-Raid Worker initialization and rebuild replay" },
+  { path: "packages/infra/adPackBlacklistStorage.ts", purpose: "ad-pack blacklist storage entry and persistence boundary" },
+  { path: "packages/infra/adPackBlacklistStorage/page.ts", purpose: "ad-pack blacklist cursor pagination and storage reads" },
+  { path: "packages/infra/adPackBlacklistStorage/read.ts", purpose: "ad-pack blacklist storage hydration and lookups" },
+  { path: "packages/infra/adPackBlacklistStorage/write.ts", purpose: "ad-pack blacklist storage writes and durable barriers" },
+  { path: "packages/infra/diskIO/recovery.ts", purpose: "Disk I/O Worker recovery replay and durable queue handling" },
+  { path: "packages/database/interact/transaction.ts", purpose: "SQLite transaction atomicity and rollback boundary" },
+  { path: "packages/database/interact/inspection.ts", purpose: "SQLite schema and migration lineage inspection" },
+  { path: "packages/database/interact/migration.ts", purpose: "SQLite cold schema migration execution" },
+  { path: "packages/workers/diskIO/storageDatabase/flush.ts", purpose: "Disk I/O storage database batch flush and IPC commit" },
+  { path: "packages/workers/diskIO/storageDatabase/flushHold.ts", purpose: "Disk I/O recovery flush hold coordination" },
+  { path: "packages/workers/diskIO/storageDatabase/adPackBlacklist.ts", purpose: "Disk I/O ad-pack blacklist SQLite write handling" },
+  { path: "packages/workers/diskIO/storageDatabase/chatQa.ts", purpose: "Disk I/O chat QA SQLite write and capacity enforcement" },
+  { path: "packages/workers/diskIO/storageDatabase/chatState.ts", purpose: "Disk I/O chat state SQLite write and capacity enforcement" },
+  { path: "packages/workers/diskIO/verificationRecovery.ts", purpose: "Disk I/O verification state recovery and orphan pruning" },
+  { path: "packages/workers/diskIO/joinLogRecovery.ts", purpose: "Disk I/O join-log startup recovery and file pruning" },
+  { path: "packages/infra/storage/cleanup.ts", purpose: "orphaned temp and lock-candidate cleanup safety boundary" },
+  { path: "packages/app/lifecycle/maintenance.ts", purpose: "update runner drain and shutdown maintenance lifecycle" },
 ];
 
 /**
@@ -376,7 +398,8 @@ async function resolvedSpecifierPath(
 ): Promise<string | undefined> {
   const resolved: RelativeModuleCandidates | undefined = relativeModuleCandidates(importerPath, specifier);
   if (resolved === undefined) return undefined;
-  if (extname(resolved.base) === ".ts") return resolved.base;
+  const extension: string = extname(resolved.base);
+  if (extension === ".ts" || extension === ".tsx") return resolved.base;
   return (await resolveRelativeModule(specifier, importerPath, fileTexts)) ?? resolved.candidates[0];
 }
 
@@ -434,7 +457,7 @@ export async function collectFaultInjectionSuiteProblems(
     return problems;
   }
   for (const path of sourceFilesUnder(testRoot).sort()) {
-    if (!path.endsWith(".test.ts")) continue;
+    if (!path.endsWith(".test.ts") && !path.endsWith(".test.tsx")) continue;
     const relativePath: string = relative(projectRoot, path);
     if (listedSet.has(relativePath)) continue;
     const source: ts.SourceFile = await parseSourceFile(path, fileTexts?.get(path));

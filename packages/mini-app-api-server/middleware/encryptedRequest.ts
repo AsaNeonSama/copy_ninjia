@@ -15,10 +15,11 @@ import { evaluateMiniAppSessionRequestIvs } from "../auth/sessionLookup";
 import type { MiniAppSessionRequestIvCheckResult } from "../auth/sessionLookup";
 import {
   buildMiniAppEnvelopeAad,
+  cachedMiniAppAadBytes,
   decryptMiniAppBinary,
   decryptPrevalidatedMiniAppText,
   parseMiniAppEncryptedEnvelope,
-  unsealMiniAppQuery,
+  unsealPrevalidatedMiniAppQuery,
 } from "../libs/crypto";
 import { parseStrictSingleQueryParam } from "../libs/request";
 
@@ -62,10 +63,10 @@ type ParsedIncomingEncryptedBody =
   }
   | { readonly ok: false };
 
-/** 解析出的待解封加密 `?e=` 查询参数组件（已提前分离 IV 供重放校验）。 */
+/** 解析出的待解封加密 `?e=` 查询参数组件（已提前分离 IV 与 payload，避免解封阶段重复校验与切分）。 */
 interface ParsedEncryptedQueryComponent {
-  readonly sealedQuery: string;
   readonly queryIv: string;
+  readonly queryPayload: string;
 }
 
 /**
@@ -83,7 +84,7 @@ function hasBareEmptyQueryDelimiter(url: URL): boolean {
 /**
  * 从 `?e=<ivBase64>.<cipherBase64>` 提取单个严格格式的加密查询串及前置 IV，禁止裸 `?`、明文参数、多参数或超长密文。
  * @param url 请求 `URL`。
- * @returns 提取出的 `{ sealedQuery, queryIv }`，违例时返回 `null`。
+ * @returns 提取出的 `{ queryIv, queryPayload }`，违例时返回 `null`。
  */
 function parseStrictEncryptedQueryComponent(
   url: URL
@@ -114,8 +115,8 @@ function parseStrictEncryptedQueryComponent(
     return null;
   }
   return {
-    sealedQuery,
     queryIv: sealedQuery.slice(0, dotIndex),
+    queryPayload: sealedQuery.slice(dotIndex + 1),
   };
 }
 
@@ -236,10 +237,13 @@ export async function unwrapEncryptedMiniAppRequest({
 
   let decryptedUrl: URL = ctx.url;
   if (queryComponent !== null) {
-    const decryptedQuery: string | null = await unsealMiniAppQuery(
+    const decryptedQuery: string | null = await unsealPrevalidatedMiniAppQuery(
       cryptoKey,
-      queryComponent.sealedQuery,
-      `${ctx.method} ${routePath}`
+      {
+        iv: queryComponent.queryIv,
+        payload: queryComponent.queryPayload,
+      },
+      cachedMiniAppAadBytes(`${ctx.method} ${routePath}`)
     );
     if (
       decryptedQuery === null ||

@@ -56,7 +56,7 @@ import type {
   MiniAppChatsStore,
   MiniAppChatsStoreState,
 } from "../../packages/mini-app-frontend/store/chats";
-import { isValidChatTargetNumericInput } from "../../packages/mini-app-frontend/store/chatTargetsActions";
+import { isValidChatTargetNumericInput } from "../../packages/mini-app-frontend/store/chatTargetsMutations";
 import type { WhitelistPermissionKey } from "../../packages/mini-app-frontend/types/identityPolicy";
 import type {
   MiniAppCapabilityStatus,

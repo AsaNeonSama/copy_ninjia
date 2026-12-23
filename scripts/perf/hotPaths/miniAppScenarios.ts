@@ -18,15 +18,11 @@ import {
   deriveMiniAppInitDataSecretKey,
   verifyMiniAppInitData,
 } from "../../../packages/libs/miniAppAuth";
-import {
-  commitMiniAppSessionAccess,
-  issueMiniAppAuthSession,
-  lookupMiniAppSessionState,
-} from "../../../packages/mini-app-api-server/auth/session";
-import type {
-  CommitMiniAppSessionAccessResult,
-  LookedUpMiniAppSessionState,
-} from "../../../packages/mini-app-api-server/auth/session";
+import { commitMiniAppSessionAccess } from "../../../packages/mini-app-api-server/auth/sessionCommit";
+import type { CommitMiniAppSessionAccessResult } from "../../../packages/mini-app-api-server/auth/sessionCommit";
+import { issueMiniAppAuthSession } from "../../../packages/mini-app-api-server/auth/sessionLifecycle";
+import { lookupMiniAppSessionState } from "../../../packages/mini-app-api-server/auth/sessionLookup";
+import type { LookedUpMiniAppSessionState } from "../../../packages/mini-app-api-server/auth/sessionLookup";
 import { listManagedChats } from "../../../packages/mini-app-api-server/view/chats/query";
 import {
   computeExpandFollowScrollDelta,
@@ -41,7 +37,7 @@ import {
   computeRangeProgressPercent,
   interpolateSpringRangeValue,
 } from "../../../packages/mini-app-frontend/components/animations/useAnimatedRangeProgress";
-import { MINI_APP_FLIP_COLLAPSE_EASING_POINTS } from "../../../packages/mini-app-frontend/consts/miniApp";
+import { MINI_APP_FLIP_COLLAPSE_EASING_POINTS } from "../../../packages/mini-app-frontend/consts/miniApp/animation";
 import {
   areCapabilityStatusEqual,
   formatMemoryMb,

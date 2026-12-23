@@ -456,7 +456,9 @@ function startDiskIOWorker(): void {
   aiMemoryPersistedNotifier.current = postReply;
   luckAppendStalledNotifier.current = postReply;
   self.onmessage = (event: MessageEvent<DiskIOMessage>): void => {
-    void queueDiskIOWorkerMessage(event.data);
+    void queueDiskIOWorkerMessage(event.data).catch((error: unknown): void => {
+      console.error("[diskIOWorker] failed to process worker message:", error);
+    });
   };
 }
 

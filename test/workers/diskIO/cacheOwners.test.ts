@@ -6,7 +6,7 @@ import {
   joinLogFileCaches,
   joinLogRetryAt,
   markJoinLogDirty,
-  resetJoinLogCache,
+  resetJoinLogCacheForTest,
 } from "../../../packages/cache/workers/diskIO/joinLog";
 import {
   hydrateLuckCache,
@@ -29,7 +29,7 @@ afterEach(() => {
   resetLogCache();
   hydrateLuckCache(null);
   resetVerificationPersistenceCache();
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
 });
 
 describe("Disk I/O append-domain cache owners", () => {
@@ -117,7 +117,7 @@ describe("Disk I/O append-domain cache owners", () => {
     joinLogCleanupDay.current = "2026-07-31";
     joinLogBuffer.timer = setTimeout((): void => {}, 60_000);
 
-    resetJoinLogCache();
+    resetJoinLogCacheForTest();
 
     expect(joinLogBuffer.entries).toHaveLength(0);
     expect(joinLogBuffer.timer).toBeNull();

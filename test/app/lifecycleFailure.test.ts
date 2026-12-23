@@ -800,7 +800,9 @@ describe("应用启动失败与退出清理", () => {
     const lifecycle = new ApplicationLifecycle(testDependencies);
     await lifecycle.init();
 
-    await lifecycle.dispose({ aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 10, translateMs: 10, maintenanceMs: 1 });
+    await lifecycle.dispose({
+      runnerDrainMs: 10, runnerCancelMs: 10, aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 10, translateMs: 10, maintenanceMs: 1,
+    });
 
     expect(process.exitCode).toBe(1);
     expect(terminateAiChat).toHaveBeenCalledTimes(1);
@@ -820,7 +822,9 @@ describe("应用启动失败与退出清理", () => {
     const lifecycle = new ApplicationLifecycle(testDependencies);
     await lifecycle.init();
 
-    await lifecycle.dispose({ aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 1, translateMs: 10, maintenanceMs: 10 });
+    await lifecycle.dispose({
+      runnerDrainMs: 10, runnerCancelMs: 10, aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 1, translateMs: 10, maintenanceMs: 10,
+    });
 
     expect(flushStateToDisk).toHaveBeenCalledTimes(1);
     expect(releaseSingleInstanceLock).not.toHaveBeenCalled();
@@ -835,7 +839,9 @@ describe("应用启动失败与退出清理", () => {
     const lifecycle = new ApplicationLifecycle(testDependencies);
     await lifecycle.init();
 
-    await lifecycle.dispose({ aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 1, translateMs: 10, maintenanceMs: 10 });
+    await lifecycle.dispose({
+      runnerDrainMs: 10, runnerCancelMs: 10, aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 1, translateMs: 10, maintenanceMs: 10,
+    });
 
     expect(releaseSingleInstanceLock).not.toHaveBeenCalled();
     expect(loggerError).toHaveBeenCalledWith(
@@ -849,7 +855,9 @@ describe("应用启动失败与退出清理", () => {
     const lifecycle = new ApplicationLifecycle(testDependencies);
     await lifecycle.init();
 
-    await lifecycle.dispose({ aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 10, translateMs: 10, maintenanceMs: 10 });
+    await lifecycle.dispose({
+      runnerDrainMs: 10, runnerCancelMs: 10, aiMemoryMs: 10, antiRaidMs: 10, diskIOMs: 10, stateMs: 10, translateMs: 10, maintenanceMs: 10,
+    });
 
     expect(process.exitCode).toBe(1);
     expect(releaseSingleInstanceLock).not.toHaveBeenCalled();
@@ -919,6 +927,94 @@ describe("应用启动失败与退出清理", () => {
     );
     expect(terminateDiskIO).toHaveBeenCalled();
     expect(releaseSingleInstanceLock).toHaveBeenCalledTimes(1);
+  });
+
+  test("独立应急退出主路径同样安装 ref 硬截止定时器，清理卡死时仍强制退出", async () => {
+    const stuckMiniAppStop: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const lifecycle = new ApplicationLifecycle({
+      ...testDependencies,
+      stopMiniAppServer: (): Promise<void> => stuckMiniAppStop.promise,
+    });
+    await lifecycle.init();
+
+    const originalSetTimeout: typeof setTimeout = globalThis.setTimeout;
+    const originalClearTimeout: typeof clearTimeout = globalThis.clearTimeout;
+    const deadlineToken = {} as ReturnType<typeof setTimeout>;
+    let deadlineCallback: (() => void) | null = null;
+    let deadlineDelayMs: number | undefined;
+    let deadlineCleared: boolean = false;
+    const exit = spyOn(process, "exit").mockImplementation(
+      (_code?: string | number | null): never => undefined as never
+    );
+    globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number) => {
+      deadlineCallback = callback;
+      deadlineDelayMs = delay;
+      return deadlineToken;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((timer: ReturnType<typeof setTimeout>): void => {
+      if (timer === deadlineToken) deadlineCleared = true;
+    }) as typeof clearTimeout;
+
+    try {
+      (lifecycle as unknown as { exitAfterEmergencyDispose(): void }).exitAfterEmergencyDispose();
+
+      expect(deadlineDelayMs).toBe(EMERGENCY_REUSED_DISPOSE_DEADLINE_MS);
+      expect(exit).not.toHaveBeenCalled();
+
+      deadlineCallback!();
+      expect(exit).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(loggerError).toHaveBeenCalledWith(
+        "Emergency shutdown exceeded hard deadline; forcing exit.",
+        { deadlineMs: EMERGENCY_REUSED_DISPOSE_DEADLINE_MS }
+      );
+
+      stuckMiniAppStop.resolve();
+      await lifecycle.dispose();
+      await Promise.resolve();
+      expect(deadlineCleared).toBe(true);
+      expect(exit).toHaveBeenCalledTimes(1);
+    } finally {
+      stuckMiniAppStop.resolve();
+      globalThis.setTimeout = originalSetTimeout;
+      globalThis.clearTimeout = originalClearTimeout;
+      exit.mockRestore();
+    }
+  });
+
+  test("应急预算下有活跃 update 时立即中止且不等待 5s+1s 正常 drain 预算", async () => {
+    const stuckUpdate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    let abortCalled: number = 0;
+    const lifecycle = new ApplicationLifecycle({
+      ...testDependencies,
+      runAcknowledgedUpdateBatches: () => ({
+        stop: async (): Promise<void> => undefined,
+        task: (): Promise<void> => new Promise<void>((): void => {}),
+        activeTask: (): Promise<void> | null => stuckUpdate.promise,
+        size: (): number => 1,
+        abortActive: (): number => {
+          abortCalled++;
+          return 1;
+        },
+        hasFailedUpdate: (): boolean => false,
+      }),
+    });
+    await lifecycle.init();
+
+    const startedAt: number = performance.now();
+    await lifecycle.dispose(EMERGENCY_FLUSH_TIMEOUTS);
+    const elapsedMs: number = performance.now() - startedAt;
+
+    expect(abortCalled).toBe(1);
+    expect(elapsedMs).toBeLessThan(1_000);
+    expect(loggerError).toHaveBeenCalledWith(
+      "Shutdown drain timed out with active updates; aborting them and withholding their Telegram offset.",
+      { activeUpdates: 1, timeoutMs: EMERGENCY_FLUSH_TIMEOUTS.runnerDrainMs }
+    );
+    expect(loggerError).toHaveBeenCalledWith(
+      "Active updates ignored shutdown cancellation; forcing a failed process exit after best-effort flush.",
+      { activeUpdates: 1, timeoutMs: EMERGENCY_FLUSH_TIMEOUTS.runnerCancelMs }
+    );
   });
 
 });

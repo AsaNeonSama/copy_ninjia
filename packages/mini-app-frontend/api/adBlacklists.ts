@@ -3,6 +3,7 @@ import {
   MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH,
 } from "../consts/miniApp/ui";
 import { errorMessage } from "../libs/errorMessage";
+import { sliceUtf16Safe } from "../libs/formatters";
 import { asPayloadRecord } from "../libs/record";
 import type {
   MiniAppAdBlacklistKind,
@@ -12,7 +13,10 @@ import type {
   MiniAppAdBlacklistPreviewResponse,
   MiniAppAdBlacklistsResponse,
 } from "../types/miniApp/adBlacklists";
-import { classifyMiniAppAuthError } from "./authError";
+import {
+  classifyMiniAppAuthError,
+  isSuppressedStaleMiniAppAuthError,
+} from "./authError";
 import { miniAppFetchJson } from "./request";
 
 /**
@@ -106,9 +110,10 @@ export async function fetchMiniAppAdBlacklists({
   pageSize,
   query = "",
 }: Readonly<FetchMiniAppAdBlacklistsParams>): Promise<MiniAppAdBlacklistsResponse> {
-  const normalizedQuery: string = query
-    .trim()
-    .slice(0, MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH);
+  const normalizedQuery: string = sliceUtf16Safe(
+    query.trim(),
+    MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH
+  );
   const suffix: string =
     normalizedQuery.length > 0
       ? `&query=${encodeURIComponent(normalizedQuery)}`
@@ -137,7 +142,11 @@ export async function mutateMiniAppAdBlacklist(
       }
     );
   } catch (error: unknown) {
-    if (classifyMiniAppAuthError(errorMessage(error), error) !== null) {
+    const rawMessage: string = errorMessage(error);
+    if (
+      classifyMiniAppAuthError(rawMessage, error) !== null ||
+      isSuppressedStaleMiniAppAuthError(rawMessage, error)
+    ) {
       throw error;
     }
     const structuredError: MiniAppAdBlacklistMutationResponse | null =

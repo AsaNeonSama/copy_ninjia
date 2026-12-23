@@ -356,16 +356,22 @@ export function GalleryPage({
     };
   }, [uploadCtrl]);
 
+  const previewItemRef: React.RefObject<Readonly<MiniAppGalleryItem> | null> =
+    useRef<Readonly<MiniAppGalleryItem> | null>(previewItem);
+  useEffect((): void => {
+    previewItemRef.current = previewItem;
+  }, [previewItem]);
+
   const handleSelectPreviewItem: (item: Readonly<MiniAppGalleryItem>) => void =
     useCallback(
       (item: Readonly<MiniAppGalleryItem>): void => {
-        if (previewItem?.fileName === item.fileName) {
+        if (previewItemRef.current?.fileName === item.fileName) {
           scrollToSettledPreview();
           return;
         }
         setPreviewItem(item);
       },
-      [previewItem, scrollToSettledPreview, setPreviewItem]
+      [scrollToSettledPreview, setPreviewItem]
     );
 
   useEffect((): void => {
@@ -493,7 +499,7 @@ export function GalleryPage({
           <div className="card gallery-content-card" aria-busy={loading}>
             {!loading && galleryPage !== null && !galleryPage.exists
               ? <div className="empty">{t.gallery.emptyMissingDirHint}</div>
-              : !loading && galleryPage !== null && galleryPage.items.length === 0
+              : !loading && galleryPage?.items.length === 0
                 ? <div className="empty">{t.gallery.emptyGalleryHint}</div>
                 : (
                   <GalleryGridList

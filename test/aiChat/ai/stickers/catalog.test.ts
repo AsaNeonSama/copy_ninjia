@@ -62,7 +62,11 @@ const { stickerMenuRevision } = await import("../../../../packages/cache/workers
 const { STICKER_CATALOG_RETRY_INTERVAL_MS } = await import("../../../../packages/consts/aiChat/stickers");
 const previousConfig: ReturnType<typeof getStickerConfig> = getStickerConfig();
 
-afterEach((): void => { adoptStickerConfig(previousConfig); });
+afterEach((): void => {
+  adoptStickerConfig(previousConfig);
+  stickerCatalogRetryState.lastAttemptAt = 0;
+  transientDescriptionCache.clear();
+});
 
 /**
  * 各替身是模块级共享的，`mockReset()` 同时清调用记录与 `mockImplementationOnce` 排队的实现，每条用例开始前统一复位。
@@ -71,6 +75,8 @@ afterEach((): void => { adoptStickerConfig(previousConfig); });
  * 每条用例用各自独立的包名与 uid 自行 `hydrate` 播种。
  */
 beforeEach(() => {
+  stickerCatalogRetryState.lastAttemptAt = 0;
+  transientDescriptionCache.clear();
   getStickerSetMock.mockReset();
   getStickerSetMock.mockImplementation(async (_pack: string): Promise<any> => null);
   describeMediaMock.mockReset();
@@ -146,6 +152,7 @@ test.each(["complete", "removed", "abort"] as const)("部分目录已有简介�
     }
   } finally {
     clock.mockRestore();
+    stickerCatalogRetryState.lastAttemptAt = 0;
     aiChatWorkerAbortController.current = previous;
   }
 });
@@ -477,7 +484,7 @@ describe("workers/aiChat/ai/stickers/catalog generatePackCatalog 对账", () => 
 });
 
 describe("workers/aiChat/ai/stickers/catalog pruneStickerCatalogs 按白名单剪枝", () => {
-  test.each([false, true])("移出的在途目录在任务结算及上报后释放（拉取成功=%s）", async (succeeded: boolean): Promise<void> => {
+  test.each([false, true])("拉取完成前已被移出白名单的在途目录在任务结算时直接释放且不标脏（拉取成功=%s）", async (succeeded: boolean): Promise<void> => {
     const pack: string = "settling_pack";
     adoptStickerConfig({ packs: [pack] });
     hydrateStickerCatalogs(persisted(pack, { "settling-uid": { emoji: "🙂", description: "待对账" } }));
@@ -490,11 +497,38 @@ describe("workers/aiChat/ai/stickers/catalog pruneStickerCatalogs 按白名单�
     deferred.resolve(succeeded ? { stickers: [] } : null);
     await drainStickerCatalogTasks();
     expect(generatingPacks.has(pack)).toBeFalse();
-    expect(catalogs.has(pack)).toBe(succeeded);
-    expect(dirtyPacks.has(pack)).toBe(succeeded);
+    expect(catalogs.has(pack)).toBeFalse();
+    expect(dirtyPacks.has(pack)).toBeFalse();
     const posted: string[] = [];
     flushDirtyStickerCatalogs((event: AiStickerCatalogEvent): void => { posted.push(event.pack); });
-    expect(posted.includes(pack)).toBe(succeeded);
+    expect(posted.includes(pack)).toBeFalse();
+  });
+
+  test("在途生成已产生脏变更后才被移出白名单的目录在上报后释放", async (): Promise<void> => {
+    const pack: string = "settling_dirty_pack";
+    adoptStickerConfig({ packs: [pack] });
+    hydrateStickerCatalogs(persisted(pack, { "old-uid": { emoji: "🙂", description: "待剪" } }));
+    const deferredDescribe: PromiseWithResolvers<AiTextResult> = Promise.withResolvers<AiTextResult>();
+    getStickerSetMock.mockImplementationOnce(async (): Promise<any> => ({
+      title: "Settling",
+      stickers: [{ file_id: "f-new", file_unique_id: "new-uid", emoji: "🔥" }],
+    }));
+    describeMediaForStickerCatalogMock.mockImplementationOnce((): Promise<AiTextResult> => deferredDescribe.promise);
+    ensureStickerCatalogs([pack]);
+    await Bun.sleep(0);
+    // getStickerSet 已完成并剪掉旧条目（已标脏），此时移出白名单；须等任务结算并上报脏快照后释放。
+    adoptStickerConfig({ packs: [] });
+    pruneStickerCatalogs([]);
+    expect(catalogs.has(pack)).toBeTrue();
+    expect(dirtyPacks.has(pack)).toBeTrue();
+    deferredDescribe.resolve({ ok: true, text: "已移出" });
+    await drainStickerCatalogTasks();
+    expect(generatingPacks.has(pack)).toBeFalse();
+    expect(catalogs.has(pack)).toBeTrue();
+    expect(dirtyPacks.has(pack)).toBeTrue();
+    const posted: string[] = [];
+    flushDirtyStickerCatalogs((event: AiStickerCatalogEvent): void => { posted.push(event.pack); });
+    expect(posted.includes(pack)).toBeTrue();
     expect(catalogs.has(pack)).toBeFalse();
     expect(dirtyPacks.has(pack)).toBeFalse();
   });

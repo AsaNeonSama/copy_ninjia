@@ -14,7 +14,7 @@ import type {
 
 /**
  * 群日文件键到追加游标与按用户最新记录索引的 LRU 缓存：
- * 读写群日文件时填充，整群删除或 `resetJoinLogCache` 时清除；容量上限为 `JOIN_LOG_MAX_CACHED_FILES`，
+ * 读写群日文件时填充，整群删除或 `resetJoinLogCacheForTest` 时清除；容量上限为 `JOIN_LOG_MAX_CACHED_FILES`，
  * 满额按 LRU 淘汰，Worker 重建后从磁盘按需重建。
  */
 export const joinLogFileCaches: LruCache<string, JoinLogFileCache> =
@@ -22,13 +22,13 @@ export const joinLogFileCaches: LruCache<string, JoinLogFileCache> =
 
 /**
  * 追加失败的群日文件键到允许重开最早时间戳的 LRU 缓存：
- * 追加失败时写入，重开成功或到期覆盖，`resetJoinLogCache` 时清空；容量上限为 `JOIN_LOG_MAX_RETRY_FILES`，
+ * 追加失败时写入，重开成功或到期覆盖，`resetJoinLogCacheForTest` 时清空；容量上限为 `JOIN_LOG_MAX_RETRY_FILES`，
  * 满额按 LRU 淘汰，Worker 重建后从空表开始（无条目表示不退避）。
  */
 export const joinLogRetryAt: LruCache<string, number> =
   new LruCache<string, number>(JOIN_LOG_MAX_RETRY_FILES);
 
-/** 最近一次完成跨日过期文件清理的配置时区自然日：清理完成后写入最新日期，Worker 重建或 `resetJoinLogCache` 时重置为 `null`；单例字符串。 */
+/** 最近一次完成跨日过期文件清理的配置时区自然日：清理完成后写入最新日期，Worker 重建或 `resetJoinLogCacheForTest` 时重置为 `null`；单例字符串。 */
 export const joinLogCleanupDay: { current: string | null } = { current: null };
 
 /**
@@ -40,7 +40,7 @@ export const joinLogDeletions: Set<number> = new Set();
 
 /**
  * 入群日志删除失败后的定时重试 timer 槽（`joinLogDeletions` 非空时武装）：
- * 清理失败时按 `FLUSH_INTERVAL_MS` 排期重试，`purgeJoinLogDeletions` 或 `resetJoinLogCache` 时取消；单例对象。
+ * 清理失败时按 `FLUSH_INTERVAL_MS` 排期重试，`purgeJoinLogDeletions` 或 `resetJoinLogCacheForTest` 时取消；单例对象。
  */
 export const joinLogDeletionTimer: FlushTimerSlot = { timer: null };
 
@@ -82,7 +82,7 @@ export function markJoinLogDirty(entry: BufferedJoinLogEntry): number {
 }
 
 /** 取消定时刷盘与删除重试 timer，并清空入群日志游标、退避缓存、待删集合与待刷缓冲。 */
-export function resetJoinLogCache(): void {
+export function resetJoinLogCacheForTest(): void {
   if (joinLogBuffer.timer !== null) clearTimeout(joinLogBuffer.timer);
   if (joinLogDeletionTimer.timer !== null) clearTimeout(joinLogDeletionTimer.timer);
   joinLogBuffer.entries = [];

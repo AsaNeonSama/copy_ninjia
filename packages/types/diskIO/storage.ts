@@ -87,8 +87,14 @@ export interface FlushTimerSlot {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
+/** 当前 Disk I/O Worker 接纳的待验证删除版本。 */
+export interface VerificationDeletionVersion {
+  readonly generation: number;
+  readonly revision: number;
+}
+
 /**
  * 由领域定时 flush 触发、经合并入队执行的一项 Disk I/O 操作。
- * 返回值被忽略；拒绝会让合并操作一并拒绝，并按统一操作队列的约定终止本代 Worker。
+ * 返回值被忽略；单项抛错或拒绝会被记录错误日志且不阻断同轮其余已到点操作。
  */
 export type TimedDiskIOOperation = () => unknown;

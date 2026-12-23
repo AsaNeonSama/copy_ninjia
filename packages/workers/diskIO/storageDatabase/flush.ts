@@ -3,6 +3,8 @@
  */
 import { STORAGE_DATABASE_DOMAINS, STORAGE_WRITE_MAX_FAILURES } from "../../../consts/diskIO/business";
 import {
+  knownChatStateIds,
+  knownQaByChat,
   resetStoragePendingBudgets,
   storageWriteRetry,
   storageWriteFatalReply,
@@ -198,13 +200,26 @@ export function flushStorageDatabase(reply: IdentityPersistenceReply): boolean {
     removalAcknowledgements.push({ removalId, revision: change.revision });
   }
   pendingRemovalWrites.clear();
+  const committedChatIds: Set<number> | null = knownChatStateIds.current;
   for (const [chatId, change] of pendingChatStateWrites) {
+    if (committedChatIds !== null) {
+      if (change.data === null) committedChatIds.delete(chatId);
+      else committedChatIds.add(chatId);
+    }
     chatStateAcknowledgements.push({ chatId, revision: change.revision });
   }
   pendingChatStateWrites.clear();
   for (const [chatId, questions] of pendingChatQaWrites) {
+    const committedQuestions: Set<string> | undefined = knownQaByChat.get(chatId);
     for (const [q, change] of questions) {
+      if (committedQuestions !== undefined) {
+        if (change.data === null) committedQuestions.delete(q);
+        else committedQuestions.add(q);
+      }
       chatQaAcknowledgements.push({ chatId, q, revision: change.revision });
+    }
+    if (committedQuestions?.size === 0) {
+      knownQaByChat.delete(chatId);
     }
     pendingChatQaEntryCount.current -= questions.size;
   }
@@ -222,15 +237,24 @@ export function flushStorageDatabase(reply: IdentityPersistenceReply): boolean {
     settleAiContextPersisted(chatId, change);
   }
   pendingAiContextWrites.clear();
-  reply({
-    type: "identityStoragePersisted",
-    writes: acknowledgements,
-    temporaryAdBypassWrites: temporaryAdBypassAcknowledgements,
-    chatStateWrites: chatStateAcknowledgements,
-    chatQaWrites: chatQaAcknowledgements,
-    adPackBlacklistWrites: adPackBlacklistAcknowledgements,
-    removalWrites: removalAcknowledgements,
-  });
+  if (
+    acknowledgements.length > 0 ||
+    temporaryAdBypassAcknowledgements.length > 0 ||
+    chatStateAcknowledgements.length > 0 ||
+    chatQaAcknowledgements.length > 0 ||
+    adPackBlacklistAcknowledgements.length > 0 ||
+    removalAcknowledgements.length > 0
+  ) {
+    reply({
+      type: "identityStoragePersisted",
+      writes: acknowledgements,
+      temporaryAdBypassWrites: temporaryAdBypassAcknowledgements,
+      chatStateWrites: chatStateAcknowledgements,
+      chatQaWrites: chatQaAcknowledgements,
+      adPackBlacklistWrites: adPackBlacklistAcknowledgements,
+      removalWrites: removalAcknowledgements,
+    });
+  }
   return true;
 }
 

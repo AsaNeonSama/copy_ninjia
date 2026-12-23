@@ -70,7 +70,7 @@ const {
 } = await import("../../packages/commands/deleteMessage");
 const {
   drainTargetMessageDeletions,
-  resetTargetMessageDeletionQueue,
+  resetTargetMessageDeletionQueueForTest,
 } = await import("../../packages/commands/deleteMessage/queue");
 const {
   deleteMessageQueue,
@@ -185,7 +185,7 @@ beforeEach((): void => {
 afterEach(async (): Promise<void> => {
   for (const release of heldDeletions.splice(0)) release();
   await drainTargetMessageDeletions(1_000);
-  resetTargetMessageDeletionQueue();
+  resetTargetMessageDeletionQueueForTest();
   chatStateCache.clear();
   botAtmosphereState.current = preloadedAtmosphere;
 });

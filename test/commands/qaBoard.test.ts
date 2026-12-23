@@ -29,7 +29,7 @@ const {
   renderQaBoardPageAt,
   handleQaBoardCallback,
 } = await import("../../packages/commands/qa/board");
-const { chatQaEntries, resetChatQaCache } = await import("../../packages/cache/main/qa");
+const { chatQaEntries, resetChatQaCacheForTest } = await import("../../packages/cache/main/qa");
 
 const CHAT_ID: number = -1001;
 const BOARD_MESSAGE_ID: number = 88;
@@ -69,7 +69,7 @@ beforeEach((): void => {
   chatStateCache.clear();
   answerCallbackQuery.mockClear();
   editMessageText.mockClear();
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 
 describe("看板装页", () => {

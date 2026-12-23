@@ -37,7 +37,7 @@ import { requireStorageDatabaseReader } from "../../packages/workers/diskIO/stor
 import { chatStateOf } from "../helpers/chatState";
 import type { StorageDatabase, StorageDatabaseChange, StorageDatabaseReader } from
   "../../packages/types/storageDatabase";
-import type { StoredTemporaryAdBypassActivity } from "../../packages/types/temporaryAdBypass";
+import type { TemporaryAdBypassGrantedActivity } from "../../packages/types/states/temporaryAdBypass";
 
 /** 正负、大小量级都覆盖：用户 id、频道马甲 id 与接近安全整数的极值。 */
 const WHITELIST_IDS: readonly number[] = [1, 7, 42, 777_000_001, -1_001_234_567_890, 9_007_199_254_740_000];
@@ -49,7 +49,7 @@ const ABSENT_IDS: readonly number[] = [5, 6, -77, 123_456_789];
 let temporaryRoot: string;
 let database: StorageDatabase;
 
-function bypassActivity(id: number): StoredTemporaryAdBypassActivity {
+function bypassActivity(id: number): TemporaryAdBypassGrantedActivity & { readonly id: number } {
   return {
     id, adBypass: true, adBypassGrantedAt: 1_000,
     qualifiedDays: 1, sendCount: 8 + (id % 5), countedAt: 3_000, qualifiedAt: 2_000,

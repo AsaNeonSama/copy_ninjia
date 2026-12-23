@@ -127,7 +127,7 @@ done
 ```json
 {
   "bot_token": "replace-with-telegram-bot-token",
-  "super_admin_user_id": 987654321,
+  "super_admin_user_id": 123456789,
   "atmosphere": "mesugaki",
   "time_zone": "Asia/Tokyo",
   "log_level": "operation",

@@ -30,7 +30,7 @@ import type {
 } from "../../../packages/libs/miniAppAuth";
 import type { ensureMiniAppRuntimeSigningKeyPair } from "../../../packages/mini-app-api-server/auth/handshake";
 import type { evaluateMiniAppPageGateRequest } from "../../../packages/mini-app-api-server/auth/pageGate";
-import type { issueMiniAppAuthSession } from "../../../packages/mini-app-api-server/auth/session";
+import type { issueMiniAppAuthSession } from "../../../packages/mini-app-api-server/auth/sessionLifecycle";
 import type { resetMiniAppTotpMemoryCache } from "../../../packages/mini-app-api-server/auth/totpStorage";
 import type { serveMiniAppRejectHtml } from "../../../packages/mini-app-api-server/handlers/page";
 import type {

@@ -1,5 +1,5 @@
 /**
- * 引用类广告警告状态机（`packages/states/adReferenceWarning.ts`）纯状态归约测试。
+ * 引用类广告警告状态机（`packages/states/adDetect.ts`）纯状态归约测试。
  */
 
 import { describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import {
   commitReferencedAdWarning,
   referencedAdWarningWindow,
   sendingReferencedAdWarningState,
-} from "../../packages/states/adReferenceWarning";
+} from "../../packages/states/adDetect";
 import type { ReferencedAdWarningState } from "../../packages/types/states/adReferenceWarning";
 
 describe("引用类广告警告状态纯归约", () => {

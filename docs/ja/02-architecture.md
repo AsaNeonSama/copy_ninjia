@@ -60,7 +60,7 @@ flowchart TD
 - **公開インターフェースの疎結合**：[`packages/aiChat/index.ts`](../../packages/aiChat/index.ts) と [`packages/antiRaid/index.ts`](../../packages/antiRaid/index.ts) は薄い公開エクスポートモジュールであり、内部実装状態を保持しません：
   - AI モジュール：[`workerBridge.ts`](../../packages/aiChat/workerBridge.ts) が Worker のライフサイクルと状態ミラーを管理し、[`messageIngress.ts`](../../packages/aiChat/messageIngress.ts) が処理対象メッセージの受付と振り分けを担当します。
   - Anti-Raid モジュール：[`workerBridge/controller.ts`](../../packages/antiRaid/workerBridge/controller.ts) が Worker の監視を担当し、[`durableDelivery.ts`](../../packages/antiRaid/durableDelivery.ts) が重要状態の確実な配信（durable delivery）を保証します。
-- **純粋な状態遷移の分離**：認証状態の遷移は join、pending、terminal、disable、adopt の各フェーズ（`packages/states/verification/`）に、ロックダウンステートマシンは apply、persistence、restore、announcement、adopt の各フェーズ（`packages/states/lockdown/`）にモジュール分割されています。
+- **純粋な状態遷移の分離**：認証状態の遷移は join、pending、terminal、adopt の各フェーズ（`packages/states/verification/`）に、ロックダウンステートマシンは apply、persistence、restore、adopt の各フェーズ（`packages/states/lockdown/`）にモジュール分割されています。
 - **障害監視と自己修復**：
   - AI / Anti-Raid Worker は [`packages/infra/supervisedWorker.ts`](../../packages/infra/supervisedWorker.ts) を共用し、クラッシュ時には再起動予算の範囲内でレート制限付きで自動再起動され、メインスレッドから最新のスナップショットがリプレイされます。
   - Disk I/O Worker のクラッシュ復旧は [`packages/infra/diskIO.ts`](../../packages/infra/diskIO.ts) および `packages/infra/diskIO/` 内で独立して実装されています。診断ログは `logger` を経由せず `console.error` にのみ直接出力されます。復旧フェーズではデータ読み込み、ミラーリプレイ、FIFO キューのドレインがすべて完了するまで新規書き込みが遮断され、いずれかの段階でエラーが発生した場合はプロセス全体が安全に異常終了（fatal shutdown）します。

@@ -362,4 +362,25 @@ describe("私密模式 timer 接线", (): void => {
     await Promise.resolve();
     expect(loggerError).not.toHaveBeenCalled();
   });
+
+  test("restoring 阶段等待重试期间收到 deactivate：不改 intentId、不重复写盘，且保留既有 retryTimer", async (): Promise<void> => {
+    jest.useFakeTimers({ now: BASE_MS });
+    restoreOutcomes.push(false);
+    const entry: LockdownEntry = await enterRestoring();
+    const initialState: LockdownState = entry.state;
+    const initialTimer: LockdownEntry["retryTimer"] = entry.retryTimer;
+    expect(initialTimer).toBeDefined();
+    persisted.length = 0;
+
+    deactivateLockdownChat(CHAT_ID);
+
+    expect(entry.state).toBe(initialState);
+    expect(entry.retryTimer).toBe(initialTimer);
+    expect(persisted).toEqual([]);
+
+    jest.advanceTimersByTime(RESTORE_RETRY_MS);
+    await drainLockdownApiChain();
+    expect(restoreCalls).toEqual([CHAT_ID, CHAT_ID]);
+    expect(lockdownEntries.has(CHAT_ID)).toBeFalse();
+  });
 });

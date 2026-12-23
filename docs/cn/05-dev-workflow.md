@@ -23,8 +23,8 @@
 | `bun run check:install-script-syntax` | 安装脚本语法检查 | `bash -n` 解析 `install.sh` 及其引用的所有 shell 模块，不执行实际逻辑 |
 | `bun run check:install-isolation` | 安装器隔离验证 | 在专属临时根跑真实 `install.sh` 夹具，核对回滚、中断续跑、备份保留、凭据隔离、服务保护与启动观察 |
 | `bun run check:conventions` | 仓库约定自检 | 运行 `scripts/checkProjectConventions.ts`，验证常量、缓存归属、文档链接与架构边界 |
-| `bun run check` | **全量集成门禁** | 语法 + 安装隔离 + 约定自检 + lint + typecheck + 随机顺序的覆盖率测试（阈值见 `bunfig.toml` 的 `coverageThreshold`）+ 热路径门禁（合入 `master` 必跑） |
-| `bun run check:coverage` | 覆盖率指标对账与分目录门禁 | 以确定性 `bun test --isolate --coverage --coverage-reporter=text` 实测，核对三语 README、文档与 SVG 徽章五元组与真实读数一致，并强制每个顶层 `packages/<domain>/` 目录的函数与行覆盖率均值均不低于 `PACKAGE_DIRECTORY_COVERAGE_FLOOR`（95% / 95%） |
+| `bun run check` | **全量集成门禁** | 语法 + 安装隔离 + 约定自检 + lint + typecheck + 随机顺序全量覆盖率测试 + 热路径门禁（合入 `master` 必跑） |
+| `bun run check:coverage` | LCOV 加权覆盖率对账与门禁 | 以确定性 `bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=<tmp>` 实测，按 `lcov.info` 真实 `FNF`/`FNH` 与 `LF`/`LH` 加权校验全仓与每个顶层 `packages/<domain>/` 均 ≥ 95%（`PACKAGE_DIRECTORY_COVERAGE_FLOOR`），拒绝零导入运行时生产文件，并核对三语 README、文档与 SVG 徽章五元组一致 |
 | `bun run test:fault-injection` | 确定性故障注入套件 | 由 `scripts/testFaultInjection.ts` 按 `FAULT_INJECTION_TESTS` 清单运行，验证进程崩溃、异常停机、数据库瞬断与 Worker 重生时的恢复一致性 |
 | `bun run perf:hot-paths -- <场景> [--profile]` | 热路径独立进程测量 | 在 `performance/` 下的隔离数据根与配置副本中，按 `HOT_PATH_PROFILE_REPEATS` 轮独立进程测量单个热路径场景（`--profile` 用于采样分析）；直接运行 `scripts/perf/hotPaths.ts` 会在加载场景前拒绝 |
 | `bun run perf:hot-path-gate` | **热路径性能门禁** | 精选热路径场景的内存/GC/JIT 硬门禁（已并入 `check`） |
@@ -34,7 +34,7 @@
 | `bun run perf:full` | 全量性能基准套件 | 各分区按默认轮数（`FULL_SUITE_ROUNDS`）跑独立子进程；`--write-doc` 写回三语 11 性能页及 `performance-result.json`，且与非默认 `--rounds` 组合时 fail-closed 报错拒绝 |
 | `bun run perf:review` | 专项性能复核 | 涵盖热路径、AI 回复/载荷/语音编码、完整命令链与 Disk I/O Worker 压力 |
 | `bun run build -- --version <tag>` | 构建二进制包 | 必须显式传入无前缀版本号，在当前平台产出 `dist/` 发行包及 SHA-256 |
-| `bun run release:check -- --version <tag>` | 发布前全量自检 | frozen lockfile + check + 覆盖率对账 + 故障注入 + 二进制构建验证 |
+| `bun run release:check -- --version <tag>` | 发布前全量自检 | `performance-result.json` Bun 版本核对（`assertFullSuiteBunVersionMatchesPackageManager`）+ frozen lockfile + check + 覆盖率对账 + 故障注入 + 二进制构建验证 |
 | `bun run release:build -- --version <tag>` | 正式构建发行包 | 在干净的 `dev` 分支上原生构建当前平台的二进制资产；其他平台须在对应环境分别构建 |
 | `bun run release:verify -- --version <tag> --platforms <列表>` | 发行包校验 | 核对全部目标平台的包、SHA-256、版本与 Git tree 一致性 |
 | `bun run release:publish -- --version <tag> --platforms <列表> --notes-file <文件>` | 发布到 GitHub | 校验远端引用，创建草稿，上传并核验资产，正式发布为 Latest |
@@ -56,8 +56,8 @@
   - 检查范围覆盖所有受 Git 跟踪的文件及暂存区新文件，忽略的文件不纳入扫描。安装语法检查全面覆盖 `install.sh` 及其调用的所有独立 Shell 模块。
 - **全源码覆盖率考核**：
   - `test/productionModules.test.ts` 主动加载 `index.ts` 以及 `packages/` 下除 `packages/types/` 与顶层挂载入口 `packages/mini-app-frontend/main.tsx` 外的全部 `.ts` / `.tsx` 运行时模块；未被任何测试覆盖的模块直接按 0% 计入分母。
-  - `bunfig.toml` 配置了 `coverageSkipTestFiles = true` 与 `coveragePathIgnorePatterns = ["test/**"]`（排除 `test/` 下的测试与辅助文件），且函数与行覆盖率必须达到 `coverageThreshold` 阈值。新增业务模块若缺少单元测试，将直接导致整体覆盖率不达标。
-  - `bun run check:coverage`（`scripts/checkCoverageMetrics.ts`，由 `release:check` 或显式调用触发，不进 `bun run check`）运行确定性的 `bun test --isolate --coverage --coverage-reporter=text`，在核对全仓五元组与三语 README / 文档 / SVG 一致的同时，强制校验每个顶层 `packages/<domain>/` 源码目录的函数覆盖率均值与行覆盖率均值均不低于 `PACKAGE_DIRECTORY_COVERAGE_FLOOR`（95% / 95%，与 `bunfig.toml` 全仓阈值同口径，防止低覆盖目录被高覆盖目录掩盖）。
+  - `bunfig.toml` 配置了 `coverageSkipTestFiles = true` 与 `coveragePathIgnorePatterns = ["test/**"]`（排除 `test/` 下的测试与辅助文件）。
+  - `bun run check:coverage`（`scripts/checkCoverageMetrics.ts`，由 `release:check` 或显式调用触发，不进 `bun run check`）以确定性 `bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=<tmp>` 实测，解析 `lcov.info` 按真实 `FNF`/`FNH` 与 `LF`/`LH` 加权校验全仓（≥ 95% / 95%）与每个顶层 `packages/<domain>/` 目录（`PACKAGE_DIRECTORY_COVERAGE_FLOOR`，≥ 95% / 95%），通过 `Bun.Transpiler` 跳过纯类型文件后拒绝任何零导入运行时生产文件（`collectZeroImportedRuntimeFiles`），并核对三语 README / 文档 / SVG 五元组与 LCOV 加权读数一致。
 - **严格类型与语法规范**：
   - `tsconfig.json` 全面启用 `strict`、`noUncheckedIndexedAccess`、`noUnusedLocals` 与 `noUnusedParameters`。
   - 生产代码中严禁使用 `any`（测试代码豁免）；严禁随意使用原生 `Promise.all`（ESLint 规则拒绝），必须改用具备并发容错控制的 `Promise.allSettled`；JSX/TSX 片段必须显式使用 `react` 的 `<Fragment>`，禁止使用 `<>...</>` 简写。
@@ -74,21 +74,21 @@
     - **纯状态机与基础设施单向依赖**：`states/` 的直接与间接运行时依赖只能落在 `consts`、`libs`、`types` 与 `states`（按真实模块图追踪，无例外豁免）；`infra/` 运行期只能依赖 `cache`、`config`、`consts`、`database`、`infra`、`libs`、`states`、`types` 与 `users`（`INFRA_ALLOWED_PREFIXES` 许可表，`workers/diskIO/diagnosticSink.ts` 为唯一豁免），严禁反向依赖业务层。
     - **测试专用类型聚合入口禁令**：`packages/`、`index.ts` 与 `scripts/` 均不得引用仅供测试的类型聚合入口（`types/antiRaid`、`types/diskIO`、`types/miniApp` 及 `types`/`types/index`，覆盖静态 `import ... from`、重导出 `export ... from`、`import("...").T` 类型查询及动态 `import(...)`，见 `scripts/conventions/sourceRules.ts` 的 `collectTestOnlyTypeBarrelProblems`；`scripts/` 仅对解析落入 `packages/` 的相对路径生效），必须直接从所属领域类型模块导入。
   - **常量表约束**：
-    - **不可变性断言**：导出正则常量及容器/属性内暴露的 `RegExp` 必须标注为 `Readonly<RegExp>`；带对象元素的导出常量表（只读正则与函数值除外）必须在 `test/consts/immutability.test.ts` 中有一行紧跟 `@ts-expect-error` 注释的访问（`scripts/conventions/constImmutability.ts`）。
+    - **不可变性断言**：导出正则常量及容器/属性内暴露的 `RegExp` 必须标注为 `Readonly<RegExp>`；带对象元素的导出常量表（只读正则与函数值除外）必须在 `test/consts/immutability.test.ts` 中有一行紧跟 `@ts-expect-error` 注释的访问，并经 TypeScript `TypeChecker` 精确解析至声明所属 `(sourceFile, VariableDeclaration)` 节点，防止跨模块同名遮蔽（`scripts/conventions/constImmutability.ts`）。
     - **字面量联合穷尽核验**：元素为字面量联合的导出数组表必须写成 `exhaustiveList<U>()([...])`（`packages/consts/exhaustiveList.ts`；前端用 `packages/mini-app-frontend/consts/exhaustiveList.ts`），`U` 与声明的元素类型一致、实参逐项写字符串或数字字面量，类型增删成员而表未同步时编译失败；有意只列子集的表按 `<相对路径>#<表名>` 登记在 `scripts/conventions/constExhaustiveLists.ts` 的 `PARTIAL_LITERAL_TABLES`，登记失效同样报错。
   - **运行时安全与 API 规范**：
-    - `packages/workers/` 中的定时器（含直接调用及 `globalThis.setTimeout` / `globalThis.setInterval` 形式，`scripts/conventions/workerTimers.ts`）必须保留句柄并在同作用域显式调用 `.unref()`；`packages/` 内禁止 `Object.freeze`。
+    - `packages/workers/` 中的定时器（含直接调用及 `globalThis.setTimeout` / `globalThis.setInterval` 形式，`scripts/conventions/workerTimers.ts`）必须保留句柄并在同一函数 AST 作用域内、该调用之后且早于下一次覆写同一目标之前显式调用 `.unref()`；`packages/` 内禁止 `Object.freeze`。
     - 禁止用 `.keys().next()`、`.values().next()`、`.entries().next()` 取最早项，有界 FIFO / LRU 的最早项一律经 `libs/fifoMap.ts` 的 `FifoMap`（或继承它的 `LruCache`）取得。
     - Node 兼容模块与 `Buffer` 仅放行在白名单中登记的调用（未使用的登记同样报错）；统一使用 `Bun.argv` 读取命令行参数；`collectUndeclaredDependencyProblems` 对 `index.ts` 与 `packages/` 仅放行在根 `package.json` 的 `dependencies` 中声明的运行期裸导入包（`scripts/` 与 `test/` 放行 `dependencies` 与 `devDependencies`）。
     - `packages/` 下禁止直接访问 `console`——覆盖 `console.*`、`globalThis.console.*`、静态下标访问（如 `console["log"]`）、具名直接解构以及动态 `console[expr]` 下标访问（仅 `packages/workers/diskIOWorker.ts` 与 `packages/workers/diskIO/` 边界放行 `console.error`，且仅 `packages/infra/logger.ts` 放行动态 `console[expr]`）。
   - **门禁与指标对账**：
     - 静态检查 `index.ts`、`packages/` 与 `scripts/` 中顶层函数、类方法及 `*Params`/`*Options` 参数接口属性的 JSDoc（含 `@param` 与非 `void`/`never` 返回值的 `@returns`，见 `scripts/conventions/sourceRules.ts` 的 `collectFunctionJsDocProblems`）。
-    - 静态检查 Telegram 消息清理例外、触发话题归属、属性访问形式的 `*.sendMessage(...)` 旁路、命令文本输出模块中 `sendMessageWithResult` 导入，以及 `collectTelegramMessageProblems` 中 `directBoundaries` 注册目标文件与边界函数的真实存在性；核对冷迁移脚本与 `package.json` 的 `migrate:*` 入口一一对应；核对故障注入套件清单；比对三语文档与 `performance-result.json` 中的测试覆盖率和性能指标同源。
+    - 静态检查 Telegram 消息清理例外、触发话题归属、属性访问形式的 `*.sendMessage(...)` 旁路、命令文本输出模块中 `sendMessageWithResult` 导入，以及 `collectTelegramMessageProblems` 中 `directBoundaries` 注册目标文件与边界函数的真实存在性；核对冷迁移脚本与 `package.json` 的 `migrate:*` 入口一一对应并拒绝未在 `ACTIVE_COLD_MIGRATION_EDGES` 登记的孤儿 `scripts/migrate*.ts` 与 `scripts/migrations/` 子目录；核对故障注入套件清单；比对三语文档与 `performance-result.json` 中的测试覆盖率和性能指标同源。
     - 注释中「`<模块>.ts` 的 `<符号>`」式的交叉引用必须指向现存符号：以 `./`、`../` 开头的路径按注释所在源文件的目录解析，目标文件或符号缺失都会报错；其余写法在能唯一确定目标文件时核对。
   - **测试断言规范**：测试用例中严禁将导入的大写常量直接与字面量常量进行比对，禁止直接在断言中硬编码与 `packages/consts` 相同的长字符串或中文提示文案片段（必须引用常量或模板辅助函数 `test/helpers/templateText.ts`）。特殊断言豁免必须在 `scripts/conventions/testAssertionFragments.ts` 中显式登记。
   - **测试替身复位**：两项门禁均通过 TypeScript checker 把替身解析到声明符号判定（用例中途仅清空调用记录的 `mockClear()` 不在判定范围内）：
-    - **Once 队列复位（`scripts/conventions/testMockReset.ts`）**：同一替身只要在任何用例里排过 `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce`，复位钩子（`beforeEach` / `afterEach` / `beforeAll` / `afterAll`，含命名空间调用形式如 `bunTest.beforeEach`，及其传递调用的测试辅助函数）中就必须调用 `mockReset()` 再装回默认实现，不能只调 `mockClear()`（`mockClear()` 不清排队中的 Once）。
-    - **`spyOn` 作用域还原（`scripts/conventions/testSpyRestore.ts`）**：`test/` 下文件顶层、`describe` 一级语句与 `beforeAll` / `beforeEach` 回调（含传递调用的 `test/` 辅助函数）中创建的 `spyOn`，必须在覆盖作用域的清理钩子中还原被监听对象（顶层与 `beforeAll` 创建的认 `afterAll`，顶层另认同作用域顶层同步位置；`beforeEach` 创建的认 `afterEach` 或 `afterAll`；同一准备钩子内即创建即还原同样放行）。还原写法为 `mockRestore()`、`mock.restore()` 或 `jest.restoreAllMocks()`；被监听目标本身已是共享 mock 时只能用后两者（`spyOn` 返回同一 mock，`mockRestore()` 会清空其实现）。
+    - **共享替身复位（`scripts/conventions/testMockReset.ts`）**：同一替身只要排过 `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce`，复位钩子中不得只调 `mockClear()`，必须调 `mockReset()` 再装回默认实现；模块/`describe` 级共享 `mock(...)`/`jest.fn(...)` 只要在用例内调用过 `*Once` 或持久改写（`mockImplementation`/`mockReturnValue`/`mockResolvedValue`/`mockRejectedValue`），必须在 `beforeEach`/`afterEach` 中调 `mockReset()`（持久改写另接受在 `beforeEach`/`afterEach` 中重装默认实现），支持链式 `.mock*()` 调用与按调用点区分局部每用例工厂。
+    - **`spyOn` 作用域还原（`scripts/conventions/testSpyRestore.ts`）**：`test/` 下文件顶层、`describe` 一级语句、`beforeAll` / `beforeEach` 回调（含传递调用的 `test/` 辅助函数）以及 `test`/`it` 用例回调内针对共享/全局目标创建的 `spyOn`，必须按作用域还原：顶层与 `beforeAll` 认 `afterAll`（顶层另认同作用域同步位置），`beforeEach` 认 `afterEach` 或 `afterAll`，`test`/`it` 用例内仅认 `try/finally`（`spyOn` 与 `try` 之间不得插入 `await` 或 `expect(...)`）或 `afterEach`（含 `afterEach` 清理集合，不接受 `afterAll` 以防 `--randomize` 跨用例污染）。还原写法为 `mockRestore()`、`mock.restore()` 或 `jest.restoreAllMocks()`；被监听目标本身已是共享 mock 时只能用后两者。
   - **`mock.module` 导出键（`scripts/conventions/mockModuleExports.ts`）**：`test/` 下静态说明符的 `mock.module` 工厂对象字面量中，每个显式键都必须是目标模块（本地文件、第三方包或 `node:*` / `bun:*` 内建模块）的运行期值导出；以 CommonJS `export =` 声明的模块另接受 `default`。死键、纯类型导出与无法解析的目标模块报错；展开项、动态说明符与非对象字面量工厂不检查。
 
 ---
@@ -112,13 +112,14 @@
 - **原生文件 I/O 规范**：
   - **优先 Bun 原生 API**：文件读取、写入和删除优先使用 `Bun.write` 与 `Bun.file`；异步元数据读取用 `Bun.file().stat()`，普通文件存在判断用 `Bun.file().exists()`；原子写入（`atomicWriteText`）通过 `Bun.write(Bun.file(handle.fd), content)` 配合 `fsync` 与原子 `rename`。
   - **按需使用 `node:` 模块**：目录存在判断（`Bun.file().exists()` 对目录恒为 `false`）、允许目标缺失的删除（`force: true`，`Bun.file().delete()` 遇缺失文件会抛 `ENOENT`）、同步文件 I/O、目录遍历、路径操作与硬链接等 Bun 原生未覆盖的场景，统一按规范使用 `node:` 兼容模块。
+  - **发行归档打包**：`scripts/build.ts` 的 `packReleaseArchive` 直接调用 Bun 原生 `Bun.Archive.write(..., { compress: "gzip" })` 生成 `.tar.gz`，不派生外部 `tar` 进程，并在遍历前及目录遍历期间经 `lstatSync` / `Dirent` 显式拒绝符号链接与非普通文件条目。
 - **性能基准校准**：运行时版本升级后，所有性能基准数据必须在相同的 Bun 版本与提交修订上重新实测校准。
 
 ---
 
 ### 当前文档版本实测
 
-`bun run test:coverage`：**7960 tests / 689 files / 589510 次 `expect()`**；全源码**函数覆盖率 98.32% / 行覆盖率 98.37%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
+`bun run test:coverage`：**8011 tests / 697 files / 654774 次 `expect()`**；全源码**函数覆盖率 97.09% / 行覆盖率 96.67%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
 
 ---
 
@@ -157,6 +158,8 @@
 `bun run perf:hot-path-gate` 是 `bun run check` 集成门禁中的硬性关卡。测试按照 `packages/consts/performance.ts` 中的 `HOT_PATH_PROFILE_SCENARIOS` 场景，每个场景独立启动两个子进程重复运行 `HOT_PATH_PROFILE_REPEATS` 次：
 - `steadyProfile`：在开启 `BUN_JSC_logGC=1` 的环境下，高精度测量核心循环中的 GC 暂停时间占比与 JIT 编译层级。
 - `retained`：在无 profiler 侵入的干净环境下，测量真实的物理内存（RSS）峰值、堆内存（heapUsed）波峰以及 full-GC 触发后的残留内存。
+
+`bun run check:conventions` 和热路径门禁都会核对 `package.json` 的 `packageManager`、当前 Bun 版本及完整构建修订与 `hotPathProfileGate.calibration.runtime` 一致。热路径门禁在启动测量子进程前执行此校验。
 
 门禁子进程与全量基准、`perf:review`、`perf:disk-transport`、`perf:identity-database`、`perf:join-log` 的子进程统一经 `scripts/perf/childEnvironment.ts` 的 `perfChildEnvironment` 取环境：继承父进程环境并叠加隔离根等变量，再去掉 `BUN_INSPECTOR_ENVS` 列出的 Bun 调试器接入变量（例如 VS Code 终端注入的 `BUN_INSPECT_CONNECT_TO`），子进程只有主线程一个 JSC 堆。GC 日志里的 `starting` 握手必须恰好一行；出现多个堆时拒绝给出 GC 读数。
 
@@ -220,10 +223,9 @@
 
 ### 同步 README 指标
 
-仅在用户明确要求同步文档或指标时，依据本地全量门禁实测输出同步下列位置：
+仅在用户明确要求同步文档或指标时，依据本地确定性 LCOV 加权覆盖率门禁实测输出同步下列位置：
 ```bash
-bun run test:coverage 2>&1 | tail -5          # 获取测试用例数、文件数、expect() 调用数
-bun run test:coverage 2>&1 | grep 'All files'  # 获取函数与行覆盖率
+bun run check:coverage  # 实测确定性测试数/文件数/expect() 数与 LCOV 加权函数/行覆盖率，并直接打印最新五元组差异
 ```
 - **三语 README 徽章**（Tests 与 Coverage 徽章数值）；
 - **覆盖率矢量图**：`public/coverage_light.svg` 与 `public/coverage_dark.svg`；

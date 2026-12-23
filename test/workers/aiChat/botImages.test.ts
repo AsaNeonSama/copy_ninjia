@@ -14,7 +14,7 @@ const {
 } = await import("../../../packages/workers/aiChat/botImages");
 const { recordChatMessage } = await import("../../../packages/workers/aiChat/rollingMemory");
 const { lookupBufferedMessage } = await import("../../../packages/workers/aiChat/bufferedMessageIndex");
-const { resetAiChatWorkerCache } = await import("../../../packages/cache/workers/aiChat");
+const { resetAiChatWorkerCacheForTest } = await import("../../../packages/cache/workers/aiChat");
 const { botInfoState } = await import("../../../packages/cache/workers/aiChat/identity");
 const { dirtyMemoryChats } = await import("../../../packages/cache/workers/aiChat/memory");
 
@@ -53,7 +53,7 @@ function recordReply(messageId: number, repliedToMessageId: number): BufferedMes
 }
 
 beforeEach(() => {
-  resetAiChatWorkerCache();
+  resetAiChatWorkerCacheForTest();
   botInfoState.current = { id: BOT_ID, username: "tensai_bot", first_name: "Tensai" };
   describeMedia.mockReset();
   describeMedia.mockResolvedValue("一只戴帽子的猫");

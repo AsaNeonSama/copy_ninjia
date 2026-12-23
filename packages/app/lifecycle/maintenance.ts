@@ -7,8 +7,14 @@ import {
   createMonotonicDeadline,
   remainingMonotonicTime,
 } from "../../libs/monotonicDeadline";
-import type { AcknowledgedUpdateRunner } from "../../types/lifecycle";
+import type { AcknowledgedUpdateRunner, FlushTimeouts } from "../../types/lifecycle";
 import type { ApplicationLifecycleDependencies } from "../lifecycleDependencies";
+
+/** 默认的 runner 排空与取消结算预算。 */
+const DEFAULT_RUNNER_DRAIN_TIMEOUTS: Readonly<Pick<FlushTimeouts, "runnerDrainMs" | "runnerCancelMs">> = {
+  runnerDrainMs: RUNNER_DRAIN_TIMEOUT_MS,
+  runnerCancelMs: RUNNER_CANCELLATION_SETTLEMENT_TIMEOUT_MS,
+};
 
 /**
  * 依次静默所有在停机排空期间可能继续产生新任务的后台维护入口（幂等）。
@@ -67,32 +73,35 @@ async function waitForRunnerIdle(
 }
 
 /**
- * 在 RUNNER_DRAIN_TIMEOUT_MS 内等待 runner 排空；超时后取消在途 update，并区分取消是否真正结算。
+ * 在给定预算（默认 `RUNNER_DRAIN_TIMEOUT_MS`）内等待 runner 排空；超时后取消在途 update，
+ * 并在取消结算预算（默认 `RUNNER_CANCELLATION_SETTLEMENT_TIMEOUT_MS`）内区分取消是否真正结算。
  * @param runner 已确认更新批处理 runner。
  * @param dependencies 应用生命周期依赖集合。
+ * @param timeouts runner 排空与取消结算超时预算；缺省使用常规关停预算。
  * @returns 自然排空返回 `"drained"`，超时后取消并结算返回 `"aborted"`，取消仍未结算返回 `"unsettled"`。
  */
 export async function drainAcknowledgedUpdateRunner(
   runner: AcknowledgedUpdateRunner,
-  dependencies: ApplicationLifecycleDependencies
+  dependencies: ApplicationLifecycleDependencies,
+  timeouts: Readonly<Pick<FlushTimeouts, "runnerDrainMs" | "runnerCancelMs">> = DEFAULT_RUNNER_DRAIN_TIMEOUTS
 ): Promise<"drained" | "aborted" | "unsettled"> {
-  if (await waitForRunnerIdle(runner, RUNNER_DRAIN_TIMEOUT_MS, dependencies.monotonicNow)) {
+  if (await waitForRunnerIdle(runner, timeouts.runnerDrainMs, dependencies.monotonicNow)) {
     return "drained";
   }
 
   const activeAtDeadline: number = runner.size();
   dependencies.logger.error(
     "Shutdown drain timed out with active updates; aborting them and withholding their Telegram offset.",
-    { activeUpdates: activeAtDeadline, timeoutMs: RUNNER_DRAIN_TIMEOUT_MS }
+    { activeUpdates: activeAtDeadline, timeoutMs: timeouts.runnerDrainMs }
   );
   runner.abortActive();
-  if (await waitForRunnerIdle(runner, RUNNER_CANCELLATION_SETTLEMENT_TIMEOUT_MS, dependencies.monotonicNow)) {
+  if (await waitForRunnerIdle(runner, timeouts.runnerCancelMs, dependencies.monotonicNow)) {
     return "aborted";
   }
 
   dependencies.logger.error(
     "Active updates ignored shutdown cancellation; forcing a failed process exit after best-effort flush.",
-    { activeUpdates: runner.size(), timeoutMs: RUNNER_CANCELLATION_SETTLEMENT_TIMEOUT_MS }
+    { activeUpdates: runner.size(), timeoutMs: timeouts.runnerCancelMs }
   );
   return "unsettled";
 }

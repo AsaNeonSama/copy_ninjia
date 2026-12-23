@@ -2,8 +2,7 @@ import {
   classifyMiniAppAuthError,
   isSuppressedStaleMiniAppAuthError,
 } from "../api/authError";
-import { restartMiniAppService } from "../api/configsRestart";
-import { saveMiniAppConfigFile } from "../api/configsSave";
+import { restartMiniAppService, saveMiniAppConfigFile } from "../api/configs";
 import { MINI_APP_MAX_CONFIG_CONTENT_BYTES } from "../consts/miniAppConfig";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";

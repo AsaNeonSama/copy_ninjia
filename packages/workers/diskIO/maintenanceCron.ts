@@ -30,7 +30,9 @@ export function registerDiskIOMaintenanceCron(
     (): void => {
       void enqueueDiskIOOperation(
         async (): Promise<void> => runDiskIOMidnightMaintenance(reply)
-      );
+      ).catch((error: unknown): void => {
+        console.error("[diskIOWorker] failed to run midnight maintenance:", error);
+      });
     },
     { tz: getTimeZone() }
   ).unref();

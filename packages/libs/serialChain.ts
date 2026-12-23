@@ -8,7 +8,7 @@ export interface SerialChainHolder {
  * 链尾吸收任务结果与异常的共用回调。
  * @returns 恒返回 undefined，使链尾 Promise 以成功状态结算。
  */
-function ignoreSettled(): undefined {
+export function ignoreSettled(): undefined {
   return undefined;
 }
 

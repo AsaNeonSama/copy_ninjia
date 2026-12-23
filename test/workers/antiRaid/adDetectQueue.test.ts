@@ -247,8 +247,8 @@ describe("广告判定队列：排队、调度与位置所有权", () => {
     expect(bundle.entries).toHaveLength(AD_DETECT_MAX_MESSAGES_PER_SENDER);
     expect(bundle.pendingDeleteIds).toHaveLength(AD_DETECT_MAX_PENDING_DELETE_IDS);
     // 被挤掉的是 1…(total-AD_DETECT_MAX_MESSAGES_PER_SENDER)，其中最旧的 1 号因待删表满而丢弃。
-    expect(bundle.pendingDeleteIds[0]).toBe(2);
-    expect(bundle.pendingDeleteIds.at(-1)).toBe(total - AD_DETECT_MAX_MESSAGES_PER_SENDER);
+    expect(bundle.pendingDeleteIds[0]?.messageId).toBe(2);
+    expect(bundle.pendingDeleteIds.at(-1)?.messageId).toBe(total - AD_DETECT_MAX_MESSAGES_PER_SENDER);
     expect(errorLogs.filter((line: string): boolean =>
       line.includes("dropped never-judged message text")
     )).toHaveLength(1);
@@ -264,7 +264,7 @@ describe("广告判定队列：排队、调度与位置所有权", () => {
     const entries = pendingAdBundle(-1001, 7)!.entries;
     expect(entries).toHaveLength(AD_DETECT_MAX_MESSAGES_PER_SENDER);
     expect(entries[0]?.messageId).toBe(2);
-    expect(pendingAdBundle(-1001, 7)?.pendingDeleteIds).toEqual([1]);
+    expect(pendingAdBundle(-1001, 7)?.pendingDeleteIds.map((item) => item.messageId)).toEqual([1]);
 
     for (let index: number = 0; index < AD_DETECT_MAX_PENDING_SENDERS + 5; index++) {
       enqueueAdCandidate(candidate({ senderId: 1_000 + index }));

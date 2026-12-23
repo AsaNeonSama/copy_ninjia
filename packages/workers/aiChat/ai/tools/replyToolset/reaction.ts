@@ -30,6 +30,7 @@ export function createAddReactionExecutor(
     }
     reactionCount++;
     return {
+      actionsUsed: 1,
       result: JSON.stringify({ success: true, queued: true, actions_used: 1 }),
       run: async (): Promise<string> => {
         if (!ctx.isActive()) return toolError(REPLY_INVALIDATED_TOOL_ERROR);

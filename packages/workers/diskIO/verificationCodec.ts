@@ -11,7 +11,7 @@ import {
 } from "../../consts/diskIO/verification";
 import { parseVerificationKey, verificationKey } from "../../libs/verificationKey";
 import type { ParsedVerificationKey } from "../../libs/verificationKey";
-import { invalidInput, parseJsonInput } from "../../libs/inputValidation";
+import { invalidInput, isNonNegativeSafeInteger, parseJsonInput } from "../../libs/inputValidation";
 import { isPlainRecord } from "../../libs/record";
 import { isTelegramGroupChatId } from "../../libs/telegramId";
 import type {
@@ -21,15 +21,6 @@ import type {
 
 /** 入群验证日文件中单个键的值形态：活跃/延后终态快照或代表已结清删除的 `null` 墓碑。 */
 export type VerificationDayValue = VerificationSnapshot | null;
-
-/**
- * 判断候选值是否为非负安全整数毫秒时间戳。
- * @param value 待校验的候选值。
- * @returns 非负安全整数时返回 true，否则返回 false。
- */
-function isSafeTimestamp(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
 
 /**
  * 判断候选值是否为正安全整数 ID 或序号。
@@ -55,7 +46,7 @@ function isOptionalPositiveId(value: unknown): value is number | undefined {
  * @returns undefined 或非负安全整数时返回 true，否则返回 false。
  */
 function isOptionalSafeTimestamp(value: unknown): value is number | undefined {
-  return value === undefined || isSafeTimestamp(value);
+  return value === undefined || isNonNegativeSafeInteger(value);
 }
 
 /**
@@ -109,7 +100,7 @@ function decodeVerificationBase(
     typeof value.isBot !== "boolean" ||
     !Array.isArray(value.trackedMessageTimes) ||
     value.trackedMessageTimes.length > ANTI_RAID_PER_MINUTE_LIMIT ||
-    !value.trackedMessageTimes.every(isSafeTimestamp) ||
+    !value.trackedMessageTimes.every(isNonNegativeSafeInteger) ||
     !isOptionalPositiveId(value.announcementMessageId) ||
     !isOptionalPositiveId(value.invitedBy) ||
     !isOptionalPositiveId(value.reminderMessageId) ||
@@ -117,8 +108,8 @@ function decodeVerificationBase(
     typeof value.replyReminderRequested !== "boolean" ||
     !isOptionalPositiveId(value.welcomeAnchorMessageId) ||
     typeof value.reminderSuperseded !== "boolean" ||
-    !isSafeTimestamp(value.joinedAt) ||
-    !isSafeTimestamp(value.expiresAt) ||
+    !isNonNegativeSafeInteger(value.joinedAt) ||
+    !isNonNegativeSafeInteger(value.expiresAt) ||
     value.expiresAt < value.joinedAt ||
     key !== verificationKey(value.chatId, value.userId)
   ) return null;
@@ -155,7 +146,7 @@ function decodeKickPending(
   const requestedAt: unknown = value.requestedAt;
   const countedJoinAt: unknown = value.countedJoinAt;
   if (
-    !isSafeTimestamp(requestedAt) ||
+    !isNonNegativeSafeInteger(requestedAt) ||
     !isOptionalSafeTimestamp(countedJoinAt) ||
     base.joinedAt !== requestedAt ||
     base.expiresAt !== requestedAt ||

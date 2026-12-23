@@ -57,17 +57,19 @@ export function scheduleRotation(chatId: number, mirrorBatch: BufferedMessage[],
   }));
   trackReplyGenerationTask(chatId, generation, next);
   void next.then(
-    (): void => finishCompactionTask(chatId),
-    (): void => finishCompactionTask(chatId)
+    (): void => finishCompactionTask(chatId, generation),
+    (): void => finishCompactionTask(chatId, generation)
   );
 }
 
 /**
- * 轮换任务结束后递减该群待处理计数。
+ * 轮换任务结束后若仍处于同一回复代际则递减该群待处理计数，避免旧代任务误扣新代计数。
  *
  * @param chatId 群聊 ID
+ * @param generation 该任务启动时捕获的回复代际编号
  */
-function finishCompactionTask(chatId: number): void {
+function finishCompactionTask(chatId: number, generation: number): void {
+  if (!isCachedReplyGenerationCurrent(chatId, generation)) return;
   const remaining: number = Math.max(0, (compactionPendingCounts.get(chatId) ?? 1) - 1);
   if (remaining === 0) compactionPendingCounts.delete(chatId);
   else compactionPendingCounts.set(chatId, remaining);

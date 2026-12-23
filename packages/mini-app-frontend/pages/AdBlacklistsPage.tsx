@@ -55,8 +55,6 @@ export interface AdBlacklistsPageProps {
   readonly storeFactory?: () => MiniAppAdBlacklistsStore;
 }
 
-export { buildAdBlacklistPackUrl };
-
 /** 顶部搜索与折叠添加控制卡片属性参数。 */
 interface AdBlacklistsControlsCardProps {
   /** 内容黑名单管理状态仓库实例；卡片按输入与展开态切片自订阅。 */
@@ -330,12 +328,6 @@ export function AdBlacklistsPage({
     stickerPageSize,
   ]);
 
-  useEffect((): (() => void) => {
-    return (): void => {
-      store.getState().closePreview();
-    };
-  }, [store]);
-
   const handleRefresh: () => void = useCallback((): void => {
     void loadCurrentList();
   }, [loadCurrentList]);
@@ -424,7 +416,7 @@ export function AdBlacklistsPage({
           )
           : null}
 
-        {!loadingList && activePage !== null && activePage.items.length === 0
+        {!loadingList && activePage?.items.length === 0
           ? (
             <div className="empty">
               {debouncedQuery.length > 0

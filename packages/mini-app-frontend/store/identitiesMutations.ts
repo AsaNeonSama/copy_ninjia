@@ -1,5 +1,4 @@
-import { setMiniAppBlocklistMembership } from "../api/blocklistMembership";
-import { setMiniAppWhitelistMembership } from "../api/whitelistMembership";
+import { setMiniAppBlocklistMembership, setMiniAppWhitelistMembership } from "../api/identities";
 import { MINI_APP_SIGNED_INTEGER_PATTERN } from "../consts/miniApp/auth";
 import { getMiniAppTranslations } from "../i18n";
 import type { MiniAppTranslations } from "../i18n";
@@ -107,10 +106,10 @@ export function createIdentitiesMutations({
 
         const latestState: MiniAppIdentitiesStoreState = get();
         const silentRefresh: boolean = hasLoadedCurrentTabPage(latestState);
-        if (subTab === "whitelist" && latestState.subTab === "whitelist") {
+        if (latestState.subTab === subTab) {
           set({
             duplicateAlertText: null,
-            selectedEntryId: id,
+            ...(subTab === "whitelist" ? { selectedEntryId: id } : {}),
             idInput: "",
             idFormOpen: false,
             addMenuOpen: false,
@@ -119,9 +118,6 @@ export function createIdentitiesMutations({
         } else {
           set({
             duplicateAlertText: null,
-            idInput: "",
-            idFormOpen: false,
-            addMenuOpen: false,
             ...(silentRefresh ? {} : { loadingList: true }),
           });
         }

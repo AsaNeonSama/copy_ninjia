@@ -23,8 +23,8 @@
 | `bun run check:install-script-syntax` | インストーラー構文検査 | `bash -n` で `install.sh` と全シェルモジュールを静的解析（実処理は非実行） |
 | `bun run check:install-isolation` | インストーラー隔離検証 | 専用一時ルートで `install.sh` フィクスチャを実行し、ロールバック、中断再開、バックアップ保持、認証情報隔離、サービス保護、起動監視を検証 |
 | `bun run check:conventions` | プロジェクト規約自己検査 | `scripts/checkProjectConventions.ts` を実行し、定数、キャッシュ所有権、ドキュメントリンク、アーキテクチャ境界を検証 |
-| `bun run check` | **全量統合ゲート** | 構文検査 + インストーラー隔離 + 規約検査 + lint + typecheck + ランダム順カバレッジテスト（閾値は `bunfig.toml` の `coverageThreshold`）+ ホットパスゲート（`master` マージ前必須） |
-| `bun run check:coverage` | カバレッジ指標突合・ディレクトリ下限 | 決定論的な `bun test --isolate --coverage --coverage-reporter=text` を実測し、3 言語の README・ドキュメント・SVG バッジの 5 指標と実測値の一致を検証するとともに、各トップレベル `packages/<domain>/` ディレクトリの関数・行カバレッジ平均が `PACKAGE_DIRECTORY_COVERAGE_FLOOR`（95% / 95%）以上であることを強制 |
+| `bun run check` | **全量統合ゲート** | 構文検査 + インストーラー隔離 + 規約検査 + lint + typecheck + ランダム順全量カバレッジテスト + ホットパスゲート（`master` マージ前必須） |
+| `bun run check:coverage` | LCOV 加重カバレッジ突合・下限ゲート | 決定論的な `bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=<tmp>` を実行し、`lcov.info` の実 `FNF`/`FNH`・`LF`/`LH` 加重で全体と各トップレベル `packages/<domain>/` の 95% 下限（`PACKAGE_DIRECTORY_COVERAGE_FLOOR`）を強制するとともに、ゼロインポート実行ファイルを拒否し 3 言語 README・ドキュメント・SVG の 5 指標を突合 |
 | `bun run test:fault-injection` | 決定論的障害注入スイート | `scripts/testFaultInjection.ts` で `FAULT_INJECTION_TESTS` を実行し、プロセスクラッシュ、異常停止、DB 瞬断、Worker 再生成時の復元整合性を検証 |
 | `bun run perf:hot-paths -- <シナリオ> [--profile]` | ホットパス独立プロセス測定 | `performance/` 配下の隔離データルートと設定コピー上で、単一ホットパスシナリオを `HOT_PATH_PROFILE_REPEATS` 回の独立プロセスで測定（`--profile` で CPU サンプリング出力）。`scripts/perf/hotPaths.ts` の直接実行はシナリオ読み込み前に拒否 |
 | `bun run perf:hot-path-gate` | **ホットパス性能ゲート** | 厳選ホットパスシナリオのメモリ / GC / JIT ハードゲート（`check` に統合済み） |
@@ -34,7 +34,7 @@
 | `bun run perf:full` | 全量性能ベンチマークスイート | 全セクションを `FULL_SUITE_ROUNDS` ラウンドの独立子プロセスで実行。`--write-doc` は 3 言語の `11-performance.md` と `performance-result.json` を同時更新し、既定外の `--rounds` と併用すると fail-closed でエラー終了 |
 | `bun run perf:review` | 専門性能再検証 | ホットパス、AI 返信 / ペイロード / 音声エンコード、完全コマンドチェーン、Disk I/O Worker 負荷を網羅 |
 | `bun run build -- --version <tag>` | バイナリパッケージ構築 | プレフィックスなしのバージョン指定が必須。現在のプラットフォーム向け `dist/` アーカイブと `.sha256` を生成 |
-| `bun run release:check -- --version <tag>` | リリース前全量自検 | frozen lockfile + `check` + カバレッジ突合 + 障害注入 + バイナリビルド検証 |
+| `bun run release:check -- --version <tag>` | リリース前全量自検 | `performance-result.json` Bun バージョン検証（`assertFullSuiteBunVersionMatchesPackageManager`）+ frozen lockfile + `check` + カバレッジ突合 + 障害注入 + バイナリビルド検証 |
 | `bun run release:build -- --version <tag>` | 正式リリースパッケージ構築 | クリーンな `dev` ブランチ上で現在のプラットフォーム向けバイナリをネイティブビルド（他プラットフォームは各実機環境で個別ビルド） |
 | `bun run release:verify -- --version <tag> --platforms <一覧>` | 配布パッケージ検証 | 全対象プラットフォームのアーカイブ、SHA-256、バージョン、Git tree の一致を検証 |
 | `bun run release:publish -- --version <tag> --platforms <一覧> --notes-file <ファイル>` | GitHub Release 公開 | リモート参照を検証し、下書き作成、資産アップロード・再検証を経て Latest として公開 |
@@ -56,8 +56,8 @@
   - Git 追跡ファイルおよび未追跡の非除外ファイルが走査対象となり、`.gitignore` 対象のデプロイデータは除外されます。インストーラー構文検査は `install.sh` と `scripts/install/` 配下の全シェルモジュールを対象とします。
 - **全ソースコードを分母とするカバレッジ計測**：
   - `test/productionModules.test.ts` が `index.ts` および `packages/types/` とトップレベルマウント入口 `packages/mini-app-frontend/main.tsx` を除く `packages/` 配下の全 `.ts` / `.tsx` ランタイムモジュールをロードするため、未実行のモジュールも 0% として分母に算入されます。
-  - `bunfig.toml` は `coverageSkipTestFiles = true` と `coveragePathIgnorePatterns = ["test/**"]` を設定して `test/` 配下のテストおよび補助ファイルをカバレッジ集計から除外しており、関数カバレッジ・行カバレッジともに `coverageThreshold` を満たす必要があります。単体テストのない新規モジュール追加はカバレッジ不足に直結します。
-  - `bun run check:coverage`（`scripts/checkCoverageMetrics.ts`。`bun run check` には含めず `release:check` または明示実行で起動）は決定論的な `bun test --isolate --coverage --coverage-reporter=text` を実行し、全体の 5 指標と 3 言語 README・ドキュメント・SVG との一致を検証すると同時に、各トップレベル `packages/<domain>/` ソースディレクトリの関数カバレッジ平均と行カバレッジ平均がいずれも `PACKAGE_DIRECTORY_COVERAGE_FLOOR`（95% / 95%、`bunfig.toml` の全体閾値と同一基準。高カバレッジのディレクトリが低カバレッジ領域を覆い隠すのを防ぐ）以上であることを強制します。
+  - `bunfig.toml` は `coverageSkipTestFiles = true` と `coveragePathIgnorePatterns = ["test/**"]` を設定して `test/` 配下のテストおよび補助ファイルをカバレッジ集計から除外しています。
+  - `bun run check:coverage`（`scripts/checkCoverageMetrics.ts`。`bun run check` には含めず `release:check` または明示実行で起動）は決定論的な `bun test --isolate --coverage --coverage-reporter=text --coverage-reporter=lcov --coverage-dir=<tmp>` を実行し、`lcov.info` の実 `FNF`/`FNH`・`LF`/`LH` に基づく加重集計で全体および各トップレベル `packages/<domain>/` ディレクトリの 95% 下限（`PACKAGE_DIRECTORY_COVERAGE_FLOOR`）を強制し、`Bun.Transpiler` で純型ファイルを除外した上でゼロインポート実行ファイル（`collectZeroImportedRuntimeFiles`）を拒否するとともに、全体の 5 指標と 3 言語 README・ドキュメント・SVG の一致を検証します。
 - **ESLint + 完全 strict な型検査**：
   - `tsconfig.json` で `strict`、`noUncheckedIndexedAccess`、`noUnusedLocals`、`noUnusedParameters` を全面有効化しています。
   - 本番コードでの `any` は厳禁です（テストコードのみ免除）。`Promise.all` は ESLint（`no-restricted-syntax`）で禁止されており、`Promise.allSettled` と有界並行制御を使用します。JSX/TSX フラグメントは `react` の `<Fragment>` を明示的に使用し、`<>...</>` 省略記法は禁止です。
@@ -79,24 +79,24 @@
     - `infra/` のレイヤー境界：実行時依存は `cache`、`config`、`consts`、`database`、`infra`、`libs`、`states`、`types`、`users`（`INFRA_ALLOWED_PREFIXES`、唯一の例外は `workers/diskIO/diagnosticSink.ts`）に限定され、業務レイヤーへの逆依存を禁止します。また全量ベンチマークの親プロセスは純粋定数と型のみを import できます。
     - テスト専用型バレルの参照禁止：`packages/`・`index.ts`・`scripts/` からテスト専用の型集約エントリ（`types/antiRaid`・`types/diskIO`・`types/miniApp` および `types`/`types/index`）を参照することを禁止し、静的 `import ... from` に加えて `export ... from` 再エクスポート、`import("...").T` 型参照、動的 `import(...)` まで一括検出します（`scripts/conventions/sourceRules.ts` の `collectTestOnlyTypeBarrelProblems`。`scripts/` では `packages/` 配下へ解決される相対パスのみ対象）。各ドメインの型モジュールを直接 import する必要があります。
   - **定数テーブルの制約**：
-    - エクスポートされる正規表現定数およびコンテナ・プロパティ内に露出する `RegExp` は `Readonly<RegExp>` として注釈する必要があります。オブジェクト要素を持つエクスポート定数テーブル（`Readonly<RegExp>` と関数値を除く）は、`test/consts/immutability.test.ts` で `@ts-expect-error` 直後の行から参照して不変性を検証する必要があります（`scripts/conventions/constImmutability.ts`）。
+    - エクスポートされる正規表現定数およびコンテナ・プロパティ内に露出する `RegExp` は `Readonly<RegExp>` として注釈する必要があります。オブジェクト要素を持つエクスポート定数テーブル（`Readonly<RegExp>` と関数値を除く）は、`test/consts/immutability.test.ts` で `@ts-expect-error` 直後の行から参照して TypeScript `TypeChecker` で厳密な `(sourceFile, VariableDeclaration)` へ解決し、モジュール横断の同名シャドーイングを防ぎながら不変性を検証します（`scripts/conventions/constImmutability.ts`）。
     - リテラル union を要素とするエクスポート配列テーブルは `exhaustiveList<U>()([...])`（`packages/consts/exhaustiveList.ts`、フロントエンドは `packages/mini-app-frontend/consts/exhaustiveList.ts`）で記述し、`U` と要素リテラルを網羅させて型の増減時にコンパイルエラーで検知します。
     - 意図的に部分集合のみを列挙するテーブルは `scripts/conventions/constExhaustiveLists.ts` の `PARTIAL_LITERAL_TABLES` に `<相対パス>#<テーブル名>` で登録します（失効した登録もエラー）。
   - **安全な API 呼び出し**：
-    - `packages/workers/` 配下の全タイマー（直接呼び出しの `setTimeout`/`setInterval` に加え `globalThis.setTimeout`/`globalThis.setInterval` も対象、`scripts/conventions/workerTimers.ts`）はハンドルを保持し、同一スコープ内で `.unref()` を呼び出す必要があります。
+    - `packages/workers/` 配下の全タイマー（直接呼び出しの `setTimeout`/`setInterval` に加え `globalThis.setTimeout`/`globalThis.setInterval` も対象、`scripts/conventions/workerTimers.ts`）はハンドルを保持し、同一関数 AST スコープ内かつ次の同対象上書きより前の位置で `.unref()` を呼び出す必要があります。
     - `packages/` 内では `Object.freeze` を禁止し、`.keys().next()`・`.values().next()`・`.entries().next()` による最古要素の取得も禁止します。有界 FIFO / LRU の最古要素は必ず `libs/fifoMap.ts` の `FifoMap`（または継承元の `LruCache`）経由で取得します。
     - Node 互換モジュールと `Buffer` はホワイトリスト登録箇所のみ許可され（未使用登録もエラー）、CLI 引数は `Bun.argv` で読み取ります。`collectUndeclaredDependencyProblems` により、`index.ts` と `packages/` の実行時ベア import はルート `package.json` の `dependencies` に記載されたパッケージのみ許可します（`scripts/` と `test/` は `dependencies` と `devDependencies` の双方を許可）。
     - `packages/` 内での直接的な `console` 参照を禁止します。`console.*` に加え `globalThis.console.*`、静的ブラケット参照（例：`console["log"]`）、名前付き直接分割代入、および動的 `console[expr]` 参照を一括遮断します（`console.error` は `packages/workers/diskIOWorker.ts` と `packages/workers/diskIO/` 境界のみ、動的 `console[expr]` は `packages/infra/logger.ts` のみ例外許可）。
   - **整合性突合**：
     - `index.ts`、`packages/`、`scripts/` のトップレベル関数・クラスメソッド・`*Params`/`*Options` プロパティの JSDoc（`@param` と `void`/`never` 以外の `@returns` を含む。`scripts/conventions/sourceRules.ts` の `collectFunctionJsDocProblems`）を静的検査します。
-    - Telegram 通知の自動削除免除、トピック帰属、プロパティアクセス形式の `*.sendMessage(...)` 迂回、コマンドテキスト出力ファイルでの `sendMessageWithResult` import、および `collectTelegramMessageProblems` の `directBoundaries` 登録先ファイル・境界関数の実在性を検査し、コールドマイグレーションスクリプトと `package.json` の `migrate:*` の 1 対 1 対応、障害注入スイート一覧、3 言語ドキュメントと `performance-result.json` のカバレッジ・性能数値を突合します。
+    - Telegram 通知の自動削除免除、トピック帰属、プロパティアクセス形式の `*.sendMessage(...)` 迂回、コマンドテキスト出力ファイルでの `sendMessageWithResult` import、および `collectTelegramMessageProblems` の `directBoundaries` 登録先ファイル・境界関数の実在性を検査し、コールドマイグレーションスクリプトと `package.json` の `migrate:*` の 1 対 1 対応に加えて `ACTIVE_COLD_MIGRATION_EDGES` 未登録の孤児 `scripts/migrate*.ts` / `scripts/migrations/` を拒否し、障害注入スイート一覧および 3 言語ドキュメントと `performance-result.json` のカバレッジ・性能数値を突合します。
     - コメント内の「`<モジュール>.ts` の `<シンボル>`」形式の相互参照を検査し、`./`・`../` 始まりは記述元基準で解決（ファイルまたはシンボル欠落時はエラー）、それ以外は対象ファイルが一意に定まる場合に検証します。
   - **テストアサーション規約**：
     - テスト内で import した大文字定数をリテラルと直接比較すること、および `packages/consts` の文字列定数（`STRING_CONSTANT_MIN_LENGTH` 文字以上）や CJK 文言断片（`CONSTANT_TEXT_FRAGMENT_MIN_CJK` 文字以上）を matcher に直書きすることを禁止します（定数を直接参照するか `test/helpers/templateText.ts` を使用）。
     - プロンプト文言の契約テストは `scripts/conventions/testAssertionFragments.ts` の `CONSTANT_TEXT_CONTRACT_EXEMPTIONS` に明示登録します。
   - **テストダブルのリセット**：
-    - いずれかのテストで `mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce` を積んだモックは、ライフサイクルフック（`beforeEach` / `afterEach` / `beforeAll` / `afterAll`。`bunTest.beforeEach` などの名前空間付き呼び出しおよび推移的に呼ばれるテスト補助関数を含む）内で `mockClear()` ではなく `mockReset()` を呼んで既定実装を再設定する必要があります（`scripts/conventions/testMockReset.ts`）。
-    - `test/` 配下のファイルトップレベル、`describe` 直下、`beforeAll` / `beforeEach`（推移的な補助関数を含む）で作った `spyOn` は、包含スコープのクリーンアップフックで復元する必要があります（トップレベル・`beforeAll` は `afterAll` または同一トップレベル同期位置、`beforeEach` は `afterEach` または `afterAll`、同一セットアップフック内での即時復元も可）。
+    - いずれかのテストで `*Once`（`mockReturnValueOnce` / `mockResolvedValueOnce` / `mockRejectedValueOnce` / `mockImplementationOnce`）を積んだモックは、`mockClear()` ではなく `mockReset()` を呼んで既定実装を再設定する必要があります。さらにモジュール／`describe` 級の共有 `mock(...)`・`jest.fn(...)` が `*Once` または永続上書き（`mockImplementation`/`mockReturnValue`/`mockResolvedValue`/`mockRejectedValue`）で変更された場合、`beforeEach`/`afterEach` で `mockReset()`（永続上書きは既定実装の再設定も可）を要求し、チェーン呼び出し `.mock*()` も追跡しつつローカルなテスト毎ファクトリは除外します（`scripts/conventions/testMockReset.ts`）。
+    - `test/` 配下のファイルトップレベル、`describe` 直下、`beforeAll` / `beforeEach`（推移的な補助関数を含む）、および `test`/`it` 内で共有・グローバル対象に作った `spyOn` は包含スコープで復元する必要があります（トップレベル・`beforeAll` は `afterAll` または同一トップレベル同期位置、`beforeEach` は `afterEach` または `afterAll`、`test`/`it` 内は `spyOn` と `try` の間に `await`・`expect(...)` を挟まない `try/finally` または `afterEach` のみを許可し、`--randomize` 時の跨テスト汚染を防ぐため `afterAll` は不可）。
     - 復元には `mockRestore()`、`mock.restore()`、`jest.restoreAllMocks()` を使用し、監視対象自体が共有モックの場合は実装消去を防ぐため後ろ 2 つのみ許可されます（`scripts/conventions/testSpyRestore.ts`）。両検査とも TypeScript 型チェッカーで宣言シンボルを解決し、テスト途中の履歴消去用 `mockClear()` は対象外とします。
   - **`mock.module` のエクスポートキー**（`scripts/conventions/mockModuleExports.ts`）：`test/` 配下で静的指定子を持つ `mock.module` ファクトリのオブジェクトリテラルでは、明示キーごとに対象モジュール（ローカルファイル、サードパーティパッケージ、`node:*` / `bun:*` 組み込み）の実行時値エクスポートである必要があります。CommonJS の `export =` で宣言されたモジュールは `default` も許可します。存在しないキー、型のみのエクスポート、解決できない対象モジュールを報告し、スプレッド要素・動的指定子・オブジェクトリテラル以外のファクトリは検査しません。
 
@@ -122,13 +122,14 @@
   - 読み書き・削除には `Bun.write` と `Bun.file` を優先し、非同期メタデータ取得には `Bun.file().stat()`、通常ファイルの存在確認には `Bun.file().exists()` を使用します。
   - アトミック書き込み（`atomicWriteText`）は `Bun.write(Bun.file(handle.fd), content)` と `fsync`・アトミック `rename` を組み合わせます。
   - ディレクトリ存在確認（ディレクトリに対する `Bun.file().exists()` は常に `false`）、欠落許容削除（`force: true`。`Bun.file().delete()` は欠落時に `ENOENT` を送出）、同期ファイル I/O、ディレクトリ走査、パス操作、ハードリンク作成など Bun ネイティブ未対応の操作には `node:` モジュールを使用します。
+  - **リリースアーカイブ生成**：`scripts/build.ts` の `packReleaseArchive` は外部 `tar` を起動せず Bun ネイティブの `Bun.Archive.write(..., { compress: "gzip" })` で `.tar.gz` を生成し、ルート検証と走査時の `lstatSync` / `Dirent` でシンボリックリンクや非通常エントリを明示拒否します。
 - **性能ベンチマークの再校正**：Bun ランタイムを更新した際は、同一の Bun バージョンとコミット上で全ベンチマークを再測定します。
 
 ---
 
 ### このドキュメント版の実測値
 
-`bun run test:coverage`：**7960 tests / 689 files / 589510 `expect()` calls**。全ソースコードの**関数カバレッジは 98.32%、行カバレッジは 98.37%**です。3 言語の各プロジェクト README の Coverage badge は行カバレッジを表示します。
+`bun run test:coverage`：**8011 tests / 697 files / 654774 `expect()` calls**。全ソースコードの**関数カバレッジは 97.09%、行カバレッジは 96.67%**です。3 言語の各プロジェクト README の Coverage badge は行カバレッジを表示します。
 
 ---
 
@@ -168,6 +169,8 @@
 `bun run perf:hot-path-gate` は `bun run check` に組み込まれたハードゲートです。`packages/consts/performance.ts` の `HOT_PATH_PROFILE_SCENARIOS` ごとに、独立した 2 種類の子プロセスを `HOT_PATH_PROFILE_REPEATS` 回ずつ実行します：
 - `steadyProfile`：`JSC_GC_LOG_ENV=1`（`BUN_JSC_logGC=1`）有効下で定常ループを回し、GC 停止時間比率と JIT コンパイル階層を測定します。
 - `retained`：プロファイラー介入なしの環境で実 RSS ピーク、`heapUsed` ピーク、および full-GC 後の残存メモリ・オブジェクト数を測定します。
+
+`bun run check:conventions` とホットパスゲートは、`package.json` の `packageManager`、実行中の Bun のバージョンと完全なビルドリビジョンが `hotPathProfileGate.calibration.runtime` と一致することを確認します。ホットパスゲートは測定用の子プロセスを起動する前にこの確認を行います。
 
 全ベンチマーク子プロセス（`perf:hot-path-gate`、`perf:full`、`perf:review`、`perf:disk-transport`、`perf:identity-database`、`perf:join-log`）は、`scripts/perf/childEnvironment.ts` の `perfChildEnvironment` で環境変数を構築します：
 - 親プロセスの環境を継承した上で隔離データ・設定ルートを重ねます。
@@ -234,10 +237,9 @@
 
 ### README 指標の同期
 
-ユーザーからドキュメント・指標更新の明示的な指示があった場合にのみ、ローカルの全量実行結果から以下を同期します：
+ユーザーからドキュメント・指標更新の明示的な指示があった場合にのみ、ローカルの決定論的 LCOV 加重カバレッジゲートの実測結果から以下を同期します：
 ```bash
-bun run test:coverage 2>&1 | tail -5          # テスト数、ファイル数、expect() 呼び出し数
-bun run test:coverage 2>&1 | grep 'All files'  # 関数・行カバレッジ率
+bun run check:coverage  # 決定論的なテスト数・ファイル数・expect() 数と LCOV 加重関数・行カバレッジを計測し、差分を表示
 ```
 - **3 言語 README のバッジ数値**（Tests / Coverage）。
 - **カバレッジ SVG**：`public/coverage_light.svg` と `public/coverage_dark.svg`。

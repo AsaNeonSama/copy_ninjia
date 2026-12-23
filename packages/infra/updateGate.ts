@@ -28,11 +28,12 @@ export function shouldPassInitGate(
   if (!chat || chat.type === "private") return true;
   if (chatState.isInitEnabled === true) return true;
   // 未初始化群在进入身份预热、入群守卫之前完成权限与目标 bot 校验：
-  // 只放行超级管理员发给当前机器人的 /init。
+  // 只放行超级管理员发给当前机器人的 /init（按钮回调绝非命令，直接拦截）。
+  if (ctx.callbackQuery !== undefined) return false;
   const message: Message | undefined = ctx.msg;
   const actorId: number | undefined =
     message?.sender_chat?.id ??
-    (chat.type === "channel" ? chat.id : ctx.from?.id);
+    (chat.type === "channel" ? chat.id : (message?.from ?? ctx.from)?.id);
   // 身份判定排在字符串处理之前。
   if (actorId !== SUPER_ADMIN_USER_ID) return false;
   return isBotCommandText(message?.text ?? "", "/init", ctx.me.username);
@@ -68,16 +69,20 @@ export function isBotCommandText(
  * 中文动作命令，见 commands/cjkAction.ts）两者都匹配；caption 以 / 开头的
  * 内容一律拦下。/send 中转会话运行期间，斜杠开头的内容也不作为中转消息接收。
  * @param ctx 当前 grammY 更新上下文。
+ * @param chat 可选的已缓存 `ctx.chat`。
  * @returns 非私聊、非斜杠开头消息或超管 `/send` 命令时返回 true，其余私聊斜杠指令返回 false。
  */
-export function shouldPassPrivateCommandGate(ctx: Context): boolean {
-  if (ctx.chat?.type !== "private") return true;
+export function shouldPassPrivateCommandGate(
+  ctx: Context,
+  chat: Chat | undefined = ctx.chat
+): boolean {
+  if (chat?.type !== "private") return true;
   const message: Message | undefined = ctx.message;
   const text: string | undefined = message?.text ?? message?.caption;
   if (!text?.startsWith("/")) return true;
   if (typeof message?.text !== "string") return false;
   return (
-    ctx.from?.id === SUPER_ADMIN_USER_ID &&
+    (message.from ?? ctx.from)?.id === SUPER_ADMIN_USER_ID &&
     isBotCommandText(text, "/send", ctx.me.username)
   );
 }
@@ -87,11 +92,17 @@ export function shouldPassPrivateCommandGate(ctx: Context): boolean {
  * 网关已经拒绝全部斜杠内容，因此这里只路由普通消息；/send 仍留给命令
  * 处理器，Mini App 选择器回传的 `users_shared` / `chat_shared` 服务消息不进入中转。
  * @param ctx 当前 grammY 更新上下文。
+ * @param chat 可选的已缓存 `ctx.chat`。
  * @returns 存在活跃中转目标且当前为超管发送的非斜杠、非选择器共享私聊消息时返回 true，否则返回 false。
  */
-export function shouldRoutePrivateProxyMessage(ctx: Context): boolean {
+export function shouldRoutePrivateProxyMessage(
+  ctx: Context,
+  chat?: Chat
+): boolean {
   const message: Message | undefined = ctx.message;
-  if (!message || ctx.chat?.type !== "private" || ctx.from?.id !== SUPER_ADMIN_USER_ID) return false;
+  if (!message || (chat ?? message.chat ?? ctx.chat)?.type !== "private" || (message.from ?? ctx.from)?.id !== SUPER_ADMIN_USER_ID) {
+    return false;
+  }
   if (message.users_shared !== undefined || message.chat_shared !== undefined) return false;
   const text: string | undefined = message.text ?? message.caption;
   if (text?.startsWith("/")) return false;

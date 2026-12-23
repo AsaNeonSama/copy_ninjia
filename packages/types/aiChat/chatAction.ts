@@ -31,6 +31,8 @@ export interface ChatActionHeartbeatEntry {
    */
   messageThreadId: number | undefined;
   owner: object | null;
+  /** 最近一次持有或设置静默期的轮次令牌；防止非持有轮在 `owner === null` 时无故推迟 `restUntil`。 */
+  lastOwner: object | null;
   sendChain: Promise<void>;
   pendingSend: boolean;
   pendingSendDeduplicate: boolean;

@@ -2,11 +2,15 @@ import {
   DAY_MS,
   FORMAT_MAX_TIMESTAMP_MS,
   FORMAT_MIN_TIMESTAMP_MS,
+  LOCAL_DAY_RELATION_EXPIRED,
+  LOCAL_DAY_RELATION_NEXT_QUALIFIED,
+  LOCAL_DAY_RELATION_PAST,
+  LOCAL_DAY_RELATION_SAME,
   MAX_EPOCH_MILLISECONDS,
 } from "../consts/time";
 import { getTimeZone, getTimeZoneState } from "../config/time";
 import { daysInGregorianMonth } from "./gregorianCalendar";
-import type { CurrentTimeResult, LocalDayIndices, TimeZoneState } from "../types/time";
+import type { CurrentTimeResult, LocalDayIndices, LocalDayRelation, TimeZoneState } from "../types/time";
 
 /**
  * 秒数向上取整的中文时长文案；用于倒计时与时限提示。
@@ -264,6 +268,72 @@ export function resolveLocalDayIndices(
     ? offset
     : computeOffsetMsForState(state, qualifiedAt);
   return { currentDay, countedDay, qualifiedDay: Math.floor((qualifiedAt + offsetQualified) / DAY_MS) };
+}
+
+/**
+ * `resolveLocalDayRelation` 跨 UTC 偏移区段时的冷路径：按各自真实区段计算并直接归约为 SMI 自然日关系。
+ * @param now 当前判定时刻的 Unix 毫秒时间戳（已通过校验）。
+ * @param countedAt 基准计数时刻的 Unix 毫秒时间戳（已通过校验）。
+ * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。
+ * @returns 零分配 SMI 自然日关系枚举值。
+ */
+function resolveLocalDayRelationSlow(
+  now: number,
+  countedAt: number,
+  qualifiedAt: number | null
+): LocalDayRelation {
+  const state: TimeZoneState = getTimeZoneState();
+  const currentDay: number = Math.floor((now + localOffsetMsForState(state, now)) / DAY_MS);
+  const countedDay: number = Math.floor((countedAt + localOffsetMsForState(state, countedAt)) / DAY_MS);
+  if (currentDay === countedDay) return LOCAL_DAY_RELATION_SAME;
+  if (currentDay < countedDay) return LOCAL_DAY_RELATION_PAST;
+  if (currentDay === countedDay + 1 && qualifiedAt !== null) {
+    if (qualifiedAt === countedAt) return LOCAL_DAY_RELATION_NEXT_QUALIFIED;
+    const qualifiedDay: number = Math.floor((qualifiedAt + localOffsetMsForState(state, qualifiedAt)) / DAY_MS);
+    if (qualifiedDay === countedDay) return LOCAL_DAY_RELATION_NEXT_QUALIFIED;
+  }
+  return LOCAL_DAY_RELATION_EXPIRED;
+}
+
+/**
+ * 一次读取本线程时区状态，将 `(now, countedAt, qualifiedAt)` 直接归约为零分配 SMI 自然日关系枚举，
+ * 避免热路径分配临时 `LocalDayIndices` 对象。语义与 `resolveLocalDayIndices` + 状态机日界判定完全等价。
+ * @param now 当前判定时刻的 Unix 毫秒时间戳。
+ * @param countedAt 基准计数时刻的 Unix 毫秒时间戳。
+ * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。
+ * @returns 零分配 SMI 自然日关系枚举值。
+ */
+export function resolveLocalDayRelation(
+  now: number,
+  countedAt: number,
+  qualifiedAt: number | null
+): LocalDayRelation {
+  validateDayTimestamp(now);
+  validateDayTimestamp(countedAt);
+  if (qualifiedAt !== null && qualifiedAt !== countedAt) {
+    validateDayTimestamp(qualifiedAt);
+  }
+  const state: TimeZoneState = getTimeZoneState();
+  const start: number = state.offsetStartMs;
+  const end: number = state.offsetEndMs;
+  if (now < start || now >= end || countedAt < start || countedAt >= end) {
+    return resolveLocalDayRelationSlow(now, countedAt, qualifiedAt);
+  }
+  const offset: number = state.offsetMs;
+  const currentDay: number = Math.floor((now + offset) / DAY_MS);
+  const countedDay: number = Math.floor((countedAt + offset) / DAY_MS);
+  if (currentDay === countedDay) return LOCAL_DAY_RELATION_SAME;
+  if (currentDay < countedDay) return LOCAL_DAY_RELATION_PAST;
+  if (currentDay === countedDay + 1 && qualifiedAt !== null) {
+    if (qualifiedAt === countedAt) return LOCAL_DAY_RELATION_NEXT_QUALIFIED;
+    const offsetQualified: number = qualifiedAt >= start && qualifiedAt < end
+      ? offset
+      : computeOffsetMsForState(state, qualifiedAt);
+    if (Math.floor((qualifiedAt + offsetQualified) / DAY_MS) === countedDay) {
+      return LOCAL_DAY_RELATION_NEXT_QUALIFIED;
+    }
+  }
+  return LOCAL_DAY_RELATION_EXPIRED;
 }
 
 /**

@@ -23,7 +23,7 @@ mock.module("../../packages/infra/telegram/avatar/read", () => ({ readCurrentAva
 
 const { bot } = await import("../../packages/infra/telegram/mainClient");
 const { telegramApiState } = await import("../../packages/cache/perThread/telegramApi");
-const { resetPendingMessageDeletions } = await import("../../packages/infra/telegram/actions/messageLifecycle");
+const { resetPendingMessageDeletionsForTest } = await import("../../packages/infra/telegram/actions/messageLifecycle");
 const { getOrCreateWedChat, trimWedSessions } = await import("../../packages/commands/wed/chats");
 const { getOrCreateWedMemberState } = await import("../../packages/commands/wed/persistence");
 const { handleWedCommand, teardownWedInChat } = await import("../../packages/commands/wed");
@@ -80,7 +80,7 @@ afterEach(async () => {
   download.resolve();
   upload.resolve();
   await Promise.allSettled(wedRuntime.current!.tasks);
-  resetPendingMessageDeletions();
+  resetPendingMessageDeletionsForTest();
   wedChats.clear();
   resetWedMemberStates();
 });

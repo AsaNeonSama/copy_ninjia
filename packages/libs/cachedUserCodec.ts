@@ -1,4 +1,4 @@
-import { CACHED_USER_KEYS } from "../consts/storageSchema";
+import { CACHED_USER_KEY_SET } from "../consts/storageSchema";
 import { hasOnlyKeys, isPlainRecord } from "./record";
 import {
   invalidInput,
@@ -17,7 +17,7 @@ import type { CachedUser } from "../types/chatState";
  * @returns 严格校验并按固定字段顺序构造的 CachedUser 对象。
  */
 export function decodeCachedUser(value: unknown, context: InputFieldContext): CachedUser {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, CACHED_USER_KEYS)) {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, CACHED_USER_KEY_SET)) {
     return invalidInput(context.source, context.path, "an object containing only id, username, first_name, last_name, title and isChannel");
   }
   if (typeof value.id !== "number" || !Number.isSafeInteger(value.id) || value.id === 0) {

@@ -25,7 +25,7 @@ export {
  * @param node 导入或导出声明节点
  * @returns 会在运行期产生模块依赖边时返回 true
  */
-export function isRuntimeModuleEdge(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+function isRuntimeModuleEdge(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
   if (ts.isExportDeclaration(node)) {
     if (node.isTypeOnly) return false;
     const clause: ts.NamedExportBindings | undefined = node.exportClause;

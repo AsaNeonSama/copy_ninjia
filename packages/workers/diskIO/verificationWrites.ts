@@ -11,15 +11,22 @@ import {
 import { FLUSH_INTERVAL_MS, FLUSH_MAX_ENTRIES } from "../../consts/diskIO/appendOnly";
 import { VERIFICATION_MEMORY_DIR } from "../../consts/paths";
 import {
+  verificationDeletionVersions,
   verificationBatchFlush,
   verificationFileState,
   verificationFlushTimer,
   verificationPendingChanges,
+  verificationRecoveredKeys,
   verificationRolloverRetryTimer,
+  verificationScheduledFlushTarget,
+  verificationScheduledRolloverTarget,
   verificationWorkerCache,
 } from "../../cache/workers/diskIO/verification";
 import { getDateKey } from "../../libs/time";
-import { verificationKey } from "../../libs/verificationKey";
+import {
+  isSameOrNewerVerificationVersion,
+  verificationKey,
+} from "../../libs/verificationKey";
 import type { VerificationSnapshot } from
   "../../types/antiRaid/verification";
 import type {
@@ -28,7 +35,10 @@ import type {
   VerificationUpsertDiskMessage,
 } from "../../types/diskIO/messages";
 import type { VerificationPersistedReply } from "../../types/diskIO/replies";
-import type { VerificationFlushTarget } from "../../types/diskIO/storage";
+import type {
+  VerificationDeletionVersion,
+  VerificationFlushTarget,
+} from "../../types/diskIO/storage";
 import { appendToDayFile, serializeDayFileEntry } from "./appendOnlyDayFile";
 import { storedVerificationSnapshot } from "./verificationCodec";
 import {
@@ -41,18 +51,18 @@ import { armDiskIOFlushTimer, cancelDiskIOFlushTimer } from "./timedFlush";
 export type VerificationReplySink = (reply: VerificationPersistedReply) => void;
 
 /**
- * 判断待写变更是否属于同一 generation 且版本号不低于目标 revision。
- * @param change 当前挂起的待写变更。
- * @param generation 消息携带的会话代次。
- * @param revision 消息携带的单调递增版本号。
- * @returns 已存在同代且不旧于目标版本的待写项时返回 true，否则返回 false。
+ * 判断当前活跃快照是否属于本代 Worker 已确认的更高代际。
+ * @param key 活跃验证记录键。
+ * @param current 活跃快照。
+ * @param incoming 待处理消息的验证版本。
+ * @returns 运行期确认过且代次更高时返回 true。
  */
-function sameOrNewer(
-  change: VerificationFileChange | undefined,
-  generation: number,
-  revision: number
+function hasNewerVerificationSnapshot(
+  key: string,
+  current: VerificationSnapshot,
+  incoming: Readonly<VerificationDeletionVersion>
 ): boolean {
-  return change?.generation === generation && change.revision >= revision;
+  return current.generation > incoming.generation && !verificationRecoveredKeys.has(key);
 }
 
 /**
@@ -97,6 +107,22 @@ async function rolloverVerificationDay(
   acknowledge(changes, reply);
 }
 
+/** 定时跨日轮换重试的模块级具名回调（避免新建闭包破坏 `dueTimedDiskIOOperations` Set 去重）。 */
+async function runScheduledVerificationRollover(): Promise<void> {
+  const target: { readonly reply: VerificationReplySink; readonly dir: string } | null =
+    verificationScheduledRolloverTarget.current;
+  if (target === null) return;
+  await maintainVerificationDayForToday(target.reply, getDateKey(), target.dir);
+}
+
+/** 定时普通变更落盘的模块级具名回调（避免新建闭包破坏 `dueTimedDiskIOOperations` Set 去重）。 */
+async function runScheduledVerificationFlush(): Promise<void> {
+  const target: { readonly reply: VerificationReplySink; readonly dir: string } | null =
+    verificationScheduledFlushTarget.current;
+  if (target === null) return;
+  await flushVerificationChanges(target.reply, target.dir);
+}
+
 /**
  * 发布目标日的 active 快照并清理旧日文件；失败时保留镜像并注册重试定时器。
  * @param reply 向主线程发送持久化回执的出口。
@@ -114,10 +140,11 @@ export async function maintainVerificationDayForToday(
     await rolloverVerificationDay(day, reply, dir);
   } catch (error: unknown) {
     console.error("[diskIOWorker] failed to roll pending verification day:", error);
+    verificationScheduledRolloverTarget.current = { reply, dir };
     armDiskIOFlushTimer(
       verificationRolloverRetryTimer,
       VERIFICATION_ROLLOVER_RETRY_MS,
-      (): Promise<void> => maintainVerificationDayForToday(reply, getDateKey(), dir)
+      runScheduledVerificationRollover
     );
   }
 }
@@ -131,10 +158,11 @@ function scheduleVerificationFlush(
   reply: VerificationReplySink,
   dir: string
 ): void {
+  verificationScheduledFlushTarget.current = { reply, dir };
   armDiskIOFlushTimer(
     verificationFlushTimer,
     FLUSH_INTERVAL_MS,
-    (): Promise<boolean> => flushVerificationChanges(reply, dir)
+    runScheduledVerificationFlush
   );
 }
 
@@ -189,8 +217,8 @@ export interface HandleVerificationUpsertParams {
 }
 
 /**
- * 处理待验证 upsert：按 generation/revision 去重后更新镜像，关键变更或满批立即落盘，否则定时落盘；
- * 若已存在同代同版或更新的待写普通变更而本次为关键写，则立即触发关键落盘；若已落盘覆盖且无待写变更，立即补回 `verificationPersisted`。
+ * 处理待验证 upsert：按字典序 `(generation, revision)` 去重后更新镜像，关键变更或满批立即落盘，否则定时落盘；
+ * 若已存在同代且不旧于目标版本的待写变更且本次为关键写，则立即触发关键落盘；若已落盘覆盖且无待写变更，立即补回 `verificationPersisted`。
  * @param params upsert 消息、回执出口及可选目录与日期键。
  */
 export async function handleVerificationUpsert({
@@ -202,8 +230,8 @@ export async function handleVerificationUpsert({
   const key: string = verificationKey(msg.record.chatId, msg.record.userId);
   const pending: VerificationFileChange | undefined =
     verificationPendingChanges.get(key);
-  if (sameOrNewer(pending, msg.record.generation, msg.record.revision)) {
-    if (msg.critical) {
+  if (isSameOrNewerVerificationVersion(pending, msg.record.generation, msg.record.revision)) {
+    if (msg.critical && pending?.generation === msg.record.generation) {
       await flushCriticalVerificationChanges(reply, dir, day);
     }
     return;
@@ -213,6 +241,7 @@ export async function handleVerificationUpsert({
     current?.generation === msg.record.generation &&
     current.revision >= msg.record.revision
   ) {
+    verificationRecoveredKeys.delete(key);
     if (pending === undefined) {
       reply({
         type: "verificationPersisted",
@@ -222,6 +251,17 @@ export async function handleVerificationUpsert({
         deleted: false,
       });
     }
+    return;
+  }
+  if (
+    current !== undefined
+      ? hasNewerVerificationSnapshot(key, current, msg.record)
+      : isSameOrNewerVerificationVersion(
+        verificationDeletionVersions.get(key),
+        msg.record.generation,
+        msg.record.revision
+      )
+  ) {
     return;
   }
   if (
@@ -235,6 +275,8 @@ export async function handleVerificationUpsert({
 
   const snapshot: VerificationSnapshot = msg.record;
   verificationWorkerCache.set(key, snapshot);
+  verificationRecoveredKeys.delete(key);
+  verificationDeletionVersions.delete(key);
   verificationPendingChanges.set(key, {
     chatId: snapshot.chatId,
     userId: snapshot.userId,
@@ -264,7 +306,8 @@ export interface HandleVerificationDeleteParams {
 }
 
 /**
- * 处理待验证删除：从镜像移除并登记 null 墓碑，按关键变更立即落盘或批末落盘。
+ * 处理待验证删除：按字典序 `(generation, revision)` 过滤旧代/旧版后从镜像移除并登记 null 墓碑，
+ * 按关键变更立即落盘或批末落盘。
  * @param params 删除消息、回执出口及可选目录与日期键。
  */
 export async function handleVerificationDelete({
@@ -276,14 +319,33 @@ export async function handleVerificationDelete({
   const key: string = verificationKey(msg.chatId, msg.userId);
   const pending: VerificationFileChange | undefined =
     verificationPendingChanges.get(key);
-  if (sameOrNewer(pending, msg.generation, msg.revision)) return;
+  if (isSameOrNewerVerificationVersion(pending, msg.generation, msg.revision)) return;
   const current: VerificationSnapshot | undefined = verificationWorkerCache.get(key);
   if (
     current?.generation === msg.generation &&
     current.revision >= msg.revision
-  ) return;
+  ) {
+    verificationRecoveredKeys.delete(key);
+    return;
+  }
+  if (current !== undefined) {
+    if (hasNewerVerificationSnapshot(key, current, msg)) return;
+  } else {
+    const deleted: VerificationDeletionVersion | undefined = verificationDeletionVersions.get(key);
+    if (deleted !== undefined && isSameOrNewerVerificationVersion(deleted, msg.generation, msg.revision)) {
+      if (pending === undefined && deleted.generation === msg.generation && deleted.revision === msg.revision) {
+        reply({ type: "verificationPersisted", key, ...deleted, deleted: true });
+      }
+      return;
+    }
+  }
 
   verificationWorkerCache.delete(key);
+  verificationRecoveredKeys.delete(key);
+  verificationDeletionVersions.set(key, {
+    generation: msg.generation,
+    revision: msg.revision,
+  });
   verificationPendingChanges.set(key, {
     chatId: msg.chatId,
     userId: msg.userId,

@@ -653,6 +653,7 @@ describe("AI Chat Worker lifecycle", () => {
         action: "typing",
         messageThreadId: undefined,
         owner: {},
+        lastOwner: null,
         sendChain: Promise.resolve(),
         pendingSend: false,
         pendingSendDeduplicate: true,

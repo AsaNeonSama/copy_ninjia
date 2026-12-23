@@ -165,6 +165,8 @@ export function formatEnServerNotice(
       return `Zaako♡, ID ${idText} wasn't in the whitelist in the first place.`;
     case "WHITELIST_PERSIST_FAILED":
       return "Tsk, failed to persist whitelist change to disk. Check database write status, Zaako♡";
+    case "BLOCKLIST_PERSIST_FAILED":
+      return "Tsk, failed to persist or apply blocklist change. Check database write and group status, Zaako♡";
     case "BLOCKLIST_DUPLICATE": {
       const fanOutNote: string =
         params?.totalChats !== undefined && params.totalChats > 0

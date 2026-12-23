@@ -31,7 +31,9 @@ import { hasUserMessageContent } from "../users/messageContent";
 import { isActiveVerificationUser } from "../cache/main/antiRaid/verificationMirror";
 import { adCandidatePostRejected } from "../cache/main/antiRaid/proxy";
 import { getChatState } from "../infra/chatStateStorage";
-import { isWhitelisted } from "../infra/identityPolicy/whitelist";
+import { SUPER_ADMIN_USER_ID } from "../config/bot";
+import { lookupIdentityPolicyEntry } from "../infra/identityPolicy/whitelist";
+import type { IdentityPolicyCacheEntry } from "../types/identityStorage";
 import { updateNow } from "../infra/updateContext";
 import { adDetectionSenderId, buildAdCandidate } from "./adCandidate";
 import { visibleSenderChat } from "../users/visibleSender";
@@ -287,19 +289,25 @@ function ingestAdmittedMessage(
   if (chatState.isAdDetectEnabled === true) {
     const senderChat: Chat | undefined = visibleSenderChat(message);
     const adSenderId: number | undefined = adDetectionSenderId(message, botId, senderChat);
-    // 仅对永久白名单前置短路以跳过上下文分配；非永久白名单必须先记录临时免检累计再构建候选，确保达标边沿不读旧态。
-    if (adSenderId !== undefined && !isWhitelisted(adSenderId)) {
-      const adContext: AdDetectionMessageContext = {
-        message,
-        botId,
-        now,
-        senderId: adSenderId,
-        senderChat,
-      };
-      if (hasUserMessageContent(message)) {
-        recordEligibleTemporaryAdBypassActivity(adContext);
+    // 仅单次读取合并身份 LRU：对超管与永久白名单前置短路；非永久白名单将命中条目透传至记账与候选构建。
+    if (adSenderId !== undefined && adSenderId !== SUPER_ADMIN_USER_ID) {
+      const policyEntry: IdentityPolicyCacheEntry | undefined =
+        lookupIdentityPolicyEntry(adSenderId);
+      if (policyEntry?.whitelist === undefined || policyEntry.whitelist === null) {
+        const adContext: AdDetectionMessageContext = {
+          message,
+          botId,
+          now,
+          senderId: adSenderId,
+          senderChat,
+          policyEntry,
+          resolvedSenderStatus: undefined,
+        };
+        if (hasUserMessageContent(message)) {
+          recordEligibleTemporaryAdBypassActivity(adContext);
+        }
+        adCandidate = buildAdCandidate(adContext);
       }
-      adCandidate = buildAdCandidate(adContext);
     }
   }
   if (adCandidate !== undefined) noteAdCandidatePost(message.chat.id, postAntiRaid(adCandidate));

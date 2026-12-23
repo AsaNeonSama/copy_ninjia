@@ -136,7 +136,7 @@ function IdentitySearchAndAddCardView({
         <button
           type="button"
           className={`btn primary icon-btn add-fold-trigger ${addMenuOpen ? "open" : ""}`}
-          disabled={busyAction}
+          disabled={busyAction && preparingPickerMode === null}
           onClick={toggleAddMenu}
         >
           <PlusSvgIcon size={16} />

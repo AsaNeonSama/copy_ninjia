@@ -435,15 +435,19 @@ async function runProjectConventionCheck(): Promise<number> {
     typeCheckProgram,
     constFiles
   );
-  failures.push(...collectConstImmutabilityAssertionProblems({
-    projectRoot: PROJECT_ROOT,
-    checker: constsChecker,
-    declarations: constDeclarations,
-    assertionSource: await readCachedText(
-      fileTexts,
-      join(PROJECT_ROOT, "test", "consts", "immutability.test.ts")
-    ),
-  }));
+  const immutabilityTestPath: string = join(PROJECT_ROOT, "test", "consts", "immutability.test.ts");
+  const immutabilityAssertionSourceFile: ts.SourceFile | undefined =
+    typeCheckProgram.getSourceFile(immutabilityTestPath);
+  if (immutabilityAssertionSourceFile === undefined) {
+    failures.push("const immutability: test/consts/immutability.test.ts could not be loaded into the type-check program");
+  } else {
+    failures.push(...collectConstImmutabilityAssertionProblems({
+      projectRoot: PROJECT_ROOT,
+      checker: constsChecker,
+      declarations: constDeclarations,
+      assertionSourceFile: immutabilityAssertionSourceFile,
+    }));
+  }
   failures.push(...collectConstExhaustiveListProblems({
     projectRoot: PROJECT_ROOT,
     checker: constsChecker,

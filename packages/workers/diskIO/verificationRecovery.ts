@@ -18,6 +18,7 @@ import {
   resetVerificationPersistenceCache,
   verificationFileState,
   verificationPriorDayDecodeFailures,
+  verificationRecoveredKeys,
   verificationWorkerCache,
 } from "../../cache/workers/diskIO/verification";
 import { atomicWriteTextSync } from "../../libs/atomicFile";
@@ -389,6 +390,7 @@ export function adoptVerificationDay(
   resetVerificationPersistenceCache();
   for (const [key, snapshot] of inspection.recovered) {
     verificationWorkerCache.set(key, snapshot);
+    verificationRecoveredKeys.add(key);
   }
   verificationFileState.current = inspection.fileState;
   verificationFileState.appendedEntries = inspection.appendedEntries;

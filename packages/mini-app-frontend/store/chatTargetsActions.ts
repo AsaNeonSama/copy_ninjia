@@ -1,5 +1,5 @@
 import { fetchMiniAppChatTargets } from "../api/chatTargets";
-import { requestMiniAppPreparedPicker } from "../api/pickerPrepare";
+import { requestMiniAppPreparedPicker } from "../api/picker";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
 import type {
@@ -22,8 +22,6 @@ import type {
   MiniAppNativePickerController,
   NativePickerCapableWebApp,
 } from "./nativePicker";
-
-export { isValidChatTargetNumericInput } from "./chatTargetsMutations";
 
 /** 构造受管群「目标与问答」子动作所需的仓库读写句柄。 */
 export interface CreateChatTargetsActionsOptions {
@@ -154,6 +152,7 @@ export function createChatTargetsActions({
       return;
     }
     const prepareEpoch: number = pickerController.captureEpoch();
+    const prepareSignal: AbortSignal = pickerController.beginPrepare();
     set({ mutatingTargets: true, preparingPickerMode: subjectKind });
     try {
       const prepared: Extract<
@@ -164,6 +163,7 @@ export function createChatTargetsActions({
         subjectKind,
         {
           chatId: selectedChatId,
+          signal: prepareSignal,
           ...(activeTargetsModal === "translate"
             ? { language: translateLanguageInput }
             : {}),
@@ -184,7 +184,9 @@ export function createChatTargetsActions({
       });
     } catch (error: unknown) {
       if (pickerController.captureEpoch() !== prepareEpoch) {
-        notifyMiniAppIfAuthError(error);
+        if (!prepareSignal.aborted) {
+          notifyMiniAppIfAuthError(error);
+        }
         return;
       }
       useMiniAppStore.getState().notify(
@@ -193,6 +195,7 @@ export function createChatTargetsActions({
         error
       );
     } finally {
+      pickerController.endPrepare(prepareSignal);
       set({ mutatingTargets: false, preparingPickerMode: null });
     }
   };
@@ -213,8 +216,7 @@ export function createChatTargetsActions({
       const { selectedChatId, chatTargets }: MiniAppChatsStoreState = get();
       const hasCurrentChatTargets: boolean =
         selectedChatId !== null &&
-        chatTargets !== null &&
-        chatTargets.chatId === selectedChatId;
+        chatTargets?.chatId === selectedChatId;
       set({
         targetsMenuOpen: false,
         activeTargetsModal: kind,

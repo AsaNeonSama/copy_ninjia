@@ -116,7 +116,7 @@ const { persistAutoBlacklistedAdPacks } = await import("../../packages/antiRaid/
 const {
   adPackBlacklistCache,
   adPackBlacklistObserver,
-  resetAdPackBlacklistCache,
+  resetAdPackBlacklistCacheForTest,
   unacknowledgedAdPackBlacklistWrites,
 } = await import("../../packages/cache/main/adPackBlacklist");
 const { diskIORuntime } = await import("../../packages/cache/main/diskIO");
@@ -170,7 +170,7 @@ beforeEach((): void => {
   acknowledgeOnFlush = true;
   flushDiskIODomain.mockReset();
   flushDiskIODomain.mockImplementation(defaultFlushDiskIODomain);
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
   savedStickerCache = defaultStickerConfigCache.current;
   savedObserver = adPackBlacklistObserver.current;
   adoptStickerConfig({ packs: ["BotOwnPack_1", "BotOwnPack_2"] });
@@ -183,7 +183,7 @@ afterEach((): void => {
   diskIORuntime.fatalSignaled = false;
   defaultStickerConfigCache.current = savedStickerCache;
   registerAdPackBlacklistObserver(savedObserver);
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
 });
 
 describe("persistAutoBlacklistedAdPacks", () => {

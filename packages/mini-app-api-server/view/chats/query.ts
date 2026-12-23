@@ -74,7 +74,7 @@ function buildFeatureFlags(state: Readonly<ChatState>): Readonly<MiniAppChatFeat
 }
 
 /**
- * 格式化群聊展示名称（优先使用 `ChatState.title`，缺省回退群 ID 文本）。
+ * 格式化群聊展示名称（优先使用 `ChatState.title`，缺省回退群 ID 文本）；首尾均为可见 ASCII 字符时免 `trim()` 分配。
  * @param chatId 群聊 ID。
  * @param state 群聊状态。
  * @returns 非空的群聊标题文本。
@@ -83,8 +83,29 @@ export function formatManagedChatTitle(
   chatId: number,
   state: Readonly<ChatState>
 ): string {
-  const rawTitle: string | undefined = state.title?.trim();
-  return rawTitle !== undefined && rawTitle.length > 0 ? rawTitle : `群聊 ${chatId}`;
+  const title: string | undefined = state.title;
+  if (title === undefined || title.length === 0) return `群聊 ${chatId}`;
+  const first: number = title.charCodeAt(0);
+  const last: number = title.charCodeAt(title.length - 1);
+  // 必须同时限定 < 0x80，避免漏裁 \u00a0 / \u3000 等非 ASCII Unicode 空白。
+  const trimmed: string =
+    first > 0x20 && first < 0x80 && last > 0x20 && last < 0x80
+      ? title
+      : title.trim();
+  return trimmed.length > 0 ? trimmed : `群聊 ${chatId}`;
+}
+
+/**
+ * 受管群聊摘要按 `chatId` 升序排列的模块级复用比较器。
+ * @param left 左侧群聊摘要项。
+ * @param right 右侧群聊摘要项。
+ * @returns 升序比较差值（`left.chatId - right.chatId`）。
+ */
+function compareManagedChatSummary(
+  left: Readonly<MiniAppChatSummary>,
+  right: Readonly<MiniAppChatSummary>
+): number {
+  return left.chatId - right.chatId;
 }
 
 /**
@@ -124,10 +145,7 @@ export function listManagedChats(): readonly Readonly<MiniAppChatSummary>[] {
     if (state.isInitEnabled !== true) continue;
     summaries.push(buildChatSummary(chatId, state, now));
   }
-  summaries.sort(
-    (left: Readonly<MiniAppChatSummary>, right: Readonly<MiniAppChatSummary>): number =>
-      left.chatId - right.chatId
-  );
+  summaries.sort(compareManagedChatSummary);
   return summaries;
 }
 

@@ -64,12 +64,11 @@
   pointer-events: none;
 }
 
-/* 配置文件选择器（对齐实时状态子系统折叠头与明细卡片的新粗野主义面板，底部色带锚定 + 三项限高纵向滑条，静止态驻留主绘制层） */
+/* 配置文件选择器（对齐实时状态子系统折叠头与明细卡片的新粗野主义面板，底部色带锚定 + 三项限高纵向滑条，静止态驻留主绘制层；不设低 z-index 层叠上下文以免把下拉菜单锁在 .app-topbar 下方） */
 .config-selector-wrap {
   position: relative;
   width: 100%;
   flex-shrink: 0;
-  z-index: 12;
 }
 
 .config-selector-trigger {

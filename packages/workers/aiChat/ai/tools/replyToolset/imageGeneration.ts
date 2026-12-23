@@ -58,43 +58,38 @@ export function defaultAspectRatioFor(reference: TelegramVisionSource | undefine
   return normalizeImageAspectRatio(`${reference.width}:${reference.height}`) ?? DEFAULT_IMAGE_GENERATION_ASPECT_RATIO;
 }
 
-/**
- * 构造 generate_image 工具声明；前缀缓存与资格约束见 docs/cn/04-invariants.md。
- * @returns generate_image 工具定义对象。
- */
-export function buildGenerateImageToolDefinition(): AiToolDefinition {
-  return {
-    name: GENERATE_IMAGE_TOOL,
-    description: `${GENERATE_IMAGE_TOOL_INSTRUCTION}\n${IMAGE_REFERENCE_POINTER}`,
-    parametersJsonSchema: {
-      type: "object",
-      properties: {
-        prompt: {
-          type: "string",
-          maxLength: IMAGE_GENERATION_PROMPT_MAX_CHARS,
-          description: "交给图片模型的完整独立画面提示词，应包含主体、场景、构图、风格、光线和需要呈现的文字。",
-        },
-        aspect_ratio: {
-          type: "string",
-          description:
-            `群友要求的宽高比，例如 16:9、7:5 或 1920x1080；省略则按 ${REPLY_CONTEXT_SECTION_NAMES.runtimeState} 区块给出的默认比例。` +
-            `官方比例为 ${IMAGE_GENERATION_ASPECT_RATIOS.join("、")}，` +
-            "其它有效比例会由执行侧自动换成最接近的官方比例。",
-        },
-        caption: {
-          type: "string",
-          maxLength: TELEGRAM_MESSAGE_MAX_CHARS,
-          description:
-            "随图一起发出的图注：连图带话是同一条消息，不用再单独调用 send_message 说一遍。" +
-            "写你想对群友说的原话，不要写画面描述或对工具的解释——画面说明属于 prompt。" +
-            `没什么要说的就省略，只发图。尽量控制在 ${TELEGRAM_CAPTION_MAX_CHARS} 字以内；` +
-            "超出这个长度 Telegram 不允许挂在图上，执行侧会自动拆成「图 + 一条独立文字消息」两条发出，多占一个动作。",
-        },
+/** 静态只读 `generate_image` 工具声明常量；前缀缓存与资格约束见 docs/cn/04-invariants.md。 */
+export const GENERATE_IMAGE_TOOL_DEFINITION: Readonly<AiToolDefinition> = {
+  name: GENERATE_IMAGE_TOOL,
+  description: `${GENERATE_IMAGE_TOOL_INSTRUCTION}\n${IMAGE_REFERENCE_POINTER}`,
+  parametersJsonSchema: {
+    type: "object",
+    properties: {
+      prompt: {
+        type: "string",
+        maxLength: IMAGE_GENERATION_PROMPT_MAX_CHARS,
+        description: "交给图片模型的完整独立画面提示词，应包含主体、场景、构图、风格、光线和需要呈现的文字。",
       },
-      required: ["prompt"],
+      aspect_ratio: {
+        type: "string",
+        description:
+          `群友要求的宽高比，例如 16:9、7:5 或 1920x1080；省略则按 ${REPLY_CONTEXT_SECTION_NAMES.runtimeState} 区块给出的默认比例。` +
+          `官方比例为 ${IMAGE_GENERATION_ASPECT_RATIOS.join("、")}，` +
+          "其它有效比例会由执行侧自动换成最接近的官方比例。",
+      },
+      caption: {
+        type: "string",
+        maxLength: TELEGRAM_MESSAGE_MAX_CHARS,
+        description:
+          "随图一起发出的图注：连图带话是同一条消息，不用再单独调用 send_message 说一遍。" +
+          "写你想对群友说的原话，不要写画面描述或对工具的解释——画面说明属于 prompt。" +
+          `没什么要说的就省略，只发图。尽量控制在 ${TELEGRAM_CAPTION_MAX_CHARS} 字以内；` +
+          "超出这个长度 Telegram 不允许挂在图上，执行侧会自动拆成「图 + 一条独立文字消息」两条发出，多占一个动作。",
+      },
     },
-  };
-}
+    required: ["prompt"],
+  },
+};
 
 /** 解析后的生图入参；caption 已走过 send_message 同一套正文清洗，缺省为 null。 */
 interface ParsedImageArguments {
@@ -292,11 +287,13 @@ export function createGenerateImageExecutor(
       HARD_MAX_ACTIONS_PER_REPLY - getActionsUsed() >= IMAGE_SEPARATE_CAPTION_MIN_REMAINING_ACTIONS;
     const separateCaption: boolean = caption !== null && inlineCaption === null && captionBudgetLeft;
     if (caption !== null && (inlineCaption !== null || separateCaption)) acceptRoundText(state, caption);
+    const usedActions: number = separateCaption ? 2 : 1;
     return {
+      actionsUsed: usedActions,
       result: JSON.stringify({
         success: true,
         queued: true,
-        actions_used: separateCaption ? 2 : 1,
+        actions_used: usedActions,
         aspect_ratio: parsed.aspectRatio,
         caption_delivery: caption === null
           ? undefined

@@ -77,11 +77,11 @@ beforeEach(() => {
   isDirectReplyModelActive.mockReset().mockReturnValue(false);
   hasLiveReplyRounds.mockReset().mockReturnValue(true);
   startReplyRound.mockReset().mockReturnValue(true);
+  drainQueuedReplies.mockReset();
   for (const fn of [
     admitTrigger,
     startReplyRound,
     pushReplyTrigger,
-    drainQueuedReplies,
     isReplyRoundRateLimited,
     loggerError,
     replyReferenceForBufferedMessage,

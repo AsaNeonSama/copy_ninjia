@@ -6,7 +6,7 @@ import type { AppendOnlyFileState } from "../../../types/diskIO/storage";
 export const aiCacheFileState: { current: AppendOnlyFileState | null } = { current: null };
 
 /**
- * 追加失败后允许重新探测统计文件的最早时间戳（初始零值表示无待退避失败）：
+ * 追加失败后允许重新探测统计文件的最早单调时钟时间戳（`performance.now()`，初始零值表示无待退避失败）：
  * 追加失败时写入退避时间戳，重开成功或 `resetAiCacheState` 时归零，Worker 重建后从 0 开始；单例标量。
  */
 export const aiCacheReopenState: { retryAt: number } = { retryAt: 0 };

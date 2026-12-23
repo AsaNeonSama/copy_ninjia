@@ -72,14 +72,23 @@ function activityWrite(
     type: "temporaryAdBypassWrite",
     id,
     revision,
-    activity: {
-      adBypass,
-      adBypassGrantedAt: adBypass ? countedAt : null,
-      qualifiedDays,
-      sendCount: storedSendCount,
-      countedAt,
-      qualifiedAt: qualified ? countedAt : null,
-    },
+    activity: adBypass
+      ? {
+        adBypass: true,
+        adBypassGrantedAt: countedAt,
+        qualifiedDays,
+        sendCount: storedSendCount,
+        countedAt,
+        qualifiedAt: qualified ? countedAt : null,
+      }
+      : {
+        adBypass: false,
+        adBypassGrantedAt: null,
+        qualifiedDays: 0,
+        sendCount: storedSendCount,
+        countedAt,
+        qualifiedAt: null,
+      },
   };
 }
 
@@ -116,7 +125,7 @@ describe("临时广告免检 SQLite 合并写与过期清理", () => {
       .map((row: StoredTemporaryAdBypassActivity): number => row.id)).toEqual([7]);
   });
 
-  test("同一主键在 30 秒窗口内只落最新最终值与 revision", (): void => {
+  test("同一主键在 30 秒窗口内只落最新最终值与 revision", async (): Promise<void> => {
     storagePersistenceReplyHolder.current = reply;
 
     handleTemporaryAdBypassWrite(activityWrite(7, 1), reply);
@@ -128,7 +137,7 @@ describe("临时广告免检 SQLite 合并写与过期清理", () => {
     expect(storageWriteFlushTimer.current).toBe(firstTimer);
     expect(firstTimer?.hasRef()).toBeFalse();
 
-    jest.advanceTimersByTime(IDENTITY_WRITE_FLUSH_INTERVAL_MS);
+    await jest.advanceTimersByTimeAsync(IDENTITY_WRITE_FLUSH_INTERVAL_MS);
 
     expect(pendingTemporaryAdBypassWrites).toHaveLength(0);
     expect(acknowledgements).toEqual([{

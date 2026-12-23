@@ -7,7 +7,10 @@ import {
 import { getDayIndex } from "../../packages/libs/time";
 import { MAX_EPOCH_MILLISECONDS } from "../../packages/consts/time";
 import { InputValidationError } from "../../packages/libs/inputValidation";
-import type { TemporaryAdBypassActivity } from "../../packages/types/states/temporaryAdBypass";
+import type {
+  RawTemporaryAdBypassActivity,
+  TemporaryAdBypassActivity,
+} from "../../packages/types/states/temporaryAdBypass";
 
 /**
  * 临时广告免检关系列的严格校验：逐条核对拒绝分支，断言抛出 InputValidationError 且错误消息只写来源、字段路径与期望形态。
@@ -43,7 +46,7 @@ function unqualifiedActivity(): TemporaryAdBypassActivity {
 }
 
 function expectRejected(
-  activity: Readonly<TemporaryAdBypassActivity>,
+  activity: Readonly<RawTemporaryAdBypassActivity>,
   fieldPath: string
 ): void {
   let thrown: unknown;

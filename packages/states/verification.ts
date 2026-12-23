@@ -4,7 +4,6 @@ import type {
   VerificationTokenAllocator,
   VerificationTransition,
 } from "../types/states/verification";
-import { handleGuardDisabled } from "./verification/disable";
 import { handleJoin, handleLeft, joinCreatesNewRecord } from "./verification/join";
 import {
   handleAdminCheckResolved,
@@ -18,6 +17,7 @@ import {
   handleDedupeExpired,
   handleExpelNoticeSent,
   handleExpelSettled,
+  handleGuardDisabled,
   handleRemovalConfirmed,
   handleKickRequest,
   handleKickRetry,

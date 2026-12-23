@@ -40,7 +40,7 @@ export interface MessagesViewProps {
  * @returns 单个大写首字符
  */
 function extractAvatarInitial(name: string): string {
-  const trimmed: string = name.trim();
+  const trimmed: string = sanitizeBidiText(name).trim();
   if (trimmed.length === 0) {
     return "#";
   }
@@ -128,7 +128,7 @@ export function MessagesView({
           )
           : null}
 
-        {!loading && pageData !== null && pageData.items.length === 0
+        {!loading && pageData?.items.length === 0
           ? <div className="empty">{t.messages.emptyHint}</div>
           : null}
 
@@ -197,7 +197,7 @@ export function MessagesView({
                               item.replyToName ?? `#${item.replyToMessageId ?? ""}`,
                               14
                             ),
-                            item.replyToPreview
+                            sanitizeBidiText(item.replyToPreview)
                           )}
                         </div>
                       )
@@ -206,7 +206,7 @@ export function MessagesView({
                       className={`msg-body ${item.text.length === 0 ? "empty-media" : ""}`}
                     >
                       {item.text.length > 0
-                        ? item.text
+                        ? sanitizeBidiText(item.text)
                         : t.messages.emptyMediaPlaceholder}
                     </div>
                   </div>

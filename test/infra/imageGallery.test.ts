@@ -389,11 +389,21 @@ describe("收图写盘", () => {
 
   test("改名失败时删掉临时文件并原样上抛", async () => {
     const root: string = temporaryRoot();
-    // 目标名已被一个目录占着，rename 会失败；目录不是普通文件，exists() 为 false。
     const target: string = `${Bun.SHA256.hash(JPEG, "hex")}.jpg`;
-    mkdirSync(join(root, target));
-    await expect(storeRandomImage(root, JPEG)).rejects.toThrow("EISDIR");
-    expect(readdirSync(root)).toEqual([target]);
+    const write: typeof Bun.write = Bun.write;
+    const writeSpy = spyOn(Bun, "write").mockImplementation(
+      (async (path: string, bytes: Uint8Array): Promise<number> => {
+        const written: number = await write(path, bytes);
+        mkdirSync(join(root, target));
+        return written;
+      }) as typeof Bun.write
+    );
+    try {
+      await expect(storeRandomImage(root, JPEG)).rejects.toThrow("EISDIR");
+      expect(readdirSync(root)).toEqual([target]);
+    } finally {
+      writeSpy.mockRestore();
+    }
   });
 
   test("目录判定跟随符号链接，不存在或是文件都不算目录", async () => {
@@ -567,12 +577,13 @@ describe("双缓存（字典序升序 vs 修改时间降序）与同步维护", 
     await Bun.file(join(root, jpeg)).delete();
     symlinkSync(externalFile, join(root, jpeg));
 
-    await storeRandomImage(root, JPEG);
+    await expect(storeRandomImage(root, JPEG)).rejects.toThrow("non-regular file");
     expect(randomImageDirectoryCache.current?.names).toEqual([png]);
     expect(galleryCacheNames()).toEqual([png]);
+    expect(await Bun.file(externalFile).bytes()).toEqual(new Uint8Array(JPEG));
 
     randomImageGalleryCache.current = null;
-    await storeRandomImage(root, JPEG);
+    await expect(storeRandomImage(root, JPEG)).rejects.toThrow("non-regular file");
     expect(randomImageDirectoryCache.current?.names).toEqual([png]);
     expect(randomImageGalleryCache.current).toBeNull();
   });

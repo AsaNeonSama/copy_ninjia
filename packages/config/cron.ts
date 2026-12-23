@@ -22,7 +22,6 @@ import { CRON_CONFIG_PATH } from "../consts/paths";
 import { agentDeploymentConfigSnapshot } from "./agent";
 import {
   boundedText,
-  child,
   fail,
   parseAction,
   parseRandomInterval,
@@ -32,7 +31,10 @@ import { parseTimeZone } from "./timeZoneInput";
 import { loadJsonConfig } from "./snapshotHolder";
 import { runBoundedSettledBatch } from "../libs/boundedSettledBatch";
 import type { BoundedBatchExecution, BoundedBatchResult } from "../libs/boundedSettledBatch";
-import { optionalBooleanField } from "../libs/inputValidation";
+import {
+  childInputFieldContext as child,
+  optionalBooleanField,
+} from "../libs/inputValidation";
 import type { InputFieldContext } from "../libs/inputValidation";
 import { hasOnlyKeys, isPlainRecord } from "../libs/record";
 import type { AgentDeploymentConfig } from "../types/config";

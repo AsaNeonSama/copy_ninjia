@@ -5,7 +5,7 @@ import type {
   VerificationState,
   VerificationTokenAllocator,
 } from "../../types/states/verification";
-import { checkingInviterOf, expellingOf, kickPendingOf, snapshotOf } from "./shared";
+import { checkingInviterOf, expellingOf, kickPendingOf, pendingOf, snapshotOf } from "./shared";
 
 /**
  * 将落盘验证快照重建为内存状态（纯转换，计时器与补投由 workers/antiRaid/verificationRuntime.ts 的 adoptVerifications 安排）。
@@ -41,8 +41,7 @@ export function adoptVerificationState(
         persisted: record,
       });
     case "pending":
-      return {
-        kind: "pending",
+      return pendingOf({
         tokenId,
         label: record.label,
         isBot: record.isBot,
@@ -58,6 +57,6 @@ export function adoptVerificationState(
         welcomeAnchorMessageId: record.welcomeAnchorMessageId,
         joinedAt: record.joinedAt,
         expiresAt: record.expiresAt,
-      };
+      });
   }
 }

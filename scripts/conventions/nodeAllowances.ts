@@ -90,6 +90,10 @@ export const PRODUCTION_NODE_IMPORTS: Readonly<
     },
   },
   "packages/infra/processStatus.ts": {
+    "node:fs": {
+      symbols: ["readFileSync"],
+      purpose: "reading Linux cgroup v2 memory.current and /proc/meminfo MemAvailable synchronously for memory telemetry",
+    },
     "node:os": {
       symbols: ["freemem", "totalmem"],
       purpose: "host memory telemetry derived from host resources",

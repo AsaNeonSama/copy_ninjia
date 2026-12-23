@@ -3,6 +3,7 @@
  */
 
 import { aiCacheUsageSink, aiUsageWarningKeys } from "../../cache/perThread/aiCacheUsage";
+import { isNonNegativeSafeInteger } from "../../libs/inputValidation";
 import { logger } from "../logger";
 import type { AiCacheCapability, AiCacheUsage, AiUsageUnavailableReason, AiUsageWarningKey } from "../../types/aiCache";
 import type { AgentProvider } from "../../types/config";
@@ -33,7 +34,7 @@ export interface AiCacheUsageReport {
  * @returns 为非负安全整数时返回 true，否则返回 false。
  */
 export function isTokenCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return isNonNegativeSafeInteger(value);
 }
 
 /**

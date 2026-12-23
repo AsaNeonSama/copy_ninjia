@@ -5,7 +5,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { deleteMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/galleryDelete";
+import { deleteMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/gallery";
 import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import {
   clearMiniAppGalleryImageCacheForTest,

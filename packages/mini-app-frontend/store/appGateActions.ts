@@ -3,8 +3,7 @@ import {
   isSuppressedStaleMiniAppAuthError,
 } from "../api/authError";
 import type { MiniAppAuthErrorAction } from "../api/authError";
-import { loginMiniAppWithPassword } from "../api/authLogin";
-import { logoutMiniAppSession } from "../api/authLogout";
+import { loginMiniAppWithPassword, logoutMiniAppSession } from "../api/authLogin";
 import { precheckMiniAppAccess } from "../api/authPrecheck";
 import {
   extractServerNoticeParams,
@@ -80,6 +79,7 @@ export function createAppGateActions({
 }: CreateAppGateActionsOptions): MiniAppGateActions {
   let accessRecheckPending: boolean = false;
   let precheckSeq: number = 0;
+  let inFlightPrecheckCount: number = 0;
 
   const CLOSED_GATE_UI_RESET: Readonly<
     Pick<
@@ -116,10 +116,11 @@ export function createAppGateActions({
       const authAction: MiniAppAuthErrorAction | null =
         classifyMiniAppAuthError(message, metaSource);
       if (authAction === "accessDenied") {
-        // 已处于 checking 时在途预检即为本次重预检，不得作废；其余状态作废旧预检，由 checking 订阅重新发起。
-        if (get().gateState !== "checking") {
-          precheckSeq += 1;
-        }
+        // 一律递增 precheckSeq 作废旧预检，防止先于拒绝发起的在途预检回写过时结果；
+        // 若当前已处于 checking 且存在在途预检，立即补发一次新预检避免门禁停留在 checking。
+        const shouldRetriggerPrecheck: boolean =
+          get().gateState === "checking" && inFlightPrecheckCount > 0;
+        precheckSeq += 1;
         accessRecheckPending = true;
         clearToastTimer();
         clearActiveSessionState();
@@ -127,6 +128,9 @@ export function createAppGateActions({
           ...CLOSED_GATE_UI_RESET,
           gateState: "checking",
         });
+        if (shouldRetriggerPrecheck) {
+          void get().runAccessPrecheck();
+        }
         return;
       }
       if (authAction === "reauth") {
@@ -185,6 +189,7 @@ export function createAppGateActions({
 
     runAccessPrecheck: async (): Promise<void> => {
       const reqId: number = ++precheckSeq;
+      inFlightPrecheckCount += 1;
       try {
         const result: MiniAppPrecheckResult = await precheckMiniAppAccess();
         if (reqId !== precheckSeq) {
@@ -218,6 +223,8 @@ export function createAppGateActions({
         clearMiniAppSessionToken();
         const message: string = errorMessage(error);
         set({ deniedDiag: buildFallbackDiagnostics(message), gateState: "denied" });
+      } finally {
+        inFlightPrecheckCount -= 1;
       }
     },
 
@@ -270,6 +277,7 @@ export function createAppGateActions({
             deniedDiag = buildFallbackDiagnostics(strippedMessage);
           }
           await waitMinimumLoadingDuration(startedAt);
+          precheckSeq += 1;
           accessRecheckPending = false;
           clearToastTimer();
           clearActiveSessionState();
@@ -281,6 +289,7 @@ export function createAppGateActions({
           return;
         }
         await waitMinimumLoadingDuration(startedAt);
+        precheckSeq += 1;
         const causeRecord: Record<string, unknown> = asPayloadRecord(
           error instanceof Error ? error.cause : undefined
         );

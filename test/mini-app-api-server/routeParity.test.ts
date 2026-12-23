@@ -40,14 +40,14 @@ const {
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
-const { issueMiniAppAuthSession } = await import(
+const {
+  attachRefreshedSessionHeaders,
+  issueMiniAppAuthSession,
+} = await import(
   "../../packages/mini-app-api-server/auth/sessionLifecycle"
 );
 const { createMiniAppBunRoutes } = await import(
   "../../packages/mini-app-api-server/server/register"
-);
-const { attachRefreshedSessionHeaders } = await import(
-  "../../packages/mini-app-api-server/auth/session"
 );
 const {
   buildMiniAppEnvelopeAad,

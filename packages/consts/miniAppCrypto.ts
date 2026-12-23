@@ -165,7 +165,7 @@ export const MINI_APP_ENCRYPTED_QUERY_PARAM: string = "e";
 /**
  * `GET|HEAD /api/gallery/download` 通过一次性下载票据完成原生文件下载时使用的唯一查询参数名。
  * 不变量：固定为 `"ticket"`，仅在 `POST /api/gallery/download-ticket` 签发后于 60 秒内一次性消费，绝不承载会话令牌或密钥。
- * 所属模块：`packages/mini-app-api-server/routes/gallery.ts` 与 `packages/mini-app-frontend/api/galleryDownload.ts`。
+ * 所属模块：`packages/mini-app-api-server/routes/gallery.ts` 与 `packages/mini-app-frontend/api/gallery.ts`。
  */
 export const MINI_APP_DOWNLOAD_TICKET_PARAM: string = "ticket";
 
@@ -229,6 +229,12 @@ export const MINI_APP_HANDSHAKE_TTL_MS: number = 5 * MINUTE_MS;
  * 不变量：有界 `FifoMap` 容量上界。所属模块：`packages/cache/main/miniApp.ts`。
  */
 export const MINI_APP_HANDSHAKE_MAX: number = 16;
+
+/**
+ * 主线程内存中按路由规范 AAD 文本缓存 UTF-8 字节视图的条目上限（覆盖全部固定业务路由的请求/响应 AAD）。
+ * 不变量：正整数上界，防止非常规路由串导致内存无界增长；所属模块：`packages/cache/main/miniApp.ts` 与 `packages/mini-app-api-server/libs/crypto.ts`。
+ */
+export const MINI_APP_ROUTE_AAD_CACHE_MAX_ENTRIES: number = 256;
 
 /**
  * 加密请求信封或加密 URL 查询参数缺失、畸形、超限或 AES-256-GCM 认证标签解密失败时返回的错误码。

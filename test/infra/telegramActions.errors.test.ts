@@ -42,7 +42,7 @@ const {
   deleteMessageWithOutcome,
   drainPendingMessageDeletions,
   flushPendingMessageDeletions,
-  resetPendingMessageDeletions,
+  resetPendingMessageDeletionsForTest,
   setMessageReaction,
   setMessageReactions,
 } = await import("../../packages/infra/telegram/actions/messageLifecycle");
@@ -71,7 +71,7 @@ const actions = {
   flushPendingMessageDeletions,
   kickChatMemberWithOutcome,
   probeChatAdmin,
-  resetPendingMessageDeletions,
+  resetPendingMessageDeletionsForTest,
   sendChatAction,
   sendMessage,
   sendMessageWithResult,
@@ -128,7 +128,7 @@ function apiWithFailures(
 }
 
 beforeEach(() => {
-  actions.resetPendingMessageDeletions();
+  actions.resetPendingMessageDeletionsForTest();
   logApiError.mockClear();
   loggerError.mockClear();
   markSelfSent.mockReset();
@@ -467,8 +467,13 @@ describe("Telegram 动作适配层失败归一化", () => {
 
   test("在 update 作用域内登记的延迟删除到点执行时脱离触发 update 的 signal", async () => {
     let observedSignal: AbortSignal | undefined;
+    let resolveDeleteCalled!: () => void;
+    const deleteCalled: Promise<void> = new Promise<void>((resolve: () => void): void => {
+      resolveDeleteCalled = resolve;
+    });
     const deleteMessage = mock(async (..._args: unknown[]): Promise<true> => {
       observedSignal = currentUpdateAbortSignal();
+      resolveDeleteCalled();
       return true;
     });
     const api: Api = { deleteMessage } as unknown as Api;
@@ -477,7 +482,7 @@ describe("Telegram 动作适配层失败归一化", () => {
       actions.deleteMessageAfter({ chatId: -1001, messageId: 59, delayMs: 1, api });
     });
     updateController.abort();
-    await Bun.sleep(20);
+    await deleteCalled;
     await expect(actions.drainPendingMessageDeletions(1_000)).resolves.toBe("flushed");
     expect(deleteMessage).toHaveBeenCalledWith(-1001, 59, undefined);
     expect(observedSignal).toBeUndefined();

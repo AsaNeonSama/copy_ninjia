@@ -18,7 +18,7 @@ import {
   attachClearMiniAppPageGateCookie,
   attachMiniAppPageGateCookie,
 } from "../auth/pageGate";
-import { findActiveMiniAppAuthSession } from "../auth/sessionLookup";
+import { lookupMiniAppSessionState } from "../auth/sessionLookup";
 import { loadMiniAppTotpRecord } from "../auth/totpStorage";
 import {
   extractSessionToken,
@@ -65,7 +65,7 @@ export async function handleGetAuthPrecheckRoute(
   const nowMs: number = Date.now();
   const sessionToken: string = extractSessionToken(request);
   const activeSession: Readonly<MiniAppAuthSession> | null =
-    findActiveMiniAppAuthSession(sessionToken, nowMs);
+    lookupMiniAppSessionState(sessionToken, nowMs)?.session ?? null;
 
   let handshake: Readonly<MiniAppAuthHandshakeOffer> | undefined;
   if (activeSession === null) {

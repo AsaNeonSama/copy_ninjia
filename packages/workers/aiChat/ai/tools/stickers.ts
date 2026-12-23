@@ -329,6 +329,7 @@ export function sendStickerTool({
 
   state.acceptedStickerUids.add(candidate.sticker.file_unique_id);
   return {
+    actionsUsed: 1,
     result: JSON.stringify({ success: true, queued: true, actions_used: 1 }),
     run: async (chatAction: ChatActionControl, pause: ReplyActionPause): Promise<string> => {
       if (!isActive() || signal?.aborted === true) return toolError(REPLY_INVALIDATED_TOOL_ERROR);

@@ -21,6 +21,7 @@ import {
   TELEGRAM_SEND_GROUP_WINDOW_MS,
 } from "../../consts/telegram";
 import { TimestampDeque } from "../../libs/timestampDeque";
+import { logger } from "../logger";
 import type {
   TelegramOutboundJob,
   TelegramRetryLane,
@@ -302,7 +303,15 @@ export function consumeQuota(lane: TelegramSendLane, cost: number, now: number):
  * @param retryAfterMs 限流退避毫秒数。
  */
 export function freezeLane(lane: TelegramSendLane, retryAfterMs: number): void {
-  const frozenUntil: number = performance.now() + retryAfterMs;
+  const now: number = performance.now();
+  const frozenUntil: number = now + retryAfterMs;
+  if (now >= lane.frozenUntil) {
+    logger.warn("Telegram requests hit 429; backing off.", {
+      category: "message",
+      chatKey: lane.key,
+      retryAfterMs,
+    });
+  }
   if (frozenUntil > lane.frozenUntil) lane.frozenUntil = frozenUntil;
   lane.cautiousUntil = lane.frozenUntil + TELEGRAM_SEND_CHAT_CAUTIOUS_MS;
 }

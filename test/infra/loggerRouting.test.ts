@@ -787,9 +787,9 @@ describe("main-thread log buffering", () => {
 
   test("普通级别日志在主线程缓冲，到达 FLUSH_INTERVAL_MS 时整批落盘且不因后续普通日志重置计时", async () => {
     jest.useFakeTimers();
+    const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("info");
     const consoleInfo = spyOn(console, "info").mockImplementation(() => {});
     const consoleWarn = spyOn(console, "warn").mockImplementation(() => {});
-    const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("info");
     try {
       logger.info("info-1");
       logger.operation("op-2");
@@ -829,9 +829,9 @@ describe("main-thread log buffering", () => {
 
   test("普通级别日志攒满 DISK_DIAGNOSTIC_BATCH_MAX_MESSAGES 立即成批发送，且在途小批不触发提前整批冲刷", async () => {
     jest.useFakeTimers();
+    const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("operation");
     const consoleInfo = spyOn(console, "info").mockImplementation(() => {});
     const consoleError = spyOn(console, "error").mockImplementation(() => {});
-    const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("operation");
     try {
       for (let i = 0; i < DISK_DIAGNOSTIC_BATCH_MAX_MESSAGES - 1; i += 1) {
         logger.operation(`fill-${i}`);
@@ -885,9 +885,9 @@ describe("main-thread log buffering", () => {
 
   test("非日志诊断、flushDiskIO 与 flushDiskIODomain(\"log\") 会立即排空主线程缓冲日志", async () => {
     jest.useFakeTimers();
+    const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("info");
     const consoleInfo = spyOn(console, "info").mockImplementation(() => {});
     const consoleWarn = spyOn(console, "warn").mockImplementation(() => {});
-    const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("info");
     try {
       logger.operation("before-ad-sample");
       expect(worker.messages).toHaveLength(0);
@@ -955,8 +955,8 @@ describe("main-thread log buffering", () => {
 
   test("Worker 代际切换保持未满窗缓冲继续等待，但在途未确认批次在恢复后立即重投", async () => {
     jest.useFakeTimers();
-    const consoleInfo = spyOn(console, "info").mockImplementation(() => {});
     const { worker, previousLogLevel, restoreWorker } = await startWritableLogDiskIO("operation");
+    const consoleInfo = spyOn(console, "info").mockImplementation(() => {});
     try {
       logger.operation("survives-generation-pause");
       expect(worker.messages).toHaveLength(0);

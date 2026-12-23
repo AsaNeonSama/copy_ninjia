@@ -207,7 +207,6 @@ type ChatsPageViewSlice = Pick<
   | "openTargetsModal"
   | "toggleFeature"
   | "pollRunningBatchKick"
-  | "cancelPendingRefresh"
   | "setChatPage"
   | "setChatPageSize"
 >;
@@ -245,7 +244,6 @@ function selectChatsPageViewState(
     openTargetsModal: state.openTargetsModal,
     toggleFeature: state.toggleFeature,
     pollRunningBatchKick: state.pollRunningBatchKick,
-    cancelPendingRefresh: state.cancelPendingRefresh,
     setChatPage: state.setChatPage,
     setChatPageSize: state.setChatPageSize,
   };
@@ -290,17 +288,13 @@ export function ChatsPage({
     openTargetsModal,
     toggleFeature,
     pollRunningBatchKick,
-    cancelPendingRefresh,
     setChatPage,
     setChatPageSize,
   }: ChatsPageViewSlice = useStore(store, useShallow(selectChatsPageViewState));
 
-  useEffect((): (() => void) => {
+  useEffect((): void => {
     void loadChatList();
-    return (): void => {
-      cancelPendingRefresh();
-    };
-  }, [loadChatList, cancelPendingRefresh]);
+  }, [loadChatList]);
 
   const batchKickRunning: boolean = chatDetail?.batchKickRunning === true;
   useEffect((): (() => void) | undefined => {

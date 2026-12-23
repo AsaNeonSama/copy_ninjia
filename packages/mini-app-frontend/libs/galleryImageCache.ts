@@ -5,7 +5,6 @@ import type {
 } from "../types/miniApp/gallery";
 import {
   deleteGalleryCacheStorageBucket,
-  enqueueGalleryCacheStoragePrune,
   markGalleryCacheStorageKeyWriteStarted,
   openMiniAppGalleryCacheBucket,
   parseFreshCacheResponseMeta,
@@ -23,7 +22,6 @@ import {
   clearMemoryGalleryCacheOnly,
   evictMemoryGalleryCacheEntry,
   inspectMiniAppGalleryImageCacheForTest,
-  pruneExpiredMemoryCacheEntries,
   readMemoryGalleryCacheEntry,
   setMemoryGalleryCacheEntry,
   syncPinnedMiniAppGalleryImages,
@@ -47,19 +45,6 @@ export interface WriteCachedGalleryImageOptions {
   readonly etag: string;
   /** 可选写入时刻毫秒时间戳（缺省取 `Date.now()`）。 */
   readonly nowMs?: number;
-}
-
-/**
- * 清扫内存缓存表与 `CacheStorage` 持久化桶中已满 7 天或缺少 `ETag`/时间戳的陈旧图库条目，
- * 并与后台条数上限收口严格串行排队，在同一次 `keys()` 扫描后同步按 `MINI_APP_GALLERY_CACHE_STORAGE_MAX_ENTRIES` 收口超限条目。
- *
- * @param nowMs 当前本机毫秒时间戳（缺省取 `Date.now()`）
- */
-export async function pruneExpiredMiniAppGalleryCache(
-  nowMs: number = Date.now()
-): Promise<void> {
-  pruneExpiredMemoryCacheEntries(nowMs);
-  await enqueueGalleryCacheStoragePrune(nowMs);
 }
 
 /**

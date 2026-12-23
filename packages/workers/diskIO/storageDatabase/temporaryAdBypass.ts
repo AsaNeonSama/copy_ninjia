@@ -2,6 +2,7 @@
  * 临时广告免检活跃度（`temporary_ad_bypass_entries`）在共享 SQLite 中的写入、黑名单互斥校验与跨日过期清理（Disk I/O Worker 侧）。
  */
 import {
+  storageFlushHold,
   storagePendingBudgets,
   pendingTemporaryAdBypassWrites,
 } from "../../../cache/workers/diskIO/storageDatabase";
@@ -13,7 +14,7 @@ import { assertTemporaryAdBypassActivity } from
 import {
   deleteStaleTemporaryAdBypassActivities,
 } from "../../../database/interact/temporaryAdBypass";
-import { getDayStartTimestamp, resolveLocalDayIndices } from "../../../libs/time";
+import { getDayStartTimestamp, resolveLocalDayRelation } from "../../../libs/time";
 import { isTemporaryAdBypassActivityRetained } from
   "../../../states/temporaryAdBypass";
 import type {
@@ -45,7 +46,7 @@ export function handleTemporaryAdBypassWrite(
     if (
       !isTemporaryAdBypassActivityRetained(
         activity,
-        resolveLocalDayIndices(Date.now(), activity.countedAt, activity.qualifiedAt)
+        resolveLocalDayRelation(Date.now(), activity.countedAt, activity.qualifiedAt)
       )
     ) {
       activity = null;
@@ -85,6 +86,7 @@ export function maintainTemporaryAdBypassActivities(
   if (currentDayStart < DAY_MS) {
     throw new RangeError("Temporary ad bypass cleanup time must include a previous configured local day.");
   }
+  if (storageFlushHold.current) return;
   flushStorageDatabase(reply);
   if (pendingTemporaryAdBypassWrites.size > 0) {
     throw new Error("Temporary ad bypass cleanup requires all pending writes to be committed.");

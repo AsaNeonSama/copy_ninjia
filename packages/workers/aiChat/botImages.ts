@@ -5,6 +5,7 @@ import { botInfoState } from "../../cache/workers/aiChat/identity";
 import { dirtyMemoryChats } from "../../cache/workers/aiChat/memory";
 import { cachedReplyGeneration, isCachedReplyGenerationCurrent } from "../../cache/workers/aiChat/replies";
 import { REPLY_REFERENCE_MAX_CHARS } from "../../consts/aiChat/memory";
+import { logger } from "../../infra/logger";
 import { sanitizeInline, truncateInline } from "../../libs/text";
 import type { BotImageOrigin, BufferedMessage, BufferedReplyReference, PendingBotImage } from "../../types/aiChat/memory";
 import type { AiBotInfo, AiRecordBotImageMessage, RepliedBotImage } from "../../types/aiChat/protocol";
@@ -74,6 +75,8 @@ function describeBotImage(
     if (description === null || !isCachedReplyGenerationCurrent(chatId, generation)) return;
     fillBotImage(target, description);
     onDescribed?.(description);
+  }).catch((error: unknown): void => {
+    logger.error("Failed to backfill bot image description:", { chatId, messageId: target.messageId }, error);
   });
   trackReplyGenerationTask(chatId, generation, task);
   return task;

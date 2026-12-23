@@ -88,9 +88,14 @@ const LOCKDOWN_COLUMNS: Readonly<Record<
     phase: persistedPhaseOf(state),
     intentId: MATRIX_INTENT_ID,
   }),
-  "applyResult:ok": (): LockdownMachineEvent => ({ type: "applyResult", ok: true }),
+  "applyResult:ok": (): LockdownMachineEvent => ({
+    type: "applyResult",
+    intentId: MATRIX_INTENT_ID,
+    ok: true,
+  }),
   "applyResult:failed": (): LockdownMachineEvent => ({
     type: "applyResult",
+    intentId: MATRIX_INTENT_ID,
     ok: false,
     restoreIntentId: MATRIX_INTENT_ID + 1,
   }),
@@ -101,8 +106,16 @@ const LOCKDOWN_COLUMNS: Readonly<Record<
   restoreRetryFired: (): LockdownMachineEvent => ({ type: "restoreRetryFired" }),
   deactivate: (): LockdownMachineEvent => ({ type: "deactivate", intentId: MATRIX_INTENT_ID + 1 }),
   chatGone: (): LockdownMachineEvent => ({ type: "chatGone" }),
-  "restoreResult:ok": (): LockdownMachineEvent => ({ type: "restoreResult", ok: true }),
-  "restoreResult:failed": (): LockdownMachineEvent => ({ type: "restoreResult", ok: false }),
+  "restoreResult:ok": (): LockdownMachineEvent => ({
+    type: "restoreResult",
+    intentId: MATRIX_INTENT_ID,
+    ok: true,
+  }),
+  "restoreResult:failed": (): LockdownMachineEvent => ({
+    type: "restoreResult",
+    intentId: MATRIX_INTENT_ID,
+    ok: false,
+  }),
   announcementResult: (): LockdownMachineEvent => ({
     type: "announcementResult",
     messageId: ANNOUNCEMENT_MESSAGE_ID + 1,
@@ -200,7 +213,6 @@ const LOCKDOWN_MATRIX: Readonly<Record<LockdownRowLabel, Readonly<Record<Lockdow
     thresholdExceeded: ["same", ["prefetchAdmins"]],
     statePersisted: ["restoring", ["beginRestore"]],
     persistFailed: ["restoring", ["beginRestore", "suppressRetrigger"]],
-    deactivate: ["restoring", ["persistState"]],
     chatGone: ["inactive", ["reportUnlock"]],
     "restoreResult:ok": ["inactive", ["reportUnlock", "deleteLockdownAnnouncement", "announceUnlock"]],
     "restoreResult:failed": ["same", ["scheduleRestoreRetry"]],

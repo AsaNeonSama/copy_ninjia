@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatPermissions } from "grammy/types";
-import { handleAnnouncementResult } from "../../../packages/states/lockdown/announcement";
+import { handleAnnouncementResult } from "../../../packages/states/lockdown/apply";
 import type {
   LockdownAnnouncement,
   LockdownState,

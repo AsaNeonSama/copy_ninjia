@@ -3,8 +3,26 @@
  */
 
 import { AD_DETECT_REASON_MAX_CHARS } from "../../../../consts/antiRaid/adDetect/limits";
+import { collectValidStickerPackNames } from "../../../../libs/stickerPackNames";
 import { sanitizeInline, truncateInline } from "../../../../libs/text";
 import type { AdDetectAgentConfig } from "../../../../types/config";
+
+/**
+ * 将模型返回的广告包归因列表与本轮候选集合求交集，并按 `STICKER_PACK_NAME_PATTERN` 校验后去重。
+ * @param packs 模型返回的原始包名列表。
+ * @param candidates 本轮允许归因的候选包名列表。
+ * @returns 命中候选集合且去重后的非空包名列表；无有效条目时返回 `undefined`。
+ */
+export function filterAllowedAdDetectPackNames(
+  packs: readonly string[] | undefined,
+  candidates: readonly string[]
+): readonly string[] | undefined {
+  if (packs === undefined || packs.length === 0 || candidates.length === 0) return undefined;
+  const matched: string[] = collectValidStickerPackNames(packs, {
+    allowed: new Set<string>(candidates),
+  });
+  return matched.length > 0 ? matched : undefined;
+}
 
 /**
  * 判断当前 `ad_detect` 配置是否启用了 Decisions API（`google` 或 `openai` 且 `useDecision: true`）。

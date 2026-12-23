@@ -14,7 +14,7 @@ import {
   GEMINI_SAFETY_SETTINGS,
 } from "../../../consts/aiChat/gemini";
 import { runWithTimeoutSignal } from "../../../libs/abortSignal";
-import { classifyAiTextFailure, finalizeAiTextResult } from "../ai/utils/textResult";
+import { settleAiProviderTextResult } from "../ai/utils/textResult";
 import { handleProviderRequestError } from "../ai/utils/mediaSupportError";
 import { abnormalFinishDiagnostic, countGoogleSearchCalls, geminiFinishDetails, responseText } from "../../../aiProviders/gemini/response";
 import { createGeminiClient } from "../../../aiProviders/gemini/sdkClient";
@@ -157,10 +157,11 @@ export async function requestGeminiTextResult({
   signal,
 }: GeminiTextRequestOptions): Promise<AiTextResult> {
   const result: GeminiRequestResult = await requestGeminiResult({ capability, buildBody, errorLabel });
-  if (signal?.aborted === true) return { ok: false, retryable: false };
-  if (!result.ok) {
-    return classifyAiTextFailure(result.failureKind, capability);
-  }
-  const text: string = normalize(responseText(result.response) ?? "");
-  return finalizeAiTextResult(text);
+  return settleAiProviderTextResult({
+    result,
+    capability,
+    extractText: (okResult: Extract<GeminiRequestResult, { readonly ok: true }>): string => responseText(okResult.response) ?? "",
+    normalize,
+    signal,
+  });
 }

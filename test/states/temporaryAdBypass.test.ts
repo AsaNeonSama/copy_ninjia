@@ -193,6 +193,8 @@ describe("临时广告免检连续日状态机", () => {
         qualified,
         nextDayLate
       );
+    expect(qualified.adBypass).toBeTrue();
+    if (!qualified.adBypass) throw new Error("expected granted temporary ad bypass");
     expect(retained).toEqual({
       adBypass: true,
       adBypassGrantedAt: qualified.adBypassGrantedAt,
@@ -316,7 +318,7 @@ describe("临时广告免检连续日状态机", () => {
     });
   });
 
-  test("非法时间戳、缺失或非安全整数日序号与缺失授予时刻的损坏临时免检记录一律显式抛错", () => {
+  test("非法时间戳与缺失或非安全整数日序号一律显式抛错，非法内存组合在编译期被判别联合阻止", () => {
     const validActivity: Readonly<TemporaryAdBypassActivity> = recordMessages(
       null,
       FIRST_DAY_AT,
@@ -347,16 +349,28 @@ describe("临时广告免检连续日状态机", () => {
       ).toThrow(RangeError);
     }
 
-    const corrupted: Readonly<TemporaryAdBypassActivity> = {
-      adBypass: true,
-      adBypassGrantedAt: null,
-      qualifiedDays: 1,
-      sendCount: QUALIFYING_MESSAGE_COUNT,
-      countedAt: FIRST_DAY_AT,
-      qualifiedAt: FIRST_DAY_AT,
+    const assertDiscriminatedUnionRejectsInvalidCombinations = (): void => {
+      // @ts-expect-error adBypass 为 true 时 adBypassGrantedAt 不可为 null
+      const missingGrant: Readonly<TemporaryAdBypassActivity> = {
+        adBypass: true,
+        adBypassGrantedAt: null,
+        qualifiedDays: 1,
+        sendCount: QUALIFYING_MESSAGE_COUNT,
+        countedAt: FIRST_DAY_AT,
+        qualifiedAt: FIRST_DAY_AT,
+      };
+      // @ts-expect-error adBypass 为 false 时 adBypassGrantedAt 必须为 null
+      const spuriousGrant: Readonly<TemporaryAdBypassActivity> = {
+        adBypass: false,
+        adBypassGrantedAt: FIRST_DAY_AT,
+        qualifiedDays: 0,
+        sendCount: 1,
+        countedAt: FIRST_DAY_AT,
+        qualifiedAt: null,
+      };
+      void missingGrant;
+      void spuriousGrant;
     };
-    expect((): Readonly<TemporaryAdBypassActivity> =>
-      advanceTemporaryAdBypassActivity(corrupted, FIRST_DAY_AT - 1)
-    ).toThrow("Temporary ad bypass membership requires a grant timestamp.");
+    void assertDiscriminatedUnionRejectsInvalidCombinations;
   });
 });

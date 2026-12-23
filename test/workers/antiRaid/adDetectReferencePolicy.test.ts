@@ -54,7 +54,7 @@ const {
 } = await import("../../../packages/workers/antiRaid/adDetect/referencePolicy");
 
 /**
- * attempt 序号只增不减（resetReferencedAdWarnings 不重置它，见该函数头注），
+ * attempt 序号只增不减（stopAdDetect 清空警告表时不重置它），
  * 顶层 beforeEach 把它归零。
  */
 const { pendingAdBundle } =
@@ -202,7 +202,10 @@ describe("引用类广告的警告升级与处置抑制", () => {
       reason: "引用内容引流",
     }));
     warnReferencedAdSender.mockImplementationOnce(async (): Promise<TelegramWorkerTemporaryMessageResult> => {
-      pendingAdBundle(-1001, 7)!.pendingDeleteIds.push(10, 557);
+      pendingAdBundle(-1001, 7)!.pendingDeleteIds.push(
+        { messageId: 10, seq: 1, receivedAt: 1_000 },
+        { messageId: 557, seq: 2, receivedAt: 3_100 }
+      );
       return { messageId: 555, sentAt: 3_000 };
     });
     enqueueAdCandidate(candidate({
@@ -216,7 +219,7 @@ describe("引用类广告的警告升级与处置抑制", () => {
     const remainingBundle = pendingAdBundle(-1001, 7);
     expect(remainingBundle).toBeDefined();
     expect(remainingBundle?.entries).toEqual([]);
-    expect(remainingBundle?.pendingDeleteIds).toEqual([557]);
+    expect(remainingBundle?.pendingDeleteIds.map((item) => item.messageId)).toEqual([557]);
   });
 
   test("五分钟内再次命中引用类广告时走现有 block 路径", async () => {

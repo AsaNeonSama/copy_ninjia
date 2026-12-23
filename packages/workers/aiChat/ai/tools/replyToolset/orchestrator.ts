@@ -3,6 +3,7 @@ import { HARD_MAX_ACTIONS_PER_REPLY } from "../../../../../consts/aiChat/tools";
 import {
   ABUSE_MARK_TOOL,
   ACTION_TOOL_NAMES,
+  ACTION_TOOL_NAME_SET,
   REPLY_INVALIDATED_TOOL_ERROR,
   TOOL_DECLARATIONS,
   ADD_REACTION_TOOL,
@@ -22,6 +23,7 @@ import type {
   ReplyActionChains,
   ReplyToolContext,
   ReplyToolExecution,
+  ReplyToolOutcome,
   ReplyToolset,
   RoundMessageState,
   WebSearchToolExecutor,
@@ -36,22 +38,22 @@ import {
   viewStickerPackTool,
 } from "../stickers";
 import { createAbuseMarkExecutor } from "./abuseMark";
-import { buildGenerateImageToolDefinition, createGenerateImageExecutor } from "./imageGeneration";
+import { GENERATE_IMAGE_TOOL_DEFINITION, createGenerateImageExecutor } from "./imageGeneration";
 import { buildToolStatusBlock } from "./toolStatus";
 import { buildSendVoiceToolDefinition, createSendVoiceExecutor, isSendVoiceAvailable } from "./voiceMessage";
 import {
-  buildAbuseMarkToolDefinition,
-  buildAddReactionToolDefinition,
+  ABUSE_MARK_TOOL_DEFINITION,
+  ADD_REACTION_TOOL_DEFINITION,
   buildSendMessageToolDefinition,
 } from "./definitions";
 import { createRoundMessageState } from "./messageState";
 import { createAddReactionExecutor } from "./reaction";
 import { createSendMessageExecutor } from "./sendMessage";
 import {
-  buildGroupQaToolDefinitions,
-  executeGroupQaAnswer,
-  executeGroupQaQuery,
+  GROUP_QA_TOOL_DEFINITIONS,
+  createGroupQaExecutors,
 } from "./groupQa";
+import type { GroupQaToolsetExecutors } from "./groupQa";
 import { parseToolResult, toolError } from "../../utils/toolResult";
 import { imageAiProvider, webSearchAiProvider } from "../../../provider";
 import { createWebSearchExecutor } from "../webSearch";
@@ -93,13 +95,13 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
   const declarations: AiToolDefinition[] = [
     buildSendMessageToolDefinition(voicePrompts.sendMessageInstruction),
   ];
-  if (imageEnabled) declarations.push(buildGenerateImageToolDefinition());
+  if (imageEnabled) declarations.push(GENERATE_IMAGE_TOOL_DEFINITION);
   if (voiceEnabled) declarations.push(buildSendVoiceToolDefinition(voicePrompts));
-  declarations.push(buildAddReactionToolDefinition());
+  declarations.push(ADD_REACTION_TOOL_DEFINITION);
   if (viewDefinition !== null) declarations.push(viewDefinition);
   if (sendStickerDefinition !== null) declarations.push(sendStickerDefinition);
-  declarations.push(...buildGroupQaToolDefinitions());
-  declarations.push(buildAbuseMarkToolDefinition());
+  declarations.push(...GROUP_QA_TOOL_DEFINITIONS);
+  declarations.push(ABUSE_MARK_TOOL_DEFINITION);
   const names: Set<string> = new Set<string>();
   for (const declaration of declarations) names.add(declaration.name);
   const functions: AiToolDefinition[] = [];
@@ -116,18 +118,36 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
   const executeSendMessage: (argumentsJson: string) => ReplyToolExecution = createSendMessageExecutor(ctx, messageState, (): number => actionsUsed);
   const executeAddReaction: (argumentsJson: string) => ReplyToolExecution = createAddReactionExecutor(ctx);
   const executeAbuseMark: (argumentsJson: string) => ReplyToolExecution = createAbuseMarkExecutor(ctx);
+  const groupQa: GroupQaToolsetExecutors = createGroupQaExecutors(ctx.chatQaJson);
   const executeGenerateImage: ((argumentsJson: string) => ReplyToolExecution) | null = imageEnabled
     ? createGenerateImageExecutor(ctx, messageState, (): number => actionsUsed)
     : null;
   const executeSendVoice: ((argumentsJson: string) => ReplyToolExecution) | null =
     voiceEnabled ? createSendVoiceExecutor(ctx, chains, voicePrompts.speechLanguageStyle) : null;
 
-  /** 记录执行回执：动作工具累加已占动作数，接纳的动作排入串行链。 */
-  function accept(name: string, isActionTool: boolean, execution: ReplyToolExecution): string {
-    const result: string = typeof execution === "string" ? execution : execution.result;
-    if (isActionTool) actionsUsed += parseToolResult(result).actionsUsed;
-    if (typeof execution !== "string") chains.start(name, execution.run);
-    return result;
+  /** 记录执行回执并返回结构化结果：已接纳动作优先读取 `execution.actionsUsed`，字符串回执仅在错误形态时解析，避免二次 `JSON.parse`。 */
+  function acceptOutcome(
+    name: string,
+    isActionTool: boolean,
+    execution: ReplyToolExecution
+  ): ReplyToolOutcome {
+    if (typeof execution === "string") {
+      return {
+        serialized: execution,
+        actionsUsed: 0,
+        error: execution.startsWith("{\"error\":") ? parseToolResult(execution).error : null,
+      };
+    }
+    const used: number = isActionTool
+      ? (execution.actionsUsed ?? parseToolResult(execution.result).actionsUsed)
+      : 0;
+    actionsUsed += used;
+    chains.start(name, execution.run);
+    return {
+      serialized: execution.result,
+      actionsUsed: used,
+      error: null,
+    };
   }
 
   function dispatch(name: string, argumentsJson: string): ReplyToolExecution {
@@ -147,9 +167,9 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
           ? toolError(unknownToolError(name))
           : executeSendVoice(argumentsJson);
       case GROUP_QA_QUERY_TOOL:
-        return executeGroupQaQuery(ctx.chatQaJson);
+        return groupQa.query();
       case GROUP_QA_ANSWER_TOOL:
-        return executeGroupQaAnswer(ctx.chatQaJson, argumentsJson);
+        return groupQa.answer(argumentsJson);
       case VIEW_STICKER_PACK_TOOL: {
         const viewedBefore: number = stickerState.viewedPackIntents.size;
         const result: string = viewStickerPackTool({
@@ -177,6 +197,28 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
     }
   }
 
+  /** 执行工具并返回结构化回执，供 `execute` 与模型/兜底调用方共用。 */
+  function executeOutcome(name: string, argumentsJson: string): ReplyToolOutcome {
+    if (!ctx.isActive()) {
+      return {
+        serialized: toolError(REPLY_INVALIDATED_TOOL_ERROR),
+        actionsUsed: 0,
+        error: REPLY_INVALIDATED_TOOL_ERROR,
+      };
+    }
+    const isActionTool: boolean = ACTION_TOOL_NAME_SET.has(name);
+    if (isActionTool && actionsUsed >= HARD_MAX_ACTIONS_PER_REPLY) {
+      const limitMessage: string =
+        `Action limit reached: at most ${HARD_MAX_ACTIONS_PER_REPLY} actions per reply, counted across ${ACTION_TOOL_NAMES.join(", ")}`;
+      return {
+        serialized: toolError(limitMessage),
+        actionsUsed: 0,
+        error: limitMessage,
+      };
+    }
+    return acceptOutcome(name, isActionTool, dispatch(name, argumentsJson));
+  }
+
   return {
     functions,
     toolStatus: buildToolStatusBlock({ ctx, imageEnabled, voiceEnabled, webSearchMaxCallsPerUse }),
@@ -192,16 +234,9 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
     afterModel: (): void => {
       directPacing?.endModel();
     },
-    execute: (name: string, argumentsJson: string): string => {
-      if (!ctx.isActive()) return toolError(REPLY_INVALIDATED_TOOL_ERROR);
-      const isActionTool: boolean = ACTION_TOOL_NAMES.includes(name);
-      if (isActionTool && actionsUsed >= HARD_MAX_ACTIONS_PER_REPLY) {
-        return toolError(
-          `Action limit reached: at most ${HARD_MAX_ACTIONS_PER_REPLY} actions per reply, counted across ${ACTION_TOOL_NAMES.join(", ")}`
-        );
-      }
-      return accept(name, isActionTool, dispatch(name, argumentsJson));
-    },
+    execute: (name: string, argumentsJson: string): string =>
+      executeOutcome(name, argumentsJson).serialized,
+    executeOutcome,
     actionsUsed: (): number => actionsUsed,
     settle: (): Promise<void> => chains.settle(),
     actionsCompleted: (): number => chains.completed(),

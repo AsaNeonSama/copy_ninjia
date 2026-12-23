@@ -17,7 +17,7 @@
 - **`/proc` にアクセス可能な Linux 環境**：インスタンスの二重起動防止ロックは、`/proc/<pid>/stat` とシステムの boot ID に依存しています。その他の OS では安全のため起動を拒否（fail-closed）します。
 - **Bun**（バージョンは `package.json` の `packageManager` に準拠）：ソースコードからの実行およびローカル開発に必須です。次のコマンドでインストールできます：
   ```bash
-  curl -fsSL https://bun.sh/install | bash -s bun-v1.4.5
+  curl -fsSL https://bun.sh/install | bash -s bun-v1.5.0
   ```
   > [!NOTE]
   > バイナリ配布版には内蔵ランタイムが同梱されているため、ホストマシンへの Bun のインストールは不要です。なお、プロジェクト全体を通じて Node.js は一切使用しません。

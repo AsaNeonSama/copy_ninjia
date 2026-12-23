@@ -6,34 +6,41 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { fetchMiniAppBlocklist } from "../../packages/mini-app-frontend/api/blocklist";
-import { setMiniAppBlocklistMembership } from "../../packages/mini-app-frontend/api/blocklistMembership";
-import { triggerMiniAppChatBatchKick } from "../../packages/mini-app-frontend/api/chatBatchKick";
-import { fetchMiniAppChatDetail } from "../../packages/mini-app-frontend/api/chatDetail";
-import { toggleMiniAppChatFeature } from "../../packages/mini-app-frontend/api/chatFeature";
-import { fetchMiniAppChatMessages } from "../../packages/mini-app-frontend/api/chatMessages";
+import {
+  fetchMiniAppBlocklist,
+  fetchMiniAppWhitelist,
+  setMiniAppBlocklistMembership,
+  setMiniAppWhitelistMembership,
+  updateMiniAppWhitelistPermission,
+} from "../../packages/mini-app-frontend/api/identities";
+import {
+  fetchMiniAppChatDetail,
+  fetchMiniAppChatMessages,
+  fetchMiniAppChats,
+  toggleMiniAppChatFeature,
+  triggerMiniAppChatBatchKick,
+} from "../../packages/mini-app-frontend/api/chats";
 import {
   fetchMiniAppChatTargets,
   mutateMiniAppChatTargets,
 } from "../../packages/mini-app-frontend/api/chatTargets";
-import { fetchMiniAppChats } from "../../packages/mini-app-frontend/api/chats";
-import { deleteMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/galleryDelete";
-import { fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/galleryFile";
-import { uploadMiniAppGalleryImageBytes } from "../../packages/mini-app-frontend/api/galleryUpload";
-import { updateMiniAppWhitelistPermission } from "../../packages/mini-app-frontend/api/permission";
-import { requestMiniAppPreparedPicker } from "../../packages/mini-app-frontend/api/pickerPrepare";
-import { pollMiniAppPickerResult } from "../../packages/mini-app-frontend/api/pickerResult";
+import {
+  deleteMiniAppGalleryImageByName,
+  fetchMiniAppGalleryImageObjectUrl,
+  uploadMiniAppGalleryImageBytes,
+} from "../../packages/mini-app-frontend/api/gallery";
+import { pollMiniAppPickerResult, requestMiniAppPreparedPicker } from "../../packages/mini-app-frontend/api/picker";
 import {
   miniAppFetchJson,
   prepareEncryptedMiniAppQueryRequest,
 } from "../../packages/mini-app-frontend/api/request";
 import type { PreparedEncryptedMiniAppQueryRequest } from "../../packages/mini-app-frontend/api/request";
-import { deleteMiniAppTotp } from "../../packages/mini-app-frontend/api/totpDelete";
-import { enableMiniAppTotp } from "../../packages/mini-app-frontend/api/totpEnable";
-import { setupMiniAppTotp } from "../../packages/mini-app-frontend/api/totpSetup";
-import { fetchMiniAppTotpStatus } from "../../packages/mini-app-frontend/api/totpStatus";
-import { fetchMiniAppWhitelist } from "../../packages/mini-app-frontend/api/whitelist";
-import { setMiniAppWhitelistMembership } from "../../packages/mini-app-frontend/api/whitelistMembership";
+import {
+  deleteMiniAppTotp,
+  enableMiniAppTotp,
+  fetchMiniAppTotpStatus,
+  setupMiniAppTotp,
+} from "../../packages/mini-app-frontend/api/totp";
 import {
   CollapseGrid,
   TriggerCollapseGrid,
@@ -861,9 +868,10 @@ describe("前端接口文件与纯函数辅助库", () => {
     expect(hasMiniAppSessionCryptoKey()).toBeTrue();
     expect(readMiniAppSessionExpiresAt()).toBe(refreshedExp);
     await waitMinimumLoadingDuration(Date.now() - MINI_APP_MIN_LOADING_MS - 10);
-    const minWaitStart: number = Date.now();
-    await waitMinimumLoadingDuration(minWaitStart, 20);
-    expect(Date.now() - minWaitStart).toBeGreaterThanOrEqual(15);
+    const minWaitStartWall: number = Date.now();
+    const minWaitStartMono: number = performance.now();
+    await waitMinimumLoadingDuration(minWaitStartWall, 20);
+    expect(performance.now() - minWaitStartMono).toBeGreaterThanOrEqual(15);
     requests.length = 0;
     responses.set("GET /api/gallery/file?fileName=abc.jpg", (): Response =>
       new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
@@ -879,7 +887,8 @@ describe("前端接口文件与纯函数辅助库", () => {
     expect(previewBlobUrl).toStartWith("blob:");
     expect(requests.at(-1)?.key).toBe("GET /api/gallery/file?fileName=abc.jpg");
     expect(requests.at(-1)?.headers[MINI_APP_SESSION_HEADER]).toBe(refreshedSession);
-    expect(readMiniAppSessionExpiresAt()).toBe(refreshedExp + 30_000);
+    // 非加密图片读取响应不触发会话续期或令牌轮换，到期时刻保持不变。
+    expect(readMiniAppSessionExpiresAt()).toBe(refreshedExp);
     URL.revokeObjectURL(previewBlobUrl);
 
     responses.set("GET /api/gallery/file?fileName=missing.jpg", (): Response =>

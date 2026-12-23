@@ -102,7 +102,7 @@ import { ensureMiniAppRuntimeSigningKeyPair } from
 import { evaluateMiniAppPageGateRequest } from
   "../../../packages/mini-app-api-server/auth/pageGate";
 import { issueMiniAppAuthSession } from
-  "../../../packages/mini-app-api-server/auth/session";
+  "../../../packages/mini-app-api-server/auth/sessionLifecycle";
 import { resetMiniAppTotpMemoryCache } from
   "../../../packages/mini-app-api-server/auth/totpStorage";
 import { serveMiniAppRejectHtml } from

@@ -1,6 +1,7 @@
 /** 广告检测流水线的跨线程协议与 Worker 内部纯数据形状。 */
 import type { Chat, Message } from "grammy/types";
 import type { TelegramIdentityMetadata } from "../identityPolicy";
+import type { IdentityPolicyCacheEntry } from "../identityStorage";
 import type { VisionImage } from "../media";
 
 /** 参与多模态广告检测的图片附件来源类型。 */
@@ -86,6 +87,10 @@ export interface AdDetectionMessageContext {
   readonly senderId: number;
   /** 消息的可见频道身份（见 users/visibleSender.ts）；普通用户发言为 undefined。 */
   readonly senderChat: Chat | undefined;
+  /** 可选的同条消息已预取合并身份缓存条目（由 `updateIngress` 单次 LRU 读取后透传，避免重复查缓存）。 */
+  readonly policyEntry?: IdentityPolicyCacheEntry;
+  /** 可选的由临时免检记账阶段一并产出的最终有效身份状态，供后续 `buildAdCandidate` 直接复用。 */
+  resolvedSenderStatus?: "allowed" | "blocked" | "none";
 }
 
 /**
@@ -324,6 +329,16 @@ export interface AdCandidateEntry extends AdSampleContext {
   customEmojiIds: readonly string[] | undefined;
 }
 
+/** 因束内容量上限挤出的未送检消息待删记录，携带序号与接收时刻供 `notAd` 精确结算与过旧溢出清理。 */
+export interface AdPendingDeleteEntry {
+  /** 被挤出消息的 Telegram `message_id`。 */
+  readonly messageId: number;
+  /** 被挤出消息在束内的单调序号，用于区分本次已裁决范围与在途新突发消息。 */
+  readonly seq: number;
+  /** 主线程观测到的接收毫秒时间戳，用于按 `AD_DETECT_JUDGED_RETENTION_WINDOW_MS` 清理过旧预选溢出。 */
+  readonly receivedAt: number;
+}
+
 /** 某个发言者在一个群里累积的待检消息串（队列里只排它的键）。 */
 export interface AdMessageBundle {
   /**
@@ -353,10 +368,11 @@ export interface AdMessageBundle {
   justJoined: boolean;
   entries: AdCandidateEntry[];
   /**
-   * 被单 key 条数上限挤出 entries、却从来没送过判定的消息 id；命中后并入处置的删除集合
-   * （见 workers/antiRaid/adDetect/disposal.ts）。容量见 AD_DETECT_MAX_PENDING_DELETE_IDS。
+   * 被单 key 条数上限挤出 entries、却从来没送过判定的消息待删记录；命中后并入处置的删除集合
+   * （见 workers/antiRaid/adDetect/disposal.ts），`notAd` 时仅按 `seq <= checkedToSeq` 精确结算。
+   * 容量见 AD_DETECT_MAX_PENDING_DELETE_IDS。
    */
-  pendingDeleteIds: number[];
+  pendingDeleteIds: AdPendingDeleteEntry[];
   /**
    * 这一串已经因为待删列表撑满而丢过 id；该行错误日志每个发送者最多记一次。建串时为 false。
    */

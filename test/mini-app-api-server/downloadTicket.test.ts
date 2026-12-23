@@ -56,12 +56,14 @@ const {
   revokeMiniAppGalleryDownloadTicketsForFile,
   revokeMiniAppGalleryDownloadTicketsForSession,
 } = await import("../../packages/mini-app-api-server/auth/downloadTicket");
+const { hasActiveMiniAppAuthSessionByLineage } = await import(
+  "../../packages/mini-app-api-server/auth/sessionLookup"
+);
 const {
-  hasActiveMiniAppAuthSessionByLineage,
   revokeMiniAppAuthSession,
   revokeMiniAppAuthSessionByLineage,
   revokeOtherMiniAppAuthSessions,
-} = await import("../../packages/mini-app-api-server/auth/session");
+} = await import("../../packages/mini-app-api-server/auth/sessionLifecycle");
 const { handlePostGalleryDownloadTicketRoute } = await import(
   "../../packages/mini-app-api-server/handlers/gallery"
 );

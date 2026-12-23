@@ -41,6 +41,7 @@ type IdentitiesPageViewSlice = Pick<
   | "debouncedQuery"
   | "duplicateAlertText"
   | "busyAction"
+  | "preparingPickerMode"
   | "loadingList"
   | "whitelistPageNumber"
   | "whitelistPageSize"
@@ -78,6 +79,7 @@ function selectIdentitiesPageViewState(
     debouncedQuery: state.debouncedQuery,
     duplicateAlertText: state.duplicateAlertText,
     busyAction: state.busyAction,
+    preparingPickerMode: state.preparingPickerMode,
     loadingList: state.loadingList,
     whitelistPageNumber: state.whitelistPageNumber,
     whitelistPageSize: state.whitelistPageSize,
@@ -118,6 +120,7 @@ export function IdentitiesPage(): React.JSX.Element {
     debouncedQuery,
     duplicateAlertText,
     busyAction,
+    preparingPickerMode,
     loadingList,
     whitelistPageNumber,
     whitelistPageSize,
@@ -143,10 +146,6 @@ export function IdentitiesPage(): React.JSX.Element {
     store,
     useShallow(selectIdentitiesPageViewState)
   );
-
-  useEffect((): (() => void) => (): void => {
-    store.getState().cancelPendingPicker();
-  }, [store]);
 
   useEffect((): void => {
     void loadCurrentList();
@@ -187,6 +186,7 @@ export function IdentitiesPage(): React.JSX.Element {
         subTab={subTab}
         loadingList={loadingList}
         busyAction={busyAction}
+        preparingPickerMode={preparingPickerMode}
         t={t}
         onSelectSubTab={selectSubTab}
         onRefresh={reloadList}
@@ -274,7 +274,7 @@ export function IdentitiesPage(): React.JSX.Element {
               )
               : null}
 
-            {!loadingList && blocklistPage !== null && blocklistPage.items.length === 0
+            {!loadingList && blocklistPage?.items.length === 0
               ? (
                 <div className="empty">
                   {debouncedQuery.length > 0

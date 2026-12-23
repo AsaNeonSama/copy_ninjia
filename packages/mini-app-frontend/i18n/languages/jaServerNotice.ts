@@ -165,6 +165,8 @@ export function formatJaServerNotice(
       return `雑魚♡、ID ${idText} は最初からホワイトリストにいないわよ。`;
     case "WHITELIST_PERSIST_FAILED":
       return "ちぇっ、ホワイトリスト変更のディスク保存に失敗したわ。DB書き込み状態を確認しなさい♡";
+    case "BLOCKLIST_PERSIST_FAILED":
+      return "ちぇっ、ブラックリスト変更のディスク保存またはBAN処理に失敗したわ。DB書き込みとグループ状態を確認しなさい♡";
     case "BLOCKLIST_DUPLICATE": {
       const fanOutNote: string =
         params?.totalChats !== undefined && params.totalChats > 0

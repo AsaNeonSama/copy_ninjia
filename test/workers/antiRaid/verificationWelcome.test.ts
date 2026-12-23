@@ -46,7 +46,7 @@ const { handleAntiRaidWorkerTelegramRequest }: typeof TelegramRequestsModule =
   await import("../../../packages/infra/telegram/workerRequests");
 const { runVerificationEffects }: typeof VerificationEffectsModule =
   await import("../../../packages/workers/antiRaid/verificationEffects");
-const { drainPendingMessageDeletions, resetPendingMessageDeletions }: typeof MessageLifecycleModule =
+const { drainPendingMessageDeletions, resetPendingMessageDeletionsForTest }: typeof MessageLifecycleModule =
   await import("../../../packages/infra/telegram/actions/messageLifecycle");
 
 const outbound: WorkerDuplexOutbound<TelegramWorkerRequest>[] = [];
@@ -86,7 +86,7 @@ beforeEach((): void => {
 afterEach((): void => {
   atmosphereState.current = null;
   resetWorkerDuplex("test cleanup");
-  resetPendingMessageDeletions();
+  resetPendingMessageDeletionsForTest();
 });
 
 const welcomes: readonly Readonly<{

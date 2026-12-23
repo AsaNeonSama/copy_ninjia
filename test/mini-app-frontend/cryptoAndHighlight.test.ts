@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { loginMiniAppWithPassword } from "../../packages/mini-app-frontend/api/authLogin";
-import { uploadMiniAppGalleryImageBytes } from "../../packages/mini-app-frontend/api/galleryUpload";
+import { uploadMiniAppGalleryImageBytes } from "../../packages/mini-app-frontend/api/gallery";
 import {
   miniAppFetchJson,
   resolveCanonicalMiniAppApiPath,

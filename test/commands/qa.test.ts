@@ -83,7 +83,7 @@ const {
   teardownQaInChat,
 } = await import("../../packages/commands/qa");
 const { renderQaFormPrompt } = await import("../../packages/commands/qa/rendering");
-const { chatQaEntries, nextChatQaRevision, qaFormSessions, resetChatQaCache } =
+const { chatQaEntries, nextChatQaRevision, qaFormSessions, resetChatQaCacheForTest } =
   await import("../../packages/cache/main/qa");
 
 const CHAT_ID: number = -1001;
@@ -163,11 +163,11 @@ beforeEach((): void => {
   editMessageText.mockResolvedValue(true);
   permitted.clear();
   permitted.add(OWNER);
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 
 afterEach((): void => {
-  resetChatQaCache();
+  resetChatQaCacheForTest();
   jest.useRealTimers();
 });
 

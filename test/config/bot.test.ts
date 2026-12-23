@@ -393,8 +393,8 @@ describe("config/bot.ts 导入期窄前置检查", () => {
     );
     const [exitResult, stdoutResult, stderrResult] = await Promise.allSettled([
       child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
+      child.stdout.text(),
+      child.stderr.text(),
     ]);
     if (
       exitResult.status !== "fulfilled" ||

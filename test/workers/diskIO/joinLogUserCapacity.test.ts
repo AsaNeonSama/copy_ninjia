@@ -22,16 +22,16 @@ const { inspectJoinLogFiles } = await import("../../../packages/workers/diskIO/j
 const { serializeJoinLogSnapshotEntry } = await import("../../../packages/workers/diskIO/joinLogRecords");
 const { getJoinLogFileCache } = await import("../../../packages/workers/diskIO/joinLogWrites");
 const { AppendOnlyFileFormatError } = await import("../../../packages/workers/diskIO/appendOnlyDayFile");
-const { resetJoinLogCache } = await import("../../../packages/cache/workers/diskIO/joinLog");
+const { resetJoinLogCacheForTest } = await import("../../../packages/cache/workers/diskIO/joinLog");
 const { getDateKey, getDayStartTimestamp } = await import("../../../packages/libs/time");
 
 afterEach((): void => {
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
   rmSync(joinLogDir, { recursive: true, force: true });
 });
 
 afterAll((): void => {
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
   rmSync(testRoot, { recursive: true, force: true });
 });
 
@@ -66,7 +66,7 @@ test("接管文件时先于容量错误报出追加格式错误，空对象文�
   expect(emptyCache.state.empty).toBeTrue();
   expect(emptyCache.latestByUser.size).toBe(0);
 
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
   // 非空单行 JSON（不以 `\n}` 结尾）同时超过容量上限：必须先报格式错误，再轮到容量检查。
   const nonCanonicalOverCapacity: string = JSON.stringify({
     [`${baseAt + 1}:1`]: { userId: 1, joinedAt: baseAt + 1 },
@@ -77,7 +77,7 @@ test("接管文件时先于容量错误报出追加格式错误，空对象文�
   await expect(getJoinLogFileCache(-1001, today)).rejects.toThrow(AppendOnlyFileFormatError);
 
   // 规范多行 JSON 但独立用户数超过容量上限：takeOverJoinLogFile 必须 fail-closed 拒绝接管且不改文件。
-  resetJoinLogCache();
+  resetJoinLogCacheForTest();
   const canonicalOverCapacity: string = `{\n${[1, 2, 3].map((userId: number, index: number): string =>
     serializeJoinLogSnapshotEntry({ userId, joinedAt: baseAt + index + 1 })).join(",\n")}\n}`;
   await Bun.write(path, canonicalOverCapacity);

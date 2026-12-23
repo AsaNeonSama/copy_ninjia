@@ -9,7 +9,6 @@
 import {
   BIDI_CONTROL_PATTERN,
   BIDI_CONTROL_TEST_PATTERN,
-  INLINE_SANITIZE_REQUIRED_PATTERN,
   INLINE_WHITESPACE_PATTERN,
   LEADING_AT_SIGNS_PATTERN,
   TRUNCATION_ELLIPSIS,
@@ -17,17 +16,60 @@ import {
 import { neutralizeRenderableCommands } from "./renderableCommand";
 
 /**
+ * 零正则扫描判断文本是否需要单行空白折叠（字符类与 `INLINE_SANITIZE_REQUIRED_PATTERN` 全 BMP 严格等价）。
+ * 覆盖首尾空格、连续空格、ASCII 控制空白 `0x09..0x0d`、NEL (`0x85`)、NBSP (`0xa0`)、
+ * Ogham (`0x1680`)、Unicode 空格段 (`0x2000..0x200a`/`0x2028`/`0x2029`/`0x202f`/`0x205f`)、
+ * 全角空格 (`0x3000`) 与 BOM (`0xfeff`)。
+ * @param raw 原始文本。
+ * @returns 需要折叠或裁剪空白时返回 `true`，已是规范单行文本时返回 `false`。
+ */
+function needsInlineSanitize(raw: string): boolean {
+  const length: number = raw.length;
+  if (length === 0) return false;
+  if (raw.charCodeAt(0) === 0x20 || raw.charCodeAt(length - 1) === 0x20) return true;
+  let prevSpace: boolean = false;
+  for (let index: number = 0; index < length; index += 1) {
+    const code: number = raw.charCodeAt(index);
+    if (code === 0x20) {
+      if (prevSpace) return true;
+      prevSpace = true;
+      continue;
+    }
+    prevSpace = false;
+    if (code > 0x20 && code < 0x85) continue;
+    if (
+      (code >= 0x09 && code <= 0x0d) ||
+      code === 0x85 ||
+      code === 0xa0 ||
+      code === 0xfeff ||
+      code === 0x3000 ||
+      code === 0x1680 ||
+      (code >= 0x2000 && code <= 0x205f && (
+        code <= 0x200a ||
+        code === 0x2028 ||
+        code === 0x2029 ||
+        code === 0x202f ||
+        code === 0x205f
+      ))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * 把要写进转录的文本压成单行：所有空白串（含换行）折叠为一个空格。
  * 转录按「一行 = 一条消息」拼装，折叠换行后一条消息只占一行；广告判定的提示词
  * （formatAdBundleText 按序号逐行拼装）依同一契约。
  *
- * 未命中 INLINE_SANITIZE_REQUIRED_PATTERN 的规范输入原样返回；命中时折叠空白并去掉首尾空白。
- * 本函数在每条进滚动记忆的消息上调用多次（见 workers/aiChat/bufferedMessage.ts）。
+ * 未命中空白折叠条件（与 `INLINE_SANITIZE_REQUIRED_PATTERN` 等价）的规范输入原样返回；
+ * 命中时折叠空白并去掉首尾空白。本函数在每条进滚动记忆的消息上调用多次（见 workers/aiChat/bufferedMessage.ts）。
  * @param raw 原始文本。
  * @returns 压成单行后的文本。
  */
 export function sanitizeInline(raw: string): string {
-  if (raw.length === 0 || !INLINE_SANITIZE_REQUIRED_PATTERN.test(raw)) return raw;
+  if (!needsInlineSanitize(raw)) return raw;
   return raw.replace(INLINE_WHITESPACE_PATTERN, " ").trim();
 }
 

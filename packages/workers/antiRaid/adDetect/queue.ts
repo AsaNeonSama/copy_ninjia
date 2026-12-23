@@ -35,14 +35,14 @@ import {
 } from "../../../consts/antiRaid/adDetect/limits";
 import { truncateInline } from "../../../libs/text";
 import {
-  admitAdCandidate,
+  admitNonEmptyAdCandidate,
   isAdDispatchSaturated,
   isKnownAdminCandidate,
-} from "../../../states/adDetectAdmission";
+} from "../../../states/adDetect";
 import {
   appendLinkUrls,
-  boundSampleContext,
-  claimSampleContextParts,
+  boundSampleContextPart,
+  claimSampleContextPart,
   enforceBundleCapacity,
   latestSeq,
   pruneConsumedContext,
@@ -51,7 +51,6 @@ import {
   clearChatReferencedAdWarnings,
   clearIdentityReferencedAdWarnings,
   hasActiveReferencedAdWarning,
-  resetReferencedAdWarnings,
   sweepReferencedAdWarnings,
 } from "./referencePolicy";
 import {
@@ -76,7 +75,6 @@ import type {
   AdDetectedEvent,
   AdVerdictTrueEvent,
   AdMessageBundle,
-  AdSampleContext,
 } from "../../../types/antiRaid/adDetect";
 import {
   verificationKey,
@@ -143,8 +141,9 @@ export function enqueueAdCandidate(
     message.isChannel,
     freshAdminIds(message.chatId, now)?.has(message.senderId) === true
   )) return;
-  const context: AdSampleContext | undefined =
-    boundSampleContext(message.sampleQuote, message.sampleReplyTo);
+  const sampleQuote: string | undefined = boundSampleContextPart(message.sampleQuote);
+  const sampleReplyTo: string | undefined = boundSampleContextPart(message.sampleReplyTo);
+  const hasSampleContext: boolean = sampleQuote !== undefined || sampleReplyTo !== undefined;
   const textWithLinks: string = appendLinkUrls(
     truncateInline(message.text, AD_DETECT_MESSAGE_MAX_CHARS),
     message.linkUrls
@@ -157,33 +156,35 @@ export function enqueueAdCandidate(
   const senderText: string = senderName.length === 0
     ? textWithLinks
     : textWithLinks.length === 0 ? senderName : `${senderName} ${textWithLinks}`;
-  const rawText: string = context === undefined
-    ? senderText
-    : claimSampleContextParts(
-      senderText,
-      context,
-      existing?.entries ?? EMPTY_AD_CANDIDATE_ENTRIES
-    );
+  const existingEntries: readonly AdCandidateEntry[] =
+    existing?.entries ?? EMPTY_AD_CANDIDATE_ENTRIES;
+  let rawText: string = senderText;
+  if (sampleQuote !== undefined) {
+    rawText = claimSampleContextPart(rawText, sampleQuote, existingEntries);
+  }
+  if (sampleReplyTo !== undefined && sampleReplyTo !== sampleQuote) {
+    rawText = claimSampleContextPart(rawText, sampleReplyTo, existingEntries);
+  }
   // 无正文也无引用（纯图片、图片文件或贴纸），或只剩本串送检文本里已有的姓名时，本条没有可送检文本。
   const text: string =
-    (textWithLinks.length === 0 && context === undefined) ||
+    (textWithLinks.length === 0 && !hasSampleContext) ||
     (rawText === senderName && knownSenderName !== undefined && hasTextEntry(existing?.entries))
       ? ""
       : rawText;
   const directText: string = text.length === 0
     ? ""
     : message.isForwarded ? senderName : senderText;
-  const decision: AdCandidateDecision = admitAdCandidate({
-    textLength: text.length,
-    hasMediaCandidate:
-      message.stickerSetName !== undefined ||
-      message.stickerFileId !== undefined ||
-      message.imageFileId !== undefined ||
-      message.customEmojiIds !== undefined,
-    isChannel: message.isChannel,
-    recentlyDisposed,
-    blocked: message.blocked,
-  });
+  const hasMediaCandidate: boolean =
+    message.stickerSetName !== undefined ||
+    message.stickerFileId !== undefined ||
+    message.imageFileId !== undefined ||
+    message.customEmojiIds !== undefined;
+  if (text.length === 0 && !hasMediaCandidate) return;
+  const decision: AdCandidateDecision = admitNonEmptyAdCandidate(
+    message.isChannel,
+    message.blocked,
+    recentlyDisposed
+  );
   if (decision === "deleteStraggler") {
     deleteStragglerAdMessage(message.chatId, message.messageId);
     return;
@@ -228,8 +229,8 @@ export function enqueueAdCandidate(
     imageFileId: message.imageFileId,
     imageFileUniqueId: message.imageFileUniqueId,
     customEmojiIds: message.customEmojiIds,
-    quote: context?.quote,
-    replyTo: context?.replyTo,
+    quote: sampleQuote,
+    replyTo: sampleReplyTo,
   };
   bundle.entries.push(entry);
   enforceBundleCapacity(bundle);
@@ -379,7 +380,7 @@ export function stopAdDetectQueue(): void {
   adPackBlacklistCounts.sticker = 0;
   adPackBlacklistCounts.emoji = 0;
   adDetectVisionSupport.current = "unknown";
-  resetReferencedAdWarnings();
+  referencedAdWarningStates.clear();
   clearPendingAdBundles();
   inFlightAdDetectKeys.clear();
   inFlightReferencedAdCleanupTasks.clear();

@@ -1,9 +1,11 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { deleteMiniAppTotp } from "../api/totpDelete";
-import { enableMiniAppTotp } from "../api/totpEnable";
-import { setupMiniAppTotp } from "../api/totpSetup";
-import { fetchMiniAppTotpStatus } from "../api/totpStatus";
+import {
+  deleteMiniAppTotp,
+  enableMiniAppTotp,
+  fetchMiniAppTotpStatus,
+  setupMiniAppTotp,
+} from "../api/totp";
 import { getMiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
@@ -39,6 +41,8 @@ export interface MiniAppTotpStoreState {
   readonly verifyEnable: () => Promise<void>;
   /** 确认后删除验证器、推进状态请求序号作废在途 `loadTotpStatus` 并恢复密码登录。 */
   readonly deleteTotp: () => Promise<void>;
+  /** 卸载组件时作废在途验证器状态查询。 */
+  readonly dispose: () => void;
 }
 
 /** 一个 `TotpPage` 实例独占的状态仓库。 */
@@ -198,6 +202,10 @@ export function createTotpStore(): MiniAppTotpStore {
               set({ busy: false, loadingStatus: false });
             }
           }
+        },
+
+        dispose: (): void => {
+          requestSeq += 1;
         },
       };
     }

@@ -1,11 +1,14 @@
 import {
-  CHAT_STATE_KEYS,
-  LOCKDOWN_KEYS,
+  CHAT_STATE_KEY_SET,
+  LOCKDOWN_KEY_SET,
   TRANSLATE_SESSION_KEYS,
 } from "../../consts/storageSchema";
 import type { ChatPermissions } from "grammy/types";
-import { BOT_CHAT_PERMISSION_KEYS } from "../../consts/botAdmin";
-import { CHAT_PERMISSION_KEYS } from "../../consts/storage";
+import {
+  BOT_CHAT_PERMISSION_KEYS,
+  BOT_CHAT_PERMISSION_KEY_SET,
+} from "../../consts/botAdmin";
+import { CHAT_PERMISSION_KEYS, CHAT_PERMISSION_KEY_SET } from "../../consts/storage";
 import {
   invalidInput,
   optionalBooleanField,
@@ -82,7 +85,7 @@ function decodeChatPermissions(
   source: string,
   path: string
 ): ChatPermissions {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, CHAT_PERMISSION_KEYS)) {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, CHAT_PERMISSION_KEY_SET)) {
     return invalidInput(source, path, "an object containing only supported chat permission booleans");
   }
   const permissions: ChatPermissions = {};
@@ -109,7 +112,7 @@ function decodeBotPermissions(
   source: string,
   path: string
 ): BotChatPermissions {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, BOT_CHAT_PERMISSION_KEYS)) {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, BOT_CHAT_PERMISSION_KEY_SET)) {
     return invalidInput(source, path, "the complete supported bot permission object");
   }
   const context: InputFieldContext = { source, path };
@@ -159,7 +162,7 @@ function decodeLockdown(
   source: string,
   path: string
 ): LockdownRecord {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, LOCKDOWN_KEYS)) {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, LOCKDOWN_KEY_SET)) {
     return invalidInput(source, path, "the current lockdown object shape");
   }
   const phaseValue: unknown = value.phase;
@@ -284,15 +287,19 @@ function decodeDeleteMessageTargets(
 }
 
 /**
- * 严格解码 `chat_states.status` JSON 文本；拒绝未知字段与空对象，缺省布尔开关归并为 false。
- * @param text 数据库列读出的 JSON 文本。
+ * 校验已解析或内存中的 `chat_states.status` 记录对象（与 `decodeChatStateData`、`encodeChatStateData` 共用，防止双份校验漂移）；
+ * 拒绝未知字段、非法字段与空对象，缺省布尔开关归并为 false。
+ * @param value 待校验的普通记录对象。
  * @param source 来源标识，用于构造致命错误诊断。
  * @param chatId 所属群会话 ID；提供时用于交叉校验自动删帖目标。
  * @returns 已通过校验的群状态对象。
  */
-export function decodeChatStateData(text: string, source: string, chatId?: number): ChatState {
-  const value: unknown = parseJsonInput(text, source);
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, CHAT_STATE_KEYS)) {
+function validateChatStateRecord(
+  value: unknown,
+  source: string,
+  chatId?: number
+): ChatState {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, CHAT_STATE_KEY_SET)) {
     return invalidInput(source, "$", "an object containing only supported chat-state fields");
   }
   const titleValue: unknown = value.title;
@@ -321,10 +328,28 @@ export function decodeChatStateData(text: string, source: string, chatId?: numbe
       ? undefined
       : decodeDeleteMessageTargets(value.deleteMessageTargets, source, chatId),
   };
-  if (Object.keys(value).length === 0) {
+  let hasDefinedField: boolean = false;
+  for (const key of Object.keys(value)) {
+    if (value[key] !== undefined) {
+      hasDefinedField = true;
+      break;
+    }
+  }
+  if (!hasDefinedField) {
     return invalidInput(source, "$", "a non-empty chat-state object");
   }
   return state;
+}
+
+/**
+ * 严格解码 `chat_states.status` JSON 文本；拒绝未知字段与空对象，缺省布尔开关归并为 false。
+ * @param text 数据库列读出的 JSON 文本。
+ * @param source 来源标识，用于构造致命错误诊断。
+ * @param chatId 所属群会话 ID；提供时用于交叉校验自动删帖目标。
+ * @returns 已通过校验的群状态对象。
+ */
+export function decodeChatStateData(text: string, source: string, chatId?: number): ChatState {
+  return validateChatStateRecord(parseJsonInput(text, source), source, chatId);
 }
 
 /**
@@ -337,18 +362,19 @@ function enabledOrOmitted(enabled: boolean): true | undefined {
 }
 
 /**
- * 将 ChatState 编码为 JSON 文本并经 decodeChatStateData 复核；提供 `chatId` 时同步校验自动删帖目标不包含本群。
+ * 将 ChatState 在内存中经 `validateChatStateRecord` 直接校验后单次 `JSON.stringify` 编码为 JSON 文本；
+ * 提供 `chatId` 时同步校验自动删帖目标不包含本群（与 `decodeChatStateData` 共用同一份校验规则，零二次反序列化）。
  * @param state 待编码的群状态对象。
- * @param source 来源标识，用于复核失败时的错误诊断。
+ * @param source 来源标识，用于校验失败时的错误诊断。
  * @param chatId 可选的所属群聊 ID，用于复核自动删帖目标不自引用本群。
- * @returns 序列化并通过复核的 JSON 字符串。
+ * @returns 校验通过并单次序列化的 JSON 字符串。
  */
 export function encodeChatStateData(
   state: Readonly<ChatState>,
   source: string = "chat state",
   chatId?: number
 ): string {
-  const text: string = JSON.stringify({
+  const payload: Record<string, unknown> = {
     quietUntil: state.quietUntil,
     lockdown: state.lockdown,
     isAIChatEnabled: enabledOrOmitted(state.isAIChatEnabled),
@@ -362,7 +388,7 @@ export function encodeChatStateData(
     isProxySendEnabled: enabledOrOmitted(state.isProxySendEnabled),
     translate: state.translate,
     deleteMessageTargets: state.deleteMessageTargets,
-  });
-  decodeChatStateData(text, source, chatId);
-  return text;
+  };
+  validateChatStateRecord(payload, source, chatId);
+  return JSON.stringify(payload);
 }

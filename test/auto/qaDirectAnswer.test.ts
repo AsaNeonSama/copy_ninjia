@@ -1,6 +1,6 @@
 import type { Message } from "grammy/types";
 import { beforeEach, describe, expect, test } from "bun:test";
-import { chatQaEntries, resetChatQaCache } from "../../packages/cache/main/qa";
+import { chatQaEntries, resetChatQaCacheForTest } from "../../packages/cache/main/qa";
 import { resolveMentionFacts } from "../../packages/auto/message/facts";
 import { resolveQaDirectAnswer } from "../../packages/auto/message/qaDirectAnswer";
 
@@ -19,7 +19,7 @@ function message(text: string, entities?: Message["entities"]): Message {
 }
 
 beforeEach((): void => {
-  resetChatQaCache();
+  resetChatQaCacheForTest();
 });
 
 describe("群问答直答", () => {

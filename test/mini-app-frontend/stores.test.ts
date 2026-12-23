@@ -171,12 +171,22 @@ describe("根 store", () => {
     seedTestMiniAppSession(staleToken, Date.now() + 60_000);
     route("GET /api/auth/precheck", (): Response => {
       seedTestMiniAppSession(freshToken, freshExpiresAt);
-      return json({ ok: false, code: "FORBIDDEN_USER", error: "no" }, 403);
+      return json({ ok: false, code: "EXPIRED_AUTH_DATE", error: "EXPIRED_AUTH_DATE" }, 401);
     });
     useMiniAppStore.setState({ gateState: "checking" });
     await useMiniAppStore.getState().runAccessPrecheck();
     expect(useMiniAppStore.getState().gateState).toBe("denied");
     expect(readMiniAppSessionToken()).toBe(freshToken);
+
+    seedTestMiniAppSession(staleToken, Date.now() + 60_000);
+    route("GET /api/auth/precheck", (): Response => {
+      seedTestMiniAppSession(freshToken, freshExpiresAt);
+      return json({ ok: false, code: "FORBIDDEN_USER", error: "no" }, 403);
+    });
+    useMiniAppStore.setState({ gateState: "checking" });
+    await useMiniAppStore.getState().runAccessPrecheck();
+    expect(useMiniAppStore.getState().gateState).toBe("denied");
+    expect(readMiniAppSessionToken()).toBe("");
   });
 
   test("预检恢复的会话到期后按当前语言锁定控制台", async () => {

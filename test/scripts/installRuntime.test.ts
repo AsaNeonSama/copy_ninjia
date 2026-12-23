@@ -18,6 +18,11 @@ import type { CapturedCommandResult } from "../../scripts/fixtures/subprocess";
 
 const INSTALL_SCRIPT: string = await expandedInstallSource(join(import.meta.dir, "../.."));
 
+/** 安装器测试中与目标运行时仅补丁号不同的版本。 */
+const MISMATCHED_BUN_PATCH: string = REQUIRED_BUN_VERSION.replace(/\d+$/, (patch: string): string =>
+  String(Number(patch) + 1)
+);
+
 /** 只执行安装器中指定的原始片段，外部能力由测试夹具替换。 */
 function scriptRange(startMarker: string, endMarker: string): string {
   const start: number = INSTALL_SCRIPT.indexOf(startMarker);
@@ -69,7 +74,7 @@ describe("安装器精确运行时边界", () => {
     await expectReadOnlyServiceQueries(fixture);
   });
 
-  test.each(["1.4.0", "1.4.1", "1.5.0", "2.0.0", "1.4.2-canary.1", "invalid", ""])(
+  test.each(["1.4.0", "1.4.1", MISMATCHED_BUN_PATCH, "2.0.0", "1.4.2-canary.1", "invalid", ""])(
     "拒绝不匹配的 Bun %s，并在依赖安装和配置写入前退出",
     async (version: string): Promise<void> => {
       const fixture: InstallerFixture = await createFixture();

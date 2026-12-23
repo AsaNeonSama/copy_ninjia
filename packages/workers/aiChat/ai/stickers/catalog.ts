@@ -245,7 +245,7 @@ export async function generatePackCatalog(pack: string, signal: AbortSignal = ai
   try {
     if (signal.aborted) return;
     const set: StickerSet | null = await getStickerSet(pack, undefined, signal);
-    if (!set || signal.aborted) return;
+    if (!set || signal.aborted || !isPackWhitelisted(pack)) return;
 
     const map: Map<string, StickerCatalogEntry> = getPackMap(pack);
     const liveIds: Set<string> = new Set(set.stickers.map((sticker: Sticker): string => sticker.file_unique_id));

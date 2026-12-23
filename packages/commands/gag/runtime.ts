@@ -468,7 +468,7 @@ export function drainGagRuntime(timeoutMs: number): Promise<FlushResult> {
 }
 
 /** 清空 timer 与缓存；只供测试隔离，不执行 Telegram 动作。 */
-export function resetGagSessions(): void {
+export function resetGagSessionsForTest(): void {
   for (const sessions of gagSessionsByChat.values()) {
     for (const session of sessions) clearGagSessionTimers(session);
   }

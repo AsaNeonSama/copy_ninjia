@@ -81,9 +81,7 @@ export function resolveOpenAiDecisionBaseUrl(baseUrl: string | undefined): strin
  * @returns 带固定命名空间前缀的 `prompt_cache_key`。
  */
 export function openAiDecisionPromptCacheKey(instructions: string): string {
-  const digest: string = new Bun.CryptoHasher("sha256")
-    .update(instructions)
-    .digest("base64url");
+  const digest: string = Bun.SHA256.hash(instructions, "base64url");
   return `${AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_KEY_PREFIX}:${digest}`;
 }
 

@@ -285,10 +285,16 @@ export async function collectTelegramMessageProblems({
     "sendMediaGroup",
     "sendDocument",
     "sendVoice",
+    "sendSticker",
     "sendMessageWithResult",
     "sendPhotoWithResult",
     "sendVoiceWithResult",
     "sendCommandMessage",
+    "sendCommandPhoto",
+    "replyCommandNotice",
+    "sendEphemeralMessage",
+    "sendTemporaryMessageOnMain",
+    "copyMessage",
   ]);
   for (const path of filesUnder(join(sourceRoot, "cron"))) {
     if (path === cronDeliveryPath) continue;

@@ -6,7 +6,8 @@ bun = true
 preload = ["./test/preload.ts"]
 coverageSkipTestFiles = true
 coveragePathIgnorePatterns = ["test/**"]
-coverageThreshold = { line = 0.95, function = 0.95 }
+# 注：Bun 1.5.0 的 coverageThreshold = { lines, functions } 为单文件硬阈值（且单数键 line/function 会被静默忽略）；
+# 全仓与分目录加权 95% 覆盖率门禁及零导入生产文件检测统一由 scripts/checkCoverageMetrics.ts 基于 LCOV 执行。
 
 [install]
 # 只解析发布满 3 天的版本。

@@ -10,7 +10,8 @@ import {
   CONSOLE_PREFIX_BY_LOG_LEVEL,
   LOG_LEVEL_PRIORITY,
 } from "../consts/logger";
-import { serializeLogArgs } from "./logger/serialization";
+import { serializeLogArgsWithBytes } from "./logger/serialization";
+import type { SerializedLogArgsResult } from "./logger/serialization";
 import {
   acceptForwardedLogBatch as acceptForwardedLogBatchInternal,
   forwardWorkerLog,
@@ -55,7 +56,8 @@ export function acceptForwardedLogBatch(message: unknown): boolean {
  */
 function emit(level: LogLevel, args: unknown[]): void {
   if (LOG_LEVEL_PRIORITY[level] < LOG_LEVEL_PRIORITY[logLevelState.current]) return;
-  const serializedArgs: unknown[] = serializeLogArgs(args);
+  const { args: serializedArgs, argsBytes }: SerializedLogArgsResult =
+    serializeLogArgsWithBytes(args);
   try {
     console[CONSOLE_METHOD_BY_LOG_LEVEL[level]](
       CONSOLE_PREFIX_BY_LOG_LEVEL[level],
@@ -64,16 +66,19 @@ function emit(level: LogLevel, args: unknown[]): void {
   } catch {
     // console 抛错时忽略，emit 不向调用方抛出。
   }
+  const timestamp: number = Date.now();
   const message: LogMessage = {
-    timestamp: Date.now(),
+    timestamp,
     level,
     args: serializedArgs,
   };
   if (isMainThread) {
-    logRelaySink.current?.(message);
+    logRelaySink.current?.(message, argsBytes);
   } else {
+    // `{"timestamp":<ts>,"level":"<level>","args":<args>}` 固定开销 33 字节。
+    const precomputedBytes: number = 33 + String(timestamp).length + level.length + argsBytes;
     // 转发模式：先进入单批 ACK、有界待发送 FIFO，再由主线程转投落盘线程。
-    forwardWorkerLog(message, forwardToMainThread);
+    forwardWorkerLog(message, forwardToMainThread, precomputedBytes);
   }
 }
 

@@ -60,14 +60,30 @@ function takeDeferredLuckDraws(): LuckDrawDiskMessage[] | null {
 }
 
 /**
- * 逐条补录已取走的滞留抽签。
+ * 比较两条运势抽签消息的日期键，用于跨日滞留重放的稳定升序排序。
+ * @param left 左侧抽签消息。
+ * @param right 右侧抽签消息。
+ * @returns 升序比较值（`-1`、`0` 或 `1`）。
+ */
+function compareLuckDrawDay(
+  left: LuckDrawDiskMessage,
+  right: LuckDrawDiskMessage
+): number {
+  return left.day < right.day ? -1 : left.day > right.day ? 1 : 0;
+}
+
+/**
+ * 逐条按日期键稳定升序补录已取走的滞留抽签，避免多日滞留时较晚日期先推高 owner 日期导致较早日期被误判过期丢弃。
  * @param deferred 待重放的滞留抽签列表；为 null 时不执行操作。
  */
 export async function replayDeferredLuckDraws(
   deferred: readonly LuckDrawDiskMessage[] | null
 ): Promise<void> {
-  if (deferred === null) return;
-  for (const pending of deferred) await handleLuckDrawMessage(pending);
+  if (deferred === null || deferred.length === 0) return;
+  const ordered: readonly LuckDrawDiskMessage[] = deferred.length > 1
+    ? [...deferred].sort(compareLuckDrawDay)
+    : deferred;
+  for (const pending of ordered) await handleLuckDrawMessage(pending);
 }
 
 /**
@@ -161,8 +177,13 @@ export async function handleLuckDrawMessage(
       );
       return;
     }
-    const deferred: LuckDrawDiskMessage[] | null = await switchLuckDay(msg.day, false);
-    await replayDeferredLuckDraws(deferred);
+    if (luckDeferredDraws.length > 0) {
+      const deferred: LuckDrawDiskMessage[] = takeDeferredLuckDraws()!;
+      deferred.push(msg);
+      await replayDeferredLuckDraws(deferred);
+      return;
+    }
+    await switchLuckDay(msg.day, false);
   }
 
   const dayCache: LuckDayCache | null = luckWorkerCache.current;

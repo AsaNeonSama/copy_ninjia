@@ -79,7 +79,7 @@ describe("主线程紧急恢复遍历真实群状态 LRU", () => {
     deleteMessageWithOutcome.mockReset();
     deleteMessageWithOutcome.mockImplementation(async (): Promise<string> => "deleted");
     saveChatStateInBackground.mockClear();
-    loggerError.mockClear();
+    loggerError.mockReset();
     for (const [index, chatId] of chatIds.entries()) {
       chatStates.set(chatId, { lockdown: lockdown(100 + index) } as ChatState);
     }
@@ -204,7 +204,7 @@ describe("主线程紧急恢复收尾时清理本轮封锁公告", () => {
     deleteMessageWithOutcome.mockReset();
     deleteMessageWithOutcome.mockImplementation(async (): Promise<string> => "deleted");
     saveChatStateInBackground.mockClear();
-    loggerError.mockClear();
+    loggerError.mockReset();
   });
 
   afterEach(() => {

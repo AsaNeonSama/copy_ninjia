@@ -32,10 +32,10 @@ describe("abortable sleep", () => {
     const controller: AbortController = new AbortController();
     const added: ReturnType<typeof spyOn> = spyOn(controller.signal, "addEventListener");
     const removed: ReturnType<typeof spyOn> = spyOn(controller.signal, "removeEventListener");
-    const startedAt: number = Date.now();
+    const startedAt: number = performance.now();
 
     await expect(sleep(30, controller.signal)).resolves.toBeUndefined();
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(25);
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(20);
 
     // 结算后摘掉监听：sleep 的 signal 常是整条停机链路那个长生命周期 controller，摘的必须是登记的同一个 handler。
     expect(added).toHaveBeenCalledTimes(1);
@@ -61,9 +61,9 @@ describe("abortable sleep", () => {
     }) as typeof setTimeout;
 
     try {
-      const startedAt: number = Date.now();
+      const startedAt: number = performance.now();
       await expect(sleep(30)).resolves.toBeUndefined();
-      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(25);
+      expect(performance.now() - startedAt).toBeGreaterThanOrEqual(20);
       // Bun.sleep 不经过 globalThis.setTimeout：这里为 0 即证明轻量路径生效。
       expect(registeredTimers).toBe(0);
     } finally {

@@ -30,7 +30,7 @@ const {
   rejectNewAdBundleAtCapacity,
   storeBundle,
 } = await import("../../../packages/workers/antiRaid/adDetect/queueState");
-const { isNewAdBundleAtCapacity } = await import("../../../packages/states/adDetectAdmission");
+const { isNewAdBundleAtCapacity } = await import("../../../packages/states/adDetect");
 const { adDetectCapacitySaturated, pendingAdBundleCount, pendingAdMessages } =
   await import("../../../packages/cache/workers/antiRaid/adDetect");
 const { verificationKey } = await import("../../../packages/libs/verificationKey");

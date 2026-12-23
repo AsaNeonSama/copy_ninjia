@@ -9,7 +9,6 @@ import {
   abnormalResponseDiagnostic,
   countWebSearchCalls,
   extractFunctionCalls,
-  isTruncatedByTokenLimit,
   normalizedFinishReason,
   openAiFinishDetails,
   responseOutputText,
@@ -162,12 +161,6 @@ describe("收尾原因归一与截断判定", () => {
       status: "incomplete",
       incomplete_details: { reason: "content_filter" },
     }))).toBe("incomplete:content_filter");
-  });
-
-  test("只认 max_output_tokens 为 token 腰斩", () => {
-    expect(isTruncatedByTokenLimit(response({ incomplete_details: { reason: "max_output_tokens" } }))).toBe(true);
-    expect(isTruncatedByTokenLimit(response({ incomplete_details: { reason: "content_filter" } }))).toBe(false);
-    expect(isTruncatedByTokenLimit(response({}))).toBe(false);
   });
 });
 

@@ -22,7 +22,7 @@ import {
 import {
   admitAdRequeue,
   isNewAdBundleAtCapacity,
-} from "../../../states/adDetectAdmission";
+} from "../../../states/adDetect";
 import { latestSeq } from "./bundle";
 import { requireVerificationKey, verificationKey } from "../../../libs/verificationKey";
 import type { ParsedVerificationKey } from "../../../libs/verificationKey";

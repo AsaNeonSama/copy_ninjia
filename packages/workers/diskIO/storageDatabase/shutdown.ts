@@ -2,7 +2,10 @@
  * 停机时关闭共享 SQLite：提交残余写、执行 `PRAGMA wal_checkpoint(TRUNCATE)` 并关闭连接。
  */
 
+import { diskIOMaintenanceCron } from "../../../cache/workers/diskIO/maintenance";
 import {
+  knownChatStateIds,
+  knownQaByChat,
   storageDatabaseClosed,
   storageDatabaseHandle,
   storageWriteFlushTimer,
@@ -29,6 +32,10 @@ interface WalCheckpointRow {
  * @returns 残余写提交结果与 WAL checkpoint 是否阻塞
  */
 export function closeStorageDatabaseForShutdown(reply: IdentityPersistenceReply): StorageCloseOutcome {
+  if (diskIOMaintenanceCron.current !== null) {
+    diskIOMaintenanceCron.current.stop();
+    diskIOMaintenanceCron.current = null;
+  }
   const database: StorageDatabase = requireStorageDatabase();
   const committed: boolean = flushStorageDatabase(reply);
   storageDatabaseClosed.current = true;
@@ -37,6 +44,8 @@ export function closeStorageDatabaseForShutdown(reply: IdentityPersistenceReply)
     storageWriteFlushTimer.current = null;
   }
   storageDatabaseHandle.current = null;
+  knownChatStateIds.current = null;
+  knownQaByChat.clear();
   try {
     const row: WalCheckpointRow | null = database.$client
       .query<WalCheckpointRow, []>("PRAGMA wal_checkpoint(TRUNCATE);")

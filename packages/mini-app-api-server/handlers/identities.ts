@@ -1,5 +1,6 @@
 import { parseWhitelistPermissionKey } from "../../commands/permission";
 import {
+  MINI_APP_IDENTITY_QUERY_MAX_LENGTH,
   MINI_APP_PICKER_SUBJECT_KINDS,
   MINI_APP_PICKER_TARGET_LISTS,
   MINI_APP_TRANSLATE_LANGUAGES,
@@ -39,11 +40,13 @@ interface IdentityMembershipBody {
 }
 
 /**
- * 解析白名单与黑名单列表接口共用的分页、游标与搜索查询参数。
+ * 解析白名单与黑名单列表接口共用的分页、游标与搜索查询参数；搜索关键字超出长度上限时返回 `null`。
  * @param url 已解封查询参数后的请求 URL。
- * @returns 标准化后的分页查询参数。
+ * @returns 标准化后的分页查询参数；搜索关键字超长时返回 `null`。
  */
-function parseIdentityPageQuery(url: URL): Readonly<ListIdentityPageParams> {
+function parseIdentityPageQuery(
+  url: URL
+): Readonly<ListIdentityPageParams> | null {
   const page: number | undefined = parseOptionalSafeInt(url.searchParams.get("page"));
   const pageSize: number | undefined = parseOptionalSafeInt(
     url.searchParams.get("pageSize")
@@ -52,6 +55,9 @@ function parseIdentityPageQuery(url: URL): Readonly<ListIdentityPageParams> {
   const limit: number | undefined = parseOptionalSafeInt(url.searchParams.get("limit"));
   const query: string | undefined =
     url.searchParams.get("query")?.trim() ?? url.searchParams.get("q")?.trim();
+  if (query !== undefined && query.length > MINI_APP_IDENTITY_QUERY_MAX_LENGTH) {
+    return null;
+  }
   return {
     page,
     pageSize,
@@ -97,7 +103,11 @@ async function parseIdentityMembershipBody(
  * @returns JSON 响应。
  */
 export async function handleGetWhitelistRoute(url: URL): Promise<Response> {
-  return jsonResponse(await listWhitelistEntries(parseIdentityPageQuery(url)));
+  const query: Readonly<ListIdentityPageParams> | null = parseIdentityPageQuery(url);
+  if (query === null) {
+    return jsonResponse({ error: "INVALID_IDENTITY_PARAMS" }, 400);
+  }
+  return jsonResponse(await listWhitelistEntries(query));
 }
 
 /**
@@ -135,7 +145,11 @@ export async function handlePostWhitelistRoute(
  * @returns JSON 响应。
  */
 export async function handleGetBlocklistRoute(url: URL): Promise<Response> {
-  return jsonResponse(await listBlocklistEntries(parseIdentityPageQuery(url)));
+  const query: Readonly<ListIdentityPageParams> | null = parseIdentityPageQuery(url);
+  if (query === null) {
+    return jsonResponse({ error: "INVALID_IDENTITY_PARAMS" }, 400);
+  }
+  return jsonResponse(await listBlocklistEntries(query));
 }
 
 /**

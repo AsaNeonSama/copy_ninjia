@@ -291,7 +291,7 @@ export function ChatTargetsMemberAddForm({
         <button
           type="button"
           className="btn icon-btn chat-targets-cancel-btn"
-          disabled={displayMutating}
+          disabled={displayMutating && displayPreparingPickerMode === null}
           tabIndex={targetAddMenuOpen && !isClosing ? 0 : -1}
           onClick={(): void => {
             if (!isClosing) {

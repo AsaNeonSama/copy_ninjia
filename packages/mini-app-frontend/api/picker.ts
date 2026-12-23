@@ -4,9 +4,49 @@ import {
 } from "../consts/miniApp/ui";
 import { isAborted, throwIfAborted } from "../libs/abort";
 import { errorMessage } from "../libs/errorMessage";
-import type { MiniAppPickerResultEvent } from "../types/miniApp/identities";
+import type { MiniAppTranslateLanguage } from "../types/miniApp/chats";
+import type {
+  MiniAppPickerResultEvent,
+  MiniAppPickerSubjectKind,
+  MiniAppPickerTargetList,
+  PrepareMiniAppPickerResult,
+} from "../types/miniApp/identities";
 import { classifyMiniAppAuthError } from "./authError";
 import { miniAppFetchJson } from "./request";
+
+/** `requestMiniAppPreparedPicker` 的群内目标与请求取消可选参数。 */
+export interface RequestMiniAppPreparedPickerOptions {
+  /** 当 `targetList` 为 `"deleteMessage"` 或 `"translate"` 时所属的目标群 ID。 */
+  readonly chatId?: number;
+  /** 当 `targetList` 为 `"translate"` 时为所选身份设置的目标语言。 */
+  readonly language?: MiniAppTranslateLanguage;
+  /** 可选请求取消信号，用于在用户收起菜单、切换标签或关闭弹窗时中止在途预备请求。 */
+  readonly signal?: AbortSignal;
+}
+
+/**
+ * 调用 `POST ./api/picker/prepare` 请求后端生成 `savePreparedKeyboardButton` 原生好友/联系人/频道选择器会话。
+ * @param targetList 目标名单（`"whitelist"`、`"blocklist"`、`"deleteMessage"` 或 `"translate"`）
+ * @param subjectKind 目标身份类型（`"users"` 或 `"channel"`）
+ * @param options 群内目标管理与取消信号可选参数（`chatId`、`language` 与 `signal`）
+ * @returns 预备选择器会话信息
+ */
+export async function requestMiniAppPreparedPicker(
+  targetList: MiniAppPickerTargetList,
+  subjectKind: MiniAppPickerSubjectKind,
+  options?: Readonly<RequestMiniAppPreparedPickerOptions>
+): Promise<Extract<PrepareMiniAppPickerResult, { readonly ok: true }>> {
+  return miniAppFetchJson("./api/picker/prepare", {
+    method: "POST",
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+    body: JSON.stringify({
+      targetList,
+      subjectKind,
+      ...(options?.chatId !== undefined ? { chatId: options.chatId } : {}),
+      ...(options?.language !== undefined ? { language: options.language } : {}),
+    }),
+  });
+}
 
 /**
  * 等待指定毫秒数；若等待前或等待期间 `signal` 触发中止，立即清理定时器并返回 `false`。

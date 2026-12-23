@@ -25,7 +25,7 @@ installMiniAppTestDiskIOMock();
 const { latestAiMemories } = await import("../../packages/cache/main/aiChat");
 const {
   adPackBlacklistCounts,
-  resetAdPackBlacklistCache,
+  resetAdPackBlacklistCacheForTest,
 } = await import("../../packages/cache/main/adPackBlacklist");
 const { resetChatStateCache } = await import("../../packages/cache/main/chatState");
 const { resetIdentityStorageCache } = await import("../../packages/cache/main/identityStorage");
@@ -95,7 +95,7 @@ const { createMiniAppBunRoutes } = await import(
   "../../packages/mini-app-api-server/server/register"
 );
 const { revokeOtherMiniAppAuthSessions } = await import(
-  "../../packages/mini-app-api-server/auth/session"
+  "../../packages/mini-app-api-server/auth/sessionLifecycle"
 );
 const {
   dispatchMiniAppTestRequest,
@@ -327,7 +327,7 @@ afterEach(async (): Promise<void> => {
   resetMiniAppTestDiskIOState();
   resetIdentityStorageCache();
   resetChatStateCache();
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
   chatQaEntries.clear();
   latestAiMemories.clear();
   miniAppAuthSessions.clear();

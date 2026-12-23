@@ -96,18 +96,25 @@ export function cacheIdentityMetadataInBot(
   updateCachedIdentity(cached);
 }
 
+/** 只读对齐 Bot 发送者缓存后的身份元数据与是否需要回填 Bot 缓存的判定结果。 */
+export interface ResolvedIdentityMetadataWithBotCache {
+  /** 合并 Bot 最新资料与持久化别名归属检查后的有效身份元数据。 */
+  readonly meta: Readonly<TelegramIdentityMetadata>;
+  /** 最终展示该条目时是否应将有效元数据回填至 Bot 发送者缓存。 */
+  readonly shouldBackfillBotCache: boolean;
+}
+
 /**
- * 在 API 服务器与 Bot 主线程发送者缓存之间双向对齐身份展示元数据：
- * 若 Bot 发送者缓存已持有该身份更新后的昵称或用户名，则优先合并最新资料；
- * 若名单元数据带有尚未被其他身份占用的非空 `@username`，则按需回填至 Bot 发送者缓存。
+ * 仅只读查询 Bot 主线程发送者缓存（不写入或驱逐缓存条目），将持久化元数据与 Bot 缓存中更新后的昵称、用户名及别名归属对齐。
+ *
  * @param id 用户或频道身份 ID。
  * @param meta 持久化条目中的身份元数据。
- * @returns 对齐后的只读 `TelegramIdentityMetadata`。
+ * @returns 对齐后的有效只读元数据与是否建议在最终分页切片回填 Bot 缓存的标记。
  */
-export function syncIdentityMetadataWithBotCache(
+export function resolveIdentityMetadataWithBotCache(
   id: number,
   meta: Readonly<TelegramIdentityMetadata>
-): Readonly<TelegramIdentityMetadata> {
+): Readonly<ResolvedIdentityMetadataWithBotCache> {
   const cachedUser: CachedUser = resolveIdTarget(id);
   const fromCached: TelegramIdentityMetadata =
     identityMetadataFromCachedUser(cachedUser);
@@ -129,14 +136,31 @@ export function syncIdentityMetadataWithBotCache(
           ? cleanMetaUsername
           : "",
   };
-  if (
+  const shouldBackfillBotCache: boolean =
     effective.username.length > 0 &&
     (fromCached.username.length === 0 ||
-      (fromCached.firstName.length === 0 && effective.firstName.length > 0))
-  ) {
-    cacheIdentityMetadataInBot(id, effective);
+      (fromCached.firstName.length === 0 && effective.firstName.length > 0));
+  return { meta: effective, shouldBackfillBotCache };
+}
+
+/**
+ * 在 API 服务器与 Bot 主线程发送者缓存之间双向对齐身份展示元数据：
+ * 若 Bot 发送者缓存已持有该身份更新后的昵称或用户名，则优先合并最新资料；
+ * 若名单元数据带有尚未被其他身份占用的非空 `@username`，则按需回填至 Bot 发送者缓存。
+ * @param id 用户或频道身份 ID。
+ * @param meta 持久化条目中的身份元数据。
+ * @returns 对齐后的只读 `TelegramIdentityMetadata`。
+ */
+export function syncIdentityMetadataWithBotCache(
+  id: number,
+  meta: Readonly<TelegramIdentityMetadata>
+): Readonly<TelegramIdentityMetadata> {
+  const resolved: Readonly<ResolvedIdentityMetadataWithBotCache> =
+    resolveIdentityMetadataWithBotCache(id, meta);
+  if (resolved.shouldBackfillBotCache) {
+    cacheIdentityMetadataInBot(id, resolved.meta);
   }
-  return effective;
+  return resolved.meta;
 }
 
 /**

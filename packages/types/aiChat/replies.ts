@@ -148,6 +148,16 @@ export interface WebSearchToolOutcome {
 /** 一轮回复的 web_search 执行器；入参是模型给出的原始参数 JSON。 */
 export type WebSearchToolExecutor = (argumentsJson: string) => Promise<WebSearchToolOutcome>;
 
+/** 单次工具同步执行的结构化回执（编排层直接读取 `actionsUsed` 与 `error`，免除二次 `JSON.parse`）。 */
+export interface ReplyToolOutcome {
+  /** 返回给模型的序列化 JSON 回执文本。 */
+  readonly serialized: string;
+  /** 本次接纳预占的动作数（未接纳或查询工具为 0）。 */
+  readonly actionsUsed: number;
+  /** 失败说明文本；非失败结果时为 null。 */
+  readonly error: string | null;
+}
+
 /** 一轮 AI 回复的函数工具集与执行状态。 */
 export interface ReplyToolset {
   /**
@@ -193,6 +203,8 @@ export interface ReplyToolset {
    * 返回真实数据（见 workers/aiChat/ai/tools/replyToolset/orchestrator.ts）。
    */
   readonly execute: (name: string, argumentsJson: string) => string;
+  /** 同 `execute`，同时返回结构化 `{ serialized, actionsUsed, error }` 供内部编排免除二次 `JSON.parse`。 */
+  readonly executeOutcome?: (name: string, argumentsJson: string) => ReplyToolOutcome;
   /** 已接纳动作的预占额度；失败或取消不退回给模型重复提交。 */
   readonly actionsUsed: () => number;
   /** 等串行链上与转入后台的动作及其发送回调全部结算；调用前须结束模型工具派发。 */
@@ -239,6 +251,8 @@ export type ReplyActionRun = (chatAction: ChatActionControl, pause: ReplyActionP
 export interface PreparedReplyAction {
   readonly result: string;
   readonly run: ReplyActionRun;
+  /** 可选的预占动作数；填写时编排层免除 `parseToolResult(result)` 二次解析。 */
+  readonly actionsUsed?: number;
 }
 
 /**

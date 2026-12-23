@@ -22,14 +22,17 @@ import { sanitizeInline, truncateInline } from "../libs/text";
 import type {
   AdCandidateMessage,
   AdDetectionMessageContext,
-  AdSampleContext,
 } from "../types/antiRaid/adDetect";
 import type { TelegramVisionSource } from "../types/media";
 import { messageOriginIdentityId } from "../users/messageOrigin";
 import { visibleSenderId } from "../users/visibleSender";
 import { identityFirstName, identityLastName, identityUsername } from "../users/identityMetadata";
 import { hasActiveTemporaryAdBypassAt } from "../infra/identityPolicy/temporaryAdBypass";
-import { isWhitelisted, readEffectiveWhitelistOrBlocked } from "../infra/identityPolicy/whitelist";
+import {
+  isWhitelisted,
+  readEffectiveWhitelistOrBlocked,
+  readEffectiveWhitelistOrBlockedFromEntry,
+} from "../infra/identityPolicy/whitelist";
 import type { WhitelistOrBlocklistStatus } from
   "../infra/identityPolicy/whitelist";
 
@@ -119,46 +122,32 @@ function sourceWhitelistStatus(
 }
 
 /**
- * 摘出非白名单来源的引用段与被回复原文；关联频道自动转发与白名单来源的回复上下文
- * 忽略（返回 undefined）。
+ * 判断消息是否应提取非白名单来源的引用段或被回复原文；关联频道自动转发与白名单来源返回 false。
  *
  * @param message 入站 Telegram 群消息
  * @param now 当前毫秒时间戳
- * @returns 截断后的引用片段与被回复原文上下文；无需附带或均为空时返回 undefined
+ * @returns 可提取引用/回复上下文时返回 true，否则返回 false
  */
-function buildSampleContext(
-  message: Message,
-  now: number
-): AdSampleContext | undefined {
+function shouldAttachSampleContext(message: Message, now: number): boolean {
   const replied: Message | undefined = message.reply_to_message;
-  if (replied?.is_automatic_forward === true) return undefined;
+  if (replied?.is_automatic_forward === true) return false;
   const sourceId: number | undefined = replySourceIdentityId(message);
-  if (
-    sourceId !== undefined &&
-    sourceWhitelistStatus(sourceId, now) !== false
-  ) return undefined;
-  const rawQuote: string | undefined = message.quote?.text;
-  const rawReplyTo: string | undefined = replied?.text ?? replied?.caption;
-  if (
-    (rawQuote === undefined || rawQuote.length === 0) &&
-    (rawReplyTo === undefined || rawReplyTo.length === 0)
-  ) {
-    return undefined;
-  }
-  // 截断并去除末尾空白，Worker 侧仅复核长度（见 workers/antiRaid/adDetect/bundle.ts 的 boundSampleContext）。
-  const quote: string = truncateInline(
-    sanitizeInline(rawQuote ?? ""),
+  return sourceId === undefined || sourceWhitelistStatus(sourceId, now) === false;
+}
+
+/**
+ * 截断并去除单个引用/回复片段的末尾空白；为空时返回 undefined。
+ *
+ * @param raw 原始文本片段
+ * @returns 截断后的非空片段，或 undefined
+ */
+function normalizeSamplePart(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw.length === 0) return undefined;
+  const normalized: string = truncateInline(
+    sanitizeInline(raw),
     AD_SAMPLE_CONTEXT_MAX_CHARS
   ).trimEnd();
-  const replyTo: string = truncateInline(
-    sanitizeInline(rawReplyTo ?? ""),
-    AD_SAMPLE_CONTEXT_MAX_CHARS
-  ).trimEnd();
-  if (quote.length === 0 && replyTo.length === 0) return undefined;
-  return {
-    quote: quote.length === 0 ? undefined : quote,
-    replyTo: replyTo.length === 0 ? undefined : replyTo,
-  };
+  return normalized.length === 0 ? undefined : normalized;
 }
 
 /**
@@ -196,11 +185,17 @@ export function buildAdCandidate(
     now,
     senderId,
     senderChat,
+    policyEntry,
+    resolvedSenderStatus,
   }: AdDetectionMessageContext
 ): AdCandidateMessage | undefined {
   const chatId: number = message.chat.id;
   const senderStatus: WhitelistOrBlocklistStatus =
-    readEffectiveWhitelistOrBlocked(senderId, now);
+    resolvedSenderStatus ?? (
+      policyEntry !== undefined
+        ? readEffectiveWhitelistOrBlockedFromEntry(senderId, policyEntry, now)
+        : readEffectiveWhitelistOrBlocked(senderId, now)
+    );
   if (senderStatus === "allowed") return undefined;
   const blocked: boolean = senderStatus === "blocked";
   if (blocked && senderChat === undefined) return undefined;
@@ -246,7 +241,16 @@ export function buildAdCandidate(
   const imageFileId: string | undefined = imageSource?.fileId;
   const imageFileUniqueId: string | undefined = imageSource?.fileUniqueId;
   const customEmojiIds: string[] | undefined = collectCustomEmojiIds(entities);
-  const sampleContext: AdSampleContext | undefined = buildSampleContext(message, now);
+  let sampleQuote: string | undefined;
+  let sampleReplyTo: string | undefined;
+  if (
+    (message.quote !== undefined || message.reply_to_message !== undefined) &&
+    shouldAttachSampleContext(message, now)
+  ) {
+    sampleQuote = normalizeSamplePart(message.quote?.text);
+    const replied: Message | undefined = message.reply_to_message;
+    sampleReplyTo = normalizeSamplePart(replied?.text ?? replied?.caption);
+  }
   if (
     text.length === 0 &&
     linkUrls === undefined &&
@@ -254,7 +258,8 @@ export function buildAdCandidate(
     stickerFileId === undefined &&
     imageFileId === undefined &&
     customEmojiIds === undefined &&
-    sampleContext === undefined
+    sampleQuote === undefined &&
+    sampleReplyTo === undefined
   ) return undefined;
 
   return {
@@ -278,7 +283,7 @@ export function buildAdCandidate(
     imageFileId,
     imageFileUniqueId,
     customEmojiIds,
-    sampleQuote: sampleContext?.quote,
-    sampleReplyTo: sampleContext?.replyTo,
+    sampleQuote,
+    sampleReplyTo,
   };
 }

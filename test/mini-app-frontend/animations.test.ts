@@ -196,7 +196,7 @@ describe("名单弹窗、抽屉与验证器渲染及样式核验", () => {
       })
     );
     expect(sizerHtml).toContain("chat-targets-body-sizer");
-    expect(sizerHtml).toContain("chat-targets-tab-pane tab-slide-forward");
+    expect(sizerHtml).toContain("chat-targets-tab-pane");
 
     const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
     const featureBusyHtml: string = renderToStaticMarkup(

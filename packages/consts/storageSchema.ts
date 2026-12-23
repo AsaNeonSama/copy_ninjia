@@ -57,3 +57,21 @@ export const LOCKDOWN_KEYS: readonly string[] = [
 
 /** 群问答持久化字段闭集，用于严格解析。 */
 export const CHAT_QA_DATA_KEYS: readonly string[] = ["a"];
+
+/**
+ * 群状态持久化字段闭集的只读集合视图，供 `hasOnlyKeys` O(1) 成员核对。
+ * 不变量：与 `CHAT_STATE_KEYS` 元素完全一致；所属模块：`packages/database/codec/chatState.ts`。
+ */
+export const CHAT_STATE_KEY_SET: ReadonlySet<string> = new Set<string>(CHAT_STATE_KEYS);
+
+/**
+ * 持久化目标身份字段闭集的只读集合视图，供 `hasOnlyKeys` O(1) 成员核对。
+ * 不变量：与 `CACHED_USER_KEYS` 元素完全一致；所属模块：`packages/libs/cachedUserCodec.ts`。
+ */
+export const CACHED_USER_KEY_SET: ReadonlySet<string> = new Set<string>(CACHED_USER_KEYS);
+
+/**
+ * 群锁定状态持久化字段闭集的只读集合视图，供 `hasOnlyKeys` O(1) 成员核对。
+ * 不变量：与 `LOCKDOWN_KEYS` 元素完全一致；所属模块：`packages/database/codec/chatState.ts`。
+ */
+export const LOCKDOWN_KEY_SET: ReadonlySet<string> = new Set<string>(LOCKDOWN_KEYS);

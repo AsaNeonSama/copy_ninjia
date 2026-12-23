@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { checked, createReleaseCommand, readBuildSourceTree } from "./release/command";
 import type { ReleaseCommand } from "./release/command";
 import { verifyReleaseAssets } from "./release/assets";
+import { isPlainRecord } from "../packages/libs/record";
 import { RELEASE_VERSION_PATTERN } from "../packages/consts/release";
 import type { ReleaseAsset } from "./release/assets";
 import { publishRelease } from "./release/github";
@@ -21,8 +22,47 @@ export interface ReleaseCliOptions {
   readonly verifyAssets?: typeof verifyReleaseAssets;
   /** 创建或核对 GitHub Release 的函数。 */
   readonly publish?: typeof publishRelease;
+  /** 核对 `performance-result.json` 的全量基准 Bun 版本与 `package.json#packageManager` 一致的函数。 */
+  readonly verifyPerformanceRuntime?: (projectRoot: string) => Promise<void>;
   /** 输出标准文本行的方法（默认 `console.log`）。 */
   readonly log?: (message: string) => void;
+}
+
+/**
+ * 发布验收阶段核对 `performance-result.json` 中 `fullSuite.lastRun.environment.bunVersion` 与 `package.json#packageManager` 一致。
+ * 不纳入常规 `check:conventions`，避免升级 Bun 时阻断日常 `dev` 开发提交。
+ *
+ * @param projectRoot 仓库根目录绝对路径
+ */
+export async function assertFullSuiteBunVersionMatchesPackageManager(
+  projectRoot: string
+): Promise<void> {
+  const packageJson: unknown = await Bun.file(join(projectRoot, "package.json")).json();
+  const packageManager: unknown = isPlainRecord(packageJson) ? packageJson.packageManager : undefined;
+  const packageManagerMatch: RegExpExecArray | null =
+    typeof packageManager === "string" ? /^bun@(\S+)$/.exec(packageManager) : null;
+  if (packageManagerMatch === null) {
+    throw new Error("package.json packageManager must declare a bun@<version> runtime.");
+  }
+  const expectedBunVersion: string = packageManagerMatch[1]!;
+  const perfJson: unknown = await Bun.file(join(projectRoot, "performance-result.json")).json();
+  const fullSuite: unknown = isPlainRecord(perfJson) ? perfJson.fullSuite : undefined;
+  const lastRun: unknown = isPlainRecord(fullSuite) ? fullSuite.lastRun : undefined;
+  const environment: unknown = isPlainRecord(lastRun) ? lastRun.environment : undefined;
+  const recordedBunVersion: unknown = isPlainRecord(environment) ? environment.bunVersion : undefined;
+  if (typeof recordedBunVersion !== "string" || recordedBunVersion.length === 0) {
+    throw new Error(
+      "performance-result.json $.fullSuite.lastRun.environment.bunVersion is missing; " +
+      "rerun bun run perf:full -- --write-doc before release."
+    );
+  }
+  if (recordedBunVersion !== expectedBunVersion) {
+    throw new Error(
+      `performance-result.json $.fullSuite.lastRun.environment.bunVersion (${recordedBunVersion}) ` +
+      `does not match package.json packageManager (${packageManager as string}); ` +
+      "rerun bun run perf:full -- --write-doc before release."
+    );
+  }
 }
 
 /**
@@ -37,6 +77,7 @@ export async function runReleaseCli({
   readSourceTree = readBuildSourceTree,
   verifyAssets = verifyReleaseAssets,
   publish = publishRelease,
+  verifyPerformanceRuntime = assertFullSuiteBunVersionMatchesPackageManager,
   log = console.log,
 }: ReleaseCliOptions = {}): Promise<void> {
   const arguments_: readonly string[] = args.filter((argument: string): boolean => argument !== "--");
@@ -66,6 +107,7 @@ export async function runReleaseCli({
   if (!RELEASE_VERSION_PATTERN.test(version)) throw new Error("--version must be MAJOR.MINOR.PATCH without a v prefix.");
   const command: ReleaseCommand = createCommand(projectRoot);
   if (action === "check") {
+    await verifyPerformanceRuntime(projectRoot);
     log(checked(command, [Bun.argv[0]!, "install", "--frozen-lockfile"]));
     for (const script of ["check", "check:coverage", "test:fault-injection"]) {
       log(checked(command, [Bun.argv[0]!, "run", script]));

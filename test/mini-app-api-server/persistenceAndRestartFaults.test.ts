@@ -297,8 +297,8 @@ describe("Mini App 持久化故障注入与宿主服务重启边界", (): void =
         stdout: "pipe",
         stderr: "pipe",
       });
-      const stdoutPromise: Promise<string> = new Response(child.stdout).text();
-      const stderrPromise: Promise<string> = new Response(child.stderr).text();
+      const stdoutPromise: Promise<string> = child.stdout.text();
+      const stderrPromise: Promise<string> = child.stderr.text();
       const exitCode: number = await child.exited;
       const stdoutText: string = await stdoutPromise;
       const stderrText: string = await stderrPromise;

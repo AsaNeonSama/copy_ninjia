@@ -102,11 +102,17 @@ export function handleWedMembersDeleteMessage(
   message: WedMembersDeleteDiskMessage,
   remove: typeof deleteWedMemberFile = deleteWedMemberFile
 ): void {
+  const existingRevision: number | undefined = deletedWedChats.get(message.chatId);
+  if (existingRevision !== undefined && message.revision <= existingRevision) return;
   pendingWedMembers.delete(message.chatId);
   dirtyWedChats.delete(message.chatId);
   deletedWedChats.set(message.chatId, message.revision);
   flushWedMemberDeletions(remove);
-  if (deletedWedChats.size > 0) armDiskIOFlushTimer(wedFileFlushTimer, FLUSH_INTERVAL_MS, flushWedMemberFiles);
+  if (deletedWedChats.size > 0) {
+    armDiskIOFlushTimer(wedFileFlushTimer, FLUSH_INTERVAL_MS, flushWedMemberFiles);
+  } else if (dirtyWedChats.size === 0) {
+    cancelDiskIOFlushTimer(wedFileFlushTimer);
+  }
 }
 
 /**

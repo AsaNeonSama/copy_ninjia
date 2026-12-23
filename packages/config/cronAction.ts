@@ -24,7 +24,11 @@ import {
 import { sanitizeInline } from "../libs/text";
 import { TELEGRAM_CAPTION_MAX_CHARS, TELEGRAM_MESSAGE_MAX_CHARS } from "../consts/telegram";
 import { parseDurationTokenMs } from "../libs/durationToken";
-import { invalidInput, optionalBooleanField } from "../libs/inputValidation";
+import {
+  childInputFieldContext as child,
+  invalidInput,
+  optionalBooleanField,
+} from "../libs/inputValidation";
 import type { InputFieldContext } from "../libs/inputValidation";
 import { hasOnlyKeys, isPlainRecord } from "../libs/record";
 import type { WebDigestLanguage } from "../types/webDigest";
@@ -42,16 +46,6 @@ import type {
  */
 export function fail(context: InputFieldContext, expected: string): never {
   return invalidInput(context.source, context.path, expected);
-}
-
-/**
- * 派生子字段的输入校验上下文。
- * @param context 父级字段的来源与路径上下文。
- * @param key 子属性名。
- * @returns 拼接了 `.key` 的子字段上下文。
- */
-export function child(context: InputFieldContext, key: string): InputFieldContext {
-  return { source: context.source, path: `${context.path}.${key}` };
 }
 
 /**

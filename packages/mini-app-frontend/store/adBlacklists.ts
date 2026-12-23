@@ -6,6 +6,7 @@ import {
   MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH,
 } from "../consts/miniApp/ui";
 import { errorMessage } from "../libs/errorMessage";
+import { sliceUtf16Safe } from "../libs/formatters";
 import { waitMinimumLoadingDuration } from "../libs/loading";
 import type {
   MiniAppAdBlacklistKind,
@@ -100,6 +101,8 @@ export interface MiniAppAdBlacklistsStoreState
   readonly setPageNumber: (page: number) => void;
   /** 切换当前种类子标签的每页条数并回到第 1 页。 */
   readonly setPageSize: (pageSize: number) => void;
+  /** 卸载组件时作废在途列表请求并关闭预览弹窗。 */
+  readonly dispose: () => void;
 }
 
 /** 一个 `AdBlacklistsPage` 实例独占的状态仓库。 */
@@ -147,7 +150,19 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
       get: () => MiniAppAdBlacklistsStoreState
     ): MiniAppAdBlacklistsStoreState => {
       let requestSeq: number = 0;
-      let followUpSkipKey: string | null = null;
+      const followUpSkipKeys: string[] = [];
+      const rememberFollowUpSkipKey = (key: string): void => {
+        const existingIndex: number = followUpSkipKeys.indexOf(key);
+        if (existingIndex >= 0) followUpSkipKeys.splice(existingIndex, 1);
+        if (followUpSkipKeys.length >= 4) followUpSkipKeys.shift();
+        followUpSkipKeys.push(key);
+      };
+      const consumeFollowUpSkipKey = (key: string): boolean => {
+        const idx: number = followUpSkipKeys.indexOf(key);
+        if (idx < 0) return false;
+        followUpSkipKeys.splice(idx, 1);
+        return true;
+      };
 
       const notify = (
         message: string,
@@ -183,11 +198,11 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
           set({ loadingList: true });
         }
         // 变更后的主动刷新绝不与先前的页码夹紧跳过键抵消。
-        followUpSkipKey = null;
+        followUpSkipKeys.length = 0;
         const loadPromise: Promise<boolean> = get().loadCurrentList(silentRefresh);
         if (willSwitchKind) {
           // 同步登记一次去重键，避免 React 订阅 kind 切换后的 useEffect 紧随再发一次重复 GET。
-          followUpSkipKey = buildCurrentListKey(get());
+          rememberFollowUpSkipKey(buildCurrentListKey(get()));
         }
         return await loadPromise;
       };
@@ -242,12 +257,8 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
           const currentPageSize: number =
             kind === "sticker" ? stickerPageSize : emojiPageSize;
           const currentKey: string = buildCurrentListKey(snapshot);
-          if (followUpSkipKey !== null) {
-            const skipKey: string = followUpSkipKey;
-            followUpSkipKey = null;
-            if (skipKey === currentKey) {
-              return true;
-            }
+          if (consumeFollowUpSkipKey(currentKey)) {
+            return true;
           }
           const reqId: number = ++requestSeq;
           const startedAt: number = Date.now();
@@ -283,8 +294,9 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
                     : {}),
                 };
             if (page.page !== currentPageNumber) {
-              followUpSkipKey =
-                `${kind}:${page.page}:${currentPageSize}:${debouncedQuery}`;
+              rememberFollowUpSkipKey(
+                `${kind}:${page.page}:${currentPageSize}:${debouncedQuery}`
+              );
             }
             set({
               ...pagePatch,
@@ -324,9 +336,10 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
         },
 
         commitSearchQuery: (query: string): void => {
-          const normalized: string = query
-            .trim()
-            .slice(0, MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH);
+          const normalized: string = sliceUtf16Safe(
+            query.trim(),
+            MINI_APP_AD_BLACKLIST_QUERY_MAX_LENGTH
+          );
           if (get().debouncedQuery === normalized) {
             return;
           }
@@ -377,6 +390,12 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
             return;
           }
           set({ emojiPageNumber: 1, emojiPageSize: pageSize });
+        },
+
+        dispose: (): void => {
+          requestSeq += 1;
+          followUpSkipKeys.length = 0;
+          previewSlice.closePreview();
         },
       };
     }

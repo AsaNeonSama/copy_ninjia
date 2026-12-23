@@ -7,7 +7,8 @@ import {
 import { loggerSecretsMemo } from "../../packages/cache/perThread/logger";
 import { parseAgentDeploymentConfig } from "../../packages/config/agent";
 import { parseAdDetectAgentConfig } from "../../packages/config/agentCapability";
-import { serializeLogArgs } from "../../packages/infra/logger/serialization";
+import { serializeLogArgs, serializeLogArgsWithBytes } from "../../packages/infra/logger/serialization";
+import type { SerializedLogArgsResult } from "../../packages/infra/logger/serialization";
 import {
   LOGGER_CIRCULAR_ERROR_VALUE,
   LOGGER_MAX_ERROR_NODES,
@@ -92,6 +93,28 @@ function withThreadSecretCaches(
 }
 
 describe("serializeLogArgs 原语、错误属性、预算与异常 Proxy 分支", () => {
+  test("跨 JSON 值边界的凭据也会脱敏，且返回实际 UTF-8 字节数", (): void => {
+    const secret: string = "123,456";
+    const capability: Readonly<{ provider: string; model: string; api_key: string }> = {
+      provider: "google",
+      model: "mock",
+      api_key: secret,
+    };
+    const agent: AgentDeploymentConfig = parseAgentDeploymentConfig({
+      text: capability,
+      summary: capability,
+      media: capability,
+    });
+    withThreadSecretCaches({ agent }, (): void => {
+      const { args, argsBytes }: SerializedLogArgsResult =
+        serializeLogArgsWithBytes([[123, 456], "图库"]);
+      const encoded: string = JSON.stringify(args);
+      expect(encoded).not.toContain(secret);
+      expect(encoded).toContain(REDACTED_SECRET);
+      expect(argsBytes).toBe(Buffer.byteLength(encoded));
+    });
+  });
+
   test("无凭据与有凭据时原语值（null/undefined/symbol/function/boolean/number/-0/NaN/Infinity）均准确规范化并脱敏", () => {
     const plainFn = (): void => {};
     const toJsonFn: (() => void) & { toJSON(): string } = Object.assign((): void => {}, {

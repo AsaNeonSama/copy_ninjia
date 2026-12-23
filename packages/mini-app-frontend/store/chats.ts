@@ -1,7 +1,6 @@
 import { createStore } from "zustand";
 import type { StoreApi } from "zustand";
-import { fetchMiniAppChatDetail } from "../api/chatDetail";
-import { fetchMiniAppChats } from "../api/chats";
+import { fetchMiniAppChatDetail, fetchMiniAppChats } from "../api/chats";
 import {
   MINI_APP_BATCH_KICK_DEFAULT_HOURS,
   MINI_APP_CHATS_DEFAULT_PAGE_SIZE,
@@ -179,6 +178,8 @@ export interface MiniAppChatsStoreState {
   readonly setChatPage: (page: number) => void;
   /** 切换群列表每页条数、回到第 1 页并播放最短加载骨架动画。 */
   readonly setChatPageSize: (pageSize: number) => void;
+  /** 卸载组件时作废在途列表/详情/目标请求并取消防抖定时器与选择器会话。 */
+  readonly dispose: () => void;
 }
 
 /** 一个 `ChatsPage` 实例独占的状态仓库。 */
@@ -449,6 +450,14 @@ export function createChatsStore(): MiniAppChatsStore {
         },
 
         cancelPendingRefresh: (): void => {
+          mutationBundle.cancelWindowJoinedRefresh();
+          pickerController.cancel();
+        },
+
+        dispose: (): void => {
+          listReqSeq += 1;
+          detailReqSeq += 1;
+          targetsReqSeq += 1;
           mutationBundle.cancelWindowJoinedRefresh();
           pickerController.cancel();
         },

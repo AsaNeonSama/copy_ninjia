@@ -9,6 +9,9 @@ import { unwrapExpression } from "./staticAccess";
 /** `describe` 套件节点名集合，回调内部的一级语句仍视为顶层套件作用域。 */
 const SUITE_FUNCTIONS: ReadonlySet<string> = new Set(["describe"]);
 
+/** `test` / `it` 单条用例注册函数名集合。 */
+const TEST_CASE_FUNCTIONS: ReadonlySet<string> = new Set(["test", "it"]);
+
 /**
  * `await import("x")` 解构出的绑定解析到模块 `x` 的同名导出；其它绑定原样返回。
  *
@@ -44,28 +47,62 @@ function resolveImportBinding(checker: ts.TypeChecker, symbol: ts.Symbol): ts.Sy
 }
 
 /**
- * 沿 import 别名与 `await import()` 解构走到声明符号。
+ * 沿 import 别名、`await import()` 解构与对象字面量属性赋值（`{ send }` / `{ send: sendMock }`）走到源声明符号。
  *
  * @param checker TypeScript 类型检查器
  * @param symbol 待归一化的符号
+ * @param visited 已访问符号集合（防循环引用）
  * @returns 源声明符号
  */
-function canonicalSymbol(checker: ts.TypeChecker, symbol: ts.Symbol): ts.Symbol {
+export function canonicalSymbol(
+  checker: ts.TypeChecker,
+  symbol: ts.Symbol,
+  visited: Set<ts.Symbol> = new Set<ts.Symbol>()
+): ts.Symbol {
+  if (visited.has(symbol)) return symbol;
+  visited.add(symbol);
   const target: ts.Symbol = (symbol.flags & ts.SymbolFlags.Alias) !== 0
     ? checker.getAliasedSymbol(symbol)
     : symbol;
-  return resolveImportBinding(checker, target);
+  const resolvedImport: ts.Symbol = resolveImportBinding(checker, target);
+  const declaration: ts.Declaration | undefined = resolvedImport.valueDeclaration;
+  if (declaration !== undefined) {
+    if (ts.isShorthandPropertyAssignment(declaration)) {
+      const valueSymbol: ts.Symbol | undefined =
+        checker.getShorthandAssignmentValueSymbol(declaration);
+      if (valueSymbol !== undefined) {
+        return canonicalSymbol(checker, valueSymbol, visited);
+      }
+    } else if (ts.isPropertyAssignment(declaration)) {
+      const initSymbol: ts.Symbol | undefined = referencedSymbol(
+        checker,
+        declaration.initializer
+      );
+      if (initSymbol !== undefined) {
+        return canonicalSymbol(checker, initSymbol, visited);
+      }
+      return checker.getSymbolAtLocation(declaration.name) ?? resolvedImport;
+    }
+  }
+  return resolvedImport;
 }
 
 /**
- * 标识符或属性访问的名字节点上的符号；其它表达式返回 undefined。
+ * 标识符或属性访问的名字节点上的符号（先剥离链式 `.mock*()` 调用外壳）；其它表达式返回 undefined。
  *
  * @param checker TypeScript 类型检查器
  * @param expression 待检查的表达式节点
  * @returns 关联的 TypeScript 符号，无法解析时返回 undefined
  */
 function referencedSymbol(checker: ts.TypeChecker, expression: ts.Expression): ts.Symbol | undefined {
-  const target: ts.Expression = unwrapExpression(expression);
+  let target: ts.Expression = unwrapExpression(expression);
+  while (
+    ts.isCallExpression(target) &&
+    ts.isPropertyAccessExpression(target.expression) &&
+    target.expression.name.text.startsWith("mock")
+  ) {
+    target = unwrapExpression(target.expression.expression);
+  }
   if (ts.isIdentifier(target)) return checker.getSymbolAtLocation(target);
   if (ts.isPropertyAccessExpression(target)) return checker.getSymbolAtLocation(target.name);
   return undefined;
@@ -175,19 +212,23 @@ export function isInResetFunction(node: ts.Node, resetFunctions: ReadonlySet<ts.
 }
 
 /**
- * 判断调用目标表达式是否为 `describe` 套件根或其成员/柯里化修饰调用。
+ * 判断调用目标表达式是否为指定名称集合中的测试/套件根或其成员/柯里化修饰调用。
  *
  * @param expression 待检查的调用目标表达式
- * @returns 为 `describe` 套件入口时返回 true
+ * @param rootNames 允许的根函数名集合
+ * @returns 命中指定函数名集合时返回 true
  */
-function isDescribeCallee(expression: ts.Expression): boolean {
+function isNamedTestCallee(
+  expression: ts.Expression,
+  rootNames: ReadonlySet<string>
+): boolean {
   const target: ts.Expression = unwrapExpression(expression);
-  if (ts.isIdentifier(target)) return SUITE_FUNCTIONS.has(target.text);
+  if (ts.isIdentifier(target)) return rootNames.has(target.text);
   if (ts.isPropertyAccessExpression(target)) {
-    return SUITE_FUNCTIONS.has(target.name.text) || isDescribeCallee(target.expression);
+    return rootNames.has(target.name.text) || isNamedTestCallee(target.expression, rootNames);
   }
   if (ts.isCallExpression(target)) {
-    return isDescribeCallee(target.expression);
+    return isNamedTestCallee(target.expression, rootNames);
   }
   return false;
 }
@@ -200,7 +241,18 @@ function isDescribeCallee(expression: ts.Expression): boolean {
  * @returns 为 `describe` 套件调用时返回 true
  */
 export function isDescribeCall(call: ts.CallExpression): boolean {
-  return isDescribeCallee(call.expression);
+  return isNamedTestCallee(call.expression, SUITE_FUNCTIONS);
+}
+
+/**
+ * 判断调用表达式是否为 `test(...)`、`it(...)`、`test.each(...)(...)`、`test.skipIf(...)(...)`
+ * 或其命名空间/链式修饰调用。
+ *
+ * @param call 调用表达式节点
+ * @returns 为单条测试用例注册调用时返回 true
+ */
+export function isTestCaseCall(call: ts.CallExpression): boolean {
+  return isNamedTestCallee(call.expression, TEST_CASE_FUNCTIONS);
 }
 
 /**
@@ -248,6 +300,20 @@ function unwrapParentNode(node: ts.Node | undefined): ts.Node | undefined {
 export function describeCallbackParent(node: ts.FunctionLikeDeclaration): ts.CallExpression | undefined {
   const parent: ts.Node | undefined = unwrapParentNode(node.parent);
   if (parent !== undefined && ts.isCallExpression(parent) && isDescribeCall(parent)) {
+    return parent;
+  }
+  return undefined;
+}
+
+/**
+ * 若节点紧邻包装在一个 `test(...)` / `it(...)` 用例回调内，返回该用例调用节点。
+ *
+ * @param node 待检查的 AST 节点
+ * @returns 直接所属的 `test` / `it` 调用节点，否则返回 undefined
+ */
+export function testCaseCallbackParent(node: ts.FunctionLikeDeclaration): ts.CallExpression | undefined {
+  const parent: ts.Node | undefined = unwrapParentNode(node.parent);
+  if (parent !== undefined && ts.isCallExpression(parent) && isTestCaseCall(parent)) {
     return parent;
   }
   return undefined;
@@ -309,6 +375,10 @@ export function boundSpySymbol(checker: ts.TypeChecker, spyCall: ts.CallExpressi
       continue;
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === current && ts.isIdentifier(parent.name)) {
+      const symbol: ts.Symbol | undefined = checker.getSymbolAtLocation(parent.name);
+      return symbol === undefined ? undefined : canonicalSymbol(checker, symbol);
+    }
+    if (ts.isPropertyAssignment(parent) && parent.initializer === current) {
       const symbol: ts.Symbol | undefined = checker.getSymbolAtLocation(parent.name);
       return symbol === undefined ? undefined : canonicalSymbol(checker, symbol);
     }

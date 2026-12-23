@@ -113,8 +113,8 @@ export const aiMemoryDeleteWaiters: Map<number, AiMemoryDeleteWaiter[]> = new Ma
  * 已发出清除请求、尚待 AI Worker 回传 memoryDeleted 确认的群集合。
  *
  * 填充：invalidateAiChat 在 Worker 可用时加入。在此期间到达的该群 memory 事件直接丢弃并补发删除。
- * 清理：收到 memoryDeleted 事件、该群产生新记录（recordChatMessage / recordChatMedia），或
- * AI Worker 放弃自愈 / 终止时移除；AI Worker 崩溃重建时原样保留（onRespawn 不改动本集合），进程重启后从空集开始。
+ * 清理：收到 memoryDeleted 事件、teardown 收尾（finishAiMemoryTeardown）、该群产生新记录（recordChatMessage / recordChatMedia）、
+ * AI Worker 崩溃重建时移除已不在 latestAiMemories 中的孤儿条目，或 AI Worker 放弃自愈 / 终止时清空；进程重启后从空集开始。
  * 容量上界为 STATE_MANAGED_CHAT_LIMIT。
  */
 export const purgedAiMemoryChats: Set<number> = new Set();

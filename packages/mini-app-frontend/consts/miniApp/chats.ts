@@ -3,6 +3,7 @@
  */
 
 import type {
+  MiniAppBatchKickOutcome,
   MiniAppChatTargetKind,
   MiniAppFeatureKey,
   MiniAppTranslateLanguage,
@@ -34,6 +35,21 @@ export const MINI_APP_FEATURE_KEYS: readonly MiniAppFeatureKey[] =
     "floodControl",
     "antiRaid",
     "proxySend",
+  ]);
+
+/**
+ * Mini App 群详情页批量清理新进群成员（`/batch_kick`）服务端允许返回的全部执行结果分类闭集。
+ * 不变量：与 `MiniAppBatchKickOutcome` 联合类型一一对应。所属模块：`packages/mini-app-frontend/api/chats.ts`。
+ */
+export const MINI_APP_BATCH_KICK_OUTCOMES: readonly MiniAppBatchKickOutcome[] =
+  exhaustiveList<MiniAppBatchKickOutcome>()([
+    "accepted",
+    "empty",
+    "running",
+    "busy",
+    "unavailable",
+    "notInitialized",
+    "notSupergroup",
   ]);
 
 /**

@@ -1,7 +1,8 @@
 /** 编译当前 Linux 平台的发行包；仅收集显式列出的受跟踪源码资产，不携带 node_modules。 */
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { familySync, GLIBC, MUSL } from "detect-libc";
+import type { Dirent } from "node:fs";
 import { ACTIVE_COLD_MIGRATION_EDGES } from "./migrations/active";
 import { copyFixtureTree } from "./fixtures/copyTree";
 import {
@@ -77,6 +78,46 @@ export async function stageBundledSourceFiles({
     mkdirSync(dirname(destination), { recursive: true, mode: 0o755 });
     await Bun.write(destination, Bun.file(join(projectRoot, file)));
   }
+}
+
+/**
+ * 将暂存目录中的 `copy-ninjia/` 打包为 gzip 压缩的 tar 归档（经 Bun 原生 `Bun.Archive.write`）；
+ * 遍历时显式拒绝符号链接及非普通文件/目录条目（防止 `Bun.file(symlink)` 跟随软链）。
+ *
+ * @param stagingRoot 包含 `copy-ninjia/` 目录的暂存根目录绝对路径
+ * @param archivePath 目标 `.tar.gz` 归档绝对路径
+ */
+export async function packReleaseArchive(
+  stagingRoot: string,
+  archivePath: string
+): Promise<void> {
+  const packageDir: string = join(stagingRoot, "copy-ninjia");
+  if (!lstatSync(packageDir).isDirectory()) {
+    throw new Error("Refusing to archive non-regular entry: copy-ninjia");
+  }
+  const entries: Record<string, Bun.BunFile | { readonly data: string; readonly mode: number }> = {
+    "copy-ninjia/": { data: "", mode: 0o755 },
+  };
+  const visitDirectory = (absoluteDir: string, archivePrefix: string): void => {
+    const dirents: Dirent<string>[] = readdirSync(absoluteDir, { withFileTypes: true }).sort(
+      (left: Dirent<string>, right: Dirent<string>): number =>
+        left.name < right.name ? -1 : left.name > right.name ? 1 : 0
+    );
+    for (const dirent of dirents) {
+      const fullPath: string = join(absoluteDir, dirent.name);
+      const entryPath: string = `${archivePrefix}/${dirent.name}`;
+      if (dirent.isDirectory()) {
+        entries[`${entryPath}/`] = { data: "", mode: 0o755 };
+        visitDirectory(fullPath, entryPath);
+      } else if (dirent.isFile()) {
+        entries[entryPath] = Bun.file(fullPath);
+      } else {
+        throw new Error(`Refusing to archive non-regular entry: ${entryPath}`);
+      }
+    }
+  };
+  visitDirectory(packageDir, "copy-ninjia");
+  await Bun.Archive.write(archivePath, entries, { compress: "gzip" });
 }
 
 /** 构建脚本在独立函数内执行，仅当作为主模块直接运行时触发真实打包与子进程检验。 */
@@ -168,7 +209,7 @@ async function runBuildCli(): Promise<void> {
       throw new Error("Source tree changed during the build; discard this candidate and rebuild.");
     }
     const archive: string = join(stagingRoot, `${assetName}.tar.gz`);
-    run(["tar", "-czf", archive, "copy-ninjia"], stagingRoot);
+    await packReleaseArchive(stagingRoot, archive);
     const checksum: string = await fileSha256(archive);
     await Bun.write(`${archive}.sha256`, `${checksum}  ${assetName}.tar.gz\n`);
     rmSync(join(outputRoot, assetName), { recursive: true, force: true });

@@ -16,7 +16,6 @@ import {
 } from "../../consts/diskIO/appendOnly";
 import { flushBuffer, loggerFileState, loggerReopenState, resetLogCache } from "../../cache/workers/diskIO/logs";
 import { formatLogTimestamp, getDateKey, shiftDateKey } from "../../libs/time";
-import { isPendingWithin } from "../../libs/clockWindow";
 import { isPlainRecord } from "../../libs/record";
 import { atomicWriteTextSync, removeOrphanedTempFiles } from "../../libs/atomicFile";
 import { bestEffortUnlink, listOptionalDirectory } from "../../libs/fileAccess";
@@ -24,6 +23,7 @@ import {
   AppendOnlyFileFormatError,
   appendToDayFile,
   inspectRepairableAppendOnlyFile,
+  runWithAppendOnlyReopenBackoff,
   serializeDayFileEntry,
 } from "./appendOnlyDayFile";
 import type { RepairableAppendOnlyInspection } from "./appendOnlyDayFile";
@@ -134,30 +134,24 @@ async function cleanupOldLogs(names: readonly string[] = readdirSync(LOGS_DIR)):
  */
 async function writeDay(day: string, texts: string[]): Promise<boolean> {
   if (texts.length === 0) return true;
-  const now: number = Date.now();
-  // 上一次追加失败后还在退避窗口（LOG_REOPEN_RETRY_MS）内：直接丢这一批，不重跑日文件探测与接管。
-  // 系统时钟回拨超过窗口时按窗口已结束处理（libs/clockWindow.ts）。
-  if (loggerFileState.current === null && isPendingWithin(loggerReopenState.retryAt, now, LOG_REOPEN_RETRY_MS)) return false;
-  try {
-    if (loggerFileState.current?.day !== day) {
-      loggerFileState.current = adoptLogDay(await inspectLogDay(day));
-      await cleanupOldLogs();
-    }
-    await appendToDayFile({
-      dir: LOGS_DIR,
-      state: loggerFileState.current,
-      chunk: texts.join(",\n"),
-      repair: true,
-    });
-    loggerReopenState.retryAt = 0;
-    return true;
-  } catch (err: unknown) {
-    // 本批写入失败就丢弃，并重置状态让下次 flush 重新校验文件。
-    loggerFileState.current = null;
-    loggerReopenState.retryAt = now + LOG_REOPEN_RETRY_MS;
-    console.error("[diskIOWorker] flush to disk failed:", err);
-    return false;
-  }
+  return runWithAppendOnlyReopenBackoff({
+    fileState: loggerFileState,
+    reopenState: loggerReopenState,
+    retryDelayMs: LOG_REOPEN_RETRY_MS,
+    failureMessage: "[diskIOWorker] flush to disk failed:",
+    run: async (): Promise<void> => {
+      if (loggerFileState.current?.day !== day) {
+        loggerFileState.current = adoptLogDay(await inspectLogDay(day));
+        await cleanupOldLogs();
+      }
+      await appendToDayFile({
+        dir: LOGS_DIR,
+        state: loggerFileState.current,
+        chunk: texts.join(",\n"),
+        repair: true,
+      });
+    },
+  });
 }
 
 /** 日志目录与当日日志文件的启动只读探测结果。 */

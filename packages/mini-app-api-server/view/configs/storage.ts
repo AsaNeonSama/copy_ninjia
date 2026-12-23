@@ -232,11 +232,7 @@ async function runSystemctlRestartCopyNinjia(): Promise<
       error: errorMessage(error),
     };
   } finally {
-    if (
-      subprocess !== null &&
-      subprocess.exitCode === null &&
-      subprocess.signalCode === null
-    ) {
+    if (subprocess?.exitCode === null && subprocess.signalCode === null) {
       subprocess.kill();
     }
   }

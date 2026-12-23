@@ -18,7 +18,7 @@ import {
 } from "../../packages/cache/main/configReadiness";
 import { cronConfigCache } from "../../packages/cache/main/cron";
 import { gagSessionsByChat } from "../../packages/cache/main/gag";
-import { qaFormSessions, resetChatQaCache } from "../../packages/cache/main/qa";
+import { qaFormSessions, resetChatQaCacheForTest } from "../../packages/cache/main/qa";
 import { wedChats } from "../../packages/cache/main/wed";
 import {
   adDetectAgentConfigCache,
@@ -128,7 +128,7 @@ describe("buildMiniAppStatusView 边缘分支覆盖", (): void => {
     clearActiveVerificationSnapshots();
     gagSessionsByChat.clear();
     wedChats.clear();
-    resetChatQaCache();
+    resetChatQaCacheForTest();
   });
 
   afterEach((): void => {
@@ -145,7 +145,7 @@ describe("buildMiniAppStatusView 边缘分支覆盖", (): void => {
     clearActiveVerificationSnapshots();
     gagSessionsByChat.clear();
     wedChats.clear();
-    resetChatQaCache();
+    resetChatQaCacheForTest();
   });
 
   test("所有配置均未就绪或未加载时返回未就绪明细，且 hImage 与出站队列上限保持有效", (): void => {

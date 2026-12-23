@@ -17,7 +17,7 @@ import type {
   VerificationTokenAllocator,
   VerificationTransition,
 } from "../../types/states/verification";
-import { exemptOf, kickPendingOf, pendingUpdated, remindersOf } from "./shared";
+import { exemptOf, kickPendingOf, pendingOf, pendingUpdated, remindersOf } from "./shared";
 
 /**
  * 汇总一次入群的全部豁免来源。关联频道评论区的直属评论和楼中楼回复均视为
@@ -246,20 +246,16 @@ function joinCreate(
       effects: NO_VERIFICATION_EFFECTS,
     };
   }
-  const pending: PendingState = {
-    kind: "pending",
+  const pending: PendingState = pendingOf({
     tokenId,
     label: event.label,
     isBot: event.isBot,
     announcementMessageId: event.announcementMessageId,
     trackedMessageTimes: [],
     invitedBy: inviterId,
-    reminderMessageId: undefined,
-    replyReminderMessageId: undefined,
-    welcomeAnchorMessageId: undefined,
     joinedAt: event.now,
     expiresAt: event.now + VERIFICATION_TIMEOUT_MS,
-  };
+  });
   const effects: VerificationEffect[] = [];
   if (inviterId !== undefined && !event.adminCacheFresh) {
     effects.push({ kind: "startAdminCheck", actorId: inviterId });

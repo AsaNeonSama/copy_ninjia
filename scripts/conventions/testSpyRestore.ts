@@ -10,17 +10,20 @@ import {
   isDescribeCall,
   isFunctionLikeDeclaration,
   isInResetFunction,
+  isTestCaseCall,
   lifecycleHookName,
   mockSymbols,
 } from "./testMockShared";
 
 /**
- * 套件级 `spyOn` 恢复门禁：模块顶层、`describe` 一级语句以及 `beforeAll`/`beforeEach` 回调（含经 `test/`
- * 下辅助函数传递调用到的函数）里创建的 `spyOn`，必须按作用域调用 `.mockRestore()`、`mock.restore()` 或
- * `jest.restoreAllMocks()` 还原：
+ * 套件级与用例内共享目标 `spyOn` 恢复门禁：模块顶层、`describe` 一级语句、`beforeAll`/`beforeEach` 回调（含经 `test/`
+ * 下辅助函数传递调用到的函数）以及 `test`/`it` 用例回调内针对共享/全局目标创建的 `spyOn`，必须按作用域调用
+ * `.mockRestore()`、`mock.restore()` 或 `jest.restoreAllMocks()` 还原：
  * - 顶层与 `beforeAll` 创建的监听只认同一或祖先作用域的 `afterAll`（`afterEach` 会在首个用例后提前撤掉监听）；
  *   顶层监听另认同作用域顶层同步位置的还原。
  * - `beforeEach` 创建的监听认同一或祖先作用域的 `afterEach` 或 `afterAll`。
+ * - `test`/`it` 用例内针对共享/全局目标创建的监听只认 `try/finally`（`spyOn` 与 `try` 之间不得插入 `await` 或 `expect(...)`）
+ *   或同一/祖先作用域的 `afterEach`（含登记进 `afterEach` 逐项还原的集合），不接受 `afterAll` 以防 `--randomize` 跨用例泄漏。
  * - 准备钩子创建的监听在同一钩子内还原时同样放行。
  * 被监听目标已是 mock 时，Bun 的 `spyOn` 返回同一个 mock，对它调用 `.mockRestore()` 会清空实现，
  * 这类目标须用 `mock.restore()`；门禁无法静态区分目标，诊断文案同时给出两种写法。
@@ -44,8 +47,8 @@ export interface TopLevelSpyRestoreParams {
   readonly testFiles: readonly string[];
 }
 
-/** 套件级 `spyOn` 的创建位置：顶层语句、`beforeAll` 或 `beforeEach` 回调。 */
-type SpyCallOrigin = "top-level" | "beforeAll" | "beforeEach";
+/** 套件级或用例内共享目标 `spyOn` 的创建位置：顶层语句、`beforeAll`、`beforeEach` 或 `test`/`it` 回调。 */
+type SpyCallOrigin = "top-level" | "beforeAll" | "beforeEach" | "test";
 
 /** 一组函数体或同步位置里出现的还原调用。 */
 interface RestoreSet {
@@ -53,9 +56,11 @@ interface RestoreSet {
   global: boolean;
   /** 经 `.mockRestore()` 还原的绑定符号。 */
   readonly symbols: Set<ts.Symbol>;
+  /** 经 `.pop()?.mockRestore()` / `for..of` / `.splice()` 等在清理钩子中逐项还原的集合符号。 */
+  readonly collections: Set<ts.Symbol>;
 }
 
-/** 套件级 `spyOn(...)` 调用及其所属套件作用域。 */
+/** 套件级或用例内共享目标 `spyOn(...)` 调用及其所属套件作用域。 */
 interface ScopedSpyCall {
   /** `spyOn(...)` 调用表达式。 */
   readonly call: ts.CallExpression;
@@ -63,8 +68,10 @@ interface ScopedSpyCall {
   readonly origin: SpyCallOrigin;
   /** 所属套件作用域（`SourceFile` 或外层 `describe` 调用）。 */
   readonly scope: ts.Node;
-  /** 准备钩子自身（含传递调用的辅助函数）里的还原调用；顶层监听为 undefined。 */
+  /** 准备钩子自身（含传递调用的辅助函数）里的还原调用；顶层与用例内监听为 undefined。 */
   readonly setupRestores: RestoreSet | undefined;
+  /** 所属 `test(...)` / `it(...)` 回调节点（仅 `origin === "test"` 时存在）。 */
+  readonly testCallback?: ts.FunctionLikeDeclaration;
 }
 
 /** 顶层 `spyOn` 调用收集结果。 */
@@ -123,7 +130,11 @@ function expectedGlobalRestoreReceiver(methodName: string): string | undefined {
  * @returns 未出现任何还原调用的记录
  */
 function emptyRestoreSet(): RestoreSet {
-  return { global: false, symbols: new Set<ts.Symbol>() };
+  return {
+    global: false,
+    symbols: new Set<ts.Symbol>(),
+    collections: new Set<ts.Symbol>(),
+  };
 }
 
 /**
@@ -139,6 +150,50 @@ function isMockRestoreCall(call: ts.CallExpression): call is ts.CallExpression &
 }
 
 /**
+ * 识别 `collection.pop()?.mockRestore()`、`collection.shift()?.mockRestore()`、
+ * `collection[i]?.mockRestore()` 或 `for (const s of collection) s.mockRestore()` 里的集合符号。
+ *
+ * @param checker TypeScript 类型检查器
+ * @param receiver `.mockRestore()` 的接收者表达式
+ * @returns 解析到的集合变量符号列表
+ */
+function restoredCollectionSymbols(
+  checker: ts.TypeChecker,
+  receiver: ts.Expression
+): ts.Symbol[] {
+  const target: ts.Expression = unwrapExpression(receiver);
+  if (
+    ts.isCallExpression(target) &&
+    ts.isPropertyAccessExpression(target.expression) &&
+    (target.expression.name.text === "pop" || target.expression.name.text === "shift")
+  ) {
+    return mockSymbols(checker, target.expression.expression);
+  }
+  if (ts.isElementAccessExpression(target)) {
+    return mockSymbols(checker, target.expression);
+  }
+  if (ts.isIdentifier(target)) {
+    const sym: ts.Symbol | undefined = checker.getSymbolAtLocation(target);
+    const decl: ts.Declaration | undefined = sym?.valueDeclaration;
+    if (decl !== undefined && ts.isVariableDeclaration(decl)) {
+      const list: ts.Node = decl.parent;
+      if (ts.isVariableDeclarationList(list) && ts.isForOfStatement(list.parent)) {
+        const iterated: ts.Expression = unwrapExpression(list.parent.expression);
+        if (
+          ts.isCallExpression(iterated) &&
+          ts.isPropertyAccessExpression(iterated.expression) &&
+          (iterated.expression.name.text === "splice" || iterated.expression.name.text === "reverse")
+        ) {
+          return mockSymbols(checker, iterated.expression.expression);
+        }
+        return mockSymbols(checker, iterated);
+      }
+    }
+  }
+  return [];
+}
+
+/**
  * 把一个还原调用记入还原记录；不是还原调用时不做任何事。
  *
  * @param checker TypeScript 类型检查器
@@ -150,6 +205,9 @@ function recordRestoreCall(checker: ts.TypeChecker, call: ts.CallExpression, tar
     target.global = true;
   } else if (isMockRestoreCall(call)) {
     for (const symbol of mockSymbols(checker, call.expression.expression)) target.symbols.add(symbol);
+    for (const collection of restoredCollectionSymbols(checker, call.expression.expression)) {
+      target.collections.add(collection);
+    }
   }
 }
 
@@ -225,16 +283,322 @@ interface TopLevelSpyCallsParams {
 }
 
 /**
- * 收集单个文件顶层、`describe` 一级语句与 `beforeAll`/`beforeEach` 钩子函数里的 `spyOn(...)` 调用及其作用域链；
+ * 判断 AST 节点是否位于给定的函数体节点（含其自身）内部。
+ *
+ * @param node 待检查的 AST 节点
+ * @param container 目标容器节点
+ * @returns 节点位于容器子树内时返回 true
+ */
+function isNodeInside(node: ts.Node, container: ts.Node): boolean {
+  for (let current: ts.Node | undefined = node; current !== undefined; current = current.parent) {
+    if (current === container) return true;
+  }
+  return false;
+}
+
+/**
+ * 提取表达式最左侧根标识符（如 `globalThis.crypto` -> `globalThis`）。
+ *
+ * @param expression 目标表达式
+ * @returns 根标识符节点，或无法还原时返回 undefined
+ */
+function rootIdentifier(expression: ts.Expression): ts.Identifier | undefined {
+  let current: ts.Expression = unwrapExpression(expression);
+  while (
+    ts.isPropertyAccessExpression(current) ||
+    ts.isElementAccessExpression(current)
+  ) {
+    current = unwrapExpression(current.expression);
+  }
+  return ts.isIdentifier(current) ? current : undefined;
+}
+
+/**
+ * 判断用例内 `spyOn(target, ...)` 监听的目标是否为全局对象或声明在当前用例回调之外的共享/导入对象。
+ * 用例内局部新建的对象（声明位于当前 `testCallback` 内部）不跨用例泄漏，判定为非共享目标。
+ *
+ * @param checker TypeScript 类型检查器
+ * @param target `spyOn` 的首个参数表达式
+ * @param testCallback 所属 `test(...)` / `it(...)` 回调节点
+ * @returns 监听全局对象或外部导入/共享对象时返回 true
+ */
+function isSharedSpyTarget(
+  checker: ts.TypeChecker,
+  target: ts.Expression | undefined,
+  testCallback: ts.FunctionLikeDeclaration
+): boolean {
+  if (target === undefined) return false;
+  const unwrapped: ts.Expression = unwrapExpression(target);
+  if (ts.isObjectLiteralExpression(unwrapped) || ts.isNewExpression(unwrapped)) {
+    return false;
+  }
+  const root: ts.Identifier | undefined = rootIdentifier(unwrapped);
+  if (root === undefined) return false;
+  const symbol: ts.Symbol | undefined = checker.getSymbolAtLocation(root);
+  if (symbol === undefined) return true;
+  const declarations: readonly ts.Declaration[] | undefined = symbol.declarations;
+  if (declarations === undefined || declarations.length === 0) return true;
+  return declarations.some((decl: ts.Declaration): boolean => !isNodeInside(decl, testCallback));
+}
+
+/**
+ * 收集语句块内的全部还原调用（支持追踪同文件内辅助函数与 `test/` 辅助函数）。
+ *
+ * @param checker TypeScript 类型检查器
+ * @param block `finally` 语句块
+ * @param testFileSet 测试与辅助文件集合
+ * @returns `finally` 语句块内的还原记录
+ */
+function collectBlockRestores(
+  checker: ts.TypeChecker,
+  block: ts.Block,
+  testFileSet: ReadonlySet<string>
+): RestoreSet {
+  const restores: RestoreSet = emptyRestoreSet();
+  const helperRoots: ts.FunctionLikeDeclaration[] = [];
+  const visitBlock = (node: ts.Node): void => {
+    if (ts.isCallExpression(node)) {
+      recordRestoreCall(checker, node, restores);
+      const target: ts.FunctionLikeDeclaration | null = calledFunction(checker, node.expression);
+      if (target !== null && testFileSet.has(target.getSourceFile().fileName)) {
+        helperRoots.push(target);
+      }
+    }
+    ts.forEachChild(node, visitBlock);
+  };
+  visitBlock(block);
+  if (helperRoots.length > 0) {
+    const reached: ReadonlySet<ts.Node> = collectResetFunctions(checker, helperRoots, testFileSet);
+    const inspected: Set<ts.Node> = new Set<ts.Node>();
+    const visitHelper = (node: ts.Node): void => {
+      if (inspected.has(node)) return;
+      inspected.add(node);
+      if (ts.isCallExpression(node)) recordRestoreCall(checker, node, restores);
+      ts.forEachChild(node, visitHelper);
+    };
+    for (const fn of reached) {
+      if (isFunctionLikeDeclaration(fn) && fn.body !== undefined) visitHelper(fn.body);
+    }
+  }
+  return restores;
+}
+
+/**
+ * 查找紧邻包裹 `node` 的语句节点（位于某个 `Block` 的直接语句列表中）。
+ *
+ * @param node 目标 AST 节点
+ * @param boundary 搜索上界（不超过该节点）
+ * @returns 直接挂在 `Block.statements` 下的语句节点及所属 `Block`，未找到时返回 undefined
+ */
+function enclosingBlockStatement(
+  node: ts.Node,
+  boundary: ts.Node
+): { readonly block: ts.Block; readonly statement: ts.Statement } | undefined {
+  let current: ts.Node | undefined = node;
+  while (current !== undefined && current !== boundary) {
+    if (ts.isStatement(current) && current.parent !== undefined && ts.isBlock(current.parent)) {
+      return { block: current.parent, statement: current };
+    }
+    current = current.parent;
+  }
+  return undefined;
+}
+
+/** `isRestoredByTryFinally` 检查用例内 `spyOn` 是否受 `try/finally` 保护的入参。 */
+interface TryFinallyRestoreParams {
+  /** TypeScript 类型检查器。 */
+  readonly checker: ts.TypeChecker;
+  /** `spyOn(...)` 调用表达式节点。 */
+  readonly call: ts.CallExpression;
+  /** 该监听绑定的局部变量符号（未绑定时为 `undefined`）。 */
+  readonly symbol: ts.Symbol | undefined;
+  /** 所在 `test`/`it` 用例回调节点。 */
+  readonly testCallback: ts.FunctionLikeDeclaration;
+  /** 测试与辅助文件绝对路径集合。 */
+  readonly testFileSet: ReadonlySet<string>;
+}
+
+/**
+ * 判断语句块内位于 `spyOn(...)` 与 `try/finally` 之间的前置语句是否包含 `await` 或 `expect(...)`
+ * （不向下进入嵌套函数体），防止进入 `try` 之前异常退出导致监听泄漏。
+ *
+ * @param statement 待检查的前置语句节点
+ * @returns 包含 `await` 或 `expect(...)` 时返回 true
+ */
+function containsUnsafePreTryStatement(statement: ts.Statement): boolean {
+  let unsafe: boolean = false;
+  const visit = (node: ts.Node): void => {
+    if (unsafe) return;
+    if (ts.isAwaitExpression(node)) {
+      unsafe = true;
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "expect"
+    ) {
+      unsafe = true;
+      return;
+    }
+    if (isFunctionLikeDeclaration(node)) return;
+    ts.forEachChild(node, visit);
+  };
+  visit(statement);
+  return unsafe;
+}
+
+/**
+ * 沿链式成员调用（如 `spyOn(...).mockReturnValue(...)`）向内剥离至最底层调用表达式。
+ *
+ * @param expression 待剥离的表达式节点
+ * @returns 最底层的调用表达式；非调用链时返回 undefined
+ */
+function rootCallExpression(expression: ts.Expression): ts.CallExpression | undefined {
+  let current: ts.Expression = unwrapExpression(expression);
+  while (ts.isCallExpression(current)) {
+    const callee: ts.Expression = unwrapExpression(current.expression);
+    if (ts.isPropertyAccessExpression(callee)) {
+      const receiver: ts.Expression = unwrapExpression(callee.expression);
+      if (ts.isCallExpression(receiver)) {
+        current = receiver;
+        continue;
+      }
+    }
+    return current;
+  }
+  return undefined;
+}
+
+/**
+ * 判断用例内共享目标 `spyOn` 是否受 `try { ... } finally { ... }` 保护：
+ * - 位于某个 `try` 块内部，且该 `try` 的 `finally` 块还原了该监听或执行了全局还原；或
+ * - 位于同一语句块内，其后紧跟（中间不得插入 `await` 或 `expect(...)`）一个 `try/finally` 语句且该 `finally` 块还原了该监听或执行了全局还原。
+ *
+ * @param params 检查器、监听调用、绑定符号、用例回调与测试文件集合
+ * @returns 受 `try/finally` 还原保护时返回 true
+ */
+function isRestoredByTryFinally({
+  checker,
+  call,
+  symbol,
+  testCallback,
+  testFileSet,
+}: TryFinallyRestoreParams): boolean {
+  // 1. 监听本身位于某个 tryBlock 内部。
+  for (let current: ts.Node | undefined = call.parent; current !== undefined && current !== testCallback; current = current.parent) {
+    if (
+      ts.isTryStatement(current) &&
+      current.finallyBlock !== undefined &&
+      isNodeInside(call, current.tryBlock)
+    ) {
+      if (restoresSpy(collectBlockRestores(checker, current.finallyBlock, testFileSet), symbol)) {
+        return true;
+      }
+    }
+  }
+  // 2. 监听声明位于 try 语句之前（中间不得插入 `await` 或 `expect(...)`，进入同一块内的 try/finally 还原）。
+  const located: { readonly block: ts.Block; readonly statement: ts.Statement } | undefined =
+    enclosingBlockStatement(call, testCallback);
+  if (located === undefined) return false;
+  const statements: readonly ts.Statement[] = located.block.statements;
+  const index: number = statements.indexOf(located.statement);
+  if (index < 0) return false;
+  for (let nextIndex: number = index + 1; nextIndex < statements.length; nextIndex += 1) {
+    const nextStmt: ts.Statement = statements[nextIndex]!;
+    if (
+      ts.isTryStatement(nextStmt) &&
+      nextStmt.finallyBlock !== undefined &&
+      restoresSpy(collectBlockRestores(checker, nextStmt.finallyBlock, testFileSet), symbol)
+    ) {
+      return true;
+    }
+    if (containsUnsafePreTryStatement(nextStmt)) {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * 收集单个用例回调内通过 `collection.push(spy)` 登记到外层清理集合的监听符号及直接内联 `collection.push(spyOn(...))`（含链式 `.mock*()`）调用节点。
+ *
+ * @param checker TypeScript 类型检查器
+ * @param testCallback 用例回调节点
+ * @param restoredCollections 当前或祖先作用域清理钩子会逐项还原的集合符号
+ * @returns 被清理集合托管的监听符号与内联 `spyOn` 节点集合
+ */
+function collectCollectionTrackedSpies(
+  checker: ts.TypeChecker,
+  testCallback: ts.FunctionLikeDeclaration,
+  restoredCollections: ReadonlySet<ts.Symbol>
+): { readonly symbols: ReadonlySet<ts.Symbol>; readonly calls: ReadonlySet<ts.CallExpression> } {
+  const symbols: Set<ts.Symbol> = new Set();
+  const calls: Set<ts.CallExpression> = new Set();
+  if (restoredCollections.size === 0 || testCallback.body === undefined) {
+    return { symbols, calls };
+  }
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "push"
+    ) {
+      const targets: ts.Symbol[] = mockSymbols(checker, node.expression.expression);
+      if (targets.some((t: ts.Symbol): boolean => restoredCollections.has(t))) {
+        for (const arg of node.arguments) {
+          const unwrapped: ts.Expression = unwrapExpression(arg);
+          const rootCall: ts.CallExpression | undefined = rootCallExpression(unwrapped);
+          if (rootCall !== undefined && isSpyOnCall(rootCall)) {
+            calls.add(rootCall);
+          }
+          for (const sym of mockSymbols(checker, unwrapped)) {
+            symbols.add(sym);
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(testCallback.body);
+  return { symbols, calls };
+}
+
+/**
+ * 收集单个文件顶层、`describe` 一级语句、`beforeAll`/`beforeEach` 钩子函数以及 `test`/`it` 用例回调内针对共享目标的 `spyOn(...)` 调用及其作用域链；
  * 同一处 `spyOn` 经多个准备钩子共用的辅助函数到达时只记第一次。
  *
  * @param params 类型检查器、文件 AST 与测试文件集合
- * @returns 套件级 `spyOn` 列表及每个子套件作用域到父套件作用域的映射
+ * @returns 套件级与用例内共享目标 `spyOn` 列表及每个子套件作用域到父套件作用域的映射
  */
 function collectTopLevelSpyCalls({ checker, source, testFileSet }: TopLevelSpyCallsParams): TopLevelSpyCallsResult {
   const calls: ScopedSpyCall[] = [];
   const seenCalls: Set<ts.CallExpression> = new Set<ts.CallExpression>();
   const parentScopeByScope: Map<ts.Node, ts.Node> = new Map<ts.Node, ts.Node>();
+  const visitTestCaseBody = (
+    node: ts.Node,
+    scope: ts.Node,
+    testCallback: ts.FunctionLikeDeclaration
+  ): void => {
+    if (ts.isCallExpression(node) && isSpyOnCall(node)) {
+      if (
+        !seenCalls.has(node) &&
+        isSharedSpyTarget(checker, node.arguments[0], testCallback)
+      ) {
+        seenCalls.add(node);
+        calls.push({
+          call: node,
+          origin: "test",
+          scope,
+          setupRestores: undefined,
+          testCallback,
+        });
+      }
+    }
+    ts.forEachChild(node, (child: ts.Node): void => {
+      visitTestCaseBody(child, scope, testCallback);
+    });
+  };
   const visitTopLevel = (node: ts.Node, scope: ts.Node): void => {
     if (ts.isFunctionLike(node)) return;
     if (ts.isCallExpression(node)) {
@@ -248,6 +612,15 @@ function collectTopLevelSpyCalls({ checker, source, testFileSet }: TopLevelSpyCa
             });
           } else {
             visitTopLevel(argument, scope);
+          }
+        }
+        return;
+      }
+      if (isTestCaseCall(node)) {
+        for (const argument of node.arguments) {
+          const target: ts.Expression = unwrapExpression(argument);
+          if ((ts.isArrowFunction(target) || ts.isFunctionExpression(target)) && target.body !== undefined) {
+            visitTestCaseBody(target.body, scope, target);
           }
         }
         return;
@@ -313,6 +686,7 @@ function collectCleanupRestores(
         const { restores }: HookFunctionCalls = collectHookFunctionCalls({ checker, hookCall: node, testFileSet });
         target.global ||= restores.global;
         for (const symbol of restores.symbols) target.symbols.add(symbol);
+        for (const collection of restores.collections) target.collections.add(collection);
       }
     }
     ts.forEachChild(node, visitHooks);
@@ -366,7 +740,9 @@ interface CleanupRestoreCheckParams {
   readonly parentScopeByScope: ReadonlyMap<ts.Node, ts.Node>;
   /** 各套件作用域的清理钩子还原记录。 */
   readonly cleanupRestores: ReadonlyMap<ts.Node, ScopeCleanupRestores>;
-  /** 是否同时承认 `afterEach` 里的还原（仅 `beforeEach` 创建的监听）。 */
+  /** 是否承认 `afterAll` 里的还原（套件级监听为 true；`test` 用例局部监听为 false，防止跨用例污染）。 */
+  readonly acceptAfterAll: boolean;
+  /** 是否同时承认 `afterEach` 里的还原（`beforeEach` 与 `test` 创建的监听）。 */
   readonly acceptAfterEach: boolean;
 }
 
@@ -381,11 +757,12 @@ function isRestoredByCleanup({
   symbol,
   parentScopeByScope,
   cleanupRestores,
+  acceptAfterAll,
   acceptAfterEach,
 }: CleanupRestoreCheckParams): boolean {
   for (let current: ts.Node | undefined = scope; current !== undefined; current = parentScopeByScope.get(current)) {
     const restores: ScopeCleanupRestores | undefined = cleanupRestores.get(current);
-    if (restoresSpy(restores?.afterAll, symbol)) return true;
+    if (acceptAfterAll && restoresSpy(restores?.afterAll, symbol)) return true;
     if (acceptAfterEach && restoresSpy(restores?.afterEach, symbol)) return true;
   }
   return false;
@@ -399,6 +776,10 @@ function isRestoredByCleanup({
  * @returns 诊断文案（不含文件位置前缀）
  */
 function spyRestoreProblemText(origin: SpyCallOrigin, label: string): string {
+  if (origin === "test") {
+    return `test-local ${label} spies on a shared/global target without try/finally or afterEach restoration: ` +
+      "wrap it in try/finally calling .mockRestore(), or restore it in afterEach";
+  }
   const hooks: string = origin === "beforeEach" ? "afterEach/afterAll" : "afterAll";
   return `${origin} ${label} must be restored in ${hooks} of the same or an enclosing suite: ` +
     "call .mockRestore() when spying on a real function, or mock.restore() when the target may already be a mock " +
@@ -407,10 +788,10 @@ function spyRestoreProblemText(origin: SpyCallOrigin, label: string): string {
 
 /**
  * 检查 `test/` 下所有测试与辅助文件里的套件级 `spyOn`（顶层、`describe` 一级语句与 `beforeAll`/`beforeEach`
- * 钩子函数）是否按创建位置在对应位置调用 `.mockRestore()`、`mock.restore()` 或 `jest.restoreAllMocks()`。
+ * 钩子函数）以及用例内针对全局/共享对象的 `spyOn` 是否按规恢复。
  *
  * @param params program、类型检查器与待检查文件列表
- * @returns 未按规恢复套件级 `spyOn` 的问题列表
+ * @returns 未按规恢复 `spyOn` 的问题列表
  */
 export function collectTopLevelSpyRestoreProblems({
   projectRoot,
@@ -427,19 +808,43 @@ export function collectTopLevelSpyRestoreProblems({
     if (calls.length === 0) continue;
     const cleanupRestores: ReadonlyMap<ts.Node, ScopeCleanupRestores> = collectCleanupRestores(checker, source, testFileSet);
     let syncRestores: ReadonlyMap<ts.Node, RestoreSet> | undefined;
-    for (const { call, origin, scope, setupRestores } of calls) {
+    for (const { call, origin, scope, setupRestores, testCallback } of calls) {
       const symbol: ts.Symbol | undefined = boundSpySymbol(checker, call);
       if (restoresSpy(setupRestores, symbol)) continue;
       if (origin === "top-level") {
         syncRestores ??= collectSyncRestores(checker, source);
         if (restoresSpy(syncRestores.get(scope), symbol)) continue;
       }
+      if (
+        origin === "test" &&
+        testCallback !== undefined &&
+        isRestoredByTryFinally({ checker, call, symbol, testCallback, testFileSet })
+      ) {
+        continue;
+      }
+      if (origin === "test" && testCallback !== undefined) {
+        const cleanedCollections: Set<ts.Symbol> = new Set();
+        for (let current: ts.Node | undefined = scope; current !== undefined; current = parentScopeByScope.get(current)) {
+          const restores: ScopeCleanupRestores | undefined = cleanupRestores.get(current);
+          if (restores !== undefined) {
+            for (const c of restores.afterEach.collections) cleanedCollections.add(c);
+          }
+        }
+        const tracked: {
+          readonly symbols: ReadonlySet<ts.Symbol>;
+          readonly calls: ReadonlySet<ts.CallExpression>;
+        } = collectCollectionTrackedSpies(checker, testCallback, cleanedCollections);
+        if (tracked.calls.has(call) || (symbol !== undefined && tracked.symbols.has(symbol))) {
+          continue;
+        }
+      }
       if (isRestoredByCleanup({
         scope,
         symbol,
         parentScopeByScope,
         cleanupRestores,
-        acceptAfterEach: origin === "beforeEach",
+        acceptAfterAll: origin !== "test",
+        acceptAfterEach: origin === "beforeEach" || origin === "test",
       })) continue;
       const callSource: ts.SourceFile = call.getSourceFile();
       const { line, character }: ts.LineAndCharacter =

@@ -84,30 +84,47 @@ export async function listMiniAppGalleryPage(
     startOffset + pageSize
   );
 
-  const items: Readonly<MiniAppGalleryItem>[] = [];
-  for (const entry of slice) {
-    const record: Readonly<RandomImageEntry> | null = await statRandomImageFile(
+  let effectivePage: number = page;
+  let vanishedCount: number = 0;
+  let pageSlice: readonly Readonly<RandomImageGalleryCacheEntry>[] = slice;
+  while (true) {
+    const items: Readonly<MiniAppGalleryItem>[] = [];
+    let sliceVanished: number = 0;
+    for (const entry of pageSlice) {
+      const record: Readonly<RandomImageEntry> | null = await statRandomImageFile(
+        directory,
+        entry.fileName
+      );
+      if (record === null) {
+        sliceVanished += 1;
+        continue;
+      }
+      items.push({
+        fileName: record.fileName,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+        updatedAt: formatLocalTime(Math.max(0, Math.trunc(record.mtimeMs))),
+      });
+    }
+    vanishedCount += sliceVanished;
+    const adjustedTotal: number = Math.max(items.length, total - vanishedCount);
+    const adjustedTotalPages: number = totalPagesFor(adjustedTotal, pageSize);
+    if (items.length === 0 && sliceVanished > 0 && adjustedTotal > 0 && adjustedTotalPages < effectivePage) {
+      effectivePage = adjustedTotalPages;
+      const fallbackStart: number = (effectivePage - 1) * pageSize;
+      pageSlice = candidates.slice(fallbackStart, fallbackStart + pageSize);
+      continue;
+    }
+    return {
       directory,
-      entry.fileName
-    );
-    if (record === null) continue;
-    items.push({
-      fileName: record.fileName,
-      mimeType: record.mimeType,
-      sizeBytes: record.sizeBytes,
-      updatedAt: formatLocalTime(Math.max(0, Math.trunc(record.mtimeMs))),
-    });
+      exists: true,
+      total: adjustedTotal,
+      page: Math.min(adjustedTotalPages, effectivePage),
+      pageSize,
+      totalPages: adjustedTotalPages,
+      items,
+    };
   }
-
-  return {
-    directory,
-    exists: true,
-    total,
-    page,
-    pageSize,
-    totalPages,
-    items,
-  };
 }
 
 /**

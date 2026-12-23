@@ -1,6 +1,7 @@
-import { readdirSync } from "node:fs";
 import { extname, join } from "node:path";
 import ts from "typescript";
+
+const TS_SOURCE_GLOB: Bun.Glob = new Bun.Glob("**/*.{ts,tsx}");
 
 /**
  * 解析仓库 `tsconfig.json` 生成只读类型检查所需的 `ts.CompilerOptions`（固定开启 `noEmit`）。
@@ -51,14 +52,12 @@ export function createTypeCheckProgram(projectRoot: string, rootFiles: readonly 
  * @returns 目录下全部 `.ts` 与 `.tsx` 文件路径列表
  */
 export function sourceFilesUnder(root: string): string[] {
-  const files: string[] = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const path: string = join(root, entry.name);
-    const ext: string = extname(entry.name);
-    if (entry.isDirectory()) files.push(...sourceFilesUnder(path));
-    else if (entry.isFile() && (ext === ".ts" || ext === ".tsx")) files.push(path);
-  }
-  return files;
+  return [...TS_SOURCE_GLOB.scanSync({
+    cwd: root,
+    absolute: true,
+    onlyFiles: true,
+    dot: true,
+  })];
 }
 
 /** 进程内按路径记下的最近一次解析结果，进程结束前不清理；调用方只读 AST。 */

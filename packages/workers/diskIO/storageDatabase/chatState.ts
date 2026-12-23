@@ -2,6 +2,7 @@
  * 受管群状态（`chat_states`）在共享 SQLite 事务缓冲中的写入、受管群数上限及唯一代理发送目标约束校验（Disk I/O Worker 侧）。
  */
 import {
+  knownChatStateIds,
   storagePendingBudgets,
   pendingChatStateWrites,
   storageFlushHold,
@@ -35,19 +36,55 @@ import {
 import { flushIfStorageFull } from "./flush";
 
 /**
- * 读取已提交群主键并叠加待提交变更，返回有效群 ID 集合。
+ * 返回已提交到 SQLite 的群主键集合（commit-only 缓存，首次访问按预编译语句懒加载）。
+ * @returns 已提交受管群 ID 集合。
+ */
+function committedChatStateIds(): Set<number> {
+  let committed: Set<number> | null = knownChatStateIds.current;
+  if (committed === null) {
+    const rows: readonly Pick<StoredChatStateRow, "chatId">[] =
+      readStoredChatStateIds(requireStorageDatabaseReader());
+    committed = new Set<number>();
+    for (const row of rows) committed.add(row.chatId);
+    knownChatStateIds.current = committed;
+  }
+  return committed;
+}
+
+/**
+ * 读取已提交群主键（复用 commit-only 缓存）并叠加待提交变更（含新增与 `data === null` 墓碑），返回有效群 ID 集合。
  * @returns 叠加未提交事务缓冲后的有效受管群 ID 集合。
  */
 function effectiveChatStateIds(): Set<number> {
-  const rows: readonly Pick<StoredChatStateRow, "chatId">[] =
-    readStoredChatStateIds(requireStorageDatabaseReader());
-  const chatIds: Set<number> = new Set();
-  for (const row of rows) chatIds.add(row.chatId);
+  const chatIds: Set<number> = new Set<number>(committedChatStateIds());
   for (const [chatId, pending] of pendingChatStateWrites) {
     if (pending.data === null) chatIds.delete(chatId);
     else chatIds.add(chatId);
   }
   return chatIds;
+}
+
+/**
+ * 结合 commit-only 缓存与待提交缓冲（含 `data === null` 墓碑）以 O(1)+O(pending) 计算写入 `chatId` 后的有效受管群数，
+ * 避免对每次非删除写入重建完整 `Set`。
+ * @param incomingChatId 本次待写入（`data !== null`）的目标群 ID。
+ * @returns 写入后的有效受管群总数。
+ */
+function effectiveManagedChatCountAfterUpsert(incomingChatId: number): number {
+  const committed: Set<number> = committedChatStateIds();
+  let count: number = committed.size;
+  let incomingAlreadyEffective: boolean = committed.has(incomingChatId);
+  for (const [chatId, pending] of pendingChatStateWrites) {
+    const inCommitted: boolean = committed.has(chatId);
+    if (pending.data === null) {
+      if (inCommitted) count -= 1;
+      if (chatId === incomingChatId) incomingAlreadyEffective = false;
+    } else {
+      if (!inCommitted) count += 1;
+      if (chatId === incomingChatId) incomingAlreadyEffective = true;
+    }
+  }
+  return incomingAlreadyEffective ? count : count + 1;
 }
 
 /**
@@ -67,10 +104,10 @@ function effectiveChatStateData(): Map<number, ChatState> {
 
 /**
  * 校验有效群总数不超过 STATE_MANAGED_CHAT_LIMIT。
- * @param effective 叠加未提交变更后的有效受管群 ID 集合。
+ * @param effectiveCount 叠加未提交变更后的有效受管群总数。
  */
-function assertManagedChatLimit(effective: ReadonlySet<number>): void {
-  if (effective.size > STATE_MANAGED_CHAT_LIMIT) {
+function assertManagedChatLimitCount(effectiveCount: number): void {
+  if (effectiveCount > STATE_MANAGED_CHAT_LIMIT) {
     throw new Error(
       `${IDENTITY_DATABASE_PATH}:chat_states must contain at most ` +
       `${STATE_MANAGED_CHAT_LIMIT} chats; delete chats that are no longer managed before adding another chat.`
@@ -81,7 +118,7 @@ function assertManagedChatLimit(effective: ReadonlySet<number>): void {
 /** 镜像重放结束时统一复核待提交群状态的群数上限与唯一代理目标约束。 */
 export function assertPendingChatStateInvariants(): void {
   if (pendingChatStateWrites.size === 0) return;
-  assertManagedChatLimit(effectiveChatStateIds());
+  assertManagedChatLimitCount(effectiveChatStateIds().size);
   let hasProxySend: boolean = false;
   for (const data of effectiveChatStateData().values()) {
     if (data.isProxySendEnabled !== true) continue;
@@ -115,10 +152,9 @@ export function handleChatStateWrite(
   if (current !== undefined && current.revision >= message.revision) return;
 
   if (!storageFlushHold.current) {
-    const effective: Set<number> = effectiveChatStateIds();
-    if (message.data === null) effective.delete(message.chatId);
-    else effective.add(message.chatId);
-    assertManagedChatLimit(effective);
+    if (message.data !== null) {
+      assertManagedChatLimitCount(effectiveManagedChatCountAfterUpsert(message.chatId));
+    }
     if (incoming?.isProxySendEnabled === true) {
       for (const [chatId, data] of effectiveChatStateData()) {
         if (chatId === message.chatId) continue;

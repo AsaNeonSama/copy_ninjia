@@ -13,6 +13,7 @@ import {
   assertStorageDatabaseIntegrity,
   assertStorageDatabaseJsonbStorage,
   assertStorageDatabaseStartupJsonbStorage,
+  isSameMigrationLineage,
   readStorageDatabaseSchemaMetadata,
 } from "../../../packages/database/interact/inspection";
 import { readStorageDatabaseMigrationJournal } from "../../../packages/database/interact/migration";
@@ -70,26 +71,6 @@ export interface AdPackBlacklistsDatabaseCounts {
   readonly migratedStickerPacks: number;
   /** 迁入 `ad_pack_blacklists` 的自定义表情包黑名单条数。 */
   readonly migratedEmojiPacks: number;
-}
-
-/**
- * 比较两段迁移谱系是否逐行一致（长度、每行 `createdAt` 与 `hash` 完全相等）。
- *
- * @param actual 实际读出的迁移日志条目列表。
- * @param expected 期望的迁移谱系条目列表。
- * @returns 两段谱系逐行相等时返回 true。
- */
-function isSameMigrationLineage(
-  actual: readonly StorageDatabaseMigrationJournalEntry[],
-  expected: readonly StorageDatabaseMigrationJournalEntry[]
-): boolean {
-  if (actual.length !== expected.length) return false;
-  for (let index: number = 0; index < expected.length; index++) {
-    const row: StorageDatabaseMigrationJournalEntry | undefined = actual[index];
-    const want: StorageDatabaseMigrationJournalEntry | undefined = expected[index];
-    if (row?.createdAt !== want?.createdAt || row?.hash !== want?.hash) return false;
-  }
-  return true;
 }
 
 /**

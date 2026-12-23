@@ -1,8 +1,8 @@
 /** owner: workers/aiChat。AI 闲聊 Worker 按群运行时缓存失效与测试重置聚合入口。 */
 
 import { anthropicClientCache } from "./anthropic";
-import { repliedBotImageBackfills, resetAiChatBotImageCache } from "./botImages";
-import { resetAiChatCompactionCache } from "./compaction";
+import { repliedBotImageBackfills } from "./botImages";
+import { compactionPendingCounts, resetAiChatCompactionCache } from "./compaction";
 import { geminiClientCache } from "./gemini";
 import { clearChatHeartbeatCache, resetAiChatHeartbeatCache } from "./heartbeat";
 import { resetAiChatIdentityCache } from "./identity";
@@ -44,7 +44,7 @@ import {
 } from "./worker";
 
 /**
- * 清理指定群的回复轮、聊天动作心跳与识图回填等待缓存。
+ * 清理指定群的回复轮、聊天动作心跳、识图回填等待与压缩挂起计数缓存。
  *
  * @param chatId 群聊 ID
  */
@@ -52,12 +52,13 @@ export function invalidateChatRuntimeCache(chatId: number): void {
   invalidateChatReplyCache(chatId);
   clearChatHeartbeatCache(chatId);
   repliedBotImageBackfills.delete(chatId);
+  compactionPendingCounts.delete(chatId);
 }
 
 /** 重置 `packages/cache/workers/aiChat/` 下全部子领域缓存（测试隔离用）。 */
-export function resetAiChatWorkerCache(): void {
+export function resetAiChatWorkerCacheForTest(): void {
   anthropicClientCache.current = null;
-  resetAiChatBotImageCache();
+  repliedBotImageBackfills.clear();
   resetAiChatCompactionCache();
   geminiClientCache.current = null;
   resetAiChatHeartbeatCache();

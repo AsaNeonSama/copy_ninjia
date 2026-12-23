@@ -67,14 +67,14 @@ const {
   startMiniAppServer,
   stopMiniAppServer,
 } = await import("../../packages/mini-app-api-server");
-const { issueMiniAppAuthSession } = await import(
+const {
+  issueMiniAppAuthSession,
+  revokeOtherMiniAppAuthSessions,
+} = await import(
   "../../packages/mini-app-api-server/auth/sessionLifecycle"
 );
 const { ensureMiniAppRuntimeSigningKeyPair } = await import(
   "../../packages/mini-app-api-server/auth/handshake"
-);
-const { revokeOtherMiniAppAuthSessions } = await import(
-  "../../packages/mini-app-api-server/auth/session"
 );
 const {
   buildMiniAppEnvelopeAad,

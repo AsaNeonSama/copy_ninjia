@@ -1,5 +1,5 @@
 /**
- * 引用类广告警告升级状态机的单记录类型与窗口态（纯归约见 packages/states/adReferenceWarning.ts，
+ * 引用类广告警告升级状态机的单记录类型与窗口态（纯归约见 packages/states/adDetect.ts，
  * 容器与代次推进见 packages/workers/antiRaid/adDetect/referencePolicy.ts）。
  */
 

@@ -194,7 +194,7 @@ export function commitApplyLockdown(chatId: number, dispatchLockdown: LockdownDi
       );
       if (isCurrent()) {
         logger.info("Anti-raid lockdown entered.", { chatId });
-        dispatchLockdown(chatId, { type: "applyResult", ok: true });
+        dispatchLockdown(chatId, { type: "applyResult", intentId, ok: true });
       }
     } catch (error: unknown) {
       logLockdownApiError(
@@ -202,7 +202,14 @@ export function commitApplyLockdown(chatId: number, dispatchLockdown: LockdownDi
         { chatId },
         error
       );
-      if (isCurrent()) dispatchLockdown(chatId, { type: "applyResult", ok: false, restoreIntentId: nextLockdownIntentId() });
+      if (isCurrent()) {
+        dispatchLockdown(chatId, {
+          type: "applyResult",
+          intentId,
+          ok: false,
+          restoreIntentId: nextLockdownIntentId(),
+        });
+      }
     }
   });
 }
@@ -219,24 +226,34 @@ export function commitApplyLockdown(chatId: number, dispatchLockdown: LockdownDi
  * @param originalPermissions 进入私密模式前保存的群组默认权限。
  * @param dispatchLockdown 私密模式状态机派发函数。
  */
-export function beginRestoreLockdown(chatId: number, originalPermissions: ChatPermissions, dispatchLockdown: LockdownDispatcher): void {
+export function beginRestoreLockdown(
+  chatId: number,
+  originalPermissions: Readonly<ChatPermissions>,
+  dispatchLockdown: LockdownDispatcher
+): void {
   const entry: LockdownEntry | undefined = lockdownEntries.get(chatId);
+  if (entry?.state.kind !== "restoring") return;
+  const intentId: number = entry.state.intentId;
+  const isCurrent = (): boolean =>
+    lockdownEntries.get(chatId) === entry &&
+    entry.state.kind === "restoring" &&
+    entry.state.intentId === intentId;
   runLockdownApiCall(chatId, async (): Promise<void> => {
-    if (entry === undefined || lockdownEntries.get(chatId) !== entry || entry.state.kind !== "restoring") return;
+    if (!isCurrent()) return;
     try {
       await restoreLockdownInvitePermission({
         chatId,
         originalPermissions,
         api: telegramApi,
       });
-      if (lockdownEntries.get(chatId) !== entry) return;
+      if (!isCurrent()) return;
       entry.restorePermanentFailures = 0;
       logger.info("Anti-raid lockdown lifted; invite permissions restored.", { chatId });
-      dispatchLockdown(chatId, { type: "restoreResult", ok: true });
+      dispatchLockdown(chatId, { type: "restoreResult", intentId, ok: true });
     } catch (error: unknown) {
-      if (lockdownEntries.get(chatId) !== entry) return;
+      if (!isCurrent()) return;
       if (isAbortError(error)) {
-        dispatchLockdown(chatId, { type: "restoreResult", ok: false });
+        dispatchLockdown(chatId, { type: "restoreResult", intentId, ok: false });
         return;
       }
       entry.restorePermanentFailures = isPermissionDenied(error) ? entry.restorePermanentFailures + 1 : 0;
@@ -250,7 +267,7 @@ export function beginRestoreLockdown(chatId: number, originalPermissions: ChatPe
           error
         );
       }
-      dispatchLockdown(chatId, { type: "restoreResult", ok: false });
+      dispatchLockdown(chatId, { type: "restoreResult", intentId, ok: false });
     }
   });
 }

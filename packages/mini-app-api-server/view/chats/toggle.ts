@@ -4,6 +4,7 @@ import {
   clearFloodControl,
   deactivateJoinGuardChat,
 } from "../../../antiRaid";
+import { miniAppProxySendChainHolder } from "../../../cache/main/miniApp";
 import {
   adDetectConfigReadiness,
   aiChatConfigReadiness,
@@ -19,6 +20,7 @@ import {
   getOrCreateChatState,
   persistChatState,
 } from "../../../infra/chatStateStorage";
+import { runSerialChain } from "../../../libs/serialChain";
 import { stopTranslation } from "../../../translate/state";
 import type { ChatToggleFeature } from "../../../types/chatState";
 import type { ConfigReadiness } from "../../../types/config";
@@ -163,8 +165,8 @@ function chatNotInitialized(feature: MiniAppFeatureKey): Readonly<MiniAppFeature
 }
 
 /**
- * 切换 `/send` 代发目标：开启时先关掉并落盘其它群的代发目标，再置位本群；为旧目标落盘期间本群
- * `/init` 被关闭时不再为本群落盘。
+ * 串行切换 `/send` 代发目标：开启时先逐一关掉并落盘其它群的代发目标，落盘完成后再复核本群 `/init` 状态并置位落盘，
+ * 避免旧目标持久化失败或并发切换产生双群 `isProxySendEnabled = true` 脏态。
  * @param chatId 目标群 ID。
  * @param enabled 目标布尔状态。
  * @returns 切换结果及最新群详细状态。
@@ -173,38 +175,50 @@ async function setProxySendTarget(
   chatId: number,
   enabled: boolean
 ): Promise<Readonly<MiniAppFeatureToggleResult>> {
-  if (enabled) {
-    const previousTargetChatIds: number[] = [];
-    let activeTargetChatId: number | undefined = getActiveProxySendTarget();
-    while (activeTargetChatId !== undefined && activeTargetChatId !== chatId) {
-      disableChatStateSwitch(activeTargetChatId, "isProxySendEnabled");
-      previousTargetChatIds.push(activeTargetChatId);
-      activeTargetChatId = getActiveProxySendTarget();
-    }
-    getOrCreateChatState(chatId).isProxySendEnabled = true;
-    for (const previousChatId of previousTargetChatIds) {
-      await persistChatState(previousChatId, "send finished");
-    }
-    if (getChatState(chatId).isInitEnabled !== true) return chatNotInitialized("proxySend");
-    await persistChatState(chatId, "send started");
-    return {
-      ok: true,
-      removedFromList: false,
-      feature: "proxySend",
-      message: "PROXY_SEND_ENABLED",
-      detail: await getManagedChatDetail(chatId),
-    };
-  }
+  return runSerialChain(
+    miniAppProxySendChainHolder,
+    async (): Promise<Readonly<MiniAppFeatureToggleResult>> => {
+      if (getChatState(chatId).isInitEnabled !== true) {
+        return chatNotInitialized("proxySend");
+      }
+      if (enabled) {
+        const disabledPreviousTargets: Set<number> = new Set<number>();
+        let activeTargetChatId: number | undefined = getActiveProxySendTarget();
+        while (
+          activeTargetChatId !== undefined &&
+          activeTargetChatId !== chatId &&
+          !disabledPreviousTargets.has(activeTargetChatId)
+        ) {
+          disabledPreviousTargets.add(activeTargetChatId);
+          disableChatStateSwitch(activeTargetChatId, "isProxySendEnabled");
+          await persistChatState(activeTargetChatId, "send finished");
+          activeTargetChatId = getActiveProxySendTarget();
+        }
+        if (getChatState(chatId).isInitEnabled !== true) {
+          return chatNotInitialized("proxySend");
+        }
+        getOrCreateChatState(chatId).isProxySendEnabled = true;
+        await persistChatState(chatId, "send started");
+        return {
+          ok: true,
+          removedFromList: false,
+          feature: "proxySend",
+          message: "PROXY_SEND_ENABLED",
+          detail: await getManagedChatDetail(chatId),
+        };
+      }
 
-  disableChatStateSwitch(chatId, "isProxySendEnabled");
-  await persistChatState(chatId, "send finished");
-  return {
-    ok: true,
-    removedFromList: false,
-    feature: "proxySend",
-    message: "PROXY_SEND_DISABLED",
-    detail: await getManagedChatDetail(chatId),
-  };
+      disableChatStateSwitch(chatId, "isProxySendEnabled");
+      await persistChatState(chatId, "send finished");
+      return {
+        ok: true,
+        removedFromList: false,
+        feature: "proxySend",
+        message: "PROXY_SEND_DISABLED",
+        detail: await getManagedChatDetail(chatId),
+      };
+    }
+  );
 }
 
 /**

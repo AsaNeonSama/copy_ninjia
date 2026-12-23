@@ -86,10 +86,15 @@ export function enqueueForwardedLogDropSummary(now: number = Date.now()): void {
  *
  * @param message 待转发给主线程落盘的 Worker 日志消息。
  * @param post 负责将转发日志批次发送到主线程的投递回调。
+ * @param precomputedBytes 可选的已统计 JSON UTF-8 字节数，省略时现场计算。
  */
-export function forwardWorkerLog(message: LogMessage, post: ForwardedLogSink): void {
+export function forwardWorkerLog(
+  message: LogMessage,
+  post: ForwardedLogSink,
+  precomputedBytes?: number
+): void {
   enqueueForwardedLogDropSummary();
-  const serializedBytes: number = jsonSerializedBytes(message);
+  const serializedBytes: number = precomputedBytes ?? jsonSerializedBytes(message);
   if (!forwardedLogQueue.enqueue(message, serializedBytes)) {
     const dropState: typeof forwardedLogDropState.current =
       forwardedLogDropState.current;

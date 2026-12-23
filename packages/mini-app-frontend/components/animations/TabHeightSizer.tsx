@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { Component } from "react";
 import type React from "react";
 import { MINI_APP_TAB_HEIGHT_TRANSITION } from "../../consts/animation";
 import { MINI_APP_TAB_HEIGHT_CLEANUP_MS } from "../../consts/miniApp/animation";
@@ -149,6 +149,17 @@ export interface SyncTabHeightTransitionEffectOptions {
 }
 
 /**
+ * 清除高度过渡的行内样式，恢复容器自适应高度。
+ * @param element 高度过渡容器。
+ */
+function clearTabHeightStyles(element: MeasurableBodyElement | null): void {
+  if (element?.style === undefined) return;
+  element.style.height = "";
+  element.style.overflow = "";
+  element.style.transition = "";
+}
+
+/**
  * 同步弹窗标签页切换或首次注水完成时的前后像素高度，写入基于 `MINI_APP_TAB_HEIGHT_TRANSITION` 的行内 `height` 过渡，
  * 并在 `MINI_APP_TAB_HEIGHT_CLEANUP_MS` 后清除行内 `height` / `overflow` / `transition` 与切入方向类名，恢复自适应高度及主绘制层驻留。
  *
@@ -205,26 +216,16 @@ export function syncTabHeightTransitionEffect({
     sizerEl.style.transition = MINI_APP_TAB_HEIGHT_TRANSITION;
     sizerEl.style.height = `${nextHeight}px`;
     const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
-      if (sizerEl.style !== undefined) {
-        sizerEl.style.height = "";
-        sizerEl.style.overflow = "";
-        sizerEl.style.transition = "";
-      }
+      clearTabHeightStyles(sizerEl);
       clearSlideDirection();
     }, MINI_APP_TAB_HEIGHT_CLEANUP_MS);
     return (): void => {
       clearTimeout(timer);
-      if (sizerEl.style !== undefined) {
-        sizerEl.style.height = "";
-        sizerEl.style.overflow = "";
-        sizerEl.style.transition = "";
-      }
+      clearTabHeightStyles(sizerEl);
     };
   }
-  if ((tabChanged || targetsHydrated) && sizerEl?.style !== undefined) {
-    sizerEl.style.height = "";
-    sizerEl.style.overflow = "";
-    sizerEl.style.transition = "";
+  if (tabChanged || targetsHydrated) {
+    clearTabHeightStyles(sizerEl);
   }
   if (tabChanged && (lastDirectionRef?.current ?? "") !== "") {
     const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
@@ -237,108 +238,97 @@ export function syncTabHeightTransitionEffect({
   return undefined;
 }
 
-/**
- * 弹窗子页签高度过渡容器：切换标签页或首次注水完成时测量前后像素高度，写入基于 `MINI_APP_TAB_HEIGHT_TRANSITION` 的行内 `height` 过渡与方向切入类名，
- * 并在 `MINI_APP_TAB_HEIGHT_CLEANUP_MS` 到期后清除行内样式与方向类名，恢复自适应高度和主绘制层驻留。
- *
- * @param props 高度过渡容器属性
- * @returns React 节点
- */
-export function TabHeightSizer({
-  activeTab,
-  hasTargets,
-  sizerRef,
-  paneRef,
-  lastHeightRef,
-  prevTabRef,
-  prevHadTargetsRef,
-  isClosing = false,
-  children,
-}: TabHeightSizerProps): React.JSX.Element {
-  const lastDirectionRef: React.RefObject<string> = useRef<string>("");
-  const prevClosingRef: React.RefObject<boolean> = useRef<boolean>(isClosing);
-  if (prevClosingRef.current && !isClosing) {
-    lastDirectionRef.current = "";
-    prevTabRef.current = activeTab;
-    prevHadTargetsRef.current = hasTargets;
-    lastHeightRef.current = 0;
-    if (sizerRef.current?.style !== undefined) {
-      sizerRef.current.style.height = "";
-      sizerRef.current.style.overflow = "";
-      sizerRef.current.style.transition = "";
-    }
-  }
-  prevClosingRef.current = isClosing;
-  if (activeTab === null) {
-    lastDirectionRef.current = "";
-  } else if (prevTabRef.current !== null && prevTabRef.current !== activeTab) {
-    const inFlightSizerHeight: number =
-      (sizerRef.current?.style?.height ?? "") !== ""
-        ? readElementBodyHeight(sizerRef.current)
-        : 0;
-    const livePrevHeight: number =
-      inFlightSizerHeight > 0
-        ? inFlightSizerHeight
-        : readElementBodyHeight(paneRef.current);
-    if (livePrevHeight > 0) {
-      lastHeightRef.current = livePrevHeight;
-    }
-    lastDirectionRef.current = resolveTabSlideDirectionClass(
-      prevTabRef.current,
-      activeTab
-    );
-  }
-  const directionClass: string = lastDirectionRef.current;
-  const setSizerNode: (el: MeasurableBodyElement | null) => void =
-    useCallback(
-      (el: MeasurableBodyElement | null): void => {
-        sizerRef.current = el;
-      },
-      [sizerRef]
-    );
-  const setPaneNode: (el: MeasurableBodyElement | null) => void =
-    useCallback(
-      (el: MeasurableBodyElement | null): void => {
-        paneRef.current = el;
-        const measured: number = readElementBodyHeight(el);
-        if (measured > 0 && lastHeightRef.current === 0) {
-          lastHeightRef.current = measured;
-        }
-      },
-      [lastHeightRef, paneRef]
-    );
+/** 在 React 提交 DOM 前采样当前高度，提交后启动过渡并清理上一次过渡。 */
+class TabHeightTransition extends Component<TabHeightSizerProps, object, number> {
+  private readonly lastDirectionRef: { current: string } = { current: "" };
+  private cleanup: (() => void) | undefined;
 
-  useEffect(
-    (): (() => void) | undefined =>
-      syncTabHeightTransitionEffect({
-        activeTab,
-        hasTargets,
-        sizerRef,
-        paneRef,
-        lastHeightRef,
-        prevTabRef,
-        prevHadTargetsRef,
-        lastDirectionRef,
-      }),
-    [
-      activeTab,
-      hasTargets,
-      lastHeightRef,
-      paneRef,
-      prevHadTargetsRef,
-      prevTabRef,
-      sizerRef,
-    ]
-  );
+  private readonly setSizerNode = (element: MeasurableBodyElement | null): void => {
+    this.props.sizerRef.current = element;
+  };
 
-  return (
-    <div ref={setSizerNode} className="chat-targets-body-sizer">
-      <div
-        ref={setPaneNode}
-        className={`chat-targets-tab-pane ${directionClass}`.trim()}
-      >
-        {children}
+  private readonly setPaneNode = (element: MeasurableBodyElement | null): void => {
+    this.props.paneRef.current = element;
+  };
+
+  /** 挂载后测量首个面板并记录初始高度。 */
+  public override componentDidMount(): void {
+    this.syncTransition();
+  }
+
+  /**
+   * 切换页签时在 DOM 提交前读取当前可见高度，优先取在途过渡容器的高度。
+   * @param previous 上一次已提交的属性。
+   * @returns 可见高度，未切换或无法测量时返回 0。
+   */
+  public override getSnapshotBeforeUpdate(previous: TabHeightSizerProps): number {
+    const { activeTab, sizerRef, paneRef }: TabHeightSizerProps = this.props;
+    if (previous.activeTab === null || activeTab === null || previous.activeTab === activeTab) return 0;
+    const sizer: MeasurableBodyElement | null = sizerRef.current;
+    const inFlightHeight: number = (sizer?.style?.height ?? "") === "" ? 0 : readElementBodyHeight(sizer);
+    return inFlightHeight > 0 ? inFlightHeight : readElementBodyHeight(paneRef.current);
+  }
+
+  /**
+   * DOM 提交后执行页签或数据加载过渡，重开弹窗时先复位过渡状态。
+   * @param previous 上一次已提交的属性。
+   * @param _state React 传入的上一份组件状态。
+   * @param previousHeight 提交前测得的可见高度。
+   */
+  public override componentDidUpdate(previous: TabHeightSizerProps, _state: object, previousHeight: number): void {
+    const { activeTab, hasTargets, isClosing, sizerRef, lastHeightRef, prevTabRef, prevHadTargetsRef }: TabHeightSizerProps =
+      this.props;
+    const reopened: boolean = previous.isClosing === true && isClosing !== true;
+    if (!reopened && previous.activeTab === activeTab && previous.hasTargets === hasTargets) return;
+    if (reopened) {
+      clearTabHeightStyles(sizerRef.current);
+      prevTabRef.current = activeTab;
+      prevHadTargetsRef.current = hasTargets;
+      lastHeightRef.current = 0;
+    } else if (previousHeight > 0) {
+      lastHeightRef.current = previousHeight;
+    }
+    this.syncTransition();
+  }
+
+  /** 卸载时结束在途过渡并取消清理定时器。 */
+  public override componentWillUnmount(): void {
+    this.cleanup?.();
+  }
+
+  /** 结束上一段过渡，应用当前方向类并同步提交后的高度。 */
+  private syncTransition(): void {
+    this.cleanup?.();
+    const { activeTab, paneRef, prevTabRef }: TabHeightSizerProps = this.props;
+    const direction: string = resolveTabSlideDirectionClass(prevTabRef.current, activeTab);
+    this.lastDirectionRef.current = direction;
+    paneRef.current?.setAttribute?.("class", `chat-targets-tab-pane ${direction}`.trim());
+    this.cleanup = syncTabHeightTransitionEffect({
+      ...this.props,
+      lastDirectionRef: this.lastDirectionRef,
+    });
+  }
+
+  /**
+   * 渲染外层高度容器与内层页签内容。
+   * @returns 容器节点。
+   */
+  public override render(): React.JSX.Element {
+    return (
+      <div ref={this.setSizerNode} className="chat-targets-body-sizer">
+        <div ref={this.setPaneNode} className="chat-targets-tab-pane">
+          {this.props.children}
+        </div>
       </div>
-    </div>
-  );
+    );
+  }
+}
+
+/**
+ * 弹窗标签页高度过渡容器。
+ * @param props 高度过渡容器属性。
+ * @returns React 节点。
+ */
+export function TabHeightSizer(props: TabHeightSizerProps): React.JSX.Element {
+  return <TabHeightTransition {...props} />;
 }

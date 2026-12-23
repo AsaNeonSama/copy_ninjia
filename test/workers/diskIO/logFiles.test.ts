@@ -248,14 +248,14 @@ describe("diskIO/logFiles 启动恢复", () => {
     expect(await Bun.file(todayPath).text()).toBe("{}");
 
     // 退避到期后才重试；接管成功即清掉退避标记。
-    loggerReopenState.retryAt = Date.now() - 1;
+    loggerReopenState.retryAt = performance.now() - 1;
     flushBuffer.entries.push({ day: today, text: serializeDayFileEntry("c", { level: "error", message: "recovered" }) });
     expect(await flushLogBuffer()).toBeTrue();
     expect(loggerReopenState.retryAt).toBe(0);
     expect(Object.keys(JSON.parse(await Bun.file(todayPath).text()) as Record<string, unknown>)).toEqual(["c"]);
   });
 
-  test("系统时钟回拨超过退避窗口时视为窗口已结束，下一批立即重开日文件", async () => {
+  test("退避时钟回拨超过退避窗口时视为窗口已结束，下一批立即重开日文件", async () => {
     const today: string = getDateKey();
     const todayPath: string = join(LOGS_DIR, `${today}.json`);
     await Bun.write(todayPath, "[]");
@@ -264,7 +264,7 @@ describe("diskIO/logFiles 启动恢复", () => {
     const retryAt: number = loggerReopenState.retryAt;
     await Bun.write(todayPath, "{}");
 
-    const clock = spyOn(Date, "now").mockReturnValue(retryAt - LOG_REOPEN_RETRY_MS - 1);
+    const clock = spyOn(performance, "now").mockReturnValue(retryAt - LOG_REOPEN_RETRY_MS - 1);
     try {
       flushBuffer.entries.push({ day: today, text: serializeDayFileEntry("b", { level: "error", message: "recovered" }) });
       expect(await flushLogBuffer()).toBeTrue();

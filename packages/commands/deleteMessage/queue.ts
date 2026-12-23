@@ -130,7 +130,7 @@ export function drainTargetMessageDeletions(timeoutMs: number): Promise<FlushRes
 }
 
 /** 测试隔离：清空队列并重建取消上下文；消费循环仍在跑时拒绝复位。 */
-export function resetTargetMessageDeletionQueue(): void {
+export function resetTargetMessageDeletionQueueForTest(): void {
   if (deleteMessageQueueRuntime.running) {
     throw new Error("Cannot reset the target message deletion queue while it is consuming.");
   }

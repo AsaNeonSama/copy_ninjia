@@ -1,229 +1,79 @@
-import { getTimeZone } from "../../../packages/config/time";
-import { diskIOStub } from "../../helpers/diskIOMock";
-import { ATMOSPHERE_TEXTS } from "../../../packages/consts/atmosphere";
-import { beforeEach, describe, expect, mock, test } from "bun:test";
-import { loggerStub } from "../../helpers/loggerMock";
-import type { AdDetectedEvent } from "../../../packages/types/antiRaid";
-import type { RemoveBlockedMembersParams } from "../../../packages/types/blocklist";
-import type { AdDetectPunishment, BotConfig } from "../../../packages/types/config";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
+import { MINUTE_MS } from "../../packages/consts/time";
+import { formatDurationCn } from "../../packages/libs/durationToken";
 import type {
   BanChatMemberOutcome,
-  KickChatMemberOutcome,
   MuteChatMemberOutcome,
-} from "../../../packages/infra/telegram";
-import { formatDurationCn } from "../../../packages/libs/durationToken";
-import { MINUTE_MS } from "../../../packages/consts/time";
+} from "../../packages/infra/telegram";
+import type { AdDetectedEvent } from "../../packages/types/antiRaid";
+import type { RemoveBlockedMembersParams } from "../../packages/types/blocklist";
+import type { AdDetectPunishment } from "../../packages/types/config";
 import {
-  DEFAULT_WHITELIST_PERMISSIONS,
-  SUPER_ADMIN_WHITELIST_PERMISSIONS,
-  TEMPORARY_AD_BYPASS_PERMISSIONS,
-} from "../../../packages/consts/whitelist";
-import type { WhitelistPermissions } from "../../../packages/types/identityPolicy";
-import { botPermissions } from "../../helpers/botPermissions";
-import { isManagedAdminChat } from "../../../packages/infra/blocklist/sweepEligibility";
-import type { ChatState } from "../../../packages/types/chatState";
-import { longestTemplatePart } from "../../helpers/templateText";
-import { identityFieldView } from "../../helpers/identityCacheView";
-import type { IdentityFieldView } from "../../helpers/identityCacheView";
+  AD_DETECT_NOTICE_MESSAGE_ID,
+  installAdDetectMainHarness,
+} from "../helpers/adDetectMainHarness";
+import type {
+  AdDetectMainHarness,
+  AdDetectSendMessageMockParams as SendMessageMockParams,
+} from "../helpers/adDetectMainHarness";
+import { botPermissions } from "../helpers/botPermissions";
+import { longestTemplatePart } from "../helpers/templateText";
 
-const whitelistField: IdentityFieldView<"whitelist"> = identityFieldView("whitelist");
-const blocklistField: IdentityFieldView<"blocklist"> = identityFieldView("blocklist");
-const temporaryAdBypassField: IdentityFieldView<"temporaryAdBypass"> = identityFieldView("temporaryAdBypass");
-const chatStates = new Map<number, Record<string, unknown>>();
-const activeVerificationSnapshots = new Map<string, unknown>();
-const dispatched: RemoveBlockedMembersParams[][] = [];
-const errorLogs: unknown[][] = [];
-const blockedIds = new Set<number>();
-const temporaryAdBypassIds = new Set<number>();
-const blockUser = mock((userId: number): boolean => blockedIds.has(userId) ? false : (blockedIds.add(userId), true));
-const confirmBlocklistPersisted = mock(async (): Promise<boolean> => true);
-const isUserBlocked = mock((userId: number): boolean => blockedIds.has(userId));
-const diskMessages: unknown[] = [];
-const postDiskIO = mock((message: unknown): boolean => (diskMessages.push(message), true));
-async function dispatchBlockedRemovalsStub(
-  removals: readonly RemoveBlockedMembersParams[]
-): Promise<ReadonlySet<number>> {
-  dispatched.push([...removals]);
-  return new Set(removals.map((params: RemoveBlockedMembersParams): number => params.removalId));
-}
-const dispatchBlockedRemovals = mock(dispatchBlockedRemovalsStub);
-let removalCounter: number = 0;
-const resweepRequests: number[] = [];
-const requestBlocklistResweep = mock((chatId: number): void => { resweepRequests.push(chatId); });
-const trackBlockedRemoval = mock((params: Omit<RemoveBlockedMembersParams, "removalId">): RemoveBlockedMembersParams => ({
-  ...params,
-  removalId: ++removalCounter,
-}));
-/** 播报消息 id；真实 sendMessage 会把它同步交给 onSent，再作为返回值交出去。 */
-const NOTICE_MESSAGE_ID: number = 555;
-interface SendMessageMockParams {
-  readonly chatId: number;
-  readonly text: string;
-  readonly onSent?: (messageId: number) => void;
-}
-/**
- * 复刻真实 sendMessage 的 onSent 契约：远端收下的同步时点先回调 onSent，
- * 之后才把 id 作为返回值交出；停机 abort 吃掉返回值、不吃这次回调，
- * 删除 owner 挂在 onSent 上（见 infra/telegram/actions/core.ts）。
- */
-const sendMessage = mock(async (params: SendMessageMockParams): Promise<number | undefined> => {
-  params.onSent?.(NOTICE_MESSAGE_ID);
-  return NOTICE_MESSAGE_ID;
-});
-const deleteMessageAfter = mock((..._args: unknown[]): void => {});
-const deleteMessages = mock(async (..._args: unknown[]): Promise<boolean> => true);
-const releasedDedupKeys: { readonly chatId: number; readonly senderId: number }[] = [];
-const clearTemporaryAdBypassActivity = mock((_id: number): boolean => true);
-const muteChatMemberWithOutcome = mock(async (..._args: unknown[]): Promise<MuteChatMemberOutcome> => "muted");
-const muteChatMemberPermanentlyWithOutcome = mock(async (..._args: unknown[]): Promise<MuteChatMemberOutcome> => "muted");
-const kickChatMemberWithOutcome = mock(async (..._args: unknown[]): Promise<KickChatMemberOutcome> => "kicked");
-const banChatMemberWithOutcome = mock(async (..._args: unknown[]): Promise<BanChatMemberOutcome> => "banned");
-const probeChatMembership = mock(async (..._args: unknown[]): Promise<boolean | undefined> => true);
-/** 置真时身份策略预热会真的去读 Disk I/O；读取替身一律拒绝，模拟冷读失败。 */
-let diskIOInitialized: boolean = false;
-mock.module("../../../packages/infra/logger", () => ({
-  logger: loggerStub({ error(...args: unknown[]): void { errorLogs.push(args); } }),
-}));
-mock.module("../../../packages/config/bot", () => ({
-  SUPER_ADMIN_USER_ID: 1,
-  getBotConfig: (): BotConfig => ({
-    timeZone: getTimeZone(),
-    atmosphere: "mesugaki",
-    logLevel: "operation",
-    botToken: "telegram-token",
-    superAdminUserId: 1,
-  }),
-}));
-// 1 是超级管理员：SQLite 没有其白名单记录，但由 packages/infra/identityPolicy/whitelist.ts
-// 的读取边界直接算进白名单边界并持有全部权限，这里的 mock 照实模拟那层结论。
-mock.module("../../../packages/infra/identityPolicy/whitelist", () => ({
-  getEffectiveWhitelistPermissions: (id: number): Readonly<WhitelistPermissions> | undefined => {
-    if (id === 1) return SUPER_ADMIN_WHITELIST_PERMISSIONS;
-    if (id === 100 || id === -200) return DEFAULT_WHITELIST_PERMISSIONS;
-    if (id === 101) return { ...DEFAULT_WHITELIST_PERMISSIONS, isCanBypassAdDetection: false };
-    if (temporaryAdBypassIds.has(id)) return TEMPORARY_AD_BYPASS_PERMISSIONS;
-    return undefined;
-  },
-  hasPermanentWhitelistPermission: (id: number, key: string): boolean =>
-    id === 1 ||
-    ((id === 100 || id === -200) && key === "isCanBypassFloodControl"),
-  hasWhitelistPermission: (id: number, key: string): boolean =>
-    id === 1 ||
-    ((id === 100 || id === -200 || temporaryAdBypassIds.has(id)) &&
-      key === "isCanBypassAdDetection"),
-  isWhitelisted: (id: number): boolean =>
-    id === 1 || id === 100 || id === 101 || id === -200,
-  readEffectiveWhitelistOrBlocked: (id: number): "allowed" | "blocked" | "none" => {
-    if (
-      id === 1 ||
-      id === 100 ||
-      id === 101 ||
-      id === -200 ||
-      temporaryAdBypassIds.has(id)
-    ) {
-      return "allowed";
-    }
-    return isUserBlocked(id) ? "blocked" : "none";
-  },
-}));
-// 播报经统一的临时提示边界（infra/telegram/temporaryMessage.ts）发出，它直接依赖这两个子模块。
-const realMessages = await import("../../../packages/infra/telegram/actions/messages");
-const realMessageLifecycle = await import("../../../packages/infra/telegram/actions/messageLifecycle");
-mock.module("../../../packages/infra/telegram/actions/messages", () => ({ ...realMessages, sendMessage }));
-mock.module("../../../packages/infra/telegram/actions/messageLifecycle", () => ({
-  ...realMessageLifecycle,
+const NOTICE_MESSAGE_ID: number = AD_DETECT_NOTICE_MESSAGE_ID;
+const harness: AdDetectMainHarness = await installAdDetectMainHarness({ mockVerificationMirror: true });
+const {
+  whitelistField,
+  blocklistField,
+  temporaryAdBypassField,
+  chatStates,
+  dispatched,
+  errorLogs,
+  blockedIds,
+  temporaryAdBypassIds,
+  blockUser,
+  confirmBlocklistPersisted,
+  diskMessages,
+  postDiskIODiagnostic: postDiskIO,
+  dispatchBlockedRemovals,
+  resweepRequests,
+  trackBlockedRemoval,
+  sendMessage,
   deleteMessageAfter,
-  deleteMessages,
-}));
-// 本群处罚（adPunishment.ts）经 infra/telegram 发出禁言、移出与封禁请求。
-mock.module("../../../packages/infra/telegram", () => ({
+  releasedDedupKeys,
+  clearTemporaryAdBypassActivity,
   muteChatMemberWithOutcome,
   muteChatMemberPermanentlyWithOutcome,
   kickChatMemberWithOutcome,
   banChatMemberWithOutcome,
   probeChatMembership,
-}));
-mock.module("../../../packages/infra/blocklist/membership", () => ({
-  blockUser,
-  confirmBlocklistPersisted,
-  isUserBlocked,
-  // 与生产同一受管判据（isManagedAdminChat），只把数据源换成本文件的群状态表。
-  managedAdminChatIds: (chatId: number, isAdminHere: boolean): number[] => {
-    const chatIds: number[] = isAdminHere ? [chatId] : [];
-    for (const [otherChatId, state] of chatStates) {
-      if (otherChatId !== chatId && isManagedAdminChat(state as unknown as ChatState)) chatIds.push(otherChatId);
-    }
-    return chatIds;
-  },
-}));
-mock.module("../../../packages/infra/identityPolicy/temporaryAdBypass", () => ({
-  clearTemporaryAdBypassActivity,
-  clearTemporaryAdBypassActivityOrThrow: (id: number): void => {
-    if (!clearTemporaryAdBypassActivity(id)) throw new Error(`Temporary ad bypass reset for identity ${id} was rejected.`);
-  },
-  hasActiveTemporaryAdBypassAt: (id: number): boolean => temporaryAdBypassIds.has(id),
-  storedTemporaryAdBypassActivities: (): ReadonlyMap<number, never> => new Map<number, never>(),
-  currentTemporaryAdBypassActivity: (): null => null,
-}));
-mock.module("../../../packages/infra/blocklist/outbox", () => ({
-  trackBlockedRemoval,
-}));
-mock.module("../../../packages/infra/blocklist/sweep", () => ({ requestBlocklistResweep }));
-mock.module("../../../packages/cache/main/antiRaid/verificationMirror", () => ({
-  activeVerificationSnapshots,
-  isActiveVerificationUser: (chatId: number, userId: number): boolean => activeVerificationSnapshots.has(`${chatId}:${userId}`),
-}));
-mock.module("../../../packages/infra/diskIO", () => (diskIOStub({
-  isDiskIOInitialized: (): boolean => diskIOInitialized,
-  postDiskIODiagnostic: postDiskIO,
-})));
-mock.module("../../../packages/infra/chatStateStorage", () => ({
-  getChatStateCache: () => chatStates,
-  getChatState: (chatId: number) => chatStates.get(chatId) ?? {},
-}));
+} = harness;
 
-mock.module("../../../packages/infra/botAdmin", () => ({
-  botCanDeleteMessagesIn: (chatId: number): boolean | undefined => {
-    const permissions: unknown = chatStates.get(chatId)?.botPermissions;
-    if (typeof permissions !== "object" || permissions === null) return undefined;
-    return "canDeleteMessages" in permissions && typeof permissions.canDeleteMessages === "boolean"
-      ? permissions.canDeleteMessages
-      : undefined;
-  },
-  botCanRestrictMembersIn: (chatId: number): boolean | undefined => {
-    const permissions: unknown = chatStates.get(chatId)?.botPermissions;
-    if (typeof permissions !== "object" || permissions === null) return undefined;
-    return "canRestrictMembers" in permissions && typeof permissions.canRestrictMembers === "boolean"
-      ? permissions.canRestrictMembers
-      : undefined;
-  },
-}));
 const {
   drainAdDisposals,
   formatAdNotice,
   handleAdDetected,
   handleAdVerdictTrue,
-} =
-  await import("../../../packages/antiRaid/adDetect");
+} = await import("../../packages/antiRaid/adDetect");
 // 处置投递经 cache/main/blocklist.ts 的执行 owner holder（生产由 initAntiRaid 安装）。
-const { blockedMemberRemoverHolder } = await import("../../../packages/cache/main/blocklist");
+const { blockedMemberRemoverHolder } = await import("../../packages/cache/main/blocklist");
 blockedMemberRemoverHolder.current = dispatchBlockedRemovals;
-const { COMMAND_MESSAGE_AUTO_DELETE_MS } = await import("../../../packages/consts/commands");
+const { COMMAND_MESSAGE_AUTO_DELETE_MS } = await import("../../packages/consts/commands");
 const {
   adDetectDedupReleaserHolder,
   inFlightAdDisposals,
-} = await import("../../../packages/cache/main/antiRaid/adDisposal");
+} = await import("../../packages/cache/main/antiRaid/adDisposal");
 adDetectDedupReleaserHolder.current = (chatId: number, senderId: number): void => {
   releasedDedupKeys.push({ chatId, senderId });
 };
-const { blocklistIdentityMutationQueues } = await import("../../../packages/cache/main/blocklist");
-const { blocklistIdentityMutationRunner } = await import("../../../packages/cache/main/blocklist");
-const { runProtectedIdentityMutation } = await import("../../../packages/infra/identityPolicy/coordination");
-const { inlineResultSources } = await import("../../../packages/cache/main/inlineResultSources");
-const { resetSelfSentTracker } = await import("../../../packages/cache/perThread/selfSentTracker");
-const { defaultAdDetectConfigCache } = await import("../../../packages/cache/perThread/config");
-const { chatIsSupergroupById } = await import("../../../packages/cache/main/antiRaid/chatKind");
-const { MUTE_DISPATCH_MIN_REMAINING_MS } = await import("../../../packages/consts/commands");
+const { blocklistIdentityMutationQueues } = await import("../../packages/cache/main/blocklist");
+const { blocklistIdentityMutationRunner } = await import("../../packages/cache/main/blocklist");
+const { runProtectedIdentityMutation } = await import("../../packages/infra/identityPolicy/coordination");
+const { inlineResultSources } = await import("../../packages/cache/main/inlineResultSources");
+const { resetSelfSentTracker } = await import("../../packages/cache/perThread/selfSentTracker");
+const { defaultAdDetectConfigCache } = await import("../../packages/cache/perThread/config");
+const { chatIsSupergroupById } = await import("../../packages/cache/main/antiRaid/chatKind");
+const { MUTE_DISPATCH_MIN_REMAINING_MS } = await import("../../packages/consts/commands");
 /** 测试预载的广告检测配置（config_example 副本）；各用例只替换 punishment。 */
 const preloadedAdDetectConfig = defaultAdDetectConfigCache.current;
 /** 夹具：移出并写入永久黑名单的处罚设置；未单独设置处罚的用例都按它处置。 */
@@ -263,69 +113,22 @@ function detected(overrides: Partial<AdDetectedEvent> = {}): AdDetectedEvent {
 }
 
 beforeEach(() => {
-  chatStates.clear();
   chatStates.set(-1001, {
     isAdDetectEnabled: true,
     isInitEnabled: true,
     botPermissions: botPermissions({ canRestrictMembers: true, canDeleteMessages: true }),
   });
-  activeVerificationSnapshots.clear();
-  dispatched.length = 0;
-  errorLogs.length = 0;
-  releasedDedupKeys.length = 0;
-  removalCounter = 0;
-  resweepRequests.length = 0;
-  requestBlocklistResweep.mockClear();
-  trackBlockedRemoval.mockClear();
-  trackBlockedRemoval.mockImplementation((params: Omit<RemoveBlockedMembersParams, "removalId">): RemoveBlockedMembersParams => ({
-    ...params,
-    removalId: ++removalCounter,
-  }));
-  blockedIds.clear();
-  temporaryAdBypassIds.clear();
-  blocklistField.clear();
-  whitelistField.clear();
-  temporaryAdBypassField.clear();
   for (const id of [7, -300, -1005]) {
     blocklistField.set(id, null);
     whitelistField.set(id, null);
     temporaryAdBypassField.set(id, null);
   }
-  blockUser.mockClear();
-  clearTemporaryAdBypassActivity.mockClear();
-  isUserBlocked.mockClear();
-  confirmBlocklistPersisted.mockReset();
-  confirmBlocklistPersisted.mockImplementation(async (): Promise<boolean> => true);
-  dispatchBlockedRemovals.mockReset();
-  dispatchBlockedRemovals.mockImplementation(dispatchBlockedRemovalsStub);
   inFlightAdDisposals.clear();
   blocklistIdentityMutationQueues.clear();
-  sendMessage.mockClear();
-  sendMessage.mockImplementation(async (params: SendMessageMockParams): Promise<number | undefined> => {
-    params.onSent?.(NOTICE_MESSAGE_ID);
-    return NOTICE_MESSAGE_ID;
-  });
-  deleteMessageAfter.mockClear();
-  deleteMessages.mockReset();
-  deleteMessages.mockImplementation(async (): Promise<boolean> => true);
-  diskMessages.length = 0;
-  postDiskIO.mockClear();
-  postDiskIO.mockImplementation((message: unknown): boolean => (diskMessages.push(message), true));
   resetSelfSentTracker();
   inlineResultSources.clear();
-  diskIOInitialized = false;
   usePunishment(GLOBAL_BLOCK_PUNISHMENT);
   chatIsSupergroupById.clear();
-  muteChatMemberWithOutcome.mockReset();
-  muteChatMemberWithOutcome.mockImplementation(async (): Promise<MuteChatMemberOutcome> => "muted");
-  muteChatMemberPermanentlyWithOutcome.mockReset();
-  muteChatMemberPermanentlyWithOutcome.mockImplementation(async (): Promise<MuteChatMemberOutcome> => "muted");
-  kickChatMemberWithOutcome.mockReset();
-  kickChatMemberWithOutcome.mockImplementation(async (): Promise<KickChatMemberOutcome> => "kicked");
-  banChatMemberWithOutcome.mockReset();
-  banChatMemberWithOutcome.mockImplementation(async (): Promise<BanChatMemberOutcome> => "banned");
-  probeChatMembership.mockReset();
-  probeChatMembership.mockImplementation(async (): Promise<boolean | undefined> => true);
 });
 
 describe("按 ad_detect.json 的处罚设置处置", () => {
@@ -623,7 +426,7 @@ describe("广告判定命中后的处置", () => {
     blocklistField.delete(7);
     whitelistField.delete(7);
     temporaryAdBypassField.delete(7);
-    diskIOInitialized = true;
+    harness.setDiskIOInitialized(true);
 
     handleAdDetected(detected());
     await drainAdDisposals(5_000);
@@ -648,7 +451,7 @@ describe("广告判定命中后的处置", () => {
     blocklistField.delete(7);
     whitelistField.delete(7);
     temporaryAdBypassField.delete(7);
-    diskIOInitialized = true;
+    harness.setDiskIOInitialized(true);
 
     gate.resolve();
     await blocker;
@@ -751,7 +554,7 @@ describe("广告判定命中后的处置", () => {
     trackBlockedRemoval.mockImplementation(
       (params: Omit<RemoveBlockedMembersParams, "removalId">): RemoveBlockedMembersParams => {
         if (params.chatId === -1002) throw new Error("Blocklist removal outbox reached its capacity.");
-        return { ...params, removalId: ++removalCounter };
+        return { ...params, removalId: harness.nextRemovalId() };
       }
     );
 
@@ -834,7 +637,7 @@ describe("广告判定命中后的处置", () => {
     expect(notice).toContain("2 个群没封动");
   });
 
-  test("回归用例：播报不断言删消息——删除与处罚并行执行，机器人也可能没有 can_delete_messages", () => {
+  test("播报不断言删消息——删除与处罚并行执行，机器人也可能没有 can_delete_messages", () => {
     // 播报只说确证得了的两件事：记进名单、封了几个群；不断言删消息。
     for (const enforcedChats of [0, 2]) {
       const notice: string = formatAdNotice({

@@ -4,7 +4,6 @@
  */
 
 import {
-  cachedReplyGeneration,
   isCachedReplyGenerationCurrent,
   replyGenerations,
   replyAbortControllers,
@@ -82,8 +81,8 @@ export function trackReplyGenerationTask(
         replyAbortControllers.delete(generation);
       }
     }
-  }).catch((): void => {
-    // 任务拒绝由创建方自行处理，此处仅观测结算时机。
+  }).catch((error: unknown): void => {
+    logger.error("Tracked AI reply generation task rejected unexpectedly:", { chatId, generation }, error);
   });
 }
 
@@ -114,7 +113,11 @@ export async function quiesceAiChatReplies(): Promise<void> {
  * @returns 在途任务排空或等待超时后 resolve 的 Promise
  */
 export function invalidateChatReplies(chatId: number): Promise<void> {
-  const generation: number = cachedReplyGeneration(chatId);
+  const generation: number | undefined = replyGenerations.get(chatId);
+  if (generation === undefined) {
+    invalidateChatRuntimeCache(chatId);
+    return Promise.resolve();
+  }
   replyAbortControllers.get(generation)?.abort(
     new DOMException("AI chat generation invalidated.", "AbortError")
   );

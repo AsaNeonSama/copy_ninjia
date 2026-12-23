@@ -271,12 +271,12 @@ test("连续调用在发送挂起时也严格遵守单轮动作硬顶", async ()
 });
 
 test("错字补发先预占额度并判重，只在原消息真实发送完成后执行", async () => {
-  const random = spyOn(Math, "random").mockReturnValue(0);
   const pending = Promise.withResolvers<TelegramSendResult | undefined>();
   sendMessage.mockImplementationOnce(() => pending.promise);
   const ctx = context();
   ctx.roundHasTypo = true;
   const toolset = await createReplyToolset(ctx);
+  const random = spyOn(Math, "random").mockReturnValue(0);
   try {
     const accepted = JSON.parse(toolset.execute("send_message", '{"text":"天气","typo_original_char":"气","typo_replacement_char":"汽"}'));
     expect(accepted.actions_used).toBe(2);
@@ -419,11 +419,6 @@ test("语音回执当场交回；前台窗口到点时链收回录音继续后�
   // 只截下前台窗口那一个计时器，由用例手动触发；其余计时器照常。
   const realSetTimeout: typeof setTimeout = globalThis.setTimeout;
   let closeWindow: (() => void) | null = null;
-  const timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number): ReturnType<typeof setTimeout> => {
-    if (delay !== VOICE_FOREGROUND_WAIT_MS) return realSetTimeout(callback, delay);
-    closeWindow = callback;
-    return realSetTimeout((): void => {}, delay);
-  }) as typeof setTimeout);
   const synthesis = Promise.withResolvers<SpeechSynthesisAttempt>();
   synthesizeSpeech.mockImplementationOnce(() => synthesis.promise);
   sendMessage.mockImplementation(async (): Promise<TelegramSendResult> => {
@@ -435,6 +430,11 @@ test("语音回执当场交回；前台窗口到点时链收回录音继续后�
     return { messageId: 104, repliedToMessageId: undefined };
   });
   const toolset = await createReplyToolset(context());
+  const timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number): ReturnType<typeof setTimeout> => {
+    if (delay !== VOICE_FOREGROUND_WAIT_MS) return realSetTimeout(callback, delay);
+    closeWindow = callback;
+    return realSetTimeout((): void => {}, delay);
+  }) as typeof setTimeout);
   try {
     const receipt = JSON.parse(toolset.execute("send_voice", '{"text":"バカ"}'));
     expect(receipt).toMatchObject({ success: true, queued: true, actions_used: 1 });

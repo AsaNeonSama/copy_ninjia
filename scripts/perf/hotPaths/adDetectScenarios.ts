@@ -22,7 +22,7 @@ import { clearPendingAdBundles, storeBundle } from "../../../packages/workers/an
 import { verificationKey } from "../../../packages/libs/verificationKey";
 import {
   appendLinkUrls,
-  boundSampleContext,
+  boundSampleContextPart,
   claimSampleContextParts,
 } from "../../../packages/workers/antiRaid/adDetect/bundle";
 import type {
@@ -191,7 +191,12 @@ export function adEmptyMetadataScenario(): Scenario {
       for (let index: number = 0; index < iterations; index += 1) {
         const sample: string = AD_SAMPLE_TEXTS[index % AD_SAMPLE_TEXTS.length] ?? "";
         const linkedText: string = appendLinkUrls(sample, EMPTY_LINK_URLS);
-        const context: AdSampleContext | undefined = boundSampleContext(undefined, undefined);
+        const sampleQuote: string | undefined = boundSampleContextPart(undefined);
+        const sampleReplyTo: string | undefined = boundSampleContextPart(undefined);
+        const context: AdSampleContext | undefined =
+          sampleQuote === undefined && sampleReplyTo === undefined
+            ? undefined
+            : { quote: sampleQuote, replyTo: sampleReplyTo };
         const text: string = context === undefined
           ? linkedText
           : claimSampleContextParts(linkedText, context, EMPTY_AD_ENTRIES);
@@ -199,9 +204,9 @@ export function adEmptyMetadataScenario(): Scenario {
       }
       return checksum;
     },
-    // 无元数据分支：boundSampleContext 恒返回 undefined，不调用
+    // 无元数据分支：boundSampleContextPart 恒返回 undefined，不调用
     // claimSampleContextParts，因此不登记它。
-    probes: { appendLinkUrls, boundSampleContext },
+    probes: { appendLinkUrls, boundSampleContextPart },
   };
 }
 

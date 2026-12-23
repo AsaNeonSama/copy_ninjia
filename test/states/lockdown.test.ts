@@ -115,9 +115,9 @@ describe("触发与占位", () => {
     expect(transitionLockdown(acknowledged.next, { type: "statePersisted", phase: "restoring", intentId: 3 }).effects).toEqual([]);
     const inFlight = transitionLockdown(acknowledged.next, { type: "thresholdExceeded", joinCount: 100 });
     expect(inFlight.next).toBe(acknowledged.next);
-    const failed = transitionLockdown(inFlight.next, { type: "restoreResult", ok: false });
+    const failed = transitionLockdown(inFlight.next, { type: "restoreResult", intentId: 3, ok: false });
     expect(failed.effects).toEqual([{ kind: "scheduleRestoreRetry", delayMs: RESTORE_RETRY_MS }]);
-    expect(transitionLockdown(failed.next, { type: "restoreResult", ok: true }).next).toBeUndefined();
+    expect(transitionLockdown(failed.next, { type: "restoreResult", intentId: 3, ok: true }).next).toBeUndefined();
   });
 });
 
@@ -219,7 +219,7 @@ describe("加锁落地", () => {
 
   test("set 成功 → ACTIVE：只排恢复计时与落盘，公告在占位时就发过了", () => {
     const applying: LockdownState = PREPARED;
-    const { next, effects } = transitionLockdown(applying, { type: "applyResult", ok: true });
+    const { next, effects } = transitionLockdown(applying, { type: "applyResult", intentId: 7, ok: true });
     expect(next).toEqual({
       kind: "active",
       originalPermissions: PERMS,
@@ -238,7 +238,7 @@ describe("加锁落地", () => {
   });
 
   test("set 结果不确定 → 先持久化 restoring 再恢复，并带走真实公告记账", () => {
-    const { next, effects } = transitionLockdown(PREPARED, { type: "applyResult", ok: false, restoreIntentId: 8 });
+    const { next, effects } = transitionLockdown(PREPARED, { type: "applyResult", intentId: 7, ok: false, restoreIntentId: 8 });
     // 公告在 APPLYING 就发出去了：恢复成功时要删掉它，并发一条解锁公告。
     expect(next).toEqual({
       kind: "restoring",
@@ -249,6 +249,17 @@ describe("加锁落地", () => {
       ...ANNOUNCED,
     });
     expect(effects).toEqual([{ kind: "persistState" }]);
+  });
+
+  test("intentId 失配的迟到 applyResult 与 restoreResult 一律忽略", () => {
+    expect(transitionLockdown(PREPARED, { type: "applyResult", intentId: 999, ok: true }))
+      .toEqual({ next: PREPARED, effects: [] });
+    expect(transitionLockdown(PREPARED, { type: "applyResult", intentId: 999, ok: false, restoreIntentId: 8 }))
+      .toEqual({ next: PREPARED, effects: [] });
+    expect(transitionLockdown(RESTORING, { type: "restoreResult", intentId: 999, ok: true }))
+      .toEqual({ next: RESTORING, effects: [] });
+    expect(transitionLockdown(RESTORING, { type: "restoreResult", intentId: 999, ok: false }))
+      .toEqual({ next: RESTORING, effects: [] });
   });
 
   test("读取原权限失败 → 删除占位，并撤掉刚发出去的封锁公告", () => {
@@ -281,7 +292,7 @@ describe("加锁落地", () => {
       phase: "applying",
       intentId: 7,
     });
-    const applied = transitionLockdown(state, { type: "applyResult", ok: true });
+    const applied = transitionLockdown(state, { type: "applyResult", intentId: 7, ok: true });
 
     expect(persisted).toEqual({ next: state, effects: [] });
     expect(applied).toEqual({ next: state, effects: [] });
@@ -409,7 +420,7 @@ describe("到期恢复", () => {
   });
 
   test("恢复成功 → INACTIVE + 回报解锁 + 删掉封锁公告 + 发解锁通知", () => {
-    const { next, effects } = transitionLockdown(RESTORING, { type: "restoreResult", ok: true });
+    const { next, effects } = transitionLockdown(RESTORING, { type: "restoreResult", intentId: 2, ok: true });
     expect(next).toBeUndefined();
     expect(effects).toEqual([
       { kind: "reportUnlock" },
@@ -421,7 +432,7 @@ describe("到期恢复", () => {
   test("公告没发出去的那条路恢复成功 → 只回报解锁，不删也不发", () => {
     // 公告发送失败 → RESTORING（announced=false）→ 恢复成功：这个群没收到过封锁公告，恢复成功时不发「限制解除」公告。
     const silent: LockdownState = { ...RESTORING, ...SILENT };
-    const { next, effects } = transitionLockdown(silent, { type: "restoreResult", ok: true });
+    const { next, effects } = transitionLockdown(silent, { type: "restoreResult", intentId: 2, ok: true });
 
     expect(next).toBeUndefined();
     // reportUnlock 照发：主线程要据此清掉持久化记录，与公告是两件事。
@@ -432,7 +443,7 @@ describe("到期恢复", () => {
     const silent: LockdownState = { ...RESTORING, ...SILENT };
     const exceeded = transitionLockdown(silent, { type: "thresholdExceeded", joinCount: 50 });
     expect(exceeded.next).toBe(silent);
-    expect(transitionLockdown(exceeded.next, { type: "restoreResult", ok: true }).effects).toEqual([
+    expect(transitionLockdown(exceeded.next, { type: "restoreResult", intentId: 2, ok: true }).effects).toEqual([
       { kind: "reportUnlock" },
     ]);
   });
@@ -459,14 +470,15 @@ describe("到期恢复", () => {
       restoreReason: "lifted",
       ...ANNOUNCED,
     });
-    expect(transitionLockdown(next, { type: "restoreResult", ok: true }).effects).toContainEqual(
+    expect(transitionLockdown(next, { type: "restoreResult", intentId: 8, ok: true }).effects).toContainEqual(
       { kind: "announceUnlock", reason: "lifted" }
     );
   });
 
-  test("到期恢复进行中再被解除 → 沿用到期原因", () => {
-    const { next } = transitionLockdown(RESTORING, { type: "deactivate", intentId: 9 });
-    expect(next).toMatchObject({ kind: "restoring", intentId: 9, restoreReason: "expired" });
+  test("到期恢复进行中再被解除 → 幂等保持原 restoring 状态与 intentId，不发冗余写盘", () => {
+    const { next, effects } = transitionLockdown(RESTORING, { type: "deactivate", intentId: 9 });
+    expect(next).toBe(RESTORING);
+    expect(effects).toEqual([]);
   });
 
   test("preparing 阶段被解除 → 直接撤销占位并撤掉公告", () => {
@@ -480,7 +492,7 @@ describe("到期恢复", () => {
 
   test("恢复失败 → 保留记录稍后重试（unlock 不发出，与权限仍被限制的事实一致）", () => {
     const state: LockdownState = RESTORING;
-    const { next, effects } = transitionLockdown(state, { type: "restoreResult", ok: false });
+    const { next, effects } = transitionLockdown(state, { type: "restoreResult", intentId: 2, ok: false });
     expect(next).toBe(state);
     expect(effects).toEqual([{ kind: "scheduleRestoreRetry", delayMs: RESTORE_RETRY_MS }]);
   });
@@ -488,7 +500,7 @@ describe("到期恢复", () => {
   test("ACTIVE 收到迟到的恢复回执（成功或失败）均保持幂等空操作", () => {
     const state: LockdownState = ACTIVE;
     for (const ok of [true, false]) {
-      const { next, effects } = transitionLockdown(state, { type: "restoreResult", ok });
+      const { next, effects } = transitionLockdown(state, { type: "restoreResult", intentId: 1, ok });
       expect(next).toBe(state);
       expect(effects).toEqual([]);
     }
@@ -521,25 +533,29 @@ describe("adopt 接管", () => {
     ]);
   });
 
-  test("接管的记录没有公告 ID → 解除时不删消息，也不猜 ID", () => {
-    const { next } = transitionLockdown(undefined, {
+  test("接管的记录缺公告 ID 时不构造非法 announced 状态，按未公告补发且不猜 ID", () => {
+    const { next, effects } = transitionLockdown(undefined, {
       type: "adopt", phase: "active", intentId: 1, originalPermissions: PERMS, announced: true, remainingMs: 0, persisted: true,
     });
     expect(next).toEqual({
       kind: "active",
       originalPermissions: PERMS,
       intentId: 1,
-      announced: true,
-      announcementPending: false,
+      announced: false,
+      announcementPending: true,
       announcementMessageId: undefined,
     });
+    expect(effects).toEqual([
+      { kind: "prefetchAdmins", onlyIfCold: false },
+      { kind: "beginLockdownAnnouncement" },
+      { kind: "scheduleRestore", delayMs: 0 },
+    ]);
     const restoring = transitionLockdown(next, { type: "restoreTimerFired", intentId: 2 });
     const persisted = transitionLockdown(restoring.next, {
       type: "statePersisted", phase: "restoring", intentId: 2,
     });
-    expect(transitionLockdown(persisted.next, { type: "restoreResult", ok: true }).effects).toEqual([
+    expect(transitionLockdown(persisted.next, { type: "restoreResult", intentId: 2, ok: true }).effects).toEqual([
       { kind: "reportUnlock" },
-      { kind: "announceUnlock", reason: "expired" },
     ]);
   });
 
@@ -582,7 +598,14 @@ describe("adopt 接管", () => {
 
   test("剩余时长恰好算出 0（崩溃期间已经过期）→ 立即安排恢复，不无谓多等", () => {
     const { effects } = transitionLockdown(undefined, {
-      type: "adopt", phase: "active", intentId: 1, originalPermissions: PERMS, announced: true, remainingMs: 0, persisted: true,
+      type: "adopt",
+      phase: "active",
+      intentId: 1,
+      originalPermissions: PERMS,
+      announced: true,
+      announcementMessageId: ANNOUNCEMENT_MESSAGE_ID,
+      remainingMs: 0,
+      persisted: true,
     });
     expect(effects).toEqual([
       { kind: "prefetchAdmins", onlyIfCold: false },
@@ -667,5 +690,27 @@ describe("adopt 接管", () => {
     const restoreRetry = transitionLockdown(waitingRestore, { type: "restoreRetryFired" });
     expect(restoreRetry.next).toBe(waitingRestore);
     expect(restoreRetry.effects).toEqual([]);
+  });
+
+  test("LockdownState 判别联合与只读字段在编译期拒绝非法公告组合与就地改写", () => {
+    const compileTimeCheck = (): void => {
+      // @ts-expect-error announced=true 必须携带 announcementMessageId 且 announcementPending=false
+      const invalidAnnounced: LockdownAnnouncement = {
+        announced: true,
+        announcementPending: false,
+        announcementMessageId: undefined,
+      };
+      // @ts-expect-error announced=false 不允许携带 announcementMessageId
+      const invalidSilent: LockdownAnnouncement = {
+        announced: false,
+        announcementPending: false,
+        announcementMessageId: 123,
+      };
+      // @ts-expect-error 状态字段只读
+      ACTIVE.intentId = 99;
+      void invalidAnnounced;
+      void invalidSilent;
+    };
+    expect(typeof compileTimeCheck).toBe("function");
   });
 });

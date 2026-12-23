@@ -2,6 +2,13 @@ import type { AdPackBlacklistKind } from "../types/adPackBlacklist";
 import type { DiskBusinessMessage } from "../types/diskIO/messages";
 import type { IdentityPolicyTable } from "../types/identityPolicy";
 import type { LinkedQueue } from "./linkedQueue";
+import { isSameOrNewerVerificationVersion, verificationKey } from "./verificationKey";
+
+/** 单条待验证镜像消息的代际与修订号水位。 */
+interface VerificationWatermark {
+  readonly generation: number;
+  readonly revision: number;
+}
 
 /** 一次恢复的镜像水位与已覆盖消息身份；容量沿用领域未 ACK 表及有界 FIFO，恢复结束释放。 */
 export class DiskIORecoveryRevisions {
@@ -15,9 +22,22 @@ export class DiskIORecoveryRevisions {
     sticker: new Map(), emoji: new Map(),
   };
   private readonly removals: Map<number, number> = new Map();
+  private readonly verifications: Map<string, VerificationWatermark> = new Map();
   private joinLogs: number = 0;
   private readonly coveredStickers: WeakSet<DiskBusinessMessage> = new WeakSet();
   private readonly coveredWedOperations: WeakSet<DiskBusinessMessage> = new WeakSet();
+
+  /**
+   * 按字典序 `(generation, revision)` 记录该验证键恢复镜像已覆盖的最高水位（同时覆盖 upsert 与删除墓碑）。
+   * @param key `chatId:userId` 复合验证键。
+   * @param generation 镜像消息携带的代际编号。
+   * @param revision 镜像消息携带的修订号。
+   */
+  private recordVerification(key: string, generation: number, revision: number): void {
+    const existing: VerificationWatermark | undefined = this.verifications.get(key);
+    if (isSameOrNewerVerificationVersion(existing, generation, revision)) return;
+    this.verifications.set(key, { generation, revision });
+  }
 
   /**
    * 只在镜像成功进入有序通道后登记；消费 ACK 不会清除此恢复水位。
@@ -55,14 +75,26 @@ export class DiskIORecoveryRevisions {
           if (previous.type === "stickerCatalog" && previous.pack === message.pack) this.coveredStickers.add(previous);
         }
         break;
+      case "verificationUpsert":
+        this.recordVerification(
+          verificationKey(message.record.chatId, message.record.userId),
+          message.record.generation,
+          message.record.revision
+        );
+        break;
+      case "verificationDelete":
+        this.recordVerification(
+          verificationKey(message.chatId, message.userId),
+          message.generation,
+          message.revision
+        );
+        break;
       // 入群日志整群删除按 FIFO 执行。
       case "deleteJoinLog":
       case "aiMemory":
       case "deleteAiMemory":
       case "forgetAiMemory":
-      case "luckDraw":
-      case "verificationUpsert":
-      case "verificationDelete": break;
+      case "luckDraw": break;
     }
   }
 
@@ -83,6 +115,18 @@ export class DiskIORecoveryRevisions {
       case "blocklistRemovalWrite": return (this.removals.get(message.removalId) ?? 0) >= message.revision;
       case "joinLog": return this.joinLogs >= message.sequence;
       case "stickerCatalog": return this.coveredStickers.has(message);
+      case "verificationUpsert":
+        return isSameOrNewerVerificationVersion(
+          this.verifications.get(verificationKey(message.record.chatId, message.record.userId)),
+          message.record.generation,
+          message.record.revision
+        );
+      case "verificationDelete":
+        return isSameOrNewerVerificationVersion(
+          this.verifications.get(verificationKey(message.chatId, message.userId)),
+          message.generation,
+          message.revision
+        );
       default: return false;
     }
   }

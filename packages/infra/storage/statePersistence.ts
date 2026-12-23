@@ -410,10 +410,11 @@ export class StateStore {
         resolve(result);
       };
       const timer: ReturnType<typeof setTimeout> = setTimeout((): void => settle("timedOut"), timeoutMs);
+      timer.unref();
       run
         .then((): void => settle("flushed"))
         .catch((error: unknown): void => {
-          this.onFlushError(error);
+          if (!settled) this.onFlushError(error);
           settle("failed");
         })
         .finally((): void => {

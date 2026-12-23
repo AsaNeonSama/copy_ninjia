@@ -9,13 +9,15 @@ import {
   isSuppressedStaleMiniAppAuthError,
 } from "../../packages/mini-app-frontend/api/authError";
 import { precheckMiniAppAccess } from "../../packages/mini-app-frontend/api/authPrecheck";
-import { downloadMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/galleryDownload";
-import { fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/galleryFile";
-import { uploadMiniAppGalleryImageBytes } from "../../packages/mini-app-frontend/api/galleryUpload";
+import {
+  downloadMiniAppGalleryImageByName,
+  fetchMiniAppGalleryImageObjectUrl,
+  uploadMiniAppGalleryImageBytes,
+} from "../../packages/mini-app-frontend/api/gallery";
 import {
   pollMiniAppPickerResult,
   waitForMiniAppPickerResult,
-} from "../../packages/mini-app-frontend/api/pickerResult";
+} from "../../packages/mini-app-frontend/api/picker";
 import {
   decodeMiniAppJsonResponse,
   miniAppFetchJson,
@@ -390,32 +392,61 @@ describe("会话与传输", () => {
     expect(Math.abs(readMiniAppSessionExpiresAt() - (Date.now() + MINI_APP_SESSION_TTL_MS))).toBeLessThan(2_000);
   });
 
-  test("precheck 在本机已触发过期自清但服务端仍判有效时回退保留 sentSessionToken；服务端判无效时清理过期会话", async () => {
-    seedTestMiniAppSession(session, Date.now() + 60_000);
-    responses.set("GET /api/auth/precheck", (): Response => {
-      // 模拟请求发出后本机因时钟跳变提前清理了本地缓存，但服务端仍返回有效会话。
-      clearMiniAppSessionToken();
-      return Response.json(
-        {
-          ok: true,
-          ttlMs: MINI_APP_SESSION_TTL_MS,
-          sessionValid: true,
-          sessionExpiresAt: Date.now() + 20 * 60_000,
-        },
-        { headers: { Date: new Date().toUTCString() } }
-      );
-    });
-    const preserved = await precheckMiniAppAccess();
-    expect(preserved.ok && preserved.sessionValid === true).toBeTrue();
-    expect(readMiniAppSessionToken()).toBe(session);
+  test("precheck 在本机已触发时钟过期自清但服务端仍判有效时回退保留 sentSessionToken；显式清除后绝不复活会话", async () => {
+    const baseNow: number = Date.now();
+    const shortExpiresAt: number = baseNow + 60_000;
+    const serverExpiresAt: number = baseNow + 20 * 60_000;
+    let fakeNow: number = baseNow;
+    const nowSpy = spyOn(Date, "now").mockImplementation((): number => fakeNow);
+    try {
+      seedTestMiniAppSession(session, shortExpiresAt);
+      responses.set("GET /api/auth/precheck", (): Response => {
+        // 模拟请求发出后本机时钟前跳导致 readMiniAppSessionToken 触发非显式过期自清，但服务端仍判会话有效。
+        fakeNow = shortExpiresAt + 5_000;
+        expect(readMiniAppSessionToken()).toBe("");
+        return Response.json(
+          {
+            ok: true,
+            ttlMs: MINI_APP_SESSION_TTL_MS,
+            sessionValid: true,
+            sessionExpiresAt: serverExpiresAt,
+          },
+          { headers: { Date: new Date(fakeNow).toUTCString() } }
+        );
+      });
+      const preserved = await precheckMiniAppAccess();
+      expect(preserved.ok && preserved.sessionValid === true).toBeTrue();
+      expect(readMiniAppSessionToken()).toBe(session);
 
-    clearMiniAppSessionToken();
-    responses.set("GET /api/auth/precheck", (): Response =>
-      Response.json({ ok: true, ttlMs: MINI_APP_SESSION_TTL_MS, sessionValid: false })
-    );
-    const invalidated = await precheckMiniAppAccess();
-    expect(invalidated.ok && invalidated.sessionValid !== true).toBeTrue();
-    expect(readMiniAppSessionToken()).toBe("");
+      // 显式登出/锁定（clearMiniAppSessionToken）推进清除代际后，在途 precheck 返回 sessionValid: true 绝不得复活会话。
+      fakeNow = baseNow;
+      seedTestMiniAppSession(session, shortExpiresAt);
+      responses.set("GET /api/auth/precheck", (): Response => {
+        clearMiniAppSessionToken();
+        return Response.json(
+          {
+            ok: true,
+            ttlMs: MINI_APP_SESSION_TTL_MS,
+            sessionValid: true,
+            sessionExpiresAt: serverExpiresAt,
+          },
+          { headers: { Date: new Date(fakeNow).toUTCString() } }
+        );
+      });
+      const notResurrected = await precheckMiniAppAccess();
+      expect(notResurrected.ok && notResurrected.sessionValid === true).toBeFalse();
+      expect(readMiniAppSessionToken()).toBe("");
+
+      clearMiniAppSessionToken();
+      responses.set("GET /api/auth/precheck", (): Response =>
+        Response.json({ ok: true, ttlMs: MINI_APP_SESSION_TTL_MS, sessionValid: false })
+      );
+      const invalidated = await precheckMiniAppAccess();
+      expect(invalidated.ok && invalidated.sessionValid !== true).toBeTrue();
+      expect(readMiniAppSessionToken()).toBe("");
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   test("precheck 返回 2xx 非 JSON 响应体时走失败诊断并清理本地凭据", async () => {

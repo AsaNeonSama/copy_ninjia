@@ -47,8 +47,7 @@ export const LOGGER_UNSERIALIZABLE_VALUE: string = "[unserializable value]";
 
 /**
  * JSON 日志与嵌入文本按字段名脱敏的全部全小写敏感字段清单（包含 HTTP 常见凭据头）。
- * 必须与 infra/logger/redaction.ts 中 isSensitiveLogField 的 switch 分支逐项一致（由
- * test/infra/loggerRedaction.test.ts 双向核对）；所属模块：infra/logger/redaction.ts。
+ * 两种日志格式共用此清单；所属模块：infra/logger/redaction.ts。
  */
 export const LOGGER_SENSITIVE_FIELD_NAMES: readonly string[] = [
   "authorization",
@@ -57,6 +56,9 @@ export const LOGGER_SENSITIVE_FIELD_NAMES: readonly string[] = [
   "set-cookie",
   "x-api-key",
   "x-goog-api-key",
+  "x-mini-app-session",
+  "x-mini-app-session-key",
+  "x-telegram-init-data",
   "api-key",
   "apikey",
   "api_key",
@@ -67,6 +69,19 @@ export const LOGGER_SENSITIVE_FIELD_NAMES: readonly string[] = [
   "refresh-token",
   "refresh_token",
   "refreshtoken",
+  "session-key",
+  "session_key",
+  "sessionkey",
+  "session-token",
+  "session_token",
+  "sessiontoken",
+  "init_data",
+  "initdata",
+  "totp_code",
+  "totpcode",
+  "private-key",
+  "private_key",
+  "privatekey",
   "client-secret",
   "client_secret",
   "clientsecret",
@@ -75,15 +90,18 @@ export const LOGGER_SENSITIVE_FIELD_NAMES: readonly string[] = [
   "secret",
 ];
 
-/** LOGGER_SENSITIVE_FIELD_NAMES 中最短敏感字段名的字符长度（模块加载时由清单求得），用于 switch 前的零分配长度剪枝；所属模块：infra/logger/redaction.ts。 */
+/** LOGGER_SENSITIVE_FIELD_NAMES 中最短敏感字段名的字符长度（模块加载时由清单求得），用于字段名长度预检；所属模块：infra/logger/redaction.ts。 */
 export const LOGGER_SENSITIVE_FIELD_MIN_LENGTH: number = Math.min(
   ...LOGGER_SENSITIVE_FIELD_NAMES.map((name: string): number => name.length)
 );
 
-/** LOGGER_SENSITIVE_FIELD_NAMES 中最长敏感字段名的字符长度（模块加载时由清单求得），用于 switch 前的零分配长度剪枝；所属模块：infra/logger/redaction.ts。 */
+/** LOGGER_SENSITIVE_FIELD_NAMES 中最长敏感字段名的字符长度（模块加载时由清单求得），用于字段名长度预检；所属模块：infra/logger/redaction.ts。 */
 export const LOGGER_SENSITIVE_FIELD_MAX_LENGTH: number = Math.max(
   ...LOGGER_SENSITIVE_FIELD_NAMES.map((name: string): number => name.length)
 );
+
+/** 由统一敏感字段清单构建的只读查找集合；所属模块：infra/logger/redaction.ts。 */
+export const LOGGER_SENSITIVE_FIELD_NAME_SET: ReadonlySet<string> = new Set(LOGGER_SENSITIVE_FIELD_NAMES);
 
 /** 日志字符串中的 HTTP(S) URL 边界；统一移除查询串、fragment 与 userinfo，所属模块：infra/logger/redaction.ts。 */
 export const LOGGER_HTTP_URL_PATTERN: Readonly<RegExp> = /https?:\/\/[^\s"<>]+/giu;

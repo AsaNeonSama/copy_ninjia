@@ -13,7 +13,7 @@ export const deleteMessageQueue: BoundedDeque<QueuedTargetMessageDeletion> =
   new BoundedDeque<QueuedTargetMessageDeletion>(DELETE_MESSAGE_QUEUE_MAX);
 
 /**
- * 待删队列消费状态与取消控制器：消费循环启动或满额丢弃时更新，队列排空时 running 与 droppedCount 归零；停机排空超时时中止 controller，resetTargetMessageDeletionQueue（测试隔离）替换为新 controller。
+ * 待删队列消费状态与取消控制器：消费循环启动或满额丢弃时更新，队列排空时 running 与 droppedCount 归零；停机排空超时时中止 controller，resetTargetMessageDeletionQueueForTest（测试隔离）替换为新 controller。
  * 单例固定字段，进程重启后从初始值开始。
  */
 export const deleteMessageQueueRuntime: {

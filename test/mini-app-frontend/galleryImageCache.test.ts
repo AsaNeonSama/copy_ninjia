@@ -1,15 +1,14 @@
 /**
  * Mini App 前端图库 7 天持久化 + 内存双层 `ETag` 协商缓存测试：
  * - 验证通过独立虚拟缓存键与 `If-None-Match` 在随机 IV `?e=` 及会话轮换下命中服务端 `304` 零字节复用；
- * - 验证 7 天（`MINI_APP_GALLERY_CACHE_TTL_MS`）硬过期淘汰与 `pruneExpiredMiniAppGalleryCache` 清理；
+ * - 验证 7 天（`MINI_APP_GALLERY_CACHE_TTL_MS`）硬过期淘汰与首读后台清扫；
  * - 验证服务端文件更新 `200` 覆盖、`deleteMiniAppGalleryImageByName` 删图驱逐、`404` 驱逐与 `401` 鉴权拦截隔离；
  * - 验证无 `CacheStorage` 环境下的内存后备协商缓存、`MINI_APP_GALLERY_BLOB_CACHE_MAX` / `MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES` 双上限淘汰、当前页钉住保护与解钉回收；
  * - 验证 `CacheStorage` 的 `MINI_APP_GALLERY_CACHE_STORAGE_MAX_ENTRIES` 条数上限与并发写入单飞清扫（不反复全桶 `keys()+match()`）。
  */
 
 import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
-import { deleteMiniAppGalleryImageByName } from "../../packages/mini-app-frontend/api/galleryDelete";
-import { fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/galleryFile";
+import { deleteMiniAppGalleryImageByName, fetchMiniAppGalleryImageObjectUrl } from "../../packages/mini-app-frontend/api/gallery";
 import {
   MINI_APP_GALLERY_BLOB_CACHE_MAX,
   MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES,
@@ -27,7 +26,6 @@ import {
   clearMiniAppGalleryImageCacheForTest,
   evictCachedMiniAppGalleryImage,
   inspectMiniAppGalleryImageCacheForTest,
-  pruneExpiredMiniAppGalleryCache,
   readCachedMiniAppGalleryImage,
   resetMiniAppGalleryMemoryCacheForTest,
   syncPinnedMiniAppGalleryImages,
@@ -324,14 +322,13 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
     expect(refreshedEntry?.etag).toBe('"etag-day7"');
     expect(refreshedEntry?.cachedAt).toBe(expiredMs);
 
-    // 主动清扫函数移除满 7 天的 stale.png，保留仍在 7 天内的 weekly.png。
+    // 读取已满 7 天的 stale.png 立即淘汰并删除，仍在 7 天内的 weekly.png 保持命中。
     await writeCachedMiniAppGalleryImage({
       fileName: "stale.png",
       blob: new Blob([new Uint8Array([1, 2])], { type: "image/png" }),
       etag: '"stale-tag"',
       nowMs: expiredMs - MINI_APP_GALLERY_CACHE_TTL_MS,
     });
-    await pruneExpiredMiniAppGalleryCache(expiredMs);
     expect(await readCachedMiniAppGalleryImage("stale.png", expiredMs)).toBeNull();
     expect(
       (await readCachedMiniAppGalleryImage("weekly.png", expiredMs))?.etag
@@ -628,7 +625,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
     await evictCachedMiniAppGalleryImage("big-c.png");
     expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(10 * unit);
 
-    // 过期清理同步扣减内存字节计数。
+    // 过期条目被读取淘汰时同步扣减内存字节计数。
     await writeCachedMiniAppGalleryImage({
       fileName: "expiring.png",
       blob: makeSizedBlob(2 * unit),
@@ -636,7 +633,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       nowMs: nowMs - MINI_APP_GALLERY_CACHE_TTL_MS - 1,
     });
     expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(12 * unit);
-    await pruneExpiredMiniAppGalleryCache(nowMs);
+    expect(await readCachedMiniAppGalleryImage("expiring.png", nowMs)).toBeNull();
     expect(inspectMiniAppGalleryImageCacheForTest().memoryFileNames.has("expiring.png")).toBeFalse();
     expect(inspectMiniAppGalleryImageCacheForTest().memoryBytes).toBe(10 * unit);
 
@@ -864,7 +861,7 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
       MINI_APP_GALLERY_CACHE_STORAGE_MAX_ENTRIES
     );
 
-    // 4. 启动清扫（pruneExpiredMiniAppGalleryCache）遇到既有超限持久化桶时，同一次扫描一并收口至上限。
+    // 4. 新会话首读排期后台初始清扫遇到既有超限持久化桶时，同一次扫描一并收口至上限。
     const rawBucket: MiniAppGalleryCacheBucket = await baseOpen(
       MINI_APP_GALLERY_CACHE_NAME
     );
@@ -884,8 +881,10 @@ describe("Mini App 前端图库 7 天协商缓存与 ETag 校验", () => {
     expect(cacheMock.getBucketEntryCount(MINI_APP_GALLERY_CACHE_NAME)).toBe(
       MINI_APP_GALLERY_CACHE_STORAGE_MAX_ENTRIES + 5
     );
+    resetMiniAppGalleryMemoryCacheForTest();
     const keysBeforePrune: number = keysCallCount;
-    await pruneExpiredMiniAppGalleryCache(nowMs);
+    await readCachedMiniAppGalleryImage("legacy-extra-0.png", nowMs);
+    await settleGalleryCacheTrim();
     expect(keysCallCount - keysBeforePrune).toBe(1);
     expect(cacheMock.getBucketEntryCount(MINI_APP_GALLERY_CACHE_NAME)).toBe(
       MINI_APP_GALLERY_CACHE_STORAGE_MAX_ENTRIES

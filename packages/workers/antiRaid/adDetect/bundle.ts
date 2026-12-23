@@ -6,6 +6,7 @@
  */
 
 import { logger } from "../../../infra/logger";
+import { isRecordedWithinExclusive } from "../../../libs/clockWindow";
 import { sanitizeInline } from "../../../libs/text";
 import {
   AD_DETECT_BUNDLE_MAX_CHARS,
@@ -20,24 +21,67 @@ import type {
   AdBundleSelection,
   AdCandidateEntry,
   AdMessageBundle,
+  AdPendingDeleteEntry,
   AdSampleContext,
 } from "../../../types/antiRaid/adDetect";
 
 /**
- * 淘汰超出 AD_DETECT_JUDGED_RETENTION_WINDOW_MS 且已判定（seq <= checkedSeq）的旧上下文条目。
+ * 淘汰超出 AD_DETECT_JUDGED_RETENTION_WINDOW_MS（含时钟回拨保护）且已判定（seq <= checkedSeq）的旧上下文条目，
+ * 并同步清理已判定且超出保留窗口的预选溢出待删记录（未判定 `seq > checkedSeq` 的溢出记录始终保留）。
  * @param bundle 待裁剪的发送者消息束。
  * @param now 当前毫秒时间戳。
  */
 export function pruneConsumedContext(bundle: AdMessageBundle, now: number): void {
-  while (bundle.entries.length > 0) {
-    const oldest: AdCandidateEntry | undefined = bundle.entries[0];
+  const entries: AdCandidateEntry[] = bundle.entries;
+  const length: number = entries.length;
+  let dropCount: number = 0;
+  while (dropCount < length) {
+    const entry: AdCandidateEntry | undefined = entries[dropCount];
     if (
-      oldest === undefined ||
-      oldest.seq > bundle.checkedSeq ||
-      now - oldest.receivedAt < AD_DETECT_JUDGED_RETENTION_WINDOW_MS
+      entry === undefined ||
+      entry.seq > bundle.checkedSeq ||
+      isRecordedWithinExclusive(entry.receivedAt, now, AD_DETECT_JUDGED_RETENTION_WINDOW_MS)
     ) break;
-    bundle.entries.shift();
+    dropCount += 1;
   }
+  if (dropCount > 0) entries.splice(0, dropCount);
+
+  const pendingDeletes: AdPendingDeleteEntry[] = bundle.pendingDeleteIds;
+  if (pendingDeletes.length > 0) {
+    let writeIndex: number = 0;
+    for (const item of pendingDeletes) {
+      if (
+        item.seq > bundle.checkedSeq ||
+        isRecordedWithinExclusive(item.receivedAt, now, AD_DETECT_JUDGED_RETENTION_WINDOW_MS)
+      ) {
+        pendingDeletes[writeIndex] = item;
+        writeIndex += 1;
+      }
+    }
+    pendingDeletes.length = writeIndex;
+  }
+}
+
+/**
+ * `notAd` 裁决后仅结算已裁决范围（`seq <= checkedToSeq`）的溢出待删记录；
+ * 异步分类在途期间新到达且 `seq > checkedToSeq` 的未分类溢出记录无条件保留供后续批次结算，不受墙钟回拨影响。
+ * @param bundle 待结算的发送者消息束。
+ * @param checkedToSeq 本次 `notAd` 裁决推进到的最大序号。
+ */
+export function settlePendingDeleteIdsOnNotAd(
+  bundle: AdMessageBundle,
+  checkedToSeq: number
+): void {
+  const pendingDeletes: AdPendingDeleteEntry[] = bundle.pendingDeleteIds;
+  if (pendingDeletes.length === 0) return;
+  let writeIndex: number = 0;
+  for (const item of pendingDeletes) {
+    if (item.seq > checkedToSeq) {
+      pendingDeletes[writeIndex] = item;
+      writeIndex += 1;
+    }
+  }
+  pendingDeletes.length = writeIndex;
 }
 
 /**
@@ -79,7 +123,11 @@ export function enforceBundleCapacity(bundle: AdMessageBundle): void {
       }
       bundle.pendingDeleteIds.shift();
     }
-    bundle.pendingDeleteIds.push(evicted.messageId);
+    bundle.pendingDeleteIds.push({
+      messageId: evicted.messageId,
+      seq: evicted.seq,
+      receivedAt: evicted.receivedAt,
+    });
   }
 }
 
@@ -131,6 +179,41 @@ function entriesClaimContextPart(
 }
 
 /**
+ * 裁剪单个被引用段或被回复原文（上限 AD_SAMPLE_CONTEXT_MAX_CHARS），为空时返回 undefined。
+ * @param raw 原始文本片段。
+ * @returns 截断后的非空片段，或 undefined。
+ */
+export function boundSampleContextPart(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw.length === 0) return undefined;
+  return raw.length > AD_SAMPLE_CONTEXT_MAX_CHARS
+    ? raw.slice(0, AD_SAMPLE_CONTEXT_MAX_CHARS)
+    : raw;
+}
+
+/**
+ * 若单个引文片段非空且尚未出现在 `text` 或同束更早条目中，则追加到 `text` 末尾；避免构造临时上下文对象。
+ * @param text 当前条目的发送者姓名与正文。
+ * @param part 待检查并追加的单个引文片段（可为 undefined）。
+ * @param entries 同束内更早的条目列表。
+ * @returns 追加未重复引文片段后的送检文本。
+ */
+export function claimSampleContextPart(
+  text: string,
+  part: string | undefined,
+  entries: readonly AdCandidateEntry[]
+): string {
+  if (
+    part === undefined ||
+    part.length === 0 ||
+    text.includes(part) ||
+    entriesClaimContextPart(entries, part)
+  ) {
+    return text;
+  }
+  return text.length === 0 ? part : `${text} ${part}`;
+}
+
+/**
  * 将尚未被当前正文或同束更早条目包含的被引用段（quote）与被回复原文（replyTo）拼接到送检正文末尾。
  * @param text 当前条目的发送者姓名与正文。
  * @param context 裁剪后的被引用段与被回复原文。
@@ -142,53 +225,10 @@ export function claimSampleContextParts(
   context: AdSampleContext,
   entries: readonly AdCandidateEntry[]
 ): string {
-  let quote: string = context.quote ?? "";
-  if (
-    quote.length === 0 ||
-    text.includes(quote) ||
-    entriesClaimContextPart(entries, quote)
-  ) {
-    quote = "";
-  }
-  let replyTo: string = context.replyTo ?? "";
-  if (
-    replyTo.length === 0 ||
-    text.includes(replyTo) ||
-    replyTo === quote ||
-    entriesClaimContextPart(entries, replyTo)
-  ) {
-    replyTo = "";
-  }
-  if (quote.length === 0) {
-    if (replyTo.length === 0) return text;
-    return text.length === 0 ? replyTo : `${text} ${replyTo}`;
-  }
-  if (replyTo.length === 0) {
-    return text.length === 0 ? quote : `${text} ${quote}`;
-  }
-  return text.length === 0
-    ? `${quote} ${replyTo}`
-    : `${text} ${quote} ${replyTo}`;
-}
-
-/**
- * 裁剪候选携带的 sampleQuote 与 sampleReplyTo（上限 AD_SAMPLE_CONTEXT_MAX_CHARS），构造样本记录用的 AdSampleContext。
- * @param rawQuote 原始被引用段文本。
- * @param rawReplyTo 原始被回复消息文本。
- * @returns 裁剪后的样本引用上下文；两者均为空或未提供时返回 undefined。
- */
-export function boundSampleContext(
-  rawQuote: string | undefined,
-  rawReplyTo: string | undefined
-): AdSampleContext | undefined {
-  if (rawQuote === undefined && rawReplyTo === undefined) return undefined;
-  const quote: string = (rawQuote ?? "").slice(0, AD_SAMPLE_CONTEXT_MAX_CHARS);
-  const replyTo: string = (rawReplyTo ?? "").slice(0, AD_SAMPLE_CONTEXT_MAX_CHARS);
-  if (quote.length === 0 && replyTo.length === 0) return undefined;
-  return {
-    quote: quote.length === 0 ? undefined : quote,
-    replyTo: replyTo.length === 0 ? undefined : replyTo,
-  };
+  const withQuote: string = claimSampleContextPart(text, context.quote, entries);
+  return context.replyTo === context.quote
+    ? withQuote
+    : claimSampleContextPart(withQuote, context.replyTo, entries);
 }
 
 /**

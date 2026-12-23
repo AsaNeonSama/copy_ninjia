@@ -17,7 +17,7 @@
 - **Linux 系统**（必须具备可读的 `/proc` 目录）：单实例锁依赖 `/proc/<pid>/stat` 与内核 boot ID，非 Linux 平台在启动时直接拒绝退出。
 - **Bun**（版本按 `package.json` 的 `packageManager`）：源码安装与本地开发所需，可通过官方安装脚本安装指定版本：
   ```bash
-  curl -fsSL https://bun.sh/install | bash -s bun-v1.4.5
+  curl -fsSL https://bun.sh/install | bash -s bun-v1.5.0
   ```
   > [!NOTE]
   > 二进制发行包已内置 Bun 运行时，无需宿主机预先安装 Bun。整个项目都不需要 Node.js。
@@ -92,7 +92,7 @@ curl -fsSL https://raw.githubusercontent.com/AsaNeonSama/copy_ninjia/master/inst
 > 4. **安装依赖**：源码模式执行 `bun install --frozen-lockfile`；二进制模式直接跳过。
 > 5. **准备配置目录**：按三级白名单检查 `config/` 目录结构（`config/` 仅允许 `static/` 与 `dynamic/`，`static/` 与 `dynamic/` 仅允许各自声明的配置文件；检测到未迁移旧文件、错放文件、隐藏/备份/交换文件或旧版全局状态/数据库时立即终止）；自动补充缺失的基础配置模板，但跳过可选的 `agent.json`、`g-auth.json` 与 `cron.json`，且绝不覆盖已有文件。
 > 6. **交互式填写配置**：在终端引导填写 `config/static/bot.json`；若 `agent.json` 尚不存在，则逐项询问并配置 AI 能力（含自定义 `base_url` 端点）。覆盖已有配置文件前会自动在临时目录外部备份，经严格格式校验通过后原子替换。
-> 7. **初始化身份数据库**：检查 `database/storage.sqlite`。若数据库已存在，核对其记录的时区与 `bot.json` 的 `time_zone` 是否一致（不一致时拒绝注册服务）；若不存在，则以当前配置的时区初始化全新的空数据库。随后对所有已存在的配置文件执行全面校验。
+> 7. **初始化共享数据库**：检查 `database/storage.sqlite`。若数据库已存在，核对其记录的时区与 `bot.json` 的 `time_zone` 是否一致（不一致时拒绝注册服务）；若不存在，则以当前配置的时区初始化全新的空数据库。随后对所有已存在的配置文件执行全面校验。
 > 8. **注册服务并观测**：注册或更新 systemd 服务 `copy-ninjia.service`（无可用 systemd 时提示在前台运行）。启动后持续观察服务状态，确认进程正常运行、无异常重启且日志无报错后，清理临时配置备份。
 
 ### 手工源码安装

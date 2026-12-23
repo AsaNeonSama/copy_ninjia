@@ -39,7 +39,7 @@ export async function echoMessage({
 
   const text: string | undefined = source === undefined ? undefined : applyCopyModeTransform(source, mode);
   if (text !== undefined) {
-    if (containsRenderableCommand(text)) return;
+    if (mode !== undefined && containsRenderableCommand(text)) return;
     const limit: number = typeof message.text === "string" ? TELEGRAM_MESSAGE_MAX_CHARS : TELEGRAM_CAPTION_MAX_CHARS;
     if (text.length > limit) return;
   }

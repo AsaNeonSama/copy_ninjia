@@ -37,6 +37,28 @@ export interface InputFieldContext {
 }
 
 /**
+ * 派生子字段的输入校验上下文（`<context.path>.<key>`）。
+ * @param context 父级对象的输入来源与字段路径上下文。
+ * @param key 子属性名称。
+ * @returns 指向子属性的新输入字段上下文。
+ */
+export function childInputFieldContext(
+  context: InputFieldContext,
+  key: string
+): InputFieldContext {
+  return { source: context.source, path: `${context.path}.${key}` };
+}
+
+/**
+ * 判定未知值是否为非负安全整数（供 token 计数、时间戳等严格领域解码共用）。
+ * @param value 待校验的候选值。
+ * @returns 为非负安全整数时返回 `true`，否则返回 `false`。
+ */
+export function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+/**
  * 解码必填非空字符串：返回去掉首尾空白后的值；不是字符串或去掉后为空即拒绝。
  * @param value 待校验的原始字段值。
  * @param fieldPath 字段在文档中的路径。
@@ -135,6 +157,45 @@ function parseFourAsciiDigits(value: string, offset: number): number {
 }
 
 /**
+ * 判断未知值是否为格式严格且公历日期时间合法的本地时间戳（`YYYY/MM/DD HH:mm:ss`）。
+ * 按纯 ASCII 码元解析定长日期时间段并结合公历闰年规则校验，拒绝 `2026/02/29`、`2026/13/45`、`24:00:00` 等非法值。
+ * @param value 待校验的未知字段值。
+ * @returns 合法时返回 `true` 并将参数收窄为字符串，否则返回 `false`。
+ */
+export function isValidLocalTimestamp(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length !== 19 ||
+    value.charCodeAt(4) !== 0x2f /* "/" */ ||
+    value.charCodeAt(7) !== 0x2f /* "/" */ ||
+    value.charCodeAt(10) !== 0x20 /* " " */ ||
+    value.charCodeAt(13) !== 0x3a /* ":" */ ||
+    value.charCodeAt(16) !== 0x3a /* ":" */
+  ) {
+    return false;
+  }
+  const year: number = parseFourAsciiDigits(value, 0);
+  const month: number = parseTwoAsciiDigits(value, 5);
+  const day: number = parseTwoAsciiDigits(value, 8);
+  const hour: number = parseTwoAsciiDigits(value, 11);
+  const minute: number = parseTwoAsciiDigits(value, 14);
+  const second: number = parseTwoAsciiDigits(value, 17);
+  return (
+    year >= 0 &&
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= daysInGregorianMonth(year, month) &&
+    hour >= 0 &&
+    hour <= 23 &&
+    minute >= 0 &&
+    minute <= 59 &&
+    second >= 0 &&
+    second <= 59
+  );
+}
+
+/**
  * 断言字段值为格式严格且公历日期时间合法的本地时间戳（`YYYY/MM/DD HH:mm:ss`）。
  *
  * 按纯 ASCII 码元解析定长日期时间段并结合公历闰年规则校验，拒绝 `2026/02/29`、`2026/13/45`、`24:00:00` 等不存在的公历日期时间。
@@ -148,38 +209,8 @@ export function assertLocalTimestamp(
   source: string,
   field: string
 ): asserts value is string {
-  const expected: string = "a valid local calendar time in YYYY/MM/DD HH:mm:ss format";
-  if (
-    typeof value !== "string" ||
-    value.length !== 19 ||
-    value.charCodeAt(4) !== 0x2f /* "/" */ ||
-    value.charCodeAt(7) !== 0x2f /* "/" */ ||
-    value.charCodeAt(10) !== 0x20 /* " " */ ||
-    value.charCodeAt(13) !== 0x3a /* ":" */ ||
-    value.charCodeAt(16) !== 0x3a /* ":" */
-  ) {
-    invalidInput(source, field, expected);
-  }
-  const year: number = parseFourAsciiDigits(value, 0);
-  const month: number = parseTwoAsciiDigits(value, 5);
-  const day: number = parseTwoAsciiDigits(value, 8);
-  const hour: number = parseTwoAsciiDigits(value, 11);
-  const minute: number = parseTwoAsciiDigits(value, 14);
-  const second: number = parseTwoAsciiDigits(value, 17);
-  if (
-    year < 0 ||
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > daysInGregorianMonth(year, month) ||
-    hour < 0 ||
-    hour > 23 ||
-    minute < 0 ||
-    minute > 59 ||
-    second < 0 ||
-    second > 59
-  ) {
-    invalidInput(source, field, expected);
+  if (!isValidLocalTimestamp(value)) {
+    invalidInput(source, field, "a valid local calendar time in YYYY/MM/DD HH:mm:ss format");
   }
 }
 

@@ -119,6 +119,25 @@ function parseStoredPermissions(
 }
 
 /**
+ * 校验已解析或内存中的白名单条目对象（`decodeWhitelistEntryData` 与 `encodeWhitelistEntryData` 共用，防止双份校验漂移）。
+ * @param value 待校验的白名单条目对象。
+ * @param source 来源标识，用于构造致命错误诊断。
+ * @returns 已通过校验的白名单条目数据。
+ */
+function validateWhitelistEntryRecord(
+  value: unknown,
+  source: string
+): Readonly<WhitelistEntryData> {
+  if (!isPlainRecord(value) || !hasExactKeys(value, WHITELIST_DATA_KEYS)) {
+    return invalidInput(source, "$", "an object with permissions and meta");
+  }
+  return {
+    permissions: parseStoredPermissions(value.permissions, source),
+    meta: parseIdentityMetadata(value.meta, source, "$.meta"),
+  };
+}
+
+/**
  * 严格解码 permission_list.policy；存在但非法的字段不会被默认值掩盖。
  * @param text 数据库列读出的 JSON 文本。
  * @param source 来源标识，用于构造致命错误诊断。
@@ -128,14 +147,7 @@ export function decodeWhitelistEntryData(
   text: string,
   source: string
 ): Readonly<WhitelistEntryData> {
-  const value: unknown = parseJsonInput(text, source);
-  if (!isPlainRecord(value) || !hasExactKeys(value, WHITELIST_DATA_KEYS)) {
-    return invalidInput(source, "$", "an object with permissions and meta");
-  }
-  return {
-    permissions: parseStoredPermissions(value.permissions, source),
-    meta: parseIdentityMetadata(value.meta, source, "$.meta"),
-  };
+  return validateWhitelistEntryRecord(parseJsonInput(text, source), source);
 }
 
 /**
@@ -300,14 +312,13 @@ export function decodePendingBlockedRemovalData(
 }
 
 /**
- * 将白名单条目编码为 JSON 文本并经 decodeWhitelistEntryData 复核。
+ * 将白名单条目在内存中经 `validateWhitelistEntryRecord` 直接校验后单次 `JSON.stringify` 编码为 JSON 文本。
  * @param value 待编码的白名单条目数据。
- * @returns 序列化并通过复核的 JSON 字符串。
+ * @returns 校验通过并单次序列化的 JSON 字符串。
  */
 export function encodeWhitelistEntryData(value: Readonly<WhitelistEntryData>): string {
-  const text: string = JSON.stringify(value);
-  decodeWhitelistEntryData(text, "whitelist entry");
-  return text;
+  validateWhitelistEntryRecord(value, "whitelist entry");
+  return JSON.stringify(value);
 }
 
 /**

@@ -1,4 +1,6 @@
 import {
+  MINI_APP_ACCESS_DENIED_ERROR_CODES,
+  MINI_APP_EXPIRED_AUTH_DATE_CODE,
   MINI_APP_SESSION_TTL_MS,
   MINI_APP_SIGNING_KEY_RELOAD_STORAGE_KEY,
   MINI_APP_SIGNING_KEY_RELOAD_WINDOW_MS,
@@ -12,6 +14,7 @@ import {
   getMiniAppSessionCryptoKey,
   hasMiniAppSessionCryptoKey,
   hydrateMiniAppSessionFromStorage,
+  readMiniAppExplicitClearGeneration,
   readMiniAppSessionExpiresAt,
   readMiniAppSessionToken,
   restoreMiniAppSessionCryptoKey,
@@ -35,7 +38,6 @@ import type { TelegramWindow } from "../types/miniApp/host";
 import type { MiniAppAuthMode } from "../types/miniAppTotp";
 import {
   buildMiniAppAuthHeaders,
-  syncRefreshedMiniAppSession,
   toLocalEpochMs,
 } from "./request";
 
@@ -126,30 +128,56 @@ function tryReloadAfterSigningKeyRotation(): void {
 }
 
 /**
+ * 判断非 2xx 预检载荷是否携带非 `EXPIRED_AUTH_DATE` 的无条件一层门禁拒绝状态码（如 `PASSWORD_LOCKED`、`FORBIDDEN_USER`、`INVALID_SIGNATURE`）。
+ *
+ * @param payload 预检响应解析出的 JSON 载荷
+ * @returns 命中无条件一层拒绝码时返回 `true`
+ */
+function isUnconditionalAccessDeniedPayload(payload: unknown): boolean {
+  const record: Record<string, unknown> = asPayloadRecord(payload);
+  const code: string = typeof record.code === "string" ? record.code.trim() : "";
+  const errorCode: string =
+    typeof record.error === "string" ? record.error.trim() : "";
+  return (
+    (code !== MINI_APP_EXPIRED_AUTH_DATE_CODE &&
+      MINI_APP_ACCESS_DENIED_ERROR_CODES.has(code)) ||
+    (errorCode !== MINI_APP_EXPIRED_AUTH_DATE_CODE &&
+      MINI_APP_ACCESS_DENIED_ERROR_CODES.has(errorCode))
+  );
+}
+
+/**
  * 调用 `GET ./api/auth/precheck` 核验 SuperAdmin `initData` 签名及本地持久化的 45 分钟会话凭据（先异步水合 `sessionStorage` + IndexedDB 不可导出 `CryptoKey`）：
- * 1. 会话有效且本地持有不可导出 `CryptoKey` 时更新到期时刻，预热 `CryptoKey`、清空待用握手与刷新防重标记；
+ * 1. 会话有效且本地持有不可导出 `CryptoKey` 时更新到期时刻，预热 `CryptoKey`、清空待用握手与刷新防重标记；仅当在途期间未发生显式凭据清除（`explicitClearGeneration` 未变化）时允许恢复因本机时钟跳变自清的同代 `CryptoKey`；
  * 2. 尚未解锁活跃会话时清理过期本地凭据并验签 `handshake` 临时 X25519 公钥：
  *    - 命中服务端重启导致的 Ed25519 签名不匹配（`signatureMismatch`）时执行 10 秒防循环保护的 `location.reload()` 自动更新前端静态块公钥；
  *    - 检测到浏览器缺少 Web Crypto 安全上下文或不支持 `Ed25519`/`X25519` 时直接返回 `WEBCRYPTO_UNSUPPORTED`（不触发刷新循环）；
- * 3. 预检请求失败时清空待用登录握手并按令牌一致性清理本地会话。
+ * 3. 预检请求失败时清空待用登录握手，对非 `EXPIRED_AUTH_DATE` 的无条件一层拒绝无条件清理本地会话，其余错误（含 `EXPIRED_AUTH_DATE`）按发包令牌一致性清理本地会话。
  *
  * @returns 预检结果
  */
 export async function precheckMiniAppAccess(): Promise<MiniAppPrecheckResult> {
   await hydrateMiniAppSessionFromStorage();
-  const sentSessionToken: string = readMiniAppSessionToken();
-  const sentCryptoKey: CryptoKey | null =
+  const clearGenerationAtSend: number = readMiniAppExplicitClearGeneration();
+  let sentSessionToken: string = readMiniAppSessionToken();
+  let sentCryptoKey: CryptoKey | null =
     sentSessionToken.length > 0 ? await getMiniAppSessionCryptoKey() : null;
+  if (readMiniAppExplicitClearGeneration() !== clearGenerationAtSend) {
+    sentSessionToken = "";
+    sentCryptoKey = null;
+  }
   const hadKeyAtSend: boolean = sentCryptoKey !== null;
   const response: Response = await fetch("./api/auth/precheck", {
     method: "GET",
     headers: buildMiniAppAuthHeaders(true, undefined, sentSessionToken),
   });
-  syncRefreshedMiniAppSession(response);
   const payload: unknown = await response.json().catch((): null => null);
   if (!response.ok || payload === null) {
     clearPendingMiniAppAuthHandshake();
-    if (readMiniAppSessionToken() === sentSessionToken) {
+    if (
+      isUnconditionalAccessDeniedPayload(payload) ||
+      readMiniAppSessionToken() === sentSessionToken
+    ) {
       clearMiniAppSessionToken();
     }
     return {
@@ -168,13 +196,25 @@ export async function precheckMiniAppAccess(): Promise<MiniAppPrecheckResult> {
     body.authMode === "totp" || totpEnabled ? "totp" : "password";
   const currentToken: string = readMiniAppSessionToken();
   const currentHasKey: boolean = hasMiniAppSessionCryptoKey();
+  const explicitlyClearedInFlight: boolean =
+    readMiniAppExplicitClearGeneration() !== clearGenerationAtSend;
   const supersededByNewerSession: boolean =
     currentToken.length > 0 &&
     currentHasKey &&
     currentToken !== sentSessionToken;
-  const existingToken: string = currentToken || sentSessionToken;
+  const canRestoreClockExpiredSession: boolean =
+    currentToken.length === 0 &&
+    sentSessionToken.length > 0 &&
+    hadKeyAtSend &&
+    !explicitlyClearedInFlight;
+  const existingToken: string =
+    currentToken.length > 0
+      ? currentToken
+      : canRestoreClockExpiredSession
+        ? sentSessionToken
+        : "";
   const existingHasKey: boolean =
-    currentToken.length > 0 ? currentHasKey : hadKeyAtSend;
+    currentToken.length > 0 ? currentHasKey : canRestoreClockExpiredSession;
   const serverSessionLocalExpiresAt: number =
     body.sessionExpiresAt !== undefined
       ? toLocalEpochMs(body.sessionExpiresAt, response)
@@ -193,7 +233,7 @@ export async function precheckMiniAppAccess(): Promise<MiniAppPrecheckResult> {
   if (sessionValid && !supersededByNewerSession) {
     if (currentToken === existingToken) {
       setMiniAppSessionToken(existingToken, sessionExpiresAt);
-    } else if (sentCryptoKey !== null) {
+    } else if (sentCryptoKey !== null && canRestoreClockExpiredSession) {
       restoreMiniAppSessionCryptoKey(
         existingToken,
         sessionExpiresAt,
@@ -208,7 +248,8 @@ export async function precheckMiniAppAccess(): Promise<MiniAppPrecheckResult> {
     clearSigningKeyReloadGuard();
   } else {
     if (
-      (currentToken === sentSessionToken || currentToken === "") &&
+      ((currentToken === sentSessionToken && currentToken.length > 0) ||
+        canRestoreClockExpiredSession) &&
       existingToken.length > 0
     ) {
       clearMiniAppSessionToken();

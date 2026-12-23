@@ -44,6 +44,7 @@ export function createAbuseMarkExecutor(
     const text: string = ATMOSPHERE_TEXTS[atmosphere].ABUSE_MARK_NOTICE_TEXT;
 
     return {
+      actionsUsed: 1,
       result: JSON.stringify({
         success: true,
         queued: true,

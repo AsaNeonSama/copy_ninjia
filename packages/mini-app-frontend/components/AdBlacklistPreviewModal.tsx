@@ -273,8 +273,7 @@ function AdBlacklistPreviewModalView({
 
           {!displayLoadingMeta &&
           displayError === null &&
-          displayData !== null &&
-          displayData.items.length === 0
+          displayData?.items.length === 0
             ? (
               <div className="empty ad-blacklist-preview-empty">
                 {t.adBlacklists.previewEmptyHint}

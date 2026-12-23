@@ -191,6 +191,7 @@ export function startChatActionHeartbeat({
       action: "idle",
       messageThreadId: undefined,
       owner: null,
+      lastOwner: null,
       sendChain: Promise.resolve(),
       pendingSend: false,
       pendingSendDeduplicate: true,
@@ -214,17 +215,23 @@ export function startChatActionHeartbeat({
     set: (phase: ChatActionPhase): number => {
       if (released || dependencies.entries.get(chatId) !== acquired) return 0;
       if (phase === "idle") {
-        if (acquired.owner !== null && acquired.owner !== ownerToken) return 0;
+        if (acquired.owner !== null) {
+          if (acquired.owner !== ownerToken) return 0;
+          acquired.restUntil = performance.now() + dependencies.restMs;
+          acquired.owner = null;
+          acquired.action = "idle";
+          acquired.messageThreadId = undefined;
+          acquired.lastSentPhase = "idle";
+          acquired.lastSentThreadId = undefined;
+          return 0;
+        }
+        if (acquired.lastOwner !== null && acquired.lastOwner !== ownerToken) return 0;
+        acquired.lastOwner = ownerToken;
         acquired.restUntil = performance.now() + dependencies.restMs;
-        if (acquired.owner === null) return 0;
-        acquired.owner = null;
-        acquired.action = "idle";
-        acquired.messageThreadId = undefined;
-        acquired.lastSentPhase = "idle";
-        acquired.lastSentThreadId = undefined;
         return 0;
       }
       acquired.owner = ownerToken;
+      acquired.lastOwner = ownerToken;
       acquired.action = phase;
       acquired.messageThreadId = messageThreadId;
       return lightChatAction(chatId, acquired, dependencies);
@@ -243,6 +250,9 @@ export function startChatActionHeartbeat({
             acquired.messageThreadId = undefined;
             acquired.lastSentPhase = "idle";
             acquired.lastSentThreadId = undefined;
+          }
+          if (acquired.lastOwner === ownerToken) {
+            acquired.lastOwner = null;
           }
           if (--acquired.refCount <= 0) {
             clearInterval(acquired.timer);

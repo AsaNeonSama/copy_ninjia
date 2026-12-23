@@ -1,7 +1,9 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import {
   MINI_APP_JSON_EDITOR_CORNER_CLEARANCE_PX,
+  MINI_APP_JSON_EDITOR_DEBOUNCE_MS,
+  MINI_APP_JSON_EDITOR_DEBOUNCE_THRESHOLD_CHARS,
   MINI_APP_JSON_EDITOR_MIN_THUMB_PERCENT,
   MINI_APP_JSON_EDITOR_SCROLLBAR_LANE_PX,
   MINI_APP_JSON_INDENT_TEXT,
@@ -279,8 +281,7 @@ function JsonCodeEditorView({
 
     const prev: Readonly<AppliedScrollSyncSnapshot> | null = lastScrollSyncRef.current;
     if (
-      prev !== null &&
-      prev.scrollTop === scrollTop &&
+      prev?.scrollTop === scrollTop &&
       prev.scrollLeft === scrollLeft &&
       prev.scrollHeight === scrollHeight &&
       prev.scrollWidth === scrollWidth &&
@@ -661,14 +662,46 @@ function JsonCodeEditorView({
     [onChange]
   );
 
+  const [debouncedValidation, setDebouncedValidation]: [
+    Readonly<{ readonly fileName: MiniAppConfigFileName; readonly value: string }>,
+    React.Dispatch<
+      React.SetStateAction<
+        Readonly<{ readonly fileName: MiniAppConfigFileName; readonly value: string }>
+      >
+    >
+  ] = useState<Readonly<{ readonly fileName: MiniAppConfigFileName; readonly value: string }>>(
+    (): Readonly<{ readonly fileName: MiniAppConfigFileName; readonly value: string }> => ({
+      fileName,
+      value,
+    })
+  );
+  useEffect((): (() => void) | undefined => {
+    if (value.length <= MINI_APP_JSON_EDITOR_DEBOUNCE_THRESHOLD_CHARS) {
+      return undefined;
+    }
+    const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
+      setDebouncedValidation({ fileName, value });
+    }, MINI_APP_JSON_EDITOR_DEBOUNCE_MS);
+    timer?.unref?.();
+    return (): void => {
+      clearTimeout(timer);
+    };
+  }, [fileName, value]);
+  // 顶层透明 `<textarea>` 与底层 `<pre>` 必须逐字同步以保证光标与可见文本对齐；仅对大文件语法校验做防抖，切文件或小文件立即同步。
+  const effectiveValidationValue: string =
+    value.length <= MINI_APP_JSON_EDITOR_DEBOUNCE_THRESHOLD_CHARS ||
+    debouncedValidation.fileName !== fileName
+      ? value
+      : debouncedValidation.value;
+
   const tokens: readonly Readonly<JsonHighlightToken>[] = useMemo(
     (): readonly Readonly<JsonHighlightToken>[] => tokenizeJsonForHighlight(value),
     [value]
   );
 
   const validation: Readonly<JsonSyntaxValidationResult> = useMemo(
-    (): Readonly<JsonSyntaxValidationResult> => validateJsonSyntax(value),
-    [value]
+    (): Readonly<JsonSyntaxValidationResult> => validateJsonSyntax(effectiveValidationValue),
+    [effectiveValidationValue]
   );
 
   const lineCount: number = useMemo((): number => {
@@ -704,6 +737,26 @@ function JsonCodeEditorView({
           return;
         }
         event.preventDefault();
+        const doc: {
+          readonly execCommand?: (commandId: string, showUI?: boolean, value?: string) => boolean;
+        } | undefined = (
+          globalThis as {
+            readonly document?: {
+              readonly execCommand?: (commandId: string, showUI?: boolean, value?: string) => boolean;
+            };
+          }
+        ).document;
+        // 优先走浏览器原生 insertText 以保留撤销栈，宿主不支持时回退受控切片写入。
+        if (typeof doc?.execCommand === "function") {
+          try {
+            if (doc.execCommand("insertText", false, MINI_APP_JSON_INDENT_TEXT)) {
+              syncScrollOffsets();
+              return;
+            }
+          } catch (_error: unknown) {
+            // 宿主拒绝 execCommand 时回退受控写入
+          }
+        }
         const target: EditableTextareaNode =
           event.currentTarget as unknown as EditableTextareaNode;
         const start: number =
@@ -838,6 +891,7 @@ function JsonCodeEditorView({
             onPointerMove={handleVPointerMove}
             onPointerUp={handleVPointerEnd}
             onPointerCancel={handleVPointerEnd}
+            onLostPointerCapture={handleVPointerEnd}
           >
             <div
               ref={setVThumbNode}
@@ -858,6 +912,7 @@ function JsonCodeEditorView({
             onPointerMove={handleHPointerMove}
             onPointerUp={handleHPointerEnd}
             onPointerCancel={handleHPointerEnd}
+            onLostPointerCapture={handleHPointerEnd}
           >
             <div
               ref={setHThumbNode}

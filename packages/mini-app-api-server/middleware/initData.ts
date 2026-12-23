@@ -10,7 +10,7 @@ import {
   verifyMiniAppInitData,
 } from "../../libs/miniAppAuth";
 import type { MiniAppAuthResult } from "../../types/miniApp/auth";
-import { hasActiveMiniAppAuthSession } from "../auth/sessionLookup";
+import { lookupMiniAppSessionState } from "../auth/sessionLookup";
 import { getSuperAdminPasswordLockoutRemainingMinutes } from "../auth/lockout";
 import { extractSessionToken } from "../libs/request";
 import { accessErrorResponse } from "../libs/response";
@@ -82,7 +82,7 @@ function verifyInitDataSignatureAndLockout({
     maxAgeSeconds: MINI_APP_AUTH_MAX_AGE_SECONDS,
     nowMs,
     resolveExtendedMaxAgeSeconds: (): number | undefined =>
-      hasActiveMiniAppAuthSession(sessionToken, nowMs)
+      lookupMiniAppSessionState(sessionToken, nowMs) !== null
         ? MINI_APP_ACTIVE_SESSION_INIT_DATA_MAX_AGE_SECONDS
         : undefined,
   });

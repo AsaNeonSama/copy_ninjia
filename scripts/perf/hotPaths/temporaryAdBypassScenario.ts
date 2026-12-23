@@ -1,6 +1,6 @@
 import { TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD } from
   "../../../packages/consts/temporaryAdBypass";
-import { resolveLocalDayIndices } from "../../../packages/libs/time";
+import { resolveLocalDayRelation } from "../../../packages/libs/time";
 import { advanceTemporaryAdBypassActivity } from
   "../../../packages/states/temporaryAdBypass";
 import type { TemporaryAdBypassActivity } from
@@ -54,12 +54,12 @@ export function createTemporaryAdBypassActivityScenario(): Scenario {
           advanceTemporaryAdBypassActivity(
             current,
             now,
-            resolveLocalDayIndices(now, current.countedAt, current.qualifiedAt)
+            resolveLocalDayRelation(now, current.countedAt, current.qualifiedAt)
           );
         checksum += next.sendCount + (next.adBypass ? 1 : 0);
       }
       return checksum;
     },
-    probes: { advanceTemporaryAdBypassActivity, resolveLocalDayIndices },
+    probes: { advanceTemporaryAdBypassActivity, resolveLocalDayRelation },
   };
 }

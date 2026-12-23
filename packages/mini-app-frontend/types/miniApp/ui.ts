@@ -39,7 +39,7 @@ export interface MiniAppGlobeIconProps extends MiniAppIconProps {
 }
 
 /** JSON 代码编辑器词法高亮 Token 类别。 */
-export type JsonHighlightTokenKind =
+type JsonHighlightTokenKind =
   | "key"
   | "string"
   | "number"

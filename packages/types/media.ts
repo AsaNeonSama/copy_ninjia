@@ -21,8 +21,8 @@ export interface TelegramVisionSource {
 
 /** 已转成各供应商视觉接口都能直接接收的 JPEG/PNG 字节。 */
 export interface VisionImage {
-  bytes: Uint8Array;
-  mime: "image/jpeg" | "image/png";
+  readonly bytes: Uint8Array;
+  readonly mime: "image/jpeg" | "image/png";
 }
 
 /**

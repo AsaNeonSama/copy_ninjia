@@ -17,7 +17,7 @@ This guide walks you through the quickest path to take a clean server environmen
 - **Linux Operating System** (must have a readable `/proc` filesystem): The instance lock depends strictly on `/proc/<pid>/stat` and the system boot ID. Unsupported operating systems will fail closed and refuse to start.
 - **Bun** (version per `package.json` `packageManager`): Required for source installs and local development. Install via:
   ```bash
-  curl -fsSL https://bun.sh/install | bash -s bun-v1.4.5
+  curl -fsSL https://bun.sh/install | bash -s bun-v1.5.0
   ```
   > [!NOTE]
   > Binary release packages bundle a standalone Bun runtime, requiring no pre-installed Bun or Node.js on the host. Node.js is not used anywhere in this project.

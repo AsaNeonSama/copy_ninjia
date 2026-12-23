@@ -59,3 +59,52 @@ test("入群事实按序号覆盖：镜像重放到的最大序号及之前的 F
   expect(revisions.covers(join(2))).toBeTrue();
   expect(revisions.covers(join(3))).toBeFalse();
 });
+
+test("待验证镜像按字典序 (generation, revision) 覆盖旧代及同代旧版，同时涵盖删除墓碑", (): void => {
+  const revisions: DiskIORecoveryRevisions = new DiskIORecoveryRevisions();
+  const buffered = new LinkedQueue<DiskBusinessMessage>();
+  const upsert = (generation: number, revision: number, userId: number = 42): DiskBusinessMessage => ({
+    type: "verificationUpsert",
+    critical: true,
+    record: {
+      chatId: -1001,
+      userId,
+      generation,
+      revision,
+      phase: "pending",
+      label: "@user",
+      isBot: false,
+      trackedMessageTimes: [],
+      replyReminderRequested: false,
+      reminderSuperseded: false,
+      joinedAt: 1_000,
+      expiresAt: 61_000,
+    },
+  });
+  const del = (generation: number, revision: number, userId: number = 42): DiskBusinessMessage => ({
+    type: "verificationDelete",
+    chatId: -1001,
+    userId,
+    generation,
+    revision,
+  });
+
+  // 镜像记录 gen 2 rev 1（upsert）：覆盖 gen 1 rev 10（旧代更高 revision）以及 gen 2 rev 1 自身，但不覆盖 gen 2 rev 2 或 gen 3 rev 1。
+  expect(revisions.covers(upsert(1, 10))).toBeFalse();
+  revisions.record(upsert(2, 1), buffered);
+  expect(revisions.covers(upsert(1, 10))).toBeTrue();
+  expect(revisions.covers(del(1, 10))).toBeTrue();
+  expect(revisions.covers(upsert(2, 1))).toBeTrue();
+  expect(revisions.covers(del(2, 1))).toBeTrue();
+  expect(revisions.covers(upsert(2, 2))).toBeFalse();
+  expect(revisions.covers(del(2, 2))).toBeFalse();
+  expect(revisions.covers(upsert(3, 1))).toBeFalse();
+
+  // 镜像记录 gen 2 rev 1 删除墓碑（另一用户）：覆盖滞留 FIFO 中 gen 1 rev 10 的 upsert 与 delete，防止复活。
+  revisions.record(del(2, 1, 99), buffered);
+  expect(revisions.covers(upsert(1, 10, 99))).toBeTrue();
+  expect(revisions.covers(del(1, 10, 99))).toBeTrue();
+  expect(revisions.covers(upsert(2, 1, 99))).toBeTrue();
+  expect(revisions.covers(upsert(2, 2, 99))).toBeFalse();
+  expect(revisions.covers(upsert(3, 1, 99))).toBeFalse();
+});

@@ -8,6 +8,7 @@ import type { AppendOnlyFileState, DayFileState } from "../../types/diskIO/stora
 import { DAY_FILE_ENTRY_INDENT, DAY_FILE_JSON_INDENT } from "../../consts/diskIO/appendOnly";
 import { atomicWriteTextSync, writeBufferFullySync } from "../../libs/atomicFile";
 import type { SyncBufferWriter } from "../../libs/atomicFile";
+import { isPendingWithin } from "../../libs/clockWindow";
 import { readUtf8TextInput } from "../../libs/inputValidation";
 import { isPlainRecord } from "../../libs/record";
 import { inspectOptionalFile } from "../../libs/fileAccess";
@@ -400,4 +401,46 @@ export async function appendToDayFile({
 export function serializeDayFileEntry(key: string, value: unknown): string {
   const valueText: string = JSON.stringify([value], null, DAY_FILE_JSON_INDENT);
   return `${DAY_FILE_ENTRY_INDENT}${JSON.stringify(key)}: ${valueText.slice(2 + DAY_FILE_JSON_INDENT, -2)}`;
+}
+
+/** `runWithAppendOnlyReopenBackoff` 共享退避重试窗口执行参数（仅用于可丢弃的日志与 AI 缓存用量文件）。 */
+export interface AppendOnlyReopenBackoffOptions<State> {
+  /** 当前打开的文件游标槽位；追加失败时自动置空。 */
+  readonly fileState: { current: State | null };
+  /** 记录下一次允许重新打开文件的单调时钟（`performance.now()`）毫秒时间戳；`0` 表示无活跃退避窗口。 */
+  readonly reopenState: { retryAt: number };
+  /** 退避窗口时长（毫秒）。 */
+  readonly retryDelayMs: number;
+  /** 实际执行文件打开（如需要）与追加写入的异步回调。 */
+  readonly run: () => Promise<void>;
+  /** 失败时输出的错误日志前缀。 */
+  readonly failureMessage: string;
+}
+
+/**
+ * 在单调时钟（`performance.now()`）退避窗口内跳过重复探测与追加，避免墙钟回拨或与主线程单调定时器偏差导致双倍失败计数；
+ * 成功时清零退避标记，失败时置空游标并写入下一退避截止时刻。
+ * @param options 游标槽位、退避状态、退避时长、写入回调与错误日志前缀。
+ * @returns 写入成功返回 `true`，处于退避窗口或写盘失败返回 `false`。
+ */
+export async function runWithAppendOnlyReopenBackoff<State>(
+  options: AppendOnlyReopenBackoffOptions<State>
+): Promise<boolean> {
+  const now: number = performance.now();
+  if (
+    options.fileState.current === null &&
+    isPendingWithin(options.reopenState.retryAt, now, options.retryDelayMs)
+  ) {
+    return false;
+  }
+  try {
+    await options.run();
+    options.reopenState.retryAt = 0;
+    return true;
+  } catch (error: unknown) {
+    options.fileState.current = null;
+    options.reopenState.retryAt = now + options.retryDelayMs;
+    console.error(options.failureMessage, error);
+    return false;
+  }
 }

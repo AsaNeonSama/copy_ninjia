@@ -88,12 +88,53 @@ export const WEB_DIGEST_QUEUE_ALLOWANCE_MS: number = 60_000;
 export const WEB_DIGEST_REQUEST_TIMEOUT_MS: number =
   (1 + WEB_DIGEST_COMPOSE_ATTEMPTS) * WEB_DIGEST_MODEL_CALL_TIMEOUT_MS + WEB_DIGEST_QUEUE_ALLOWANCE_MS;
 
+/** 组稿输出 JSON Schema（digest/v1）的深层只读结构定义。 */
+interface WebDigestJsonSchema {
+  readonly [key: string]: unknown;
+  readonly type: "object";
+  readonly properties: {
+    readonly title: { readonly type: "string" };
+    readonly summary: { readonly type: "string" };
+    readonly sections: {
+      readonly type: "array";
+      readonly minItems: number;
+      readonly items: {
+        readonly type: "object";
+        readonly properties: {
+          readonly heading: { readonly type: "string" };
+          readonly items: {
+            readonly type: "array";
+            readonly minItems: number;
+            readonly items: {
+              readonly type: "object";
+              readonly properties: {
+                readonly title: { readonly type: "string" };
+                readonly body: { readonly type: "string" };
+                readonly source: { readonly type: "string" };
+                readonly url: { readonly type: "string" };
+                readonly time: { readonly type: "string" };
+              };
+              readonly required: readonly string[];
+              readonly additionalProperties: false;
+            };
+          };
+        };
+        readonly required: readonly string[];
+        readonly additionalProperties: false;
+      };
+    };
+    readonly closing: { readonly type: "string" };
+  };
+  readonly required: readonly string[];
+  readonly additionalProperties: false;
+}
+
 /**
  * 组稿输出的 JSON Schema（digest/v1）：Gemini 以 responseJsonSchema、Anthropic 以 output_config.format
  * 约束输出，OpenAI 兼容端点的 json_object 不收 Schema，字段说明写在组稿提示词里。只用三家都接受的
  * 关键字；小节数、长度上限与条目总数由 libs/webDigest.ts 解码时核对。所属模块：workers/aiChat/ai/webDigest.ts。
  */
-export const WEB_DIGEST_JSON_SCHEMA: Readonly<Record<string, unknown>> = {
+export const WEB_DIGEST_JSON_SCHEMA: Readonly<WebDigestJsonSchema> = {
   type: "object",
   properties: {
     title: { type: "string" },

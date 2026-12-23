@@ -8,7 +8,7 @@ import type { TelegramWebApp, TelegramWindow } from "./types/miniApp/host";
 /**
  * 初始化 Telegram WebApp 宿主并将 React 应用挂载到 `#root`。
  */
-function mountMiniApp(): void {
+export function mountMiniApp(): void {
   const webApp: Readonly<TelegramWebApp> | undefined = getTelegramWebApp();
   webApp?.ready?.();
   webApp?.expand?.();

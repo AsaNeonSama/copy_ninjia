@@ -112,7 +112,7 @@ export function describeMedia(params: DescribeMediaParams): Promise<string | nul
     return transientDescriptionTasks.get(cached)?.wait(params.signal) ?? cached;
   }
   if (!hasMediaTaskCapacity(
-    getMediaInputState(capability).support !== "supported" && getMediaInputProbe(capability) !== null
+    state.support !== "supported" && getMediaInputProbe(capability) !== null
   )) return SKIPPED_DESCRIPTION_PROMISE;
 
   const controller: AbortController = new AbortController();
@@ -243,11 +243,16 @@ function runMediaInputRequest(options: MediaInputRequestOptions): Promise<AiText
 
   const activeProbe: SharedResult<AiTextResult> | null = getMediaInputProbe(capability);
   if (activeProbe !== null) {
+    const probeGeneration: number = state.configGeneration;
     const release: (() => void) | undefined = reserveMediaProbeWait();
     if (release === undefined) return Promise.resolve(MEDIA_TASK_REJECTED_RESULT);
     return activeProbe.wait(signal).then(
       (result: AiTextResult): Promise<AiTextResult> | AiTextResult => {
         release();
+        if (signal?.aborted === true) return MEDIA_CANCELLED_RESULT;
+        if (getMediaInputState(capability).configGeneration !== probeGeneration) {
+          return runMediaInputRequest(options);
+        }
         if (result.ok) return runTrackedMediaAttempt(options);
         return result.mediaFailure === undefined ? runMediaInputRequest(options) : result;
       }

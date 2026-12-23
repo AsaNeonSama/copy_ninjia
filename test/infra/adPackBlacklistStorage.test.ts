@@ -131,7 +131,7 @@ const {
   adPackBlacklistCache,
   adPackBlacklistObserver,
   nextAdPackBlacklistRevision,
-  resetAdPackBlacklistCache,
+  resetAdPackBlacklistCacheForTest,
   unacknowledgedAdPackBlacklistTotals,
   unacknowledgedAdPackBlacklistWrites,
 } = await import("../../packages/cache/main/adPackBlacklist");
@@ -184,7 +184,7 @@ beforeEach((): void => {
   readAdPackBlacklistPageMock.mockReset();
   readAdPackBlacklistPageMock.mockImplementation(defaultReadAdPackBlacklistPage);
   diskIORuntime.fatalSignaled = false;
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
   savedObserver = adPackBlacklistObserver.current;
   registerAdPackBlacklistObserver((counts: Readonly<AdPackBlacklistCounts>): void => {
     observed.push({ ...counts });
@@ -194,7 +194,7 @@ beforeEach((): void => {
 afterEach((): void => {
   diskIORuntime.fatalSignaled = false;
   registerAdPackBlacklistObserver(savedObserver);
-  resetAdPackBlacklistCache();
+  resetAdPackBlacklistCacheForTest();
 });
 
 describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
@@ -787,7 +787,7 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
     expect(peekMemoryBlacklistState("sticker", "RaceAdd")).toBeTrue();
 
     // 场景 B：冷读在途期间并发删除 RaceRemove，迟到的正命中 DB 回复被本地未 ACK=false 覆盖。
-    resetAdPackBlacklistCache();
+    resetAdPackBlacklistCacheForTest();
     backingStore.sticker.add("RaceRemove");
     hydrateAdPackBlacklistCounts({ sticker: 1, emoji: 0 });
     let releaseStaleHit: (() => void) | undefined;

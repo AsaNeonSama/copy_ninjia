@@ -24,7 +24,7 @@ import {
 import { anthropicClientCache } from "../../../packages/cache/workers/aiChat/anthropic";
 import { geminiClientCache } from "../../../packages/cache/workers/aiChat/gemini";
 import { typingHeartbeats } from "../../../packages/cache/workers/aiChat/heartbeat";
-import { resetAiChatWorkerCache } from "../../../packages/cache/workers/aiChat/index";
+import { resetAiChatWorkerCacheForTest } from "../../../packages/cache/workers/aiChat/index";
 import { botInfoState } from "../../../packages/cache/workers/aiChat/identity";
 import { transientDescriptionCache } from "../../../packages/cache/workers/aiChat/imageDescription";
 import { mediaInputProbeCache, mediaInputSupportCache } from "../../../packages/cache/workers/aiChat/mediaInputSupport";
@@ -57,7 +57,7 @@ import {
 } from "../../../packages/workers/aiChat/replyGeneration";
 
 afterEach(() => {
-  resetAiChatWorkerCache();
+  resetAiChatWorkerCacheForTest();
 });
 
 describe("AI 回复代际状态", () => {
@@ -76,6 +76,7 @@ describe("AI 回复代际状态", () => {
       action: "typing",
       messageThreadId: undefined,
       owner: {},
+      lastOwner: null,
       sendChain: Promise.resolve(),
       pendingSend: false,
       pendingSendDeduplicate: true,
@@ -232,6 +233,7 @@ describe("AI 回复代际状态", () => {
       action: "choose_sticker",
       messageThreadId: undefined,
       owner: {},
+      lastOwner: null,
       sendChain: Promise.resolve(),
       pendingSend: false,
       pendingSendDeduplicate: true,
@@ -287,7 +289,7 @@ describe("AI 回复代际状态", () => {
     inFlightAiWorkerJobs.add(Promise.resolve());
     const previousWorkerAbort = aiChatWorkerAbortController.current;
 
-    resetAiChatWorkerCache();
+    resetAiChatWorkerCacheForTest();
 
     expect(botInfoState.current).toBeNull();
     expect(chatBuffers.size).toBe(0);

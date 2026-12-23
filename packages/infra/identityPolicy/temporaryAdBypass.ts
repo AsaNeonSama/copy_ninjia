@@ -2,12 +2,13 @@ import { nextSafeRevision, sortByRevisionAsc } from "../diskIO/businessWrite";
 import { assertStorageAdmission } from "../diskIO/storageAdmission";
 import { canQueueDiskIOBusiness } from "../diskIO/transport";
 import { storageWriteCost } from "../../libs/storageWriteBudget";
-import { resolveLocalDayIndices } from "../../libs/time";
+import { resolveLocalDayRelation } from "../../libs/time";
 import { identityPolicyCache } from "../../cache/main/identityStorage";
 import {
   temporaryAdBypassWriteRevision,
   unacknowledgedTemporaryAdBypassWrites,
 } from "../../cache/main/temporaryAdBypass";
+import { SUPER_ADMIN_USER_ID } from "../../config/bot";
 import { DISK_IO_RESPAWN_PRIORITIES } from "../../consts/diskIO/common";
 import { assertTemporaryAdBypassActivity } from "../../database/codec/temporaryAdBypass";
 import { assertTelegramIdentityId } from "../../database/codec/identity";
@@ -17,6 +18,7 @@ import {
   advanceTemporaryAdBypassActivity,
   isTemporaryAdBypassActive,
   isTemporaryAdBypassActivityRetained,
+  shouldPromoteToPermanentBypass,
 } from "../../states/temporaryAdBypass";
 import type {
   DiskIORecoveryTransport,
@@ -29,6 +31,15 @@ import type {
   UnacknowledgedTemporaryAdBypassWrite,
 } from "../../types/temporaryAdBypass";
 import type { TemporaryAdBypassActivity } from "../../types/states/temporaryAdBypass";
+import type { LocalDayRelation } from "../../types/time";
+
+/** 单次合并身份条目上的临时广告免检推进结果（同时回报推进前免检活跃状态以消除重复日界计算）。 */
+export interface RecordedTemporaryAdBypassResult {
+  /** 本条消息计入后的最新临时广告免检累计记录。 */
+  readonly activity: Readonly<TemporaryAdBypassActivity>;
+  /** 本条消息计入前该身份是否已处于有效临时广告免检状态。 */
+  readonly wasActive: boolean;
+}
 
 /**
  * 使用同一消息已经捕获的墙钟值查询临时广告免检成员关系。
@@ -46,7 +57,7 @@ export function hasActiveTemporaryAdBypassAt(
   if (!activity?.adBypass) return false;
   return isTemporaryAdBypassActive(
     activity,
-    resolveLocalDayIndices(now, activity.countedAt, activity.qualifiedAt)
+    resolveLocalDayRelation(now, activity.countedAt, activity.qualifiedAt)
   );
 }
 
@@ -75,14 +86,26 @@ export function storedTemporaryAdBypassActivities(
       row,
       `temporary_ad_bypass_entries[${row.id}]`
     );
-    stored.set(row.id, {
-      adBypass: row.adBypass,
-      adBypassGrantedAt: row.adBypassGrantedAt,
-      qualifiedDays: row.qualifiedDays,
-      sendCount: row.sendCount,
-      countedAt: row.countedAt,
-      qualifiedAt: row.qualifiedAt,
-    });
+    stored.set(
+      row.id,
+      row.adBypass
+        ? {
+          adBypass: true,
+          adBypassGrantedAt: row.adBypassGrantedAt,
+          qualifiedDays: row.qualifiedDays,
+          sendCount: row.sendCount,
+          countedAt: row.countedAt,
+          qualifiedAt: row.qualifiedAt,
+        }
+        : {
+          adBypass: false,
+          adBypassGrantedAt: null,
+          qualifiedDays: 0,
+          sendCount: row.sendCount,
+          countedAt: row.countedAt,
+          qualifiedAt: null,
+        }
+    );
   }
   return stored;
 }
@@ -158,6 +181,54 @@ function queueTemporaryAdBypassWrite(
 }
 
 /**
+ * 基于调用方已读好的合并身份缓存条目一次性完成“推进前免检状态判定 + 推进累计 + 写盘排队”，
+ * 整条消息仅执行一次 `resolveLocalDayRelation` 且不再重复查询 LRU。
+ *
+ * 超级管理员、永久白名单成员及黑名单成员一律不计入（返回 `undefined`）。
+ * 当本次推进刚好达到永久白名单晋升门槛（`shouldPromoteToPermanentBypass(activity)`）时，
+ * 刻意跳过临时累计落盘与缓存写，交由调用方立即执行永久白名单晋升并清除临时累计。
+ *
+ * @param id 发言者的用户或频道身份 ID。
+ * @param entry 调用方已命中的合并身份缓存条目（黑名单/永久白名单非 null 或临时累计未加载时返回 undefined）。
+ * @param now 当前墙钟毫秒时间戳。
+ * @returns 推进后的活动记录与推进前是否已免检；未计入时返回 `undefined`。
+ */
+export function recordTemporaryAdBypassActivityForEntry(
+  id: number,
+  entry: Readonly<IdentityPolicyCacheEntry> | undefined,
+  now: number
+): RecordedTemporaryAdBypassResult | undefined {
+  if (
+    id === SUPER_ADMIN_USER_ID ||
+    entry?.temporaryAdBypass === undefined ||
+    entry.blocklist !== null ||
+    (entry.whitelist !== undefined && entry.whitelist !== null)
+  ) {
+    return undefined;
+  }
+  const current: Readonly<TemporaryAdBypassActivity> | null = entry.temporaryAdBypass;
+  if (current === null) {
+    const activity: Readonly<TemporaryAdBypassActivity> = advanceTemporaryAdBypassActivity(null, now);
+    queueTemporaryAdBypassWrite(id, activity);
+    return { activity, wasActive: false };
+  }
+  if (now < current.countedAt) {
+    // 墙钟回拨时 currentDay <= countedDay，因此推进前有效状态恒等于 current.adBypass。
+    const wasActive: boolean = current.adBypass;
+    const activity: Readonly<TemporaryAdBypassActivity> = advanceTemporaryAdBypassActivity(current, now);
+    queueTemporaryAdBypassWrite(id, activity);
+    return { activity, wasActive };
+  }
+  const relation: LocalDayRelation = resolveLocalDayRelation(now, current.countedAt, current.qualifiedAt);
+  const wasActive: boolean = isTemporaryAdBypassActive(current, relation);
+  const activity: Readonly<TemporaryAdBypassActivity> = advanceTemporaryAdBypassActivity(current, now, relation);
+  if (activity !== current && !shouldPromoteToPermanentBypass(activity)) {
+    queueTemporaryAdBypassWrite(id, activity);
+  }
+  return { activity, wasActive };
+}
+
+/**
  * 计入一条已通过入口门禁的群发言；该主键未预热时返回 undefined，不创建记录。
  *
  * 临时累计与黑名单互斥（见 docs/cn/04-invariants.md）：黑名单项为已加载的记录或未加载
@@ -176,19 +247,7 @@ export function recordTemporaryAdBypassActivity(
   id: number,
   now: number = Date.now()
 ): Readonly<TemporaryAdBypassActivity> | undefined {
-  const entry: IdentityPolicyCacheEntry | undefined = identityPolicyCache.peek(id);
-  if (entry?.temporaryAdBypass === undefined || entry.blocklist !== null) return undefined;
-  const current: Readonly<TemporaryAdBypassActivity> | null = entry.temporaryAdBypass;
-  const activity: Readonly<TemporaryAdBypassActivity> =
-    current === null || now < current.countedAt
-      ? advanceTemporaryAdBypassActivity(current, now)
-      : advanceTemporaryAdBypassActivity(
-        current,
-        now,
-        resolveLocalDayIndices(now, current.countedAt, current.qualifiedAt)
-      );
-  if (activity !== current) queueTemporaryAdBypassWrite(id, activity);
-  return activity;
+  return recordTemporaryAdBypassActivityForEntry(id, identityPolicyCache.peek(id), now)?.activity;
 }
 
 /**
@@ -250,7 +309,7 @@ function replayTemporaryAdBypassWrites(transport: DiskIORecoveryTransport): bool
       change.activity !== null &&
         isTemporaryAdBypassActivityRetained(
           change.activity,
-          resolveLocalDayIndices(now, change.activity.countedAt, change.activity.qualifiedAt)
+          resolveLocalDayRelation(now, change.activity.countedAt, change.activity.qualifiedAt)
         )
         ? change.activity
         : null;

@@ -387,6 +387,14 @@ describe("project convention collectors", () => {
       await Bun.write(join(root, "package.json"), JSON.stringify({ scripts: { ...active, [legacy]: "bun scripts/legacy.ts" } }));
       expect(await collectColdMigrationProblems(root)).toEqual([expect.stringContaining(declared)]);
     }
+
+    // 磁盘上残留未在 ACTIVE_COLD_MIGRATION_EDGES 声明的孤儿脚本或实现目录同样要报。
+    await Bun.write(join(root, "package.json"), JSON.stringify({ scripts: active }));
+    await Bun.write(join(root, "scripts", "migrateOrphanOld.ts"), "export {};\n");
+    mkdirSync(join(root, "scripts", "migrations", "orphanOld"), { recursive: true });
+    const orphanProblems: readonly string[] = await collectColdMigrationProblems(root);
+    expect(orphanProblems).toContainEqual(expect.stringContaining("scripts/migrateOrphanOld.ts"));
+    expect(orphanProblems).toContainEqual(expect.stringContaining("scripts/migrations/orphanOld"));
   });
 });
 
@@ -701,6 +709,28 @@ describe("逐文件源码规则", () => {
       '  holder.current = globalThis["setInterval"]((): void => { sweep(); }, 1000);\n' +
       "}\n"
     ))).toEqual([message(2, "setTimeout"), message(3, "setInterval")]);
+
+    // 嵌套回调中同名变量的 unref 不能替外层作用域过关；同行写法仅在 install 之后的 unref 才算通过。
+    expect(collectWorkerTimerProblems(projectRoot, path, source(
+      path,
+      "function scheduleNested(): void {\n" +
+      "  const timer: ReturnType<typeof setTimeout> = setTimeout((): void => { timer.unref(); }, 1000);\n" +
+      "}\n"
+    ))).toEqual([message(2, "setTimeout")]);
+
+    expect(collectWorkerTimerProblems(projectRoot, path, source(
+      path,
+      "function scheduleSameLine(): void {\n" +
+      "  const timer: ReturnType<typeof setTimeout> = setTimeout((): void => { fire(); }, 1000); timer.unref();\n" +
+      "}\n"
+    ))).toEqual([]);
+
+    expect(collectWorkerTimerProblems(projectRoot, path, source(
+      path,
+      "function scheduleSameLineWrongOrder(): void {\n" +
+      "  entry.timer.unref(); entry.timer = setTimeout((): void => { fire(); }, 1000);\n" +
+      "}\n"
+    ))).toEqual([message(2, "setTimeout")]);
   });
 });
 

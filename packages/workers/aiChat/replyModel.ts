@@ -22,6 +22,7 @@ import { parseToolResult } from "./ai/utils/toolResult";
 import type {
   ReplyPromptSections,
   ReplySystemPromptSlot,
+  ReplyToolOutcome,
   ReplyToolset,
   WebSearchToolOutcome,
 } from "../../types/aiChat/replies";
@@ -66,8 +67,7 @@ function buildReplySystemPrompt(toolset: ReplyToolset): string {
   const functionSearch: boolean = toolset.searchWeb !== null;
   const slot: ReplySystemPromptSlot | null = replySystemPromptSlot.current;
   if (
-    slot !== null &&
-    slot.persona === persona &&
+    slot?.persona === persona &&
     slot.actionInstruction === actionInstruction &&
     slot.functionSearch === functionSearch
   ) {
@@ -135,10 +135,25 @@ async function runFunctionCalls(
       counters.webSearchCalls += outcome.searchCalls;
       toolResult = outcome.result;
     } else {
-      toolResult = toolset.has(call.name)
-        ? toolset.execute(call.name, call.argumentsJson)
-        : callTool(call.name);
-      if (call.name === ABUSE_MARK_TOOL && parseToolResult(toolResult).error === null) {
+      let toolErrorText: string | null = null;
+      if (toolset.has(call.name)) {
+        if (toolset.executeOutcome !== undefined) {
+          const executed: Readonly<ReplyToolOutcome> = toolset.executeOutcome(call.name, call.argumentsJson);
+          toolResult = executed.serialized;
+          toolErrorText = executed.error;
+        } else {
+          toolResult = toolset.execute(call.name, call.argumentsJson);
+          if (call.name === ABUSE_MARK_TOOL) {
+            toolErrorText = parseToolResult(toolResult).error;
+          }
+        }
+      } else {
+        toolResult = callTool(call.name);
+        if (call.name === ABUSE_MARK_TOOL) {
+          toolErrorText = parseToolResult(toolResult).error;
+        }
+      }
+      if (call.name === ABUSE_MARK_TOOL && toolErrorText === null) {
         return null;
       }
     }

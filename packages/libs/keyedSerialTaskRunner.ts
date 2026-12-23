@@ -1,3 +1,5 @@
+import { ignoreSettled } from "./serialChain";
+
 /**
  * 按 key 分组的串行异步任务队列：每个 key 各有一条 Promise 链，同一个 key
  * 内严格按提交顺序执行，不同 key 互不影响。链的状态本体（当前尾部 Promise）
@@ -20,14 +22,6 @@ export interface KeyedSerialTaskRunner<K> {
    * 在那之前仍报占用。
    */
   readonly isIdle: (key: K) => boolean;
-}
-
-/**
- * 链尾吸收任务结果与异常的共用回调，每次 run 不另建闭包。
- * @returns 恒返回 undefined，使链尾 Promise 以成功状态结算。
- */
-function ignoreSettled(): undefined {
-  return undefined;
 }
 
 /**

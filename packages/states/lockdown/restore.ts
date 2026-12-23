@@ -4,7 +4,6 @@ import {
   appendAnnouncementCleanup,
   restoringOf,
 } from "./shared";
-import type { ChatPermissions } from "grammy/types";
 import type {
   LockdownEffect,
   LockdownMachineEvent,
@@ -53,28 +52,28 @@ export function handleRestoreRetryFired(state: LockdownState | undefined): Lockd
 }
 
 /**
- * 显式解除：占位阶段直接撤销并清理公告，其余阶段走与到期恢复同一条落盘优先的路径。
+ * 显式解除：未激活或已在 `restoring` 阶段时幂等无操作（保留现有恢复意图、恢复原因与重试计时器）；
+ * `applying` 占位阶段直接撤销并清理公告，其余阶段转入 `restoring` 并走落盘优先路径。
  * @param state 当前群聊的私密模式状态，未激活时为 undefined。
  * @param event 显式解除私密模式事件。
- * @returns 撤销占位或进入 restoring 阶段并触发落盘的转移结果。
+ * @returns 撤销占位、保持 restoring 或进入 restoring 阶段并触发落盘的转移结果。
  */
 export function handleDeactivate(
   state: LockdownState | undefined,
   event: Extract<LockdownMachineEvent, { type: "deactivate" }>
 ): LockdownTransition {
-  if (state === undefined) return { next: state, effects: NO_LOCKDOWN_EFFECTS };
+  if (state === undefined || state.kind === "restoring") {
+    return { next: state, effects: NO_LOCKDOWN_EFFECTS };
+  }
   if (state.kind === "applying" && state.stage === "preparing") {
     return { next: undefined, effects: announcementCleanupEffects(state) };
   }
-  const originalPermissions: ChatPermissions =
-    state.originalPermissions;
   return {
     next: restoringOf({
-      originalPermissions,
+      originalPermissions: state.originalPermissions,
       intentId: event.intentId,
       restoreAfterPersist: true,
-      // 到期恢复进行中再被解除时，解锁仍按到期公告。
-      restoreReason: state.kind === "restoring" ? state.restoreReason : "lifted",
+      restoreReason: "lifted",
       announcement: state,
     }),
     effects: [{ kind: "persistState" }],
@@ -92,7 +91,7 @@ export function handleChatGone(state: LockdownState | undefined): LockdownTransi
 }
 
 /**
- * 恢复调用结果：仅在 `restoring` 阶段处理恢复成功收敛或排期重试，其余阶段（含 `active`）均为幂等空操作。
+ * 恢复调用结果：仅在 `restoring` 阶段且 `intentId` 匹配时处理恢复成功收敛或排期重试，其余情况均为幂等空操作。
  * @param state 当前群聊的私密模式状态，未激活时为 undefined。
  * @param event 权限恢复调用结果事件。
  * @returns 恢复完成收敛、排期重试或空操作的转移结果。
@@ -101,7 +100,9 @@ export function handleRestoreResult(
   state: LockdownState | undefined,
   event: Extract<LockdownMachineEvent, { type: "restoreResult" }>
 ): LockdownTransition {
-  if (state?.kind !== "restoring") return { next: state, effects: NO_LOCKDOWN_EFFECTS };
+  if (state?.kind !== "restoring" || state.intentId !== event.intentId) {
+    return { next: state, effects: NO_LOCKDOWN_EFFECTS };
+  }
   if (!event.ok) {
     return { next: state, effects: [{ kind: "scheduleRestoreRetry", delayMs: RESTORE_RETRY_MS }] };
   }

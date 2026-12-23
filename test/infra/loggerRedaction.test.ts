@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import ts from "typescript";
 import { LOGGER_HTTP_URL_PATTERN, LOGGER_SENSITIVE_FIELD_NAMES } from "../../packages/consts/logger";
 import { REDACTED_SECRET } from "../../packages/consts/redaction";
 import {
@@ -50,24 +49,6 @@ describe("文本内嵌凭据字段的值边界", () => {
       .toBe(`token=${REDACTED_SECRET}`);
     expect(redactSensitiveFieldsInText("cookie: [{\"name\":\"secret-5\"}, \"tail\""))
       .toBe(`cookie: ${REDACTED_SECRET}`);
-  });
-
-  test("isSensitiveLogField 的 switch 分支与敏感字段清单双向一致", async () => {
-    const path: string = new URL("../../packages/infra/logger/redaction.ts", import.meta.url).pathname;
-    const source: ts.SourceFile = ts.createSourceFile(path, await Bun.file(path).text(), ts.ScriptTarget.Latest, true);
-    const caseLabels: string[] = [];
-    const visit = (node: ts.Node, inGuard: boolean): void => {
-      const entering: boolean = inGuard ||
-        (ts.isFunctionDeclaration(node) && node.name?.text === "isSensitiveLogField");
-      if (entering && ts.isCaseClause(node) && ts.isStringLiteral(node.expression)) {
-        caseLabels.push(node.expression.text);
-      }
-      ts.forEachChild(node, (child: ts.Node): void => visit(child, entering));
-    };
-    visit(source, false);
-    expect(caseLabels.length).toBeGreaterThan(0);
-    expect(new Set(caseLabels).size).toBe(caseLabels.length);
-    expect([...caseLabels].sort()).toEqual([...LOGGER_SENSITIVE_FIELD_NAMES].sort());
   });
 
   test("replacer 对全量敏感字段大小写无关脱敏", () => {
@@ -237,5 +218,56 @@ describe("文本内嵌凭据字段的值边界", () => {
       const text: string = parts.join(mode === 0 ? " " : nextInt(2) === 0 ? "\n" : ", ");
       expect(redactSensitiveFieldsInText(text)).toBe(reference(text));
     }
+  });
+
+  test("Mini App 动态凭据头、会话字段、TOTP 与私钥均按字段名脱敏，且不误伤相似诊断键", () => {
+    const replacer: LogRedactionReplacer = createLogRedactionReplacer([]);
+    const encoded: string = JSON.stringify({
+      "X-Mini-App-Session": "sess-hdr-secret",
+      "X-Mini-App-Session-Key": "key-hdr-secret",
+      "X-Telegram-Init-Data": "query_id=1&hash=abc",
+      session_key: "sk-1",
+      sessionKey: "sk-2",
+      "session-key": "sk-3",
+      session_token: "st-1",
+      sessionToken: "st-2",
+      "session-token": "st-3",
+      init_data: "id-1",
+      initData: "id-2",
+      totp_code: "123456",
+      totpCode: "654321",
+      private_key: "pem-1",
+      privateKey: "pem-2",
+      "private-key": "pem-3",
+      "x-mini-app-version": "keep-ver",
+      session_count: 3,
+      output_tokens: 42,
+      chat_id: -1001,
+    }, replacer);
+
+    expect(JSON.parse(encoded)).toEqual({
+      "X-Mini-App-Session": REDACTED_SECRET,
+      "X-Mini-App-Session-Key": REDACTED_SECRET,
+      "X-Telegram-Init-Data": REDACTED_SECRET,
+      session_key: REDACTED_SECRET,
+      sessionKey: REDACTED_SECRET,
+      "session-key": REDACTED_SECRET,
+      session_token: REDACTED_SECRET,
+      sessionToken: REDACTED_SECRET,
+      "session-token": REDACTED_SECRET,
+      init_data: REDACTED_SECRET,
+      initData: REDACTED_SECRET,
+      totp_code: REDACTED_SECRET,
+      totpCode: REDACTED_SECRET,
+      private_key: REDACTED_SECRET,
+      privateKey: REDACTED_SECRET,
+      "private-key": REDACTED_SECRET,
+      "x-mini-app-version": "keep-ver",
+      session_count: 3,
+      output_tokens: 42,
+      chat_id: -1001,
+    });
+    expect(redactSensitiveFieldsInText("X-Mini-App-Session-Key: raw-secret\nx-request-id: keep-id"))
+      .toBe(`X-Mini-App-Session-Key: ${REDACTED_SECRET}\nx-request-id: keep-id`);
   });
 });
