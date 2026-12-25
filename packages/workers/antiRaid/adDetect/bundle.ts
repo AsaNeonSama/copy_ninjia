@@ -85,8 +85,34 @@ export function settlePendingDeleteIdsOnNotAd(
 }
 
 /**
+ * 将单条待删消息记录追加进 `bundle.pendingDeleteIds`（受 `AD_DETECT_MAX_PENDING_DELETE_IDS` 约束，满载淘汰最早项并记边沿错误日志）。
+ * @param bundle 发送者消息束。
+ * @param item 待记录的待删消息条目。
+ */
+export function pushPendingDeleteId(
+  bundle: AdMessageBundle,
+  item: AdPendingDeleteEntry
+): void {
+  if (bundle.pendingDeleteIds.length >= AD_DETECT_MAX_PENDING_DELETE_IDS) {
+    if (!bundle.pendingDeleteOverflowed) {
+      bundle.pendingDeleteOverflowed = true;
+      logger.error(
+        "Ad detection filled the pending-delete list; the oldest ad messages will stay in the chat even if the sender is flagged.",
+        {
+          chatId: bundle.chatId,
+          senderId: bundle.senderId,
+          maxPendingDeleteIds: AD_DETECT_MAX_PENDING_DELETE_IDS,
+        }
+      );
+    }
+    bundle.pendingDeleteIds.shift();
+  }
+  bundle.pendingDeleteIds.push(item);
+}
+
+/**
  * 将消息束裁剪至 AD_DETECT_MAX_MESSAGES_PER_SENDER 上限：先淘汰已判定的旧上下文，
- * 仍超限时淘汰最旧未判定条目并将其 messageId 移入 pendingDeleteIds（上限 AD_DETECT_MAX_PENDING_DELETE_IDS）。
+ * 仍超限时淘汰最旧未判定条目并将其 messageId（存在时）移入 pendingDeleteIds（上限 AD_DETECT_MAX_PENDING_DELETE_IDS）。
  * @param bundle 待裁剪的发送者消息束。
  */
 export function enforceBundleCapacity(bundle: AdMessageBundle): void {
@@ -109,25 +135,13 @@ export function enforceBundleCapacity(bundle: AdMessageBundle): void {
         }
       );
     }
-    if (bundle.pendingDeleteIds.length >= AD_DETECT_MAX_PENDING_DELETE_IDS) {
-      if (!bundle.pendingDeleteOverflowed) {
-        bundle.pendingDeleteOverflowed = true;
-        logger.error(
-          "Ad detection filled the pending-delete list; the oldest ad messages will stay in the chat even if the sender is flagged.",
-          {
-            chatId: bundle.chatId,
-            senderId: bundle.senderId,
-            maxPendingDeleteIds: AD_DETECT_MAX_PENDING_DELETE_IDS,
-          }
-        );
-      }
-      bundle.pendingDeleteIds.shift();
+    if (evicted.messageId !== undefined) {
+      pushPendingDeleteId(bundle, {
+        messageId: evicted.messageId,
+        seq: evicted.seq,
+        receivedAt: evicted.receivedAt,
+      });
     }
-    bundle.pendingDeleteIds.push({
-      messageId: evicted.messageId,
-      seq: evicted.seq,
-      receivedAt: evicted.receivedAt,
-    });
   }
 }
 
@@ -288,6 +302,24 @@ export function formatDirectAdBundleText(entries: readonly AdCandidateEntry[]): 
   for (const entry of entries) {
     if (entry.directText.length === 0) continue;
     lines.push(`${lines.length + 1}. ${entry.directText}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * 拼出只含未检入群显示名称条目（`entry.seq > minSeqExclusive`）的送检清单；空行跳过后重新连续编号。
+ * @param entries 选入本次送检的条目序列。
+ * @param minSeqExclusive 仅收录序号严格大于该水位的条目，默认 `0`（收录全部入群名称条目）。
+ * @returns 仅含目标入群显示名称条目的按行编号文本。
+ */
+export function formatJoinNameBundleText(
+  entries: readonly AdCandidateEntry[],
+  minSeqExclusive: number = 0
+): string {
+  const lines: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isJoinName || entry.seq <= minSeqExclusive || entry.text.length === 0) continue;
+    lines.push(`${lines.length + 1}. ${entry.text}`);
   }
   return lines.join("\n");
 }

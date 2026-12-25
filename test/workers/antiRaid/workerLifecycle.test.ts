@@ -49,6 +49,7 @@ mock.module("../../../packages/workers/antiRaid/verificationCallbacks", () => ({
 mock.module("../../../packages/workers/antiRaid/verificationRuntime", () => ({
   dispatchVerification(): void { calls.push("left"); },
   adoptVerifications(): void { calls.push("adoptVerifications"); },
+  closeVerificationSession(): void { calls.push("closeVerificationSession"); },
   handleVerificationPersisted(): void { calls.push("verificationPersisted"); },
   deactivateVerificationChat(): void { calls.push("deactivateVerification"); },
   disableJoinGuardChat(): void { calls.push("disableJoinGuard"); },
@@ -90,6 +91,9 @@ mock.module("../../../packages/workers/antiRaid/adDetect/queue", () => ({
   quiesceAdDetectQueue(): void { calls.push("quiesceAdDetect"); },
   startAdDetectQueue(): void { calls.push("startAdDetect"); },
   stopAdDetectQueue(): void { calls.push("stopAdDetect"); },
+}));
+mock.module("../../../packages/workers/antiRaid/adDetect/joinQueue", () => ({
+  enqueueAdJoinCandidate(): void { calls.push("adJoinCandidate"); },
 }));
 const realQueueState = await import("../../../packages/workers/antiRaid/adDetect/queueState");
 mock.module("../../../packages/workers/antiRaid/adDetect/queueState", () => ({
@@ -409,6 +413,7 @@ describe("Anti-Raid Worker lifecycle", () => {
         member: { id: 1 },
       },
       { type: "left", chatId: -1001, userId: 1 },
+      { type: "closeVerificationSession", chatId: -1001, userId: 1 },
       { type: "deactivateChat", chatId: -1001, cleanupVerificationMessages: false, abandonLockdown: false },
       { type: "deactivateJoinGuard", chatId: -1001 },
       { type: "message", chatId: -1001, userId: 1, messageId: 10 },
@@ -429,6 +434,7 @@ describe("Anti-Raid Worker lifecycle", () => {
       { type: "adminsChanged", chatId: -1001, userId: 1, isInviterExempt: true },
       { type: "removeBlockedMembers", chatId: -1001, userIds: [42], probeMembership: false, removalId: 1 },
       { type: "adCandidate", chatId: -1001, senderId: 1, messageId: 11, observedAt: 1, text: "买号加我", firstName: "Spam", lastName: "", username: "spam", isChannel: false, isForwarded: false, blocked: false, justJoined: true, linkUrls: undefined, stickerSetName: undefined, stickerFileId: undefined, stickerFileUniqueId: undefined, imageFileId: undefined, imageFileUniqueId: undefined, customEmojiIds: undefined, sampleQuote: undefined, sampleReplyTo: undefined },
+      { type: "adJoinCandidate", chatId: -1001, senderId: 2, observedAt: 1, firstName: "日入过千", lastName: "加V", username: "joinspam", announcementMessageId: 12 },
       { type: "clearAdDetect", chatId: -1001 },
       { type: "floodCandidate", chatId: -1001, userId: 1, observedAt: 1, name: "@noisy" },
       { type: "clearFloodControl", chatId: -1001 },
@@ -443,7 +449,7 @@ describe("Anti-Raid Worker lifecycle", () => {
     expect(calls).toEqual([
       // startAntiRaidWorker 先登记广告判定的回投通道与节拍，随后才接消息。
       "startAdDetect",
-      "join", "left", "deactivateVerification", "deactivateLockdown",
+      "join", "left", "closeVerificationSession", "deactivateVerification", "deactivateLockdown",
       // 停管连待检的广告消息串一起丢：不再替这个群判定，也不再在那里删消息。
       "clearAdDetect",
       // 刷屏计数与权限镜像同理：重新接管时主线程重新镜像，计数从零开始。
@@ -453,7 +459,7 @@ describe("Anti-Raid Worker lifecycle", () => {
       "disableJoinGuard", "deactivateLockdown",
       "message", "callback",
       "adopt", "lockdownPersisted", "lockdownPersistFailed", "adoptVerifications", "verificationPersisted", "adminsChanged",
-      "removeBlockedMembers", "adCandidate", "clearAdDetect",
+      "removeBlockedMembers", "adCandidate", "adJoinCandidate", "clearAdDetect",
       "floodCandidate", "clearFloodWindows", "clearIdentityAdDetect", "releaseAdDetectDedup",
       // 限制成员权限从没有变成确证有时才触发被拒私密模式的解除重试。
       "botPermissionsChanged", "retryDeniedLockdownRestore", "botPermissionsChanged", "chatKindChanged",

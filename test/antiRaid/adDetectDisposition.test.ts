@@ -62,9 +62,14 @@ const { COMMAND_MESSAGE_AUTO_DELETE_MS } = await import("../../packages/consts/c
 const {
   adDetectDedupReleaserHolder,
   inFlightAdDisposals,
+  verificationSessionCloserHolder,
 } = await import("../../packages/cache/main/antiRaid/adDisposal");
 adDetectDedupReleaserHolder.current = (chatId: number, senderId: number): void => {
   releasedDedupKeys.push({ chatId, senderId });
+};
+const closedVerificationSessions: { readonly chatId: number; readonly userId: number }[] = [];
+verificationSessionCloserHolder.current = (chatId: number, userId: number): void => {
+  closedVerificationSessions.push({ chatId, userId });
 };
 const { blocklistIdentityMutationQueues } = await import("../../packages/cache/main/blocklist");
 const { blocklistIdentityMutationRunner } = await import("../../packages/cache/main/blocklist");
@@ -125,6 +130,7 @@ beforeEach(() => {
   }
   inFlightAdDisposals.clear();
   blocklistIdentityMutationQueues.clear();
+  closedVerificationSessions.length = 0;
   resetSelfSentTracker();
   inlineResultSources.clear();
   usePunishment(GLOBAL_BLOCK_PUNISHMENT);
@@ -816,5 +822,85 @@ describe("广告判定命中后的处置", () => {
       { chatId: -1001, senderId: 7 },
       expect.objectContaining({ message: "worker unavailable" }),
     ]);
+  });
+});
+
+describe("入群名称广告命中与入群守卫会话关闭协同", () => {
+  test("入群名称命中时，mute（限时与永久）降级为本群只踢不封，并同步请求关闭入群守卫会话", async () => {
+    chatIsSupergroupById.set(-1001, true);
+    for (const punishment of [
+      { kind: "mute", durationMs: 30 * MINUTE_MS },
+      { kind: "mute", durationMs: null },
+    ] satisfies AdDetectPunishment[]) {
+      usePunishment(punishment);
+      closedVerificationSessions.length = 0;
+      kickChatMemberWithOutcome.mockClear();
+      muteChatMemberWithOutcome.mockClear();
+      muteChatMemberPermanentlyWithOutcome.mockClear();
+
+      handleAdDetected(detected({
+        triggeredByJoinName: true,
+        messages: [{ messageId: undefined, type: "join_name", text: "日入过千 加V xxx996", quote: undefined, replyTo: undefined }],
+        deleteMessageIds: [],
+      }));
+      await drainAdDisposals(5_000);
+
+      expect(kickChatMemberWithOutcome).toHaveBeenCalledWith({ chatId: -1001, userId: 7, isSupergroup: true });
+      expect(muteChatMemberWithOutcome).not.toHaveBeenCalled();
+      expect(muteChatMemberPermanentlyWithOutcome).not.toHaveBeenCalled();
+      expect(blockUser).not.toHaveBeenCalled();
+      expect(closedVerificationSessions).toEqual([{ chatId: -1001, userId: 7 }]);
+    }
+  });
+
+  test("入群名称命中时，kick 全局封禁、本群封禁与只踢不封沿用配置并同步关闭入群守卫会话", async () => {
+    chatIsSupergroupById.set(-1001, true);
+
+    usePunishment({ kind: "kick", blockScope: "global" });
+    handleAdDetected(detected({ triggeredByJoinName: true, deleteMessageIds: [99] }));
+    await drainAdDisposals(5_000);
+    expect(blockUser).toHaveBeenCalledWith(7, expect.anything());
+    expect(dispatched).toHaveLength(1);
+    expect(closedVerificationSessions).toEqual([{ chatId: -1001, userId: 7 }]);
+
+    closedVerificationSessions.length = 0;
+    usePunishment({ kind: "kick", blockScope: "chat" });
+    handleAdDetected(detected({ triggeredByJoinName: true, deleteMessageIds: [99] }));
+    await drainAdDisposals(5_000);
+    expect(banChatMemberWithOutcome).toHaveBeenCalledWith(-1001, 7);
+    expect(closedVerificationSessions).toEqual([{ chatId: -1001, userId: 7 }]);
+
+    closedVerificationSessions.length = 0;
+    usePunishment({ kind: "kick", blockScope: null });
+    blockedIds.clear();
+    handleAdDetected(detected({ triggeredByJoinName: true, deleteMessageIds: [99] }));
+    await drainAdDisposals(5_000);
+    expect(kickChatMemberWithOutcome).toHaveBeenCalledWith({ chatId: -1001, userId: 7, isSupergroup: true });
+    expect(closedVerificationSessions).toEqual([{ chatId: -1001, userId: 7 }]);
+  });
+
+  test("普通发言广告的禁言、频道身份或主线程拒绝裁决均不关闭入群守卫会话", async () => {
+    usePunishment({ kind: "mute", durationMs: 30 * MINUTE_MS });
+    handleAdDetected(detected());
+    await drainAdDisposals(5_000);
+    expect(closedVerificationSessions).toEqual([]);
+
+    usePunishment(GLOBAL_BLOCK_PUNISHMENT);
+    handleAdDetected(detected({ senderId: -300, isChannel: true }));
+    await drainAdDisposals(5_000);
+    expect(closedVerificationSessions).toEqual([]);
+
+    handleAdDetected(detected({ senderId: 100, triggeredByJoinName: true }));
+    await drainAdDisposals(5_000);
+    expect(closedVerificationSessions).toEqual([]);
+
+    chatStates.set(-1001, {
+      isAdDetectEnabled: false,
+      isInitEnabled: true,
+      botPermissions: botPermissions(),
+    });
+    handleAdDetected(detected({ triggeredByJoinName: true }));
+    await drainAdDisposals(5_000);
+    expect(closedVerificationSessions).toEqual([]);
   });
 });

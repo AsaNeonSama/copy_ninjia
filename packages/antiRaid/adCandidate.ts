@@ -1,4 +1,4 @@
-/** 广告检测主线程入口：把一条 Telegram 群消息收敛为 Worker 所需的最小候选载荷。 */
+/** 广告检测主线程入口：把群消息或新成员入群事件收敛为 Worker 所需的最小候选载荷。 */
 
 import type {
   Chat,
@@ -7,6 +7,7 @@ import type {
   MessageOrigin,
 } from "grammy/types";
 import { isActiveVerificationUser } from "../cache/main/antiRaid/verificationMirror";
+import { SUPER_ADMIN_USER_ID } from "../config/bot";
 import { adDetectConfigReadiness } from "../config/readiness";
 import {
   AD_DETECT_LINK_URL_MAX_CHARS,
@@ -22,7 +23,10 @@ import { sanitizeInline, truncateInline } from "../libs/text";
 import type {
   AdCandidateMessage,
   AdDetectionMessageContext,
+  AdJoinCandidateContext,
+  AdJoinCandidateMessage,
 } from "../types/antiRaid/adDetect";
+import type { IdentityPolicyCacheEntry } from "../types/identityStorage";
 import type { TelegramVisionSource } from "../types/media";
 import { messageOriginIdentityId } from "../users/messageOrigin";
 import { visibleSenderId } from "../users/visibleSender";
@@ -285,5 +289,52 @@ export function buildAdCandidate(
     customEmojiIds,
     sampleQuote,
     sampleReplyTo,
+  };
+}
+
+/**
+ * 构建新成员入群显示名称广告检测候选载荷（与入群守卫独立并行投递）。
+ * 仅检测 `first_name` 与 `last_name`；跳过私聊、配置未就绪、本机器人、超级管理员、已确证的群管理员/群主、
+ * 受白名单/临时免检保护或已拉黑成员，以及清洗后为空的显示名称。
+ *
+ * @param context 新成员入群事件上下文
+ * @param policyEntry 可选的已预热合并身份缓存条目
+ * @returns 投递给 Anti-Raid Worker 的入群名称候选消息；豁免或无有效名称时返回 undefined
+ */
+export function buildJoinAdCandidate(
+  {
+    chat,
+    user,
+    botId,
+    now,
+    announcementMessageId,
+    isExemptAdmin,
+  }: AdJoinCandidateContext,
+  policyEntry?: IdentityPolicyCacheEntry
+): AdJoinCandidateMessage | undefined {
+  if (chat.type === "private" || !adDetectConfigReadiness().ok) return undefined;
+  if (user.id === botId || user.id === SUPER_ADMIN_USER_ID || isExemptAdmin === true) {
+    return undefined;
+  }
+  const senderStatus: WhitelistOrBlocklistStatus = policyEntry !== undefined
+    ? readEffectiveWhitelistOrBlockedFromEntry(user.id, policyEntry, now)
+    : readEffectiveWhitelistOrBlocked(user.id, now);
+  if (senderStatus !== "none") return undefined;
+
+  const firstName: string = user.first_name ?? "";
+  const lastName: string = user.last_name ?? "";
+  if (sanitizeInline(firstName).length === 0 && sanitizeInline(lastName).length === 0) {
+    return undefined;
+  }
+
+  return {
+    type: "adJoinCandidate",
+    chatId: chat.id,
+    senderId: user.id,
+    observedAt: now,
+    firstName,
+    lastName,
+    username: user.username ?? "",
+    announcementMessageId,
   };
 }

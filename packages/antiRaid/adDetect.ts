@@ -32,6 +32,7 @@ import { sendTemporaryMessageOnMain } from "../infra/telegram/temporaryMessage";
 import {
   adDetectDedupReleaserHolder,
   inFlightAdDisposals,
+  verificationSessionCloserHolder,
 } from "../cache/main/antiRaid/adDisposal";
 import { trackBackgroundTask } from "../infra/backgroundTasks";
 import { settleWithinBudget } from "../libs/inflight";
@@ -121,7 +122,11 @@ function ruleAdDisposal(event: AdDetectedEvent): AdDisposalRuling {
   if (punishment === null) return "unconfigured";
   clearTemporaryAdBypassActivityOrThrow(event.senderId);
   recordAdSample(event);
-  const action: AdPunishmentAction = resolveAdPunishmentAction(punishment, event.isChannel);
+  const action: AdPunishmentAction = resolveAdPunishmentAction(
+    punishment,
+    event.isChannel,
+    event.triggeredByJoinName === true
+  );
   if (action.kind !== "blockGlobal") return action;
   return { kind: "blockGlobal", newlyBlocked: blockUser(event.senderId, event.meta) };
 }
@@ -230,6 +235,13 @@ async function disposeDetectedAdLocked(event: AdDetectedEvent): Promise<void> {
     }
     scheduleAutoBlacklistAdPacks(event);
     scheduleDeleteAdMessages(event);
+    if (
+      !event.isChannel &&
+      (ruling.kind === "blockGlobal" || ruling.kind === "banChat" || ruling.kind === "kick")
+    ) {
+      // 处罚将移出或封禁成员时，同步请求入群守卫关闭其在本群的验证会话，避免残留提醒消息或并发重复踢人。
+      verificationSessionCloserHolder.current?.(event.chatId, event.senderId);
+    }
     if (ruling.kind === "blockGlobal") {
       const result: GlobalAdBlockResult = await enforceGlobalAdBlock(event, ruling.newlyBlocked);
       releaseDedup = !result.triggerChatHandedOff;

@@ -20,6 +20,7 @@ import { disposeAdSender } from "./disposal";
 import { resolveAdBundleMedia } from "./media";
 import { warnReferencedOnlySender } from "./referencedWarning";
 import { adDetectAgentConfigSnapshot } from "../../../config/agent";
+import { currentAdDetectPunishment } from "../../../config/adDetectConfig";
 import { isChatAdmin } from "../adminCache";
 import { logger } from "../../../infra/logger";
 import {
@@ -36,6 +37,7 @@ import {
   containsReferencedAdContent,
   formatAdBundleText,
   formatDirectAdBundleText,
+  formatJoinNameBundleText,
   selectAdBundleEntries,
   settlePendingDeleteIdsOnNotAd,
 } from "./bundle";
@@ -70,7 +72,7 @@ async function isAdminSender(bundle: AdMessageBundle): Promise<boolean | undefin
 type AdDetectionOutcome =
   | { readonly kind: "notAd" }
   | { readonly kind: "unknown" }
-  | { readonly kind: "directAd"; readonly verdict: AdVerdict }
+  | { readonly kind: "directAd"; readonly verdict: AdVerdict; readonly triggeredByJoinName: boolean }
   | { readonly kind: "referencedOnly"; readonly verdict: AdVerdict };
 
 /** 本次送检条目快照中文本与视觉媒体的单遍扫描摘要。 */
@@ -173,6 +175,49 @@ function sanitizePackAttribution(
 }
 
 /**
+ * 判断本次直接广告命中是否由新成员入群显示名称触发：
+ * - 无未检入群名称条目（`seq > checkedSeq`）时返回 `false`；
+ * - 未检条目全为入群名称条目时直接返回 `true`；
+ * - 未检条目同时包含入群名称与普通发言时，仅当当前处罚配置为 `mute` 时对未检入群名称补做一次分类归因，
+ *   确认名称本身构成广告返回 `true`（主线程据此将 `mute` 降级为只踢不封），其余配置直接返回 `false`。
+ *
+ * @param bundle 待检消息束。
+ * @param judged 本次送检入选的条目快照。
+ * @returns 由入群名称触发且需按移出处理时返回 `true`，否则返回 `false`。
+ */
+async function resolveTriggeredByJoinName(
+  bundle: AdMessageBundle,
+  judged: readonly AdCandidateEntry[]
+): Promise<boolean> {
+  let hasUncheckedJoinName: boolean = false;
+  let hasUncheckedNonJoinEntry: boolean = false;
+  for (const entry of judged) {
+    if (entry.seq <= bundle.checkedSeq) continue;
+    if (entry.isJoinName) hasUncheckedJoinName = true;
+    else hasUncheckedNonJoinEntry = true;
+  }
+  if (!hasUncheckedJoinName) return false;
+  if (!hasUncheckedNonJoinEntry) return true;
+  if (adDetectStopping.current || currentAdDetectPunishment()?.kind !== "mute") return false;
+  const joinNameText: string = formatJoinNameBundleText(judged, bundle.checkedSeq);
+  if (joinNameText.length === 0) return false;
+  try {
+    const verdict: AdVerdict | null = await classifyAdText({
+      text: joinNameText,
+      justJoined: bundle.justJoined,
+    });
+    return verdict?.isAd === true;
+  } catch (error: unknown) {
+    logger.error(
+      "Ad detection failed to attribute join name separately:",
+      { chatId: bundle.chatId, senderId: bundle.senderId },
+      error
+    );
+    return false;
+  }
+}
+
+/**
  * 对选中条目按「贴纸与自定义表情黑名单快路径 -> 视觉素材准备 -> AI 分类与引用归因」顺序执行检测。
  *
  * @param bundle 待检消息束。
@@ -190,7 +235,7 @@ async function classifyAdBundle(
       const stickerVerdict: AdVerdict | null =
         await matchStickerBlacklistFastPath(bundle, judged);
       if (stickerVerdict !== null) {
-        return { kind: "directAd", verdict: stickerVerdict };
+        return { kind: "directAd", verdict: stickerVerdict, triggeredByJoinName: false };
       }
     }
     let emojiQueryFailed: boolean = false;
@@ -198,7 +243,7 @@ async function classifyAdBundle(
       const emojiMatch: CustomEmojiBlacklistMatchResult =
         await matchCustomEmojiBlacklistFastPath(bundle, judged);
       if (emojiMatch.verdict !== null) {
-        return { kind: "directAd", verdict: emojiMatch.verdict };
+        return { kind: "directAd", verdict: emojiMatch.verdict, triggeredByJoinName: false };
       }
       emojiQueryFailed = emojiMatch.queryFailed;
     }
@@ -238,7 +283,12 @@ async function classifyAdBundle(
   if (combinedVerdict === null) return { kind: "unknown" };
   if (!combinedVerdict.isAd) return { kind: "notAd" };
   if (!containsReferencedAdContent(judged)) {
-    return { kind: "directAd", verdict: sanitizePackAttribution(combinedVerdict, media.combined) };
+    const triggeredByJoinName: boolean = await resolveTriggeredByJoinName(bundle, judged);
+    return {
+      kind: "directAd",
+      verdict: sanitizePackAttribution(combinedVerdict, media.combined),
+      triggeredByJoinName,
+    };
   }
 
   const referencedVerdict: AdVerdict = { isAd: true, reason: combinedVerdict.reason };
@@ -260,9 +310,15 @@ async function classifyAdBundle(
       );
       return { kind: "unknown" };
     }
-    return directVerdict.isAd
-      ? { kind: "directAd", verdict: sanitizePackAttribution(directVerdict, media.direct) }
-      : { kind: "referencedOnly", verdict: referencedVerdict };
+    if (!directVerdict.isAd) {
+      return { kind: "referencedOnly", verdict: referencedVerdict };
+    }
+    const triggeredByJoinName: boolean = await resolveTriggeredByJoinName(bundle, judged);
+    return {
+      kind: "directAd",
+      verdict: sanitizePackAttribution(directVerdict, media.direct),
+      triggeredByJoinName,
+    };
   } catch (error: unknown) {
     logger.error(
       "Ad detection failed to attribute referenced content:",
@@ -356,5 +412,12 @@ export async function detectOne(
   deletePendingAdBundle(bundle.chatId, bundle.senderId);
   recentlyDisposedAdKeys.set(key, performance.now());
   referencedAdWarningStates.delete(key);
-  disposeAdSender({ bundle, verdict: outcome.verdict, judged });
+  disposeAdSender({
+    bundle,
+    verdict: outcome.verdict,
+    judged,
+    ...(outcome.kind === "directAd" && outcome.triggeredByJoinName
+      ? { triggeredByJoinName: true }
+      : {}),
+  });
 }

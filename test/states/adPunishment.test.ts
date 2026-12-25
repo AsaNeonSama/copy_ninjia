@@ -38,4 +38,17 @@ describe("处罚动作表 resolveAdPunishmentAction", () => {
     expect(resolveAdPunishmentAction({ kind: "mute", durationMs: null }, true))
       .toBe(AD_PUNISHMENT_DELETE_ONLY);
   });
+
+  test("要求必须移出（入群名称广告命中）时 mute 降级为本群只踢不封，kick 系列保持原配置", () => {
+    expect(resolveAdPunishmentAction({ kind: "mute", durationMs: 60_000 }, false, true))
+      .toBe(AD_PUNISHMENT_KICK);
+    expect(resolveAdPunishmentAction({ kind: "mute", durationMs: null }, false, true))
+      .toBe(AD_PUNISHMENT_KICK);
+    expect(resolveAdPunishmentAction({ kind: "kick", blockScope: null }, false, true))
+      .toBe(AD_PUNISHMENT_KICK);
+    expect(resolveAdPunishmentAction({ kind: "kick", blockScope: "chat" }, false, true))
+      .toBe(AD_PUNISHMENT_BAN_CHAT);
+    expect(resolveAdPunishmentAction({ kind: "kick", blockScope: "global" }, false, true))
+      .toBe(AD_PUNISHMENT_BLOCK_GLOBAL);
+  });
 });

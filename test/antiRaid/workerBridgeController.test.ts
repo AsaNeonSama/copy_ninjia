@@ -22,6 +22,7 @@ const workerPosts: AntiRaidWorkerMessage[] = [];
  */
 const delivery: { accepts: boolean; rejectType: string | null } = { accepts: true, rejectType: null };
 const deletedDeferralChats: number[] = [];
+const deletedDeferralMembers: { chatId: number; userId: number }[] = [];
 const grantedPermits: unknown[] = [];
 const telegramRequests: unknown[] = [];
 const telegramTransfers: unknown[] = [];
@@ -61,6 +62,10 @@ mock.module("../../packages/infra/supervisedDuplexWorker", () => ({
 mock.module("../../packages/infra/logger", () => ({ logger: loggerStub() }));
 mock.module("../../packages/antiRaid/verificationAttempts", () => ({
   advanceDeferredVerificationGeneration: (): void => {},
+  deleteDeferredVerificationForMember: (chatId: number, userId: number): boolean => {
+    deletedDeferralMembers.push({ chatId, userId });
+    return true;
+  },
   deleteDeferredVerificationsForChat: (chatId: number): void => {
     deletedDeferralChats.push(chatId);
   },
@@ -132,6 +137,7 @@ const {
   clearAdDetection,
   clearFloodControl,
   clearIdentityAdDetection,
+  closeVerificationSessionForMember,
   deactivateAntiRaidChat,
   deactivateJoinGuardChat,
   hydratePendingVerifications,
@@ -139,9 +145,10 @@ const {
   postAntiRaid,
   terminateAntiRaid,
 } = await import("../../packages/antiRaid/workerBridge/controller");
-const { adDetectDedupReleaserHolder } = await import(
-  "../../packages/cache/main/antiRaid/adDisposal"
-);
+const {
+  adDetectDedupReleaserHolder,
+  verificationSessionCloserHolder,
+} = await import("../../packages/cache/main/antiRaid/adDisposal");
 const {
   adCandidatePostRejected,
   antiRaidRuntimeState,
@@ -203,6 +210,7 @@ function seedPersistedVerification(snapshot: VerificationSnapshot): string {
 
 beforeEach(() => {
   workerPosts.length = 0;
+  deletedDeferralMembers.length = 0;
   deletedDeferralChats.length = 0;
   grantedPermits.length = 0;
   telegramRequests.length = 0;
@@ -592,5 +600,27 @@ describe("待验证镜像灌入的守卫", () => {
 
     expect(() => hydratePendingVerifications(records))
       .toThrow(`${VERIFICATION_RECORD_CAPACITY}-record capacity`);
+  });
+});
+
+describe("单成员入群守卫会话关闭控制器边界", () => {
+  test("closeVerificationSessionForMember 清理主线程延后记录并向 Worker 投递 closeVerificationSession，同时自动安装 holder", () => {
+    expect(closeVerificationSessionForMember(CHAT_ID, 42)).toBeTrue();
+    expect(deletedDeferralMembers).toEqual([{ chatId: CHAT_ID, userId: 42 }]);
+    expect(workerPosts).toContainEqual({
+      type: "closeVerificationSession",
+      chatId: CHAT_ID,
+      userId: 42,
+    });
+
+    workerPosts.length = 0;
+    deletedDeferralMembers.length = 0;
+    verificationSessionCloserHolder.current?.(CHAT_ID, 43);
+    expect(deletedDeferralMembers).toEqual([{ chatId: CHAT_ID, userId: 43 }]);
+    expect(workerPosts).toContainEqual({
+      type: "closeVerificationSession",
+      chatId: CHAT_ID,
+      userId: 43,
+    });
   });
 });

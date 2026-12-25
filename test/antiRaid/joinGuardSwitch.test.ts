@@ -137,6 +137,7 @@ const { chatIsSupergroupById } = await import("../../packages/cache/main/antiRai
 const { replayChatKinds } = await import("../../packages/antiRaid/workerBridge/replay");
 const { STATE_MANAGED_CHAT_LIMIT } = await import("../../packages/consts/storage");
 const { clearActiveVerificationSnapshots } = await import("../../packages/cache/main/antiRaid/verificationMirror");
+const { DEFAULT_WHITELIST_PERMISSIONS } = await import("../../packages/consts/whitelist");
 
 /** 一条「从不在群里变成群成员」的 chat_member 更新。 */
 function joinUpdate(userId: number): never {
@@ -496,6 +497,121 @@ describe("入群守卫开关（主线程投递侧）", () => {
 
     expect(answeredCallbacks.map((call): string => call.callbackQueryId)).toEqual(malformed.map((_data, index): string => `bad-${index}`));
     expect(typesOf()).not.toContain("callback");
+  });
+
+  test("开启广告检测时，chat_member 与 new_chat_members 与入群守卫并行投递入群名称候选", async () => {
+    chatState.isAdDetectEnabled = true;
+    chatState.isAntiRaidEnabled = true;
+
+    await handleChatMemberUpdate({
+      chatMember: {
+        chat: { id: -1001, type: "supergroup" },
+        from: { id: 5, is_bot: false, first_name: "Inviter" },
+        old_chat_member: { status: "left", user: { id: 42, is_bot: false, first_name: "日入过千", last_name: "加V", username: "spam42" } },
+        new_chat_member: { status: "member", user: { id: 42, is_bot: false, first_name: "日入过千", last_name: "加V", username: "spam42" } },
+        date: 1,
+      },
+      me: { id: 999 },
+    } as never);
+
+    expect(workerPosts).toContainEqual(expect.objectContaining({
+      type: "join",
+      chatId: -1001,
+      member: expect.objectContaining({ id: 42 }),
+    }));
+    expect(workerPosts).toContainEqual(expect.objectContaining({
+      type: "adJoinCandidate",
+      chatId: -1001,
+      senderId: 42,
+      firstName: "日入过千",
+      lastName: "加V",
+      username: "spam42",
+      announcementMessageId: undefined,
+    }));
+
+    workerPosts.length = 0;
+    chatState.isAntiRaidEnabled = false;
+    const handled: boolean | Promise<boolean> = handleAntiRaidMessageIngress({
+      chat: { id: -1001, type: "supergroup" },
+      message_id: 88,
+      from: { id: 5, is_bot: false, first_name: "Inviter" },
+      new_chat_members: [
+        { id: 43, is_bot: false, first_name: "兼职日结", last_name: "", username: "job43" },
+        { id: 44, is_bot: false, first_name: "   ", last_name: "", username: "ad_username_only" },
+      ],
+    } as never, 999);
+    // 入群守卫关闭且成员未命中黑名单时，同步返回 true 并仅对非空显示名投递 adJoinCandidate。
+    expect(handled).toBeTrue();
+    expect(workerPosts).toContainEqual(expect.objectContaining({
+      type: "adJoinCandidate",
+      chatId: -1001,
+      senderId: 43,
+      firstName: "兼职日结",
+      lastName: "",
+      username: "job43",
+      announcementMessageId: 88,
+    }));
+    expect(workerPosts.some(
+      (message: AntiRaidWorkerMessage): boolean =>
+        message.type === "adJoinCandidate" && message.senderId === 44
+    )).toBeFalse();
+  });
+
+  test("入群名称广告候选跳过黑名单成员、群管理员（含机器人管理员）与受白名单保护身份，但照常检普通机器人成员", async () => {
+    chatState.isAdDetectEnabled = true;
+    chatState.isAntiRaidEnabled = false;
+    blocklistField.set(51, {
+      blockedAt: "2026/08/06 00:00:00",
+      meta: { firstName: "Blocked", lastName: "", username: "" },
+    });
+    whitelistField.set(52, {
+      permissions: DEFAULT_WHITELIST_PERMISSIONS,
+      meta: { firstName: "Vip", lastName: "", username: "" },
+    });
+
+    await handleChatMemberUpdate(joinUpdate(51));
+    await handleChatMemberUpdate(joinUpdate(52));
+    // 人类管理员入群豁免。
+    await handleChatMemberUpdate({
+      chatMember: {
+        chat: { id: -1001, type: "supergroup" },
+        from: { id: 5, is_bot: false, first_name: "Owner" },
+        old_chat_member: { status: "left", user: { id: 53, is_bot: false, first_name: "广告名管理" } },
+        new_chat_member: { status: "administrator", user: { id: 53, is_bot: false, first_name: "广告名管理" } },
+        date: 1,
+      },
+      me: { id: 999 },
+    } as never);
+    // 机器人管理员同样豁免，避免误拉黑群管理机器人。
+    await handleChatMemberUpdate({
+      chatMember: {
+        chat: { id: -1001, type: "supergroup" },
+        from: { id: 5, is_bot: false, first_name: "Owner" },
+        old_chat_member: { status: "left", user: { id: 54, is_bot: true, first_name: "管理机器人" } },
+        new_chat_member: { status: "administrator", user: { id: 54, is_bot: true, first_name: "管理机器人" } },
+        date: 1,
+      },
+      me: { id: 999 },
+    } as never);
+    // 以普通成员身份入群的机器人照常送检。
+    await handleChatMemberUpdate({
+      chatMember: {
+        chat: { id: -1001, type: "supergroup" },
+        from: { id: 5, is_bot: false, first_name: "Member" },
+        old_chat_member: { status: "left", user: { id: 55, is_bot: true, first_name: "广告机器人" } },
+        new_chat_member: { status: "member", user: { id: 55, is_bot: true, first_name: "广告机器人" } },
+        date: 1,
+      },
+      me: { id: 999 },
+    } as never);
+
+    expect(
+      workerPosts
+        .filter((message: AntiRaidWorkerMessage): boolean => message.type === "adJoinCandidate")
+        .map((message: AntiRaidWorkerMessage): number =>
+          message.type === "adJoinCandidate" ? message.senderId : -1
+        )
+    ).toEqual([55]);
   });
 
   test("「通过」按钮按前缀投成 approve，其它前缀的回调不认领", async () => {

@@ -2,7 +2,10 @@
  * Anti-Raid 主线程控制器：只负责 Worker 生命周期、代际切换和公开控制命令。
  * 事件归并、重放数据构建及外部观察者注册分别位于同目录的叶子模块。
  */
-import { adDetectDedupReleaserHolder } from "../../cache/main/antiRaid/adDisposal";
+import {
+  adDetectDedupReleaserHolder,
+  verificationSessionCloserHolder,
+} from "../../cache/main/antiRaid/adDisposal";
 import { emergencyLockdownRecoveryRuntime } from "../../cache/main/antiRaid/lockdownMirror";
 import {
   adCandidatePostRejected,
@@ -48,6 +51,7 @@ import {
 } from "../lockdownMirror";
 import {
   advanceDeferredVerificationGeneration,
+  deleteDeferredVerificationForMember,
   deleteDeferredVerificationsForChat,
   grantVerificationAttempt,
   resetVerificationAttemptRuntime,
@@ -202,9 +206,25 @@ registerAntiRaidBridgeObservers({
 adDetectDedupReleaserHolder.current = (chatId: number, senderId: number): void => {
   postAntiRaid({ type: "releaseAdDetectDedup", chatId, senderId });
 };
+verificationSessionCloserHolder.current = (chatId: number, userId: number): void => {
+  closeVerificationSessionForMember(chatId, userId);
+};
 
 /** 尽力把一条消息投给当前代际的 Anti-Raid Worker；返回是否已投出。 */
 export { postAntiRaid };
+
+/**
+ * 广告检测确认命中并执行移出/封禁处罚时，同步清理主线程中该成员的延后终态记录，
+ * 并尽力通知 Anti-Raid Worker 关闭其在本群的入群守卫验证会话。
+ *
+ * @param chatId 目标群聊 ID
+ * @param userId 目标成员用户 ID
+ * @returns 已提交给当前代际 Worker 时返回 true，否则返回 false
+ */
+export function closeVerificationSessionForMember(chatId: number, userId: number): boolean {
+  deleteDeferredVerificationForMember(chatId, userId);
+  return postAntiRaid({ type: "closeVerificationSession", chatId, userId });
+}
 
 /**
  * 某身份进入永久白名单或获得临时广告免检时，尽力通知 Anti-Raid Worker 清除其在各群

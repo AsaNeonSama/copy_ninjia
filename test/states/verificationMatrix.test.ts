@@ -100,6 +100,7 @@ const VERIFICATION_COLUMNS: Readonly<Record<VerificationEvent["type"], () => Ver
   }),
   left: (): VerificationEvent => ({ type: "left" }),
   guardDisabled: (): VerificationEvent => ({ type: "guardDisabled" }),
+  closeSession: (): VerificationEvent => ({ type: "closeSession" }),
   trackedMessage: (): VerificationEvent => ({
     type: "trackedMessage",
     messageId: 20,
@@ -176,6 +177,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   pending: verificationRow({
     left: ["absent", ["deleteReminders"]],
     guardDisabled: ["absent", ["deleteReminders"]],
+    closeSession: ["absent", ["deleteReminders", "deleteMessage"]],
     trackedMessage: ["same", ["sendReplyReminder", "deleteMessage"]],
     confirmedThreadComment: ["exempt", ["deleteReminders", "retractJoinCount", "sendWelcome"]],
     callback: ["absent", ["answerCallback", "deleteReminders", "sendWelcome"]],
@@ -185,6 +187,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   exempt: verificationRow({
     left: GONE,
     guardDisabled: GONE,
+    closeSession: GONE,
     callback: ["same", ["answerCallback"]],
     reminderLanded: ["same", ["deleteMessage"]],
     dedupeExpired: GONE,
@@ -192,6 +195,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   kickPending: verificationRow({
     left: GONE,
     guardDisabled: GONE,
+    closeSession: ["absent", ["deleteMessage"]],
     confirmedThreadComment: ["exempt", ["retractJoinCount", "sendWelcome"]],
     callback: ["same", ["answerCallback"]],
     terminalPersisted: ["same", ["deleteMessage", "kickMember"]],
@@ -203,6 +207,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   kicked: verificationRow({
     left: GONE,
     guardDisabled: GONE,
+    closeSession: GONE,
     callback: ["same", ["answerCallback"]],
     reminderLanded: ["same", ["deleteMessage"]],
     dedupeExpired: GONE,
@@ -210,6 +215,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   checkingInviter: verificationRow({
     join: REPLACED_BY_JOIN,
     guardDisabled: ["absent", ["deleteReminders"]],
+    closeSession: ["absent", ["deleteReminders", "deleteMessage"]],
     callback: ["same", ["answerCallback"]],
     terminalPersisted: ["same", ["recheckInviter"]],
     terminalAttemptBudgetExhausted: GONE,
@@ -219,6 +225,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   "expelling:timeout": verificationRow({
     join: REPLACED_BY_JOIN,
     guardDisabled: ["absent", ["deleteReminders"]],
+    closeSession: ["absent", ["deleteReminders", "deleteMessage"]],
     callback: ["same", ["answerCallback"]],
     terminalPersisted: ["same", ["expel"]],
     terminalAttemptBudgetExhausted: GONE,
@@ -228,6 +235,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   "expelling:flood": verificationRow({
     join: REPLACED_BY_JOIN,
     guardDisabled: ["absent", ["deleteReminders"]],
+    closeSession: ["absent", ["deleteReminders", "deleteMessage"]],
     confirmedThreadComment: ["exempt", ["deleteReminders", "retractJoinCount", "sendWelcome"]],
     callback: ["same", ["answerCallback"]],
     terminalPersisted: ["same", ["expel"]],
@@ -238,6 +246,7 @@ const VERIFICATION_MATRIX: Readonly<Record<
   "expelling:wrongAnswer": verificationRow({
     join: REPLACED_BY_JOIN,
     guardDisabled: ["absent", ["deleteReminders"]],
+    closeSession: ["absent", ["deleteReminders", "deleteMessage"]],
     callback: ["same", ["answerCallback"]],
     terminalPersisted: ["same", ["expel"]],
     terminalAttemptBudgetExhausted: GONE,

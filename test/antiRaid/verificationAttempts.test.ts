@@ -15,6 +15,7 @@ mock.module("../../packages/infra/diskIO", () => (diskIOStub({
 const {
   acceptVerificationDeferred,
   advanceDeferredVerificationGeneration,
+  deleteDeferredVerificationForMember,
   deleteDeferredVerificationsForChat,
   grantVerificationAttempt,
   resetVerificationAttemptRuntime,
@@ -212,5 +213,54 @@ describe("verification terminal process budget", () => {
       revision: 3,
     })).toEqual({ status: "exhausted", attempt: 0 });
     expect(terminalVerificationAttempts.has(KEY)).toBeFalse();
+  });
+
+  test("按成员删除延后记录只影响目标成员并落 tombstone，不影响同群其他成员", () => {
+    const otherKey: string = "-1001:43";
+    deferredVerificationRecords.set(KEY, {
+      chatId: -1001,
+      userId: 42,
+      generation: 1,
+      revision: 5,
+    });
+    deferredVerificationRecords.set(otherKey, {
+      chatId: -1001,
+      userId: 43,
+      generation: 1,
+      revision: 2,
+    });
+
+    expect(deleteDeferredVerificationForMember(-1001, 999)).toBeFalse();
+    expect(deleteDeferredVerificationForMember(-1001, 42)).toBeTrue();
+    expect(deferredVerificationRecords.has(KEY)).toBeFalse();
+    expect(deferredVerificationRecords.has(otherKey)).toBeTrue();
+    expect(diskPosts).toEqual([{
+      type: "verificationDelete",
+      chatId: -1001,
+      userId: 42,
+      generation: 1,
+      revision: 6,
+    }]);
+
+    // 也覆盖尚未落盘确认的 pendingVerificationDeferrals。
+    diskPosts.length = 0;
+    const pendingKey: string = "-1001:44";
+    setActiveVerificationSnapshot(pendingKey, { ...terminalRecord(1, 7), userId: 44 });
+    pendingVerificationDeferrals.set(pendingKey, {
+      chatId: -1001,
+      userId: 44,
+      generation: 1,
+      revision: 7,
+    });
+    expect(deleteDeferredVerificationForMember(-1001, 44)).toBeTrue();
+    expect(pendingVerificationDeferrals.has(pendingKey)).toBeFalse();
+    expect(activeVerificationSnapshots.has(pendingKey)).toBeFalse();
+    expect(diskPosts).toEqual([{
+      type: "verificationDelete",
+      chatId: -1001,
+      userId: 44,
+      generation: 1,
+      revision: 8,
+    }]);
   });
 });

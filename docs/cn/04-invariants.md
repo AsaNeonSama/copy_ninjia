@@ -681,6 +681,10 @@
   - 仅在管理员主动关闭或执行 `/init disable` 时才调用 Telegram API 清理消息；若机器人失去管理员权限或退群，仅在本地紧急拆除状态，不再调用无权执行的删除接口。
   - 若 Worker 临时不可用导致清理异常，开关仍会持久化关闭，清理残留将在进程重启或 Worker 重建后由 `purgeDisabledJoinGuards` 彻底兜底清空。
 
+- **外部处置关闭单成员验证会话（`closeVerificationSession` / `closeSession`）**：
+  - 当外部处置（如广告检测在主线程裁决通过并确认移出或封禁非频道成员）与入群守卫并发运行时，两者之间不加锁；主线程在执行移出/封禁前同步调用 `closeVerificationSessionForMember`（`packages/antiRaid/workerBridge/controller.ts`，经 `verificationSessionCloserHolder` 注入），先清理主线程中该成员可能持有的进程级延后验证记录并落盘 tombstone（`packages/antiRaid/verificationAttempts.ts` 的 `deleteDeferredVerificationForMember`），同时向 Anti-Raid Worker 投递 `closeVerificationSession`。
+  - Worker 侧 `closeVerificationSession`（`packages/workers/antiRaid/verificationRuntime.ts`）清除该成员的楼中楼评论确认 owner 与延后记录，并将状态推入 `closeSession` 转移（`packages/states/verification/terminal.ts` 的 `handleCloseSession`）：任意状态均直接收敛回 `ABSENT`（同步取消待验证计时器与在途提醒投递、使当前 `tokenId` 失效以中止在途 `kickPending` / `expelling` / `checkingInviter` 副作用、避免并发 `kickPending` 的 `unbanChatMember` 冲掉刚下发的封禁），清理已记录的验证提醒与入群公告并为已持久化记录发出 tombstone，且**不撤回**防冲群入群滑动窗口计数。
+
 - **关联频道讨论组评论区豁免**：
   - 关联频道评论区直接评论或楼中楼回复共享相同的豁免逻辑；评论关联缓存仅记录消息 ID 与观察时间。
   - 候选范围严格限定在关联频道的讨论线程内：论坛超级群（Topics）的常规话题消息虽同样携带 `message_thread_id`，但通过 `is_topic_message !== true` 予以排除，走普通待验证逻辑。
@@ -1110,7 +1114,13 @@
 - **豁免与特殊消息来源**：
   - 关联频道的自动转发（`is_automatic_forward`）与机器人自身发布的消息（`isBotOwnMessage`）一律跳过。
   - 本 bot 发出的 inline 消息（`via_bot` 指向自身）送检的是用户的**原始查询文本**，而非 bot 渲染后的带格式落群正文。各 inline 功能在应答成功后调用 `recordInlineResultSources` 登记源文本，容量上限 `INLINE_RESULT_SOURCE_MAX_AUTHORS`；取不到源文本或正文不符时跳过判定。
-  - 讨论组评论区引用的频道原帖正文与截取片段不混入待检正文。群主与人类管理员恒不被判定为广告；机器人即使是管理员也照常送检与处置。
+  - 讨论组评论区引用的频道原帖正文与截取片段不混入待检正文。群主与人类管理员恒不被判定为广告；发言路径中机器人不进入管理员缓存，入群名称路径在 `chat_member` 已确证对方为群管理员/群主（含机器人管理员）时于入口豁免，普通成员身份入群的机器人照常送检。
+- **新成员入群显示名称广告检测与入群守卫无锁并发**：
+  - 本群开启 `ChatState.isAdDetectEnabled === true` 时，`handleChatMemberUpdate`（`!wasActive && isActive` 且未被黑名单秒踢认领）与 `ingestAdmittedMessage`（`new_chat_members`）均通过 `buildJoinAdCandidate`（`packages/antiRaid/adCandidate.ts`）构造 `adJoinCandidate` 并经 `packages/workers/antiRaid/adDetect/joinQueue.ts` 的 `enqueueAdJoinCandidate` 与入群守卫并发独立送检，二者不加锁也不互相等待。
+  - 仅检查显示名称（`first_name` 与 `last_name`，不送检 `@username`），跳过空白名称、本机器人、超级管理员、`chat_member` 已确证的群管理员/群主、受白名单/临时广告免检保护以及已拉黑身份。
+  - **双路去重与改名重检**：同一次入群经 `chat_member` 与 `new_chat_members` 到达且姓名未变时，不重复触发 AI 分类；`new_chat_members` 补送的 `announcementMessageId` 优先回填至同束内尚未完成判定的无消息 ID `isJoinName` 条目（或在束仍含未检条目时转存 `pendingDeleteIds`）供命中后一并删除；进入 `recentlyDisposedAdKeys` 抑制窗口后迟到的 `new_chat_members` 直接删除入群公告且不重检；姓名变化后重新入群则重新入队送检。
+  - **处罚降级与会话关闭联动**：纯未检入群名称条目命中直接标记 `triggeredByJoinName: true`；同批混有未检入群名称与普通发言时，仅在当前处罚配置为 `mute` 时由 `resolveTriggeredByJoinName`（`packages/workers/antiRaid/adDetect/verdict.ts`）对未检入群名称补做纯名称分类归因。主线程 `resolveAdPunishmentAction`（`packages/states/adPunishment.ts`）在 `triggeredByJoinName === true` 时将 `mute`（限时或永久）降级为本群只踢不封（`kick`），其余 `kick` 配置（只踢不封、本群封禁、全局封禁）照常沿用；凡主线程裁决通过且动作将移出或封禁非频道成员（`blockGlobal`、`banChat` 或 `kick`），`packages/antiRaid/adDetect.ts` 均同步调用 `verificationSessionCloserHolder` 关闭该成员在本群的入群守卫验证会话。
+  - **入群名称样本格式**：送检的入群名称条目在命中样本中标记 `type: "join_name"`；无入群公告 ID 时样本省略 `messageId`，由 `packages/workers/diskIO/adSampleFile.ts` 以 `<chatId>:join:<senderId>:<detectedAt>` 作为顶层键落盘。
 - **队列管理与流量控制**（Worker 线程）：
   - 队列以 `chatId:senderId` 为键，同一用户的连续消息合并入 `pendingAdMessages` 的单一 bundle 中，不重复排队。
   - 待检发送者上限 `AD_DETECT_MAX_PENDING_SENDERS`，满载后直接拒绝新用户，禁止淘汰已有未检用户。

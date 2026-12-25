@@ -46,7 +46,7 @@ import {
 function maxMessageId(entries: readonly AdCandidateEntry[]): number {
   let maxId: number = 0;
   for (const entry of entries) {
-    if (entry.messageId > maxId) maxId = entry.messageId;
+    if (entry.messageId !== undefined && entry.messageId > maxId) maxId = entry.messageId;
   }
   return maxId;
 }
@@ -66,7 +66,11 @@ function retainPostWarningContent(
 ): void {
   const retainedEntries: AdCandidateEntry[] = [];
   for (const entry of bundle.entries) {
-    if (entry.messageId <= messageIdThrough) continue;
+    if (
+      entry.messageId === undefined
+        ? entry.seq <= bundle.checkedSeq
+        : entry.messageId <= messageIdThrough
+    ) continue;
     if (
       entry.text.length > 0 &&
       (entry.quote !== undefined || entry.replyTo !== undefined)

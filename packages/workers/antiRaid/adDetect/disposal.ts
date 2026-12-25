@@ -42,6 +42,8 @@ export interface DisposeAdSenderParams {
   readonly verdict: AdVerdict;
   /** 本次送检时入选的条目快照（见 bundle.ts 的 selectAdBundleEntries）。 */
   readonly judged: readonly AdCandidateEntry[];
+  /** 本次命中是否由入群成员显示名称触发（为 `true` 时主线程将 `mute` 配置降级为本群踢出）。 */
+  readonly triggeredByJoinName?: boolean;
 }
 
 /** `deleteReferencedAdMessages` 清理首次引用广告警告前消息的参数。 */
@@ -173,7 +175,7 @@ function appendDisposalEntryIds({
   messageIdThrough,
 }: AppendDisposalEntryIdsParams): void {
   for (const entry of entries) {
-    if (entry.messageId > messageIdThrough) continue;
+    if (entry.messageId === undefined || entry.messageId > messageIdThrough) continue;
     if (seen.has(entry.messageId)) continue;
     seen.add(entry.messageId);
     ids.push(entry.messageId);
@@ -217,12 +219,13 @@ export function deleteStragglerAdMessage(chatId: number, messageId: number): voi
 }
 
 /**
- * 判定写入命中样本的单条消息类型：按贴纸、普通图片/图片文件、无正文自定义表情、文本的顺序归类。
+ * 判定写入命中样本的单条消息类型：按入群名称、贴纸、普通图片/图片文件、无正文自定义表情、文本的顺序归类。
  *
  * @param entry 选入本次送检的候选条目。
  * @returns 命中样本消息类型。
  */
 function resolveAdSampleMessageType(entry: AdCandidateEntry): AdSampleMessageType {
+  if (entry.isJoinName) return "join_name";
   if (entry.stickerSetName !== undefined || entry.stickerFileId !== undefined) return "sticker";
   if (entry.imageFileId !== undefined) return "photo";
   if (
@@ -259,7 +262,12 @@ function buildAdSampleMessage(entry: AdCandidateEntry): AdSampleMessage {
  *
  * @param params 待处置消息束、判定结果与送检条目快照。
  */
-export function disposeAdSender({ bundle, verdict, judged }: DisposeAdSenderParams): void {
+export function disposeAdSender({
+  bundle,
+  verdict,
+  judged,
+  triggeredByJoinName,
+}: DisposeAdSenderParams): void {
   const messageIds: number[] = disposalMessageIds({
     judged,
     current: bundle.entries,
@@ -288,6 +296,7 @@ export function disposeAdSender({ bundle, verdict, judged }: DisposeAdSenderPara
     chatId: bundle.chatId,
     senderId: bundle.senderId,
     isChannel: bundle.isChannel,
+    ...(triggeredByJoinName === true ? { triggeredByJoinName: true } : {}),
     label: adSenderLabel(bundle, workerAtmosphere()),
     meta: bundle.meta,
     reason: verdict.reason,

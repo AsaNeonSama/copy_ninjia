@@ -199,6 +199,7 @@ export const FAULT_INJECTION_TESTS: readonly string[] = [
   "test/workers/antiRaid/verificationAttemptBudget.test.ts",
   "test/workers/antiRaid/verificationCallback.test.ts",
   "test/workers/antiRaid/verificationCapacity.test.ts",
+  "test/workers/antiRaid/verificationCloseSession.test.ts",
   "test/workers/antiRaid/verificationFlood.test.ts",
   "test/workers/antiRaid/verificationRecovery.test.ts",
   "test/workers/antiRaid/verificationWelcome.test.ts",

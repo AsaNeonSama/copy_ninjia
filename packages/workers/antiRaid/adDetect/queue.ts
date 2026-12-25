@@ -43,7 +43,6 @@ import {
   appendLinkUrls,
   boundSampleContextPart,
   claimSampleContextPart,
-  enforceBundleCapacity,
   latestSeq,
   pruneConsumedContext,
 } from "./bundle";
@@ -54,18 +53,20 @@ import {
   sweepReferencedAdWarnings,
 } from "./referencePolicy";
 import {
+  candidateIdentityMetadata,
   clearPendingAdBundles,
+  commitAdBundleEntry,
   deletePendingAdBundle,
   deletePendingAdBundlesInChat,
   deletePendingAdBundlesOfSender,
   expireAdDetectDisposalMarkers,
   hasActiveAdDisposalMarker,
+  hasTextEntry,
   noteAdDetectSaturation,
   pendingAdBundle,
   pendingAdBundleForKey,
   rejectNewAdBundleAtCapacity,
   requeueIfUnchecked,
-  storeBundle,
 } from "./queueState";
 import { detectOne } from "./verdict";
 import { formatAdSenderName } from "./senderName";
@@ -82,39 +83,6 @@ import {
   verificationKeySuffix,
 } from "../../../libs/verificationKey";
 import type { AdCandidateDecision } from "../../../types/states/adDetectAdmission";
-import type { TelegramIdentityMetadata } from "../../../types/identityPolicy";
-
-/**
- * 提取候选消息携带的发送者身份元数据。
- *
- * @param message 待检候选消息。
- * @returns 只读的发送者身份元数据。
- */
-function candidateIdentityMetadata(
-  message: AdCandidateMessage
-): Readonly<TelegramIdentityMetadata> {
-  return {
-    firstName: message.firstName,
-    lastName: message.lastName,
-    username: message.username,
-  };
-}
-
-/**
- * 判断消息束中是否已存在携带非空送检文本的条目（即当前发送者姓名已进入送检上下文）。
- *
- * @param entries 消息束现有的条目列表。
- * @returns 任一条目 `text` 非空时返回 `true`。
- */
-function hasTextEntry(
-  entries: readonly AdCandidateEntry[] | undefined
-): boolean {
-  if (entries === undefined) return false;
-  for (const entry of entries) {
-    if (entry.text.length > 0) return true;
-  }
-  return false;
-}
 
 /**
  * 接收并合并一条待判定候选消息，按准入策略入队或触发频道尾随广告删除。
@@ -220,6 +188,7 @@ export function enqueueAdCandidate(
     senderText: text.length === 0 ? "" : senderText,
     directText,
     isForwarded: message.isForwarded,
+    isJoinName: false,
     receivedAt: now,
     withinReferencedWarning: referencedAdWarningStates.size > 0 &&
       hasActiveReferencedAdWarning(bundle.key, now),
@@ -232,10 +201,7 @@ export function enqueueAdCandidate(
     quote: sampleQuote,
     replyTo: sampleReplyTo,
   };
-  bundle.entries.push(entry);
-  enforceBundleCapacity(bundle);
-  if (existing === undefined) storeBundle(bundle);
-  requeueIfUnchecked(bundle.key, bundle);
+  commitAdBundleEntry(bundle, entry, existing === undefined);
 }
 
 /**

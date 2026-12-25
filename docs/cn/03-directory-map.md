@@ -86,8 +86,8 @@
   - **职责**：AI 闲聊 Worker 内部的滚动记忆、回复编排、模型能力路由（`provider.ts`、`providerFacades.ts`、`providerLanes.ts`、`capabilityClient.ts`）、三家供应商专用客户端（`gemini/`、`openai/`、`anthropic/`），以及 `ai/` 下的工具、媒体解析、贴纸目录、天气与语音合成实现。
   - **代表文件**：`rollingMemory.ts`、`replyPipeline.ts`、`replyRound.ts`、`replyModel.ts`、`provider.ts`、`providerFacades.ts`、`providerLanes.ts`、`capabilityClient.ts`、`gemini/`、`openai/`、`anthropic/`、`ai/`（`tools/replyToolset/`、`tools/webSearch.ts`、`webDigest.ts`、`mediaInputSupport.ts`、`utils/`、`stickers/`、`voiceSynthesis.ts`、`ttsUsage.ts`）。
 - **`packages/workers/antiRaid/adDetect/`**
-  - **职责**：广告检测处理流水线，包括排队批处理、消息串拼接、多模态媒体下载与预算控制、模型判定、仅引用类广告警告升级与违规处置。
-  - **代表文件**：`queue.ts`、`queueState.ts`、`verdict.ts`、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`、`ai/`（含 `google.ts`、`googleDecision.ts`、`openai.ts`、`openaiDecision.ts`、`decisionShared.ts`、`anthropic.ts`、`provider.ts`、`emptyBodyRetry.ts`）。
+  - **职责**：广告检测处理流水线，包括排队批处理、新成员入群名称并发入队与双路去重、消息串拼接、多模态媒体下载与预算控制、模型判定、仅引用类广告警告升级与违规处置。
+  - **代表文件**：`queue.ts`、`joinQueue.ts`、`queueState.ts`、`verdict.ts`、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`、`ai/`（含 `google.ts`、`googleDecision.ts`、`openai.ts`、`openaiDecision.ts`、`decisionShared.ts`、`anthropic.ts`、`provider.ts`、`emptyBodyRetry.ts`）。
 - **`packages/infra/`**
   - **职责**：主线程唯一的 Telegram 客户端连接与出站闸门、受管群权限与运行时拆除编排、群状态热读缓存与持久化门面、Worker 双工通信宿主、系统日志输出、主线程 I/O 代理与专用图库文件管理。
   - **代表文件与目录**：

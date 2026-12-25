@@ -80,8 +80,8 @@
   - **責務**：AI 会話 Worker 内部のローリングメモリ、返信オーケストレーション、モデルプロバイダルーティング（`provider.ts`、`providerFacades.ts`、`providerLanes.ts`、`capabilityClient.ts`）、ベンダー別クライアント（`gemini/`、`openai/`、`anthropic/`）、および `ai/` 配下のツール・メディア・スタンプ・天気・音声合成の実装。
   - **代表ファイル**：`rollingMemory.ts`、`replyPipeline.ts`、`replyRound.ts`、`replyModel.ts`、`provider.ts`、`providerFacades.ts`、`providerLanes.ts`、`capabilityClient.ts`、`gemini/`、`openai/`、`anthropic/`、`ai/`（`tools/replyToolset/`、`tools/webSearch.ts`、`webDigest.ts`、`mediaInputSupport.ts`、`utils/`、`stickers/`、`voiceSynthesis.ts`、`ttsUsage.ts`）。
 - **`packages/workers/antiRaid/adDetect/`**
-  - **責務**：プロバイダルーティングされる広告判定パイプライン。バッチキュー、送信者ごとのメッセージバンドル、マルチモーダルメディア取得・容量予算管理、分類判定、引用型広告の警告エスカレーション、命中時の処分実行。
-  - **代表ファイル**：`queue.ts`、`queueState.ts`、`verdict.ts`（判定と処分のオーケストレーション）、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`（メインスレッドからの設定スナップショット受信）、`ai/`（`provider.ts` が設定に応じて `google.ts`、`googleDecision.ts`、`openai.ts`、`openaiDecision.ts`、`anthropic.ts` のいずれかを選択し、Decisions 共通処理は `decisionShared.ts`、空本文の再試行は `emptyBodyRetry.ts` が担う）。
+  - **責務**：プロバイダルーティングされる広告判定パイプライン。バッチキュー、新規参加メンバー表示名の並行受付と二重配信重複排除、送信者ごとのメッセージバンドル、マルチモーダルメディア取得・容量予算管理、分類判定、引用型広告の警告エスカレーション、命中時の処分実行。
+  - **代表ファイル**：`queue.ts`、`joinQueue.ts`、`queueState.ts`、`verdict.ts`（判定と処分のオーケストレーション）、`blacklistFastPath.ts`、`blacklistLookup.ts`、`bundle.ts`、`media.ts`、`classifier.ts`、`disposal.ts`、`referencePolicy.ts`、`referencedWarning.ts`、`config.ts`（メインスレッドからの設定スナップショット受信）、`ai/`（`provider.ts` が設定に応じて `google.ts`、`googleDecision.ts`、`openai.ts`、`openaiDecision.ts`、`anthropic.ts` のいずれかを選択し、Decisions 共通処理は `decisionShared.ts`、空本文の再試行は `emptyBodyRetry.ts` が担う）。
 - **`packages/infra/`**
   - **責務**：メインスレッド側の唯一の Telegram クライアントと送信ゲート、管理対象グループの権限およびランタイム解体オーケストレーション、`chat_states` のホットキャッシュ・永続化ファサード、Worker 監視ホスト、ロガー、メインスレッド I/O プロキシ、画像ライブラリ・ファイル管理。
   - **代表ディレクトリ・ファイル**：

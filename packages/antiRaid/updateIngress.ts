@@ -35,7 +35,11 @@ import { SUPER_ADMIN_USER_ID } from "../config/bot";
 import { lookupIdentityPolicyEntry } from "../infra/identityPolicy/whitelist";
 import type { IdentityPolicyCacheEntry } from "../types/identityStorage";
 import { updateNow } from "../infra/updateContext";
-import { adDetectionSenderId, buildAdCandidate } from "./adCandidate";
+import {
+  adDetectionSenderId,
+  buildAdCandidate,
+  buildJoinAdCandidate,
+} from "./adCandidate";
 import { visibleSenderChat } from "../users/visibleSender";
 import { observeChatKind } from "./chatKind";
 import {
@@ -54,6 +58,7 @@ import { recordEligibleTemporaryAdBypassActivity } from "./temporaryAdBypass";
 import type {
   AdCandidateMessage,
   AdDetectionMessageContext,
+  AdJoinCandidateMessage,
 } from "../types/antiRaid/adDetect";
 import type {
   AntiRaidWorkerMessage,
@@ -80,7 +85,9 @@ export async function handleChatMemberUpdate(ctx: Context): Promise<void> {
 
   await markBotAdminObserved(chatId);
 
-  const joinGuardEnabled: boolean = getChatState(chatId).isAntiRaidEnabled === true;
+  const chatState: Readonly<ChatState> = getChatState(chatId);
+  const joinGuardEnabled: boolean = chatState.isAntiRaidEnabled === true;
+  const adDetectEnabled: boolean = chatState.isAdDetectEnabled === true;
 
   const wasActive: boolean = isPresentMember(update.old_chat_member);
   const isActive: boolean = isPresentMember(update.new_chat_member);
@@ -101,6 +108,7 @@ export async function handleChatMemberUpdate(ctx: Context): Promise<void> {
   }
 
   const replacedJoins: Map<number, AntiRaidWorkerMessage> = new Map();
+  let joinAdCandidate: AdJoinCandidateMessage | undefined;
   if (!wasActive && isActive) {
     if (!recordJoinLog({
       chatId,
@@ -120,21 +128,38 @@ export async function handleChatMemberUpdate(ctx: Context): Promise<void> {
         actorId: update.from.id,
       }
       : undefined;
-    if (!claimBlockedJoiner({
+    const blockedClaimed: boolean = claimBlockedJoiner({
       chatId,
       userId: user.id,
       messages,
       replacedJoin: joinMessage,
       replacedJoins,
       joinGuardEnabled,
-    }) && joinMessage !== undefined) {
-      messages.push(joinMessage);
+    });
+    if (!blockedClaimed) {
+      if (joinMessage !== undefined) messages.push(joinMessage);
+      if (adDetectEnabled && !isAdmin && user.id !== SUPER_ADMIN_USER_ID) {
+        // 与入群守卫并行投递名称广告候选，不阻塞也不加锁等待检测结果。
+        joinAdCandidate = buildJoinAdCandidate(
+          {
+            chat: update.chat,
+            user,
+            botId: ctx.me.id,
+            now: updateNow(),
+            isExemptAdmin: false,
+          },
+          lookupIdentityPolicyEntry(user.id)
+        );
+      }
     }
   } else if (wasActive && !isActive && joinGuardEnabled) {
     messages.push({ type: "left", chatId, userId: user.id });
   }
   if (messages.length > 0) {
     await postAntiRaidMessagesDurably(messages, replacedJoins);
+  }
+  if (joinAdCandidate !== undefined) {
+    noteAdCandidatePost(chatId, postAntiRaid(joinAdCandidate));
   }
 }
 
@@ -202,6 +227,22 @@ function noteAdCandidatePost(chatId: number, posted: boolean): void {
 }
 
 /**
+ * 批量将入群显示名称广告候选投递给 Anti-Raid Worker，并沿统一边沿日志记录拒收状态。
+ *
+ * @param chatId 群聊 ID
+ * @param candidates 待投递的入群名称候选列表；无候选时为 undefined
+ */
+function postJoinAdCandidates(
+  chatId: number,
+  candidates: readonly AdJoinCandidateMessage[] | undefined
+): void {
+  if (candidates === undefined) return;
+  for (const joinCandidate of candidates) {
+    noteAdCandidatePost(chatId, postAntiRaid(joinCandidate));
+  }
+}
+
+/**
  * 在已确证机器人具备群管理员身份后，先执行黑名单频道消息门禁，未命中时进入 ingestAdmittedMessage。
  *
  * @param message 入站 Telegram 群消息
@@ -241,7 +282,10 @@ function ingestAdmittedMessage(
     message.new_chat_members.length > 0
   ) {
     const joinGuardEnabled: boolean = chatState.isAntiRaidEnabled === true;
+    const adDetectEnabled: boolean = chatState.isAdDetectEnabled === true;
+    const now: number = adDetectEnabled ? updateNow() : 0;
     const messages: AntiRaidWorkerMessage[] = [];
+    let adJoinCandidates: AdJoinCandidateMessage[] | undefined;
     const replacedJoins: Map<number, AntiRaidWorkerMessage> = new Map();
     for (const member of message.new_chat_members) {
       if (member.id === botId) continue;
@@ -266,10 +310,30 @@ function ingestAdmittedMessage(
         continue;
       }
       if (joinMessage !== undefined) messages.push(joinMessage);
+      if (adDetectEnabled && member.id !== SUPER_ADMIN_USER_ID) {
+        const joinCandidate: AdJoinCandidateMessage | undefined = buildJoinAdCandidate(
+          {
+            chat: message.chat,
+            user: member,
+            botId,
+            now,
+            announcementMessageId: message.message_id,
+          },
+          lookupIdentityPolicyEntry(member.id)
+        );
+        if (joinCandidate !== undefined) {
+          adJoinCandidates ??= [];
+          adJoinCandidates.push(joinCandidate);
+        }
+      }
     }
     if (messages.length > 0) {
-      return postAntiRaidMessagesDurably(messages, replacedJoins).then((): boolean => true);
+      return postAntiRaidMessagesDurably(messages, replacedJoins).then((): boolean => {
+        postJoinAdCandidates(message.chat.id, adJoinCandidates);
+        return true;
+      });
     }
+    postJoinAdCandidates(message.chat.id, adJoinCandidates);
     return true;
   }
 

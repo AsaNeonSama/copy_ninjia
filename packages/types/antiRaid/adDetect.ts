@@ -1,5 +1,5 @@
 /** 广告检测流水线的跨线程协议与 Worker 内部纯数据形状。 */
-import type { Chat, Message } from "grammy/types";
+import type { Chat, Message, User } from "grammy/types";
 import type { TelegramIdentityMetadata } from "../identityPolicy";
 import type { IdentityPolicyCacheEntry } from "../identityStorage";
 import type { VisionImage } from "../media";
@@ -230,7 +230,44 @@ export interface AdCandidateMessage {
   sampleReplyTo: string | undefined;
 }
 
-/** 主线程 -> Worker：丢掉这个群尚未送检的广告判定队列。 */
+/** 构建入群成员显示名称广告检测候选所需的上下文参数。 */
+export interface AdJoinCandidateContext {
+  /** 目标群聊对象（私聊直接跳过）。 */
+  readonly chat: Chat;
+  /** 新入群的 Telegram 用户对象。 */
+  readonly user: User;
+  /** 本机器人的 Telegram 用户 ID。 */
+  readonly botId: number;
+  /** 本次 update 统一读取的观测时间戳（毫秒）。 */
+  readonly now: number;
+  /** 若由 `new_chat_members` 服务消息触发，携带该入群公告消息 ID；`chat_member` 更新触发时为 undefined。 */
+  readonly announcementMessageId?: number;
+  /** 若由 `chat_member` 更新确证该成员入群即具有群管理员/群主身份时置为 true。 */
+  readonly isExemptAdmin?: boolean;
+}
+
+/**
+ * 主线程 -> Worker：新成员入群时的显示名称广告检测候选（与入群守卫并发独立投递）。
+ * 仅送检 `firstName` 与 `lastName`；若由 `new_chat_members` 触发则一并附带入群公告消息 ID 供命中时删除。
+ */
+export interface AdJoinCandidateMessage {
+  readonly type: "adJoinCandidate";
+  readonly chatId: number;
+  readonly senderId: number;
+  /** 主线程观测到本次入群 update 的时刻（见 infra/updateContext.ts 的 updateNow）。 */
+  readonly observedAt: number;
+  /** 入群用户的原始 first_name，缺失时为空串。 */
+  readonly firstName: string;
+  /** 入群用户的原始 last_name，缺失时为空串。 */
+  readonly lastName: string;
+  /** 入群用户的原始 username（不带 `@`），缺失时为空串；仅用于命中元数据与展示标签，不参与广告内容判定。 */
+  readonly username: string;
+  /** `new_chat_members` 入群系统公告消息 ID；由 `chat_member` 更新触发时为 undefined。 */
+  readonly announcementMessageId: number | undefined;
+}
+
+/**
+ * 主线程 -> Worker：丢掉这个群尚未送检的广告判定队列。 */
 export interface ClearAdDetectMessage {
   type: "clearAdDetect";
   chatId: number;
@@ -254,13 +291,14 @@ export interface ReleaseAdDetectDedupMessage {
   senderId: number;
 }
 
-/** 命中样本中单条消息的类型。 */
-export type AdSampleMessageType = "text" | AdDetectMediaKind;
+/** 命中样本中单条消息的类型（含纯入群名称检测条目 `"join_name"`）。 */
+export type AdSampleMessageType = "text" | "join_name" | AdDetectMediaKind;
 
 /** 命中样本里的一条消息：消息类型、实际送检文本（无送检文本时省略）、贴纸包名及单独保留的引用上下文。 */
 export interface AdSampleMessage extends AdSampleContext {
-  messageId: number;
-  /** 消息类型（`"text"`、`"photo"`、`"sticker"` 或 `"custom_emoji"`）。 */
+  /** 涉事群消息或入群公告的 Telegram `message_id`；仅由 `chat_member` 触发的无公告入群名称样本为 undefined。 */
+  messageId?: number;
+  /** 消息类型（`"text"`、`"join_name"`、`"photo"`、`"sticker"` 或 `"custom_emoji"`）。 */
   type: AdSampleMessageType;
   /**
    * 送检时的文本内容（当次用户姓名、已截断正文/图注与 text_link 落地页），与模型读到的完全一致；
@@ -277,6 +315,11 @@ export interface AdDetectedEvent {
   chatId: number;
   senderId: number;
   isChannel: boolean;
+  /**
+   * 本次命中是否由入群成员显示名称触发：为 `true` 时主线程复核 `ad_detect.json` 处罚配置时若配置为 `mute`，
+   * 改为本群只踢不封（`kick`），其余 `kick` 系列配置照常沿用。
+   */
+  readonly triggeredByJoinName?: boolean;
   /** 处置播报里的展示标签，Worker 按 meta 与本进程氛围算好。 */
   label: string;
   meta: Readonly<TelegramIdentityMetadata>;
@@ -292,9 +335,10 @@ export interface AdDetectedEvent {
   readonly adEmojiPacks?: readonly string[];
 }
 
-/** 一条参与广告判定的消息。 */
+/** 一条参与广告判定的消息或入群名称条目。 */
 export interface AdCandidateEntry extends AdSampleContext {
-  messageId: number;
+  /** Telegram `message_id`；来自 `chat_member` 无入群公告的入群名称条目为 undefined。 */
+  messageId: number | undefined;
   /** 本串内单调递增的序号，判定进度按它记账（见 AdMessageBundle.checkedSeq）。 */
   seq: number;
   /** 当次用户姓名与已限长的正文、落地页、引用上下文；参与整串送检预算。 */
@@ -305,6 +349,8 @@ export interface AdCandidateEntry extends AdSampleContext {
   directText: string;
   /** 当前消息是否为手工转发；键恒写。 */
   readonly isForwarded: boolean;
+  /** 当前条目是否为新成员入群显示名称候选（而非群内发言消息）；键恒写。 */
+  readonly isJoinName: boolean;
   /**
    * 主线程观测时刻（入队时的 now，缺省即 AdCandidateMessage.observedAt）；用于回收
    * 去重窗口外已经消费过的上下文与冻结引用广告警告窗口；处置抑制另用 Worker 单调时钟。

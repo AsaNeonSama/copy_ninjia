@@ -605,6 +605,10 @@
     - ロックダウン（Lockdown）へ `deactivate` を送信し、`applying/preparing` はそのまま撤回、`applying/prepared` および以降の段階は `RESTORING` へ遷移して `can_invite_users` の返還・封鎖告知削除・参加ウィンドウ消去を実行します。
   - Telegram 削除 API を呼ぶのは明示的な `/antiraid disable` または `/init disable` のみであり、管理者権限喪失や退出時はローカル解体のみを行います。Worker 一時不在時もスイッチ無効化は永続化され、残骸は再起動・再生成時に `purgeDisabledJoinGuards` が回収します。
 
+- **外部処置による単一メンバー認証セッションの終了（`closeVerificationSession` / `closeSession`）**：
+  - 外部処置（広告検出がメインスレッドで非チャンネルメンバーの退出または BAN を確定した場合など）が参加認証と並行動作する際、両者間にロックは設けません。メインスレッドは退出・BAN を実行する前に `closeVerificationSessionForMember`（`packages/antiRaid/workerBridge/controller.ts`、`verificationSessionCloserHolder` 経由で注入）を同期呼び出しし、プロセス単位の延期検証記録があれば tombstone 付きで削除（`packages/antiRaid/verificationAttempts.ts` の `deleteDeferredVerificationForMember`）したうえで Anti-Raid Worker へ `closeVerificationSession` を送信します。
+  - Worker 側の `closeVerificationSession`（`packages/workers/antiRaid/verificationRuntime.ts`）は当該メンバーのコメント確認 owner と延期記録を消去し、`closeSession` 遷移（`packages/states/verification/terminal.ts` の `handleCloseSession`）を実行します。任意の状態が即座に `ABSENT` へ収束し（待機タイマーと配信中リマインダーをキャンセルし、現在 `tokenId` を失効させて進行中の `kickPending`・`expelling`・`checkingInviter` 副作用を中断することで、`kickPending` の `unbanChatMember` が広告 BAN を解除する競合を防止）、記録済みの認証リマインダーと参加通知を削除して永続化済み状態には tombstone を発行します。対レイド参加スライディングウィンドウのカウントは**取り消しません**。
+
 - **連携チャンネルディスカッショングループのコメント免除**：
   - 連携チャンネルのディスカッションスレッド（`is_topic_message !== true` に限定し、フォーラムの通常トピックを除外）における直接コメントとスレッド内返信は共通の免除規則に従います（キャッシュはメッセージ ID と観測時刻のみ保持）。
   - コールドキャッシュ上の `message_thread_id` は非同期で `linked_chat_id` を照会し、同一世代で一致が確認された時点で認証責任を取り消します（照会失敗時は fail-closed で後続の再試行を許容）。
@@ -911,7 +915,13 @@
 
 - **受付ゲート・再検証・特殊ソース**：
   - 検査対象への投入には `ChatState.isAdDetectEnabled === true`・Bot 管理者権限・ホワイトリスト保護対象外（スーパー管理者、すべての恒久ホワイトリスト身分、および有効な一時広告免除身分は候補受付・引用警告・処置再検証のいずれでも一律免除）の 3 条件が必要です。`/white enable`・`/permission` による自動新規追加・Mini App での恒久ホワイトリスト追加、または一時広告免除の初回付与時にはメインスレッドから `clearIdentityAdDetect` を送信し、Worker 側の未決済キュー・バンドル・引用警告・抑制記録を消去します。`adDetected` 受信後、メインスレッドは `blocklistIdentityMutationRunner` とクリティカルセクション内でスイッチ・ホワイトリスト保護・`ad_detect.json` を再確認し、拒否時はメッセージ削除も処罰も行わず即座に `releaseAdDetectDedup` で抑制記録を解放します。
-  - 自動転送（`is_automatic_forward`）・Bot 自身の投稿（`isBotOwnMessage`）・ディスカッション引用内のチャンネル原文・グループオーナーと人間の管理者は除外します（管理者 Bot は検査対象）。自身の inline 結果（`via_bot` 一致）は `recordInlineResultSources`（上限 `INLINE_RESULT_SOURCE_MAX_AUTHORS`）の元クエリテキストを検査へ回します。
+  - 自動転送（`is_automatic_forward`）・Bot 自身の投稿（`isBotOwnMessage`）・ディスカッション引用内のチャンネル原文・グループオーナーと人間の管理者は除外します（発言経路では Bot は管理者キャッシュに入りません。新規参加表示名経路では `chat_member` で管理者／オーナーと確定したメンバーは Bot 管理者を含め入口で免除し、通常メンバーとして参加した Bot は検査対象とします）。自身の inline 結果（`via_bot` 一致）は `recordInlineResultSources`（上限 `INLINE_RESULT_SOURCE_MAX_AUTHORS`）の元クエリテキストを検査へ回します。
+- **新規参加メンバー表示名の広告検出と参加認証のロックレス並行動作**：
+  - `ChatState.isAdDetectEnabled === true` のグループでは、`handleChatMemberUpdate`（`!wasActive && isActive` かつブラックリスト即時キック未受理）および `ingestAdmittedMessage`（`new_chat_members`）が `buildJoinAdCandidate`（`packages/antiRaid/adCandidate.ts`）で `adJoinCandidate` を生成し、`packages/workers/antiRaid/adDetect/joinQueue.ts` の `enqueueAdJoinCandidate` を通じて参加認証とロックなしで並行投入します。
+  - 検査対象は表示名（`first_name`・`last_name`）のみで `@username` は対象外とし、空白名・本 Bot・スーパー管理者・`chat_member` で確定した管理者／オーナー・ホワイトリスト／一時広告免除対象・既ブロック対象をスキップします。
+  - **二重配信の重複排除と改名再参加の再検査**：同一参加が `chat_member` と `new_chat_members` の双方で表示名変更なしに届いた場合、AI 分類は重複実行しません。`new_chat_members` の `announcementMessageId` は同一バンドル内の未判定かつメッセージ ID 未設定の `isJoinName` エントリへ補完（または未判定エントリが残る間に `pendingDeleteIds` へ記録）して命中時に参加通知も削除します。`recentlyDisposedAdKeys` 抑制窓内に遅延到着した `new_chat_members` は再判定せず参加通知のみ即削除し、表示名を変更して再参加した場合は再投入・再検査します。
+  - **処罰ダウングレードと認証セッション終了の連携**：未判定エントリが参加表示名のみの命中は `triggeredByJoinName: true` を直接付与し、同一バッチに未判定の通常発言が混在する場合は `punishment.kind === "mute"` のときのみ `resolveTriggeredByJoinName`（`packages/workers/antiRaid/adDetect/verdict.ts`）で未判定表示名のみの再帰属を行います。メインスレッドの `resolveAdPunishmentAction`（`packages/states/adPunishment.ts`）は `triggeredByJoinName === true` のとき `mute`（時限・無期限とも）を本グループからの BAN なしキック（`kick`）へダウングレードし、`kick` 系の各モード（BAN なし・本グループ BAN・全体 BAN）は設定通り適用します。メインスレッド承認後の処置が非チャンネルメンバーを退出または BAN する場合（`blockGlobal`・`banChat`・`kick`）、`packages/antiRaid/adDetect.ts` は `verificationSessionCloserHolder` を同期呼び出しして該当メンバーの参加認証セッションを終了します。
+  - **参加表示名サンプルの保存**：参加表示名エントリは命中サンプルに `type: "join_name"` で記録され（参加通知 ID がない場合は `messageId` を省略）、`packages/workers/diskIO/adSampleFile.ts` が `<chatId>:join:<senderId>:<detectedAt>` をトップレベルキーとして保存します。
 - **Worker キュー管理と抑制ウィンドウ**：
   - `chatId:senderId` ごとに連続メッセージを `pendingAdMessages` の単一 bundle（送信者上限 `AD_DETECT_MAX_PENDING_SENDERS` で未判定者の追い出しなし、1 束あたり最大 `AD_DETECT_MAX_MESSAGES_PER_SENDER` 通・`AD_DETECT_BUNDLE_MAX_CHARS` 文字、溢れた ID は `pendingDeleteIds` へ移動）にまとめ、`AD_DETECT_QUEUE_TICK_MS` ごとに最大 `AD_DETECT_BATCH_SIZE` 件・同時実行上限 `AD_DETECT_MAX_IN_FLIGHT` で処理します。
   - 命中報告直後のキーは `recentlyDisposedAdKeys` に `AD_DETECT_JUDGED_RETENTION_WINDOW_MS` 保持し、期間内の追撃メッセージを判定せず個別削除します（`revoke_messages` 付き BAN が適用される恒久ブラックリスト済み一般ユーザーは除外）。メインスレッドが処置を拒否した場合、グループ内処罰（`mute` / `kick` / `banChat` / `deleteOnly`）を完了した場合、または全体 BAN で発生グループの削除バッチを Worker へ引き継がなかった場合は `releaseAdDetectDedup` で即座に解放します（発生グループを引き継いだ場合は `blocklistEffects` が BAN 確定時に解放）。

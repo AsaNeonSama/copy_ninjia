@@ -312,6 +312,11 @@ export type VerificationEvent =
    * 每一种状态都立即终止并清理运行态（含已落盘待执行的各终态），不再执行踢人。
    */
   | { type: "guardDisabled" }
+  /**
+   * 外部处置（如广告检测命中并执行移出/封禁）请求立即关闭该成员在本群的入群守卫会话：
+   * 任意状态均收敛回 ABSENT，删除验证提醒与已记录的入群公告，不再执行入群守卫踢人、播报或撤回入群计数。
+   */
+  | { type: "closeSession" }
   | TrackedMessageEvent
   | ConfirmedThreadCommentEvent
   | VerificationCallbackEvent

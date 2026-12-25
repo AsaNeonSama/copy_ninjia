@@ -61,6 +61,7 @@ function bundle(): AdMessageBundle {
         senderText: "加我",
         directText: "加我",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_000,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -79,6 +80,7 @@ function bundle(): AdMessageBundle {
         senderText: "微信 xxx",
         directText: "微信 xxx",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_100,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -155,6 +157,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_000,
           withinReferencedWarning: false,
           stickerSetName: "SpamStickerPack",
@@ -181,6 +184,57 @@ describe("广告处置副作用", () => {
     expect(events[0]?.deleteMessageIds).toEqual([21]);
   });
 
+  test("入群显示名称命中样本标注 join_name，无 messageId 时不写入 deleteMessageIds 且透传 triggeredByJoinName", () => {
+    const events: AdDetectedEvent[] = [];
+    adDetectPublishHolder.current = (event: AdDetectedEvent): void => { events.push(event); };
+    const joinBundle: AdMessageBundle = {
+      ...bundle(),
+      entries: [
+        {
+          messageId: undefined,
+          seq: 1,
+          text: "日入过千 加V xxx",
+          senderText: "日入过千 加V xxx",
+          directText: "日入过千 加V xxx",
+          isForwarded: false,
+          isJoinName: true,
+          receivedAt: 1_000,
+          withinReferencedWarning: false,
+          stickerSetName: undefined,
+          stickerFileId: undefined,
+          stickerFileUniqueId: undefined,
+          imageFileId: undefined,
+          imageFileUniqueId: undefined,
+          customEmojiIds: undefined,
+          quote: undefined,
+          replyTo: undefined,
+        },
+      ],
+    };
+
+    disposeAdSender({
+      bundle: joinBundle,
+      judged: joinBundle.entries,
+      verdict: { isAd: true, reason: "入群名称引流" },
+      triggeredByJoinName: true,
+    });
+
+    expect(events).toEqual([{
+      type: "adDetected",
+      chatId: -1001,
+      senderId: 7,
+      isChannel: false,
+      triggeredByJoinName: true,
+      label: "@spammer",
+      meta: { firstName: "Spammer", lastName: "", username: "spammer" },
+      reason: "入群名称引流",
+      messages: [
+        { messageId: undefined, type: "join_name", text: "日入过千 加V xxx", stickerSetName: undefined, quote: undefined, replyTo: undefined },
+      ],
+      deleteMessageIds: [],
+    }]);
+  });
+
   test("无正文视觉媒体与图文条目按 type 分类输出，仅存在送检正文时写入 text，并仅透传非空归因包列表", () => {
     const events: AdDetectedEvent[] = [];
     adDetectPublishHolder.current = (event: AdDetectedEvent): void => { events.push(event); };
@@ -194,6 +248,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_000,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -212,6 +267,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_100,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -230,6 +286,7 @@ describe("广告处置副作用", () => {
           senderText: "Spammer 看图加我",
           directText: "Spammer 看图加我",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_200,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -248,6 +305,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_300,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -266,6 +324,7 @@ describe("广告处置副作用", () => {
           senderText: "Spammer 🔥",
           directText: "Spammer 🔥",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_400,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -355,6 +414,7 @@ describe("广告处置副作用", () => {
         senderText: "微信 xxx",
         directText: "微信 xxx",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_100,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -373,6 +433,7 @@ describe("广告处置副作用", () => {
         senderText: "带你上岸",
         directText: "带你上岸",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_200,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -551,6 +612,7 @@ describe("广告处置副作用", () => {
       senderText: "警告后回复",
       directText: "警告后回复",
       isForwarded: false,
+      isJoinName: false,
       // 本机时间早于发送回执也不影响 Telegram 群内的权威消息顺序。
       receivedAt: 1_400,
       withinReferencedWarning: true,

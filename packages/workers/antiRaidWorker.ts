@@ -4,6 +4,7 @@
 import {
   dispatchVerification,
   adoptVerifications,
+  closeVerificationSession,
   handleVerificationPersisted,
   deactivateVerificationChat,
   disableJoinGuardChat,
@@ -34,6 +35,7 @@ import {
   stopAdDetectQueue,
   sweepAdDetect,
 } from "./antiRaid/adDetect/queue";
+import { enqueueAdJoinCandidate } from "./antiRaid/adDetect/joinQueue";
 import { releaseAdDetectDedupKey } from "./antiRaid/adDetect/queueState";
 import {
   clearChatFloodWindows,
@@ -144,6 +146,9 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
         dispatchVerification(msg.chatId, msg.userId, { type: "left" });
       }
       break;
+    case "closeVerificationSession":
+      closeVerificationSession(msg.chatId, msg.userId);
+      break;
     case "deactivateChat":
       if (msg.cleanupVerificationMessages) disableJoinGuardChat(msg.chatId);
       else deactivateVerificationChat(msg.chatId);
@@ -195,6 +200,9 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
       break;
     case "adCandidate":
       enqueueAdCandidate(msg);
+      break;
+    case "adJoinCandidate":
+      enqueueAdJoinCandidate(msg);
       break;
     case "clearAdDetect":
       clearChatAdDetect(msg.chatId);

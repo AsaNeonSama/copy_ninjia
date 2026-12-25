@@ -198,7 +198,7 @@ config/
 - **`config/dynamic/ad_detect.json`**（[サンプル](../../config_example/dynamic/ad_detect.json)）
   - 広告判定後の処罰方式と分類器への参照サンプルを定義します（広告ステッカーパックおよびカスタム絵文字パックのブラックリストは SQLite `ad_pack_blacklists` に独立永続化され、件数上限は設けずメインスレッドの 768 件共有 LRU キャッシュで検索を高速化し、`/ad_detect sticker|emoji` または Mini App で管理され AI の広告帰属時にも自動登録されます。稼働中に本ファイルを書き換えることはありません）：
     - `punishment`：広告と判定された送信者への処罰。`mute` と `kick` は排他で、**必ず一方のみ**を指定します：
-      - `mute`：発生グループで送信者を禁言します（`permanent: true` なら無期限、それ以外は `duration` の期間）。
+      - `mute`：発生グループで送信者を禁言します（`permanent: true` なら無期限、それ以外は `duration` の期間。新規参加時の広告表示名で命中した場合は本グループからの BAN なしキックへ自動ダウングレード）。
       - `kick`：発生グループから送信者を退出させます（`block: false` なら BAN なし、`block: true` なら `block_scope` に応じて該当グループのみ BAN（`"chat"`）または恒久ブラックリスト登録＋全管理グループ横断 BAN（`"global"`））。
       - チャンネル身元は `"global"` BAN 以外の設定ではメッセージ削除のみを行います。
     - `samples`：AI 広告分類モデルに渡す few-shot 参照サンプル配列。空白正規化・トリム後に非空かつ最大 `AD_SAMPLE_MAX_CHARS` 文字で重複不可（最大 `MAX_CONFIGURED_AD_SAMPLES` 件）。

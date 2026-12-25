@@ -21,6 +21,7 @@ function entry(seq: number, text: string): AdCandidateEntry {
     senderText: text,
     directText: text,
     isForwarded: false,
+    isJoinName: false,
     receivedAt: 1_000 + seq,
     withinReferencedWarning: false,
     stickerSetName: undefined,

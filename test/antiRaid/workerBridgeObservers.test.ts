@@ -59,6 +59,7 @@ mock.module("../../packages/infra/diskIO", () => (diskIOStub({
 })));
 mock.module("../../packages/infra/logger", () => ({ logger: loggerStub({ error: loggerError }) }));
 mock.module("../../packages/antiRaid/verificationAttempts", () => ({
+  deleteDeferredVerificationForMember: (): boolean => false,
   deleteDeferredVerificationsForChat: (): void => {},
   settlePersistedVerificationDeferral: settleDeferral,
 }));

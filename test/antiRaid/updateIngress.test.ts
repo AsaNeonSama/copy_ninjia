@@ -37,6 +37,7 @@ mock.module("../../packages/antiRaid/workerBridge/controller", () => ({
 }));
 mock.module("../../packages/antiRaid/adCandidate", () => ({
   adDetectionSenderId: (message: Message): number | undefined => message.from?.id,
+  buildJoinAdCandidate: (): undefined => undefined,
   buildAdCandidate: ({ message, now, senderId }: AdDetectionMessageContext): AdCandidateMessage => {
     adPipelineOrder.push(`build:${senderId}:${message.message_id}`);
     return {

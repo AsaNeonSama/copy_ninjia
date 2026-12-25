@@ -23,11 +23,66 @@ import {
   admitAdRequeue,
   isNewAdBundleAtCapacity,
 } from "../../../states/adDetect";
-import { latestSeq } from "./bundle";
+import { enforceBundleCapacity, latestSeq } from "./bundle";
 import { requireVerificationKey, verificationKey } from "../../../libs/verificationKey";
 import type { ParsedVerificationKey } from "../../../libs/verificationKey";
-import type { AdMessageBundle } from "../../../types/antiRaid/adDetect";
+import type {
+  AdCandidateEntry,
+  AdCandidateMessage,
+  AdMessageBundle,
+} from "../../../types/antiRaid/adDetect";
+import type { TelegramIdentityMetadata } from "../../../types/identityPolicy";
 import type { AdRequeueDecision } from "../../../types/states/adDetectAdmission";
+
+/**
+ * 提取候选消息或入群名称候选携带的发送者身份元数据。
+ *
+ * @param message 待检候选消息或入群名称候选。
+ * @returns 只读的发送者身份元数据。
+ */
+export function candidateIdentityMetadata(
+  message: Readonly<Pick<AdCandidateMessage, "firstName" | "lastName" | "username">>
+): Readonly<TelegramIdentityMetadata> {
+  return {
+    firstName: message.firstName,
+    lastName: message.lastName,
+    username: message.username,
+  };
+}
+
+/**
+ * 判断消息束中是否已存在携带非空送检文本的条目（即当前发送者姓名已进入送检上下文）。
+ *
+ * @param entries 消息束现有的条目列表。
+ * @returns 任一条目 `text` 非空时返回 `true`。
+ */
+export function hasTextEntry(
+  entries: readonly AdCandidateEntry[] | undefined
+): boolean {
+  if (entries === undefined) return false;
+  for (const entry of entries) {
+    if (entry.text.length > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * 将新建候选条目写入消息束、裁剪单发送者容量上限，按需登记新消息束并重新排队待检键。
+ *
+ * @param bundle 待写入的发送者消息束。
+ * @param entry 新构造的候选条目。
+ * @param isNew 该消息束是否为本次新建且尚未登记进 `pendingAdMessages`。
+ */
+export function commitAdBundleEntry(
+  bundle: AdMessageBundle,
+  entry: AdCandidateEntry,
+  isNew: boolean
+): void {
+  bundle.entries.push(entry);
+  enforceBundleCapacity(bundle);
+  if (isNew) storeBundle(bundle);
+  requeueIfUnchecked(bundle.key, bundle);
+}
 
 /**
  * 若消息束仍有未判内容且该键未排队、不在途，则同步登记 `queuedAdDetectKeys` 并推入 `adDetectQueue`。

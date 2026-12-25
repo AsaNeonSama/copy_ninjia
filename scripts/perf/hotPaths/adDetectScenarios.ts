@@ -71,6 +71,7 @@ function createCapacityBundle(index: number): AdMessageBundle {
       senderText: `capacity benchmark message ${messageId}`,
       directText: `capacity benchmark message ${messageId}`,
       isForwarded: false,
+      isJoinName: false,
       receivedAt: BENCHMARK_EPOCH_MS,
       withinReferencedWarning: false,
       stickerSetName: undefined,

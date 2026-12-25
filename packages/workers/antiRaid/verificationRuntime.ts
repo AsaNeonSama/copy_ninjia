@@ -425,6 +425,19 @@ function deleteChatDeferredVerifications(chatId: number, prefix: string): void {
 }
 
 /**
+ * 外部处置（如广告检测确认命中并移出/封禁）请求关闭单个成员在本群的入群守卫会话：
+ * 清理该成员的频道评论确认 owner 与延后终态记录，并经 `closeSession` 状态机转移收敛回 ABSENT、删除验证提醒与入群公告。
+ * @param chatId 群组 ID。
+ * @param userId 成员 ID。
+ */
+export function closeVerificationSession(chatId: number, userId: number): void {
+  const key: string = verificationKey(chatId, userId);
+  threadCommentConfirmations.delete(key);
+  deleteDeferredVerification(chatId, userId);
+  dispatchVerification(chatId, userId, { type: "closeSession" });
+}
+
+/**
  * 关闭入群守卫（`/antiraid disable`）：清理本群频道评论确认 owner，将每条验证记录经 `guardDisabled` 状态机转移收尾，并将延后记录转为删除墓碑。
  * @param chatId 群组 ID。
  */

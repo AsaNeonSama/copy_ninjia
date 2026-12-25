@@ -9,6 +9,7 @@ import type { BotActionPermissions } from "../telegram";
 import type { TelegramWorkerRequest } from "../telegramWorker";
 import type {
   AdCandidateMessage,
+  AdJoinCandidateMessage,
   ClearAdDetectMessage,
   ClearIdentityAdDetectMessage,
   ReleaseAdDetectDedupMessage,
@@ -45,6 +46,16 @@ export interface MemberLeftMessage {
   type: "left";
   chatId: number;
   userId: number;
+}
+
+/**
+ * 主线程 -> Worker：请求入群守卫立即关闭指定群与成员的验证会话（例如广告检测确认命中并执行移出/封禁时）。
+ * Worker 同步将该成员的验证状态收敛回 ABSENT、清理待验证提醒消息与入群公告，取消在途提醒与评论确认并清除延后记录。
+ */
+export interface CloseVerificationSessionMessage {
+  readonly type: "closeVerificationSession";
+  readonly chatId: number;
+  readonly userId: number;
 }
 
 /** 主线程 -> Worker：统一拆除某群的验证计时器，并恢复、保留或放弃 lockdown owner。 */
@@ -296,6 +307,7 @@ export type AntiRaidWorkerMessage =
   | AdPackBlacklistSyncMessage
   | NewMemberMessage
   | MemberLeftMessage
+  | CloseVerificationSessionMessage
   | DeactivateChatMessage
   | DeactivateJoinGuardMessage
   | TrackedChatMessage
@@ -308,6 +320,7 @@ export type AntiRaidWorkerMessage =
   | AdminsChangedMessage
   | RemoveBlockedMembersMessage
   | AdCandidateMessage
+  | AdJoinCandidateMessage
   | ClearAdDetectMessage
   | ClearIdentityAdDetectMessage
   | ReleaseAdDetectDedupMessage
