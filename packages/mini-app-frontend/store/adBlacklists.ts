@@ -7,7 +7,14 @@ import {
 } from "../consts/miniApp/ui";
 import { errorMessage } from "../libs/errorMessage";
 import { sliceUtf16Safe } from "../libs/formatters";
-import { waitMinimumLoadingDuration } from "../libs/loading";
+import {
+  createClampedPageDeduplicator,
+  createSequencedLoader,
+} from "../libs/storeRequestHelpers";
+import type {
+  ClampedPageDeduplicator,
+  SequencedLoader,
+} from "../libs/storeRequestHelpers";
 import type {
   MiniAppAdBlacklistKind,
   MiniAppAdBlacklistsResponse,
@@ -149,20 +156,11 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
       set: (partial: Partial<MiniAppAdBlacklistsStoreState>) => void,
       get: () => MiniAppAdBlacklistsStoreState
     ): MiniAppAdBlacklistsStoreState => {
-      let requestSeq: number = 0;
-      const followUpSkipKeys: string[] = [];
-      const rememberFollowUpSkipKey = (key: string): void => {
-        const existingIndex: number = followUpSkipKeys.indexOf(key);
-        if (existingIndex >= 0) followUpSkipKeys.splice(existingIndex, 1);
-        if (followUpSkipKeys.length >= 4) followUpSkipKeys.shift();
-        followUpSkipKeys.push(key);
-      };
-      const consumeFollowUpSkipKey = (key: string): boolean => {
-        const idx: number = followUpSkipKeys.indexOf(key);
-        if (idx < 0) return false;
-        followUpSkipKeys.splice(idx, 1);
-        return true;
-      };
+      const listLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
+      const followUpDedup: Readonly<ClampedPageDeduplicator> =
+        createClampedPageDeduplicator({ maxKeys: 4 });
 
       const notify = (
         message: string,
@@ -198,11 +196,11 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
           set({ loadingList: true });
         }
         // 变更后的主动刷新绝不与先前的页码夹紧跳过键抵消。
-        followUpSkipKeys.length = 0;
+        followUpDedup.clear();
         const loadPromise: Promise<boolean> = get().loadCurrentList(silentRefresh);
         if (willSwitchKind) {
           // 同步登记一次去重键，避免 React 订阅 kind 切换后的 useEffect 紧随再发一次重复 GET。
-          rememberFollowUpSkipKey(buildCurrentListKey(get()));
+          followUpDedup.remember(buildCurrentListKey(get()));
         }
         return await loadPromise;
       };
@@ -257,68 +255,56 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
           const currentPageSize: number =
             kind === "sticker" ? stickerPageSize : emojiPageSize;
           const currentKey: string = buildCurrentListKey(snapshot);
-          if (consumeFollowUpSkipKey(currentKey)) {
+          if (followUpDedup.consume(currentKey)) {
             return true;
           }
-          const reqId: number = ++requestSeq;
-          const startedAt: number = Date.now();
-          if (!silent) {
-            set({ loadingList: true });
-          }
-          try {
-            const page: MiniAppAdBlacklistsResponse =
-              await fetchMiniAppAdBlacklists({
+          return await listLoader.run<MiniAppAdBlacklistsResponse>({
+            silent,
+            onStart: (): void => {
+              set({ loadingList: true });
+            },
+            fetcher: (): Promise<MiniAppAdBlacklistsResponse> =>
+              fetchMiniAppAdBlacklists({
                 kind,
                 page: currentPageNumber,
                 pageSize: currentPageSize,
                 query: debouncedQuery,
+              }),
+            onSuccess: (page: MiniAppAdBlacklistsResponse): void => {
+              const pagePatch: Partial<MiniAppAdBlacklistsStoreState> =
+                kind === "sticker"
+                  ? {
+                    stickerPage: page,
+                    ...(page.page !== currentPageNumber
+                      ? { stickerPageNumber: page.page }
+                      : {}),
+                  }
+                  : {
+                    emojiPage: page,
+                    ...(page.page !== currentPageNumber
+                      ? { emojiPageNumber: page.page }
+                      : {}),
+                  };
+              if (page.page !== currentPageNumber) {
+                followUpDedup.remember(
+                  `${kind}:${page.page}:${currentPageSize}:${debouncedQuery}`
+                );
+              }
+              set({
+                ...pagePatch,
+                stickerTotal: page.stickerTotal,
+                emojiTotal: page.emojiTotal,
               });
-            if (!silent) {
-              await waitMinimumLoadingDuration(startedAt);
-            }
-            if (reqId !== requestSeq) {
-              return false;
-            }
-            const pagePatch: Partial<MiniAppAdBlacklistsStoreState> =
-              kind === "sticker"
-                ? {
-                  stickerPage: page,
-                  ...(page.page !== currentPageNumber
-                    ? { stickerPageNumber: page.page }
-                    : {}),
-                }
-                : {
-                  emojiPage: page,
-                  ...(page.page !== currentPageNumber
-                    ? { emojiPageNumber: page.page }
-                    : {}),
-                };
-            if (page.page !== currentPageNumber) {
-              rememberFollowUpSkipKey(
-                `${kind}:${page.page}:${currentPageSize}:${debouncedQuery}`
-              );
-            }
-            set({
-              ...pagePatch,
-              stickerTotal: page.stickerTotal,
-              emojiTotal: page.emojiTotal,
-            });
-            return true;
-          } catch (error: unknown) {
-            if (!silent) {
-              await waitMinimumLoadingDuration(startedAt);
-            }
-            if (reqId !== requestSeq) {
-              notifyMiniAppIfAuthError(error);
-              return false;
-            }
-            notify(errorMessage(error), "danger", error);
-            return false;
-          } finally {
-            if (reqId === requestSeq && get().loadingList) {
-              set({ loadingList: false });
-            }
-          }
+            },
+            onError: (error: unknown): void => {
+              notify(errorMessage(error), "danger", error);
+            },
+            onFinallyCurrent: (): void => {
+              if (get().loadingList) {
+                set({ loadingList: false });
+              }
+            },
+          });
         },
 
         selectKind: (nextKind: MiniAppAdBlacklistKind): void => {
@@ -393,8 +379,8 @@ export function createAdBlacklistsStore(): MiniAppAdBlacklistsStore {
         },
 
         dispose: (): void => {
-          requestSeq += 1;
-          followUpSkipKeys.length = 0;
+          listLoader.invalidate();
+          followUpDedup.clear();
           previewSlice.closePreview();
         },
       };

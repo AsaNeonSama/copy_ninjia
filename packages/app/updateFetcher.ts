@@ -29,13 +29,19 @@ export function createAcknowledgedUpdateFetcher(
   allowedUpdates: TelegramAllowedUpdates
 ): (signal: AbortSignal) => Promise<Update[]> {
   let offset: number = 0;
+  let cachedPayloadOffset: number = -1;
+  let cachedPayload: NonNullable<Parameters<Api["getUpdates"]>[0]> | undefined;
   return async (signal: AbortSignal): Promise<Update[]> => {
-    const payload: NonNullable<Parameters<Api["getUpdates"]>[0]> = {
-      timeout: UPDATE_POLL_TIMEOUT_SECONDS,
-      allowed_updates: allowedUpdates,
-      offset,
-      limit: UPDATE_POLL_LIMIT,
-    };
+    if (cachedPayload === undefined || cachedPayloadOffset !== offset) {
+      cachedPayloadOffset = offset;
+      cachedPayload = {
+        timeout: UPDATE_POLL_TIMEOUT_SECONDS,
+        allowed_updates: allowedUpdates,
+        offset,
+        limit: UPDATE_POLL_LIMIT,
+      };
+    }
+    const payload: NonNullable<Parameters<Api["getUpdates"]>[0]> = cachedPayload;
     // 进程内耗时预算走单调时钟（口径见 docs/cn/04-invariants.md）。
     const retryDeadline: number = createMonotonicDeadline(UPDATE_POLL_RETRY_WINDOW_MS);
     let failedAttempts: number = 0;

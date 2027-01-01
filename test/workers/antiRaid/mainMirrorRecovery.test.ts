@@ -143,6 +143,7 @@ describe("Anti-Raid main-thread persistence mirror", () => {
     workerHooks.supervisorOptions!.onEvent({
       type: "verificationUpsert",
       record: terminalRecord(1, 3),
+      sessionId: 1,
     });
     workerHooks.supervisorOptions!.onEvent({
       type: "verificationDeferred",
@@ -241,8 +242,8 @@ describe("Anti-Raid main-thread persistence mirror", () => {
     expect(workerPosts.slice(firstBoundaryIndex).map(
       (message: AntiRaidWorkerMessage): string => message.type
     )).toEqual(["drain", "barrier", "barrier", "drain"]);
-    workerHooks.supervisorOptions!.onEvent({ type: "verificationUpsert", record: record(1, 2) });
-    workerHooks.supervisorOptions!.onEvent({ type: "verificationUpsert", record: record(0, 99) });
+    workerHooks.supervisorOptions!.onEvent({ type: "verificationUpsert", record: record(1, 2), sessionId: 1 });
+    workerHooks.supervisorOptions!.onEvent({ type: "verificationUpsert", record: record(0, 99), sessionId: 1 });
     workerHooks.supervisorOptions!.onEvent({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 1, revision: 3 });
     const recoveryTransport: DiskIORecoveryTransport = {
       post: (message: DiskBusinessMessage): boolean => {
@@ -262,7 +263,7 @@ describe("Anti-Raid main-thread persistence mirror", () => {
     workerHooks.persistedAck!({ type: "verificationPersisted", key: "-1001:42", generation: 1, revision: 3, deleted: true });
     expect(pendingVerificationDeletes.size).toBe(0);
 
-    workerHooks.supervisorOptions!.onEvent({ type: "verificationUpsert", record: record(1, 4) });
+    workerHooks.supervisorOptions!.onEvent({ type: "verificationUpsert", record: record(1, 4), sessionId: 2 });
     const respawnPosts: AntiRaidWorkerMessage[] = [];
     workerHooks.supervisorOptions!.onRespawn((message) => {
       respawnPosts.push(message);
@@ -615,6 +616,7 @@ describe("Anti-Raid main-thread persistence mirror", () => {
       workerHooks.supervisorOptions!.onEvent({
         type: "verificationUpsert",
         record: snapshot,
+        sessionId: 1,
       });
       expect(activeVerificationSnapshots.get("-1001:42")).toEqual(snapshot);
 

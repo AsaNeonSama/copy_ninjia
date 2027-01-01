@@ -41,8 +41,15 @@ const hydrateStickerCatalogs = mock(hydrateStickerCatalogsStub);
 const pruneStickerCatalogs = mock((_packs: readonly string[]): void => { calls.push("pruneCatalogs"); });
 const pruneStickerSets = mock((_packs: readonly string[]): void => { calls.push("pruneSets"); });
 mock.module("../../../packages/workers/aiChat/ai/stickers/sets", () => ({ pruneStickerSets }));
-const getStickerConfig = mock(() => ({ packs: ["pack"] }));
-const adoptStickerConfig = mock((_config: unknown): void => {});
+let mockedStickerPacks: readonly string[] | null = ["pack"];
+const getStickerConfig = mock(() => {
+  if (mockedStickerPacks === null) throw new Error("Sticker configuration was not initialized.");
+  return { packs: mockedStickerPacks };
+});
+const stickerPacksForRecovery = mock((): readonly string[] | null => mockedStickerPacks);
+const adoptStickerConfig = mock((config: { packs: readonly string[] } | null): void => {
+  mockedStickerPacks = config?.packs ?? null;
+});
 const startWeatherRefreshLoop = mock((): void => { calls.push("weather"); });
 const stopWeatherRefreshLoop = mock((): void => { calls.push("stopWeather"); });
 const sweepAiChatReplyCache = mock((_now: number): void => { calls.push("sweep"); });
@@ -65,6 +72,8 @@ const drainPendingReplyQueues = mock((_now: number): void => { calls.push("drain
 const invalidateChatReplies = mock(async (_chatId: number): Promise<void> => {
   calls.push("invalidate");
 });
+const abortActiveAiChatReplies = mock((): void => { calls.push("abortActiveReplies"); });
+const pruneIdleReplyGenerations = mock((): void => { calls.push("pruneIdleGenerations"); });
 const quiesceAiChatReplies = mock(async (): Promise<void> => { calls.push("drainReplies"); });
 const currentMood = mock(() => ({ name: "平静", weight: 1, instruction: "" }));
 const switchMood = mock(() => ({ name: "开心", weight: 1, instruction: "" }));
@@ -82,6 +91,7 @@ mock.module("../../../packages/workers/aiChat/ai/stickers/catalog", () => ({
 mock.module("../../../packages/config/stickers", () => ({
   adoptStickerConfig,
   getStickerConfig,
+  stickerPacksForRecovery,
 }));
 mock.module("../../../packages/workers/aiChat/ai/weather", () => ({ startWeatherRefreshLoop, stopWeatherRefreshLoop }));
 const replyAbortControllers: Map<number, AbortController> = new Map<number, AbortController>();
@@ -105,7 +115,9 @@ mock.module("../../../packages/workers/aiChat/replyPipeline", () => ({
   drainPendingReplyQueues,
 }));
 mock.module("../../../packages/workers/aiChat/replyGeneration", () => ({
+  abortActiveAiChatReplies,
   invalidateChatReplies,
+  pruneIdleReplyGenerations,
   quiesceAiChatReplies,
 }));
 const handleSynthesizeVoice = mock((..._args: unknown[]): void => { calls.push("synthesizeVoice"); });
@@ -123,7 +135,15 @@ const { workerTelegramApi } = await import("../../../packages/infra/telegram/wor
 const { runAiWorkerJob } = await import("../../../packages/workers/aiChat/workerJob");
 const { botInfoState, superAdminUserIdState, atmosphereState } = await import("../../../packages/cache/workers/aiChat/identity");
 const { stickerMenuRevision } = await import("../../../packages/cache/workers/aiChat/stickers/menu");
-const { agentDeploymentConfigCache, personaCache, voiceToolPromptCache } = await import("../../../packages/cache/perThread/config");
+const {
+  agentDeploymentConfigCache,
+  defaultMoodConfigCache,
+  personaCache,
+  voiceToolPromptCache,
+} = await import("../../../packages/cache/perThread/config");
+const { currentMoodState } = await import("../../../packages/cache/workers/aiChat/mood");
+const { voiceSynthesisRequests } = await import("../../../packages/cache/workers/aiChat/voiceSynthesis");
+const { webDigestRequests } = await import("../../../packages/cache/workers/aiChat/webDigest");
 const { aiCacheUsageSink } = await import("../../../packages/cache/perThread/aiCacheUsage");
 const { hasChatMemory, pendingSummaries, resetAiChatMemoryCache } = await import("../../../packages/cache/workers/aiChat/memory");
 
@@ -147,17 +167,26 @@ beforeEach(() => {
   superAdminUserIdState.current = null;
   // 新 isolate 的 holder 为空：init 之前取配置 fail-closed。
   agentDeploymentConfigCache.current = null;
+  defaultMoodConfigCache.current = { moods: [{ name: "平静", weight: 100, instruction: "平静。" }] };
+  mockedStickerPacks = ["pack"];
+  currentMoodState.current = null;
+  voiceSynthesisRequests.clear();
+  webDigestRequests.clear();
   aiChatWorkerQuiescing.current = false;
   aiChatWorkerAbortController.current = new AbortController();
   aiChatWorkerDrain.current = null;
   resetAiChatMemoryCache();
   for (const mocked of [
+    abortActiveAiChatReplies,
     ensureStickerCatalogs,
     flushDirtyStickerCatalogs,
+    pruneIdleReplyGenerations,
     pruneStickerCatalogs,
     pruneStickerSets,
     getStickerConfig,
+    stickerPacksForRecovery,
     adoptStickerConfig,
+    retryIncompleteStickerCatalogs,
     startWeatherRefreshLoop,
     stopWeatherRefreshLoop,
     sweepAiChatReplyCache,
@@ -427,6 +456,70 @@ describe("AI Chat Worker lifecycle", () => {
     expect(ensureStickerCatalogs).toHaveBeenCalledTimes(1);
   });
 
+  test("降级 init 与 configReload 安全处理 null 配置，撤销能力中止对应后台作业并跳过目录对账", () => {
+    worker.handleAiChatWorkerMessage({
+      ...INIT_MESSAGE,
+      agent: null,
+      mood: null,
+      stickers: null,
+    });
+    expect(agentDeploymentConfigCache.current).toBeNull();
+    expect(defaultMoodConfigCache.current).toBeNull();
+    expect(mockedStickerPacks).toBeNull();
+    expect(ensureStickerCatalogs).not.toHaveBeenCalled();
+
+    // mood 缺失时 queryMood / switchMood 直接忽略且不抛错。
+    worker.handleAiChatWorkerMessage({ type: "queryMood", requestId: 20, deadlineAt: Number.MAX_SAFE_INTEGER });
+    worker.handleAiChatWorkerMessage({ type: "switchMood", requestId: 21, deadlineAt: Number.MAX_SAFE_INTEGER });
+    expect(currentMood).not.toHaveBeenCalled();
+    expect(switchMood).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+
+    // 降级状态下维护周期不抛错、按空列表剪枝且跳过贴纸重试。
+    worker.runAiChatWorkerMaintenance(2000);
+    expect(pruneIdleReplyGenerations).toHaveBeenCalledTimes(1);
+    expect(pruneStickerCatalogs).toHaveBeenCalledWith([]);
+    expect(retryIncompleteStickerCatalogs).not.toHaveBeenCalled();
+
+    // 先恢复完整配置，再验证逐项撤销。
+    worker.handleAiChatWorkerMessage(INIT_MESSAGE);
+    currentMoodState.current = { mood: { name: "平静", weight: 100, instruction: "平静。" }, expiresAt: Number.MAX_SAFE_INTEGER };
+    const voiceController = new AbortController();
+    const digestController = new AbortController();
+    voiceSynthesisRequests.set(1, voiceController);
+    webDigestRequests.set(2, digestController);
+    ensureStickerCatalogs.mockClear();
+    abortActiveAiChatReplies.mockClear();
+    pruneStickerSets.mockClear();
+    pruneStickerCatalogs.mockClear();
+
+    // 仅撤销 mood 并更新 agent（去掉 tts）：清空 currentMoodState、中止语音合成与在途回复，保留摘要组稿。
+    worker.handleAiChatWorkerMessage({
+      type: "configReload",
+      agent: { ...injectedAgentConfig, tts: undefined },
+      mood: null,
+      stickers: undefined,
+    });
+    expect(currentMoodState.current).toBeNull();
+    expect(voiceController.signal.aborted).toBeTrue();
+    expect(digestController.signal.aborted).toBeFalse();
+    expect(abortActiveAiChatReplies).toHaveBeenCalledTimes(1);
+    expect(ensureStickerCatalogs).not.toHaveBeenCalled();
+
+    // 撤销 agent：中止在途摘要组稿；撤销 stickers：按空列表剪枝贴纸缓存且不启动对账。
+    worker.handleAiChatWorkerMessage({
+      type: "configReload",
+      agent: null,
+      mood: undefined,
+      stickers: null,
+    });
+    expect(agentDeploymentConfigCache.current).toBeNull();
+    expect(digestController.signal.aborted).toBeTrue();
+    expect(pruneStickerSets).toHaveBeenCalledWith([]);
+    expect(pruneStickerCatalogs).toHaveBeenCalledWith([]);
+    expect(ensureStickerCatalogs).not.toHaveBeenCalled();
+  });
+
   test("hydrate decoder 失败时异常离开消息边界，由 Worker supervisor 接管", () => {
     hydrateMemories.mockImplementationOnce((): void => {
       throw new Error("AI memory hydrate payload: $ must be the current schema.");
@@ -612,6 +705,7 @@ describe("AI Chat Worker lifecycle", () => {
     worker.runAiChatWorkerMaintenance(1234);
 
     expect(sweepAiChatReplyCache).toHaveBeenCalledWith(1234);
+    expect(pruneIdleReplyGenerations).toHaveBeenCalledTimes(1);
     expect(sweepImageGenerationCache).toHaveBeenCalledWith(1234);
     expect(flushDirtyMemories).toHaveBeenCalledTimes(1);
     expect(flushDirtyStickerCatalogs).toHaveBeenCalledTimes(1);

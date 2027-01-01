@@ -76,6 +76,7 @@ import {
   seedTestMiniAppSession,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import { withMountedMiniDom } from "./helpers/mountAndRouteFixtures";
 
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
@@ -316,7 +317,7 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
   });
 
   test("useDelayedUnmount 在 resetKey 变化时立即清空保留快照而不等待退场时长", async () => {
-    await withMountedMiniDom(async (container: MiniDomNode, root: ReturnType<typeof createRoot>): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       const ResetProbe = (props: {
         readonly activeValue: string | null;
         readonly resetKey: string;
@@ -382,7 +383,7 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
       return Response.json({ ok: true });
     }) as typeof fetch;
     try {
-      await withMountedMiniDom(async (qaContainer: MiniDomNode, qaRoot: ReturnType<typeof createRoot>): Promise<void> => {
+      await withMountedMiniDom(async ({ container: qaContainer, root: qaRoot }): Promise<void> => {
         await act(async (): Promise<void> => {
           qaRoot.render(createElement(ChatTargetsModal, { store }));
         });
@@ -434,7 +435,7 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
         targetIdFormOpen: true,
         translateLangMenuOpen: true,
       });
-      await withMountedMiniDom(async (translateContainer: MiniDomNode, translateRoot: ReturnType<typeof createRoot>): Promise<void> => {
+      await withMountedMiniDom(async ({ container: translateContainer, root: translateRoot }): Promise<void> => {
         await act(async (): Promise<void> => {
           translateRoot.render(createElement(ChatTargetsModal, { store }));
         });
@@ -458,7 +459,7 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
     }
 
     // 验证快速关闭后再重开时 TabHeightSizer 立即重置残留行内高度、方向类与上次记录高度。
-    await withMountedMiniDom(async (_container: MiniDomNode, root: ReturnType<typeof createRoot>): Promise<void> => {
+    await withMountedMiniDom(async ({ root }): Promise<void> => {
       const reopenSizerRef = { current: null as { offsetHeight?: number; style?: { height: string; overflow: string; transition: string } } | null };
       const reopenPaneRef = { current: null as { offsetHeight?: number } | null };
       const reopenLastHeightRef = { current: 240 };
@@ -775,7 +776,7 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
       currentMode = "authFail";
       seedTestMiniAppSession("e".repeat(64), Date.now() + 600_000);
       useMiniAppStore.setState({ gateState: "unlocked", sessionExpiresAt: Date.now() + 600_000 });
-      await withMountedMiniDom(async (_authContainer: MiniDomNode, authRoot: ReturnType<typeof createRoot>): Promise<void> => {
+      await withMountedMiniDom(async ({ root: authRoot }): Promise<void> => {
         const authGalleryStore = createGalleryStore();
         (authGalleryStore as { getInitialState: typeof authGalleryStore.getState }).getInitialState =
           authGalleryStore.getState;
@@ -800,26 +801,3 @@ describe("Mini App 图库、分页与折叠动画组件", () => {
     }
   });
 });
-
-/**
- * 在最小 DOM 中挂载一个 React 根节点运行用例，结束时卸载并还原全局 DOM 环境。
- * @param run 接收挂载容器与根节点的用例体。
- */
-async function withMountedMiniDom(
-  run: (container: MiniDomNode, root: ReturnType<typeof createRoot>) => Promise<void>
-): Promise<void> {
-  const environment: MiniDomEnvironment = installMiniDom();
-  try {
-    const container: MiniDomNode = environment.document.createElement("div");
-    const root: ReturnType<typeof createRoot> = createRoot(container as unknown as Element);
-    try {
-      await run(container, root);
-    } finally {
-      await act(async (): Promise<void> => {
-        root.unmount();
-      });
-    }
-  } finally {
-    environment.restore();
-  }
-}

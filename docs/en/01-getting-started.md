@@ -198,7 +198,7 @@ config/
 - **`config/dynamic/ad_detect.json`** ([Example](../../config_example/dynamic/ad_detect.json))
   - Configures ad disposal and few-shot classifier samples (ad sticker and custom-emoji pack blacklists are persisted separately in SQLite `ad_pack_blacklists` with no per-kind entry cap and a 768-entry shared main-thread LRU read cache, managed via `/ad_detect sticker|emoji` or the Mini App, and automatically persisted when AI classification attributes an ad pack; `ad_detect.json` is never modified at runtime):
     - `punishment`: Disposal applied after an ad verdict, specifying **exactly one** of `mute` or `kick`:
-      - `mute`: Mutes the sender in the triggering chat — permanently when `permanent: true`, or for `duration` otherwise.
+      - `mute`: Mutes the sender in the triggering chat — permanently when `permanent: true`, or for `duration` otherwise (when triggered by an advertising newcomer display name on join, automatically downgraded to an in-chat kick without banning).
       - `kick`: Removes the sender from the triggering chat — without banning when `block: false`, or banning either in that chat only (`block_scope: "chat"`) or across all managed chats via the permanent blocklist (`block_scope: "global"`).
       - Channel identities have only their offending messages deleted under every setting except a `"global"` block.
     - `samples`: Few-shot reference texts for the AI ad classifier. After whitespace normalization and trimming, each entry must be non-empty, at most `AD_SAMPLE_MAX_CHARS` characters, and unique (up to `MAX_CONFIGURED_AD_SAMPLES` entries).

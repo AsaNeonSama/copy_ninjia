@@ -11,12 +11,11 @@ import { adDetectGoogleDecisionClientHolder } from "../../../../cache/workers/an
 import { getAdDetectAgentConfig } from "../../../../config/agent";
 import { GEMINI_API_BASE_URL, GEMINI_API_VERSION } from "../../../../consts/aiChat/gemini";
 import {
-  AD_DETECT_DECISION_AD_THRESHOLD,
-  AD_DETECT_DECISION_PACK_THRESHOLD,
   AD_DETECT_DECISIONS_FULL_PATH_PATTERN,
   AD_DETECT_DECISIONS_VERSION_PATH_PATTERN,
   AD_DETECT_GOOGLE_REQUEST_ATTEMPTS,
   AD_DETECT_GOOGLE_REQUEST_TIMEOUT_MS,
+  AD_DETECT_TRAILING_SLASHES_PATTERN,
 } from "../../../../consts/antiRaid/adDetect/limits";
 import {
   AD_DETECT_DECISION_AD_CRITERIA,
@@ -39,7 +38,8 @@ import type {
 } from "../../../../types/antiRaid/adDetect";
 import type { AdDetectAgentConfig } from "../../../../types/config";
 import {
-  formatDecisionReason,
+  buildDecisionVerdict,
+  extractDecisionCategoryChoice,
   parseAdDetectPackNameList,
   validDecisionProbability,
 } from "./decisionShared";
@@ -64,7 +64,7 @@ export function resolveGeminiDecisionEndpoint(
   if (baseUrl === undefined) {
     return { baseUrl: GEMINI_API_BASE_URL, apiVersion: GEMINI_API_VERSION };
   }
-  const trimmed: string = baseUrl.trim().replace(/\/+$/u, "");
+  const trimmed: string = baseUrl.trim().replace(AD_DETECT_TRAILING_SLASHES_PATTERN, "");
   const fullMatch: RegExpExecArray | null = AD_DETECT_DECISIONS_FULL_PATH_PATTERN.exec(trimmed);
   if (fullMatch !== null) {
     return { baseUrl: fullMatch[1]!, apiVersion: fullMatch[2]! };
@@ -183,29 +183,6 @@ function validNoulProbability(answer: Decisions.Answer | undefined): number | nu
 }
 
 /**
- * 从响应中挑出概率达到 `AD_DETECT_DECISION_PACK_THRESHOLD` 的候选包列表。
- * @param answers 响应中的全部问题回答字典。
- * @param prefix 问题键前缀（`sticker_pack_` 或 `emoji_pack_`）。
- * @param candidates 与问题下标一一对应的候选包名列表。
- * @returns 达标包名列表；无达标包时返回 undefined。
- */
-function matchedDecisionPacks(
-  answers: Readonly<Record<string, Decisions.Answer>> | undefined,
-  prefix: "sticker_pack_" | "emoji_pack_",
-  candidates: readonly string[]
-): readonly string[] | undefined {
-  if (answers === undefined || candidates.length === 0) return undefined;
-  const matched: string[] = [];
-  for (let index: number = 0; index < candidates.length; index++) {
-    const score: number | null = validNoulProbability(answers[`${prefix}${index}`]);
-    if (score !== null && score >= AD_DETECT_DECISION_PACK_THRESHOLD) {
-      matched.push(candidates[index]!);
-    }
-  }
-  return matched.length > 0 ? matched : undefined;
-}
-
-/**
  * 调用 Google Decisions API 对消息束与附带视觉素材执行单次多问题广告判定。
  * 遇内容拦截、响应畸形或网络/API 错误时一律按 fail-closed 返回 null。
  * @param params Decisions API 请求参数。
@@ -276,32 +253,12 @@ export async function classifyWithGoogleDecision({
     return null;
   }
 
-  const isAd: boolean = adProbability >= AD_DETECT_DECISION_AD_THRESHOLD;
-  const categoryAnswer: Decisions.Answer | undefined = response.answers?.category;
-  const rawCategory: string | undefined =
-    categoryAnswer?.type === "choice" && typeof categoryAnswer.choice === "string"
-      ? categoryAnswer.choice
-      : undefined;
-  const reason: string = formatDecisionReason(adProbability, rawCategory, isAd);
-
-  if (!isAd) {
-    return { isAd: false, reason };
-  }
-
-  const adStickerPacks: readonly string[] | undefined = matchedDecisionPacks(
-    response.answers,
-    "sticker_pack_",
-    stickerPacks
-  );
-  const adEmojiPacks: readonly string[] | undefined = matchedDecisionPacks(
-    response.answers,
-    "emoji_pack_",
-    emojiPacks
-  );
-  return {
-    isAd: true,
-    reason,
-    ...(adStickerPacks !== undefined ? { adStickerPacks } : {}),
-    ...(adEmojiPacks !== undefined ? { adEmojiPacks } : {}),
-  };
+  return buildDecisionVerdict({
+    adProbability,
+    rawCategory: extractDecisionCategoryChoice(response.answers?.category),
+    stickerPacks,
+    emojiPacks,
+    readPackProbability: (questionName: string): number | null =>
+      validNoulProbability(response.answers?.[questionName]),
+  });
 }

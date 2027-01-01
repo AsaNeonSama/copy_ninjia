@@ -30,7 +30,9 @@ const {
   rejectNewAdBundleAtCapacity,
   storeBundle,
 } = await import("../../../packages/workers/antiRaid/adDetect/queueState");
-const { isNewAdBundleAtCapacity } = await import("../../../packages/states/adDetect");
+const { AD_DETECT_MAX_PENDING_SENDERS } = await import(
+  "../../../packages/consts/antiRaid/adDetect"
+);
 const { adDetectCapacitySaturated, pendingAdBundleCount, pendingAdMessages } =
   await import("../../../packages/cache/workers/antiRaid/adDetect");
 const { verificationKey } = await import("../../../packages/libs/verificationKey");
@@ -70,13 +72,13 @@ class LegacyPendingIndex {
   }
 
   rejectAtCapacity(): boolean {
-    if (!isNewAdBundleAtCapacity(this.bundles.size)) return false;
+    if (this.bundles.size < AD_DETECT_MAX_PENDING_SENDERS) return false;
     this.saturated = true;
     return true;
   }
 
   refresh(): void {
-    this.saturated = isNewAdBundleAtCapacity(this.bundles.size);
+    this.saturated = this.bundles.size >= AD_DETECT_MAX_PENDING_SENDERS;
   }
 }
 

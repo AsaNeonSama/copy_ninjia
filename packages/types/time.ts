@@ -33,16 +33,6 @@ export interface TimeZoneState {
   logDatePrefix: string;
 }
 
-/** 同一时区快照下按单次偏移查表算出的三个时间戳自然日序号（第三项可选）。 */
-export interface LocalDayIndices {
-  /** 当前判定时刻对应的配置时区自然日序号。 */
-  readonly currentDay: number;
-  /** 基准计数时刻对应的配置时区自然日序号。 */
-  readonly countedDay: number;
-  /** 可选达标时刻对应的配置时区自然日序号；对应时间戳为 `null` 时为 `null`。 */
-  readonly qualifiedDay: number | null;
-}
-
 /**
  * `resolveLocalDayRelation` 返回的零分配 SMI 自然日关系枚举：
  * `0` 同日、`1` 当前日早于基准日、`2` 次日且基准日已达标、`3` 已失效/断档。

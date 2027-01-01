@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { globalPropertyName } from "./staticAccess";
+import { globalPropertyName, unwrapExpression } from "./staticAccess";
 
 /** 逐文件源码约定规则的公共入参。 */
 export interface SourceFileRuleParams {
@@ -69,31 +69,13 @@ export function hasJsDoc(node: ts.Node): boolean {
 }
 
 /**
- * 剥掉 `as const` / `satisfies T` / 多余括号，拿到真正的初始化表达式。
- *
- * @param expression 待剥离的表达式节点
- * @returns 剥离外层类型包装与括号后的表达式
- */
-function unwrapTypeWrappers(expression: ts.Expression): ts.Expression {
-  let current: ts.Expression = expression;
-  while (
-    ts.isAsExpression(current) ||
-    ts.isSatisfiesExpression(current) ||
-    ts.isParenthesizedExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
-
-/**
  * 模块级纯字面量及其组合；含函数、句柄、变量引用或展开的装配表达式不属于此类。
  *
  * @param expression 待检查的初始化表达式节点
  * @returns 为纯字面量常量表达式时返回 true
  */
 export function isLiteralConstant(expression: ts.Expression): boolean {
-  const value: ts.Expression = unwrapTypeWrappers(expression);
+  const value: ts.Expression = unwrapExpression(expression);
   if (ts.isLiteralExpression(value) ||
     value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword ||
     value.kind === ts.SyntaxKind.NullKeyword) return true;
@@ -134,7 +116,7 @@ const MODULE_CACHE_CONSTRUCTORS: readonly string[] = [
  * @returns 命中的缓存构造类型名称（如 `"Map"` 或 `"holder"`），非模块级缓存时返回 null
  */
 export function moduleCacheInitializerKind(expression: ts.Expression): string | null {
-  const initializer: ts.Expression = unwrapTypeWrappers(expression);
+  const initializer: ts.Expression = unwrapExpression(expression);
   if (
     ts.isNewExpression(initializer) &&
     ts.isIdentifier(initializer.expression) &&
@@ -201,7 +183,7 @@ export function collectSharedConstantProblems(
   type: ts.TypeNode | undefined,
   path: string
 ): string[] {
-  const inner: ts.Expression = unwrapTypeWrappers(expression);
+  const inner: ts.Expression = unwrapExpression(expression);
 
   if (isObjectFreezeCall(inner)) {
     return [

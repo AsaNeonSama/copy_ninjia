@@ -86,10 +86,21 @@ const fetchAdminIds = async (chatId: number): Promise<Set<number>> => {
 
 mock.module("../../../packages/workers/antiRaid/adminCache", () => ({
   freshAdminIds: (chatId: number): Set<number> | undefined => cachedAdmins.get(chatId),
+  freshHumanAdminIds: (chatId: number): Set<number> | undefined => cachedAdmins.get(chatId),
   fetchAdminIds,
   // 三态契约的替身：先看缓存、冷了才现拉，拉不到一律 undefined（没查出来）。
-  // 真实现见 packages/workers/antiRaid/adminCache.ts 的 isChatAdmin，由 test/workers/antiRaid/adminCache.test.ts 覆盖。
+  // 真实现见 packages/workers/antiRaid/adminCache.ts 的 isChatHumanAdmin，由 test/workers/antiRaid/adminCache.test.ts 覆盖。
   isChatAdmin: async (chatId: number, userId: number): Promise<boolean | undefined> => {
+    const cached: Set<number> | undefined = cachedAdmins.get(chatId);
+    if (cached !== undefined) return cached.has(userId);
+    try {
+      return (await fetchAdminIds(chatId)).has(userId);
+    } catch {
+      errorLogs.push(["Failed to check admin exemption:", { chatId, userId, context: "flooding user" }]);
+      return undefined;
+    }
+  },
+  isChatHumanAdmin: async (chatId: number, userId: number): Promise<boolean | undefined> => {
     const cached: Set<number> | undefined = cachedAdmins.get(chatId);
     if (cached !== undefined) return cached.has(userId);
     try {

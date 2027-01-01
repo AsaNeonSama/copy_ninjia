@@ -123,7 +123,7 @@ export interface StoredIdentityIdLookup {
  * 一条预编译写语句；只用到按占位符执行这一种调用。占位符表照 Drizzle 的
  * `prepare().run()` 原样写成 `Record<string, unknown>`（同 StoredIdentityIdLookup）。
  */
-export interface StorageWriteStatement {
+interface StorageWriteStatement {
   readonly run: (values: Record<string, unknown>) => unknown;
 }
 
@@ -154,32 +154,41 @@ export interface StorageDatabaseWriter {
  * `prepare().all()` 的读语句形态；占位值原样写成 `Record<string, unknown>`
  * （同 StoredIdentityIdLookup）。
  */
-export interface StorageReadStatement<TRow> {
+interface StorageReadStatement<TRow> {
   readonly all: (values?: Record<string, unknown>) => TRow[];
 }
 
 /**
  * `prepare().get()` 的按主键单行读语句形态；占位值原样写成 `Record<string, unknown>`。
  */
-export interface StorageReadByIdStatement<TRow> {
+interface StorageReadByIdStatement<TRow> {
   readonly get: (values?: Record<string, unknown>) => TRow | undefined;
 }
 
 /**
- * 预热与容量闸用的整套预编译读语句，随连接一起存活：三张身份表按 `ids` 占位
+ * 预热、容量闸与游标分页用的整套预编译读语句，随连接一起存活：三张身份表按 `ids` 占位
  * （JSON 数组文本，经 SQLite `json_each` 展开）批量读取，并各附一条 `WHERE id = :id` 单行快路径语句；
- * 广告包黑名单表提供按 `(kind, pack)` 单行快路径与按 `packs` JSON 数组批量查询语句；群状态表只读主键。
+ * 黑白名单与广告包黑名单各提供首页与游标续页两条主键升序分页语句以保证 PK 索引查找；
+ * 广告包黑名单表另提供按 `(kind, pack)` 单行快路径与按 `packs` JSON 数组批量查询语句；
+ * 群状态表只读主键；群问答表提供按 `chat_id` 查询已提交问题主键的语句。
  */
 export interface StorageDatabaseReader {
   readonly whitelistPolicies: StorageReadStatement<StoredIdentityPolicyRow>;
   readonly whitelistPolicyById: StorageReadByIdStatement<StoredIdentityPolicyRow>;
+  readonly whitelistIdPageFirst: StorageReadStatement<StoredIdentityIdRow>;
+  readonly whitelistIdPageAfter: StorageReadStatement<StoredIdentityIdRow>;
   readonly blocklistPolicies: StorageReadStatement<StoredIdentityPolicyRow>;
   readonly blocklistPolicyById: StorageReadByIdStatement<StoredIdentityPolicyRow>;
+  readonly blocklistIdPageFirst: StorageReadStatement<StoredIdentityIdRow>;
+  readonly blocklistIdPageAfter: StorageReadStatement<StoredIdentityIdRow>;
   readonly temporaryAdBypassActivities: StorageReadStatement<StoredTemporaryAdBypassActivity>;
   readonly temporaryAdBypassActivityById: StorageReadByIdStatement<StoredTemporaryAdBypassActivity>;
   readonly adPackBlacklistByKey: StorageReadByIdStatement<Pick<StoredAdPackBlacklistRow, "pack">>;
   readonly adPackBlacklistsByPacks: StorageReadStatement<Pick<StoredAdPackBlacklistRow, "pack">>;
+  readonly adPackBlacklistPageFirst: StorageReadStatement<Pick<StoredAdPackBlacklistRow, "pack">>;
+  readonly adPackBlacklistPageAfter: StorageReadStatement<Pick<StoredAdPackBlacklistRow, "pack">>;
   readonly chatStateIds: StorageReadStatement<Pick<StoredChatStateRow, "chatId">>;
+  readonly chatQaQuestionsByChat: StorageReadStatement<Pick<StoredChatQaRow, "q">>;
 }
 
 /** 各身份关系各一条预编译语句，随连接一起存活。 */

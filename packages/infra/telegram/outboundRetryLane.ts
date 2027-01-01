@@ -191,6 +191,27 @@ function rejectActiveJob(job: TelegramOutboundJob, error: unknown): void {
 }
 
 /**
+ * 以指定业务错误（如 `TelegramRetryPreconditionChangedError`）立即结算一条尚未落到网络或
+ * 正在 429 退避队列 / `beforeRetry` 探测中的非发送类任务，避免继续等待 429 定时器。
+ * @param job 待取消的出站任务。
+ * @param error 交付给调用方的拒绝错误。
+ * @returns 任务原本未结算并由本次调用完成取消时返回 true，否则返回 false。
+ */
+export function cancelJobWithError(job: TelegramOutboundJob, error: Error): boolean {
+  if (job.sendLane !== null || job.state === "settled") return false;
+  const lane: TelegramRetryLane = laneFor(job.category);
+  if (job.state === "retryQueued") removeRetryJob(job);
+  else if (job.state === "active") releaseActiveJob(job);
+  job.state = "settled";
+  detachAbortListener(job);
+  job.reject(error);
+  if (!telegramOutboundGateState.aborting) pumpRetryLane(lane);
+  resetRecoveryIfIdle(lane);
+  settleDrainWaitersIfIdle();
+  return true;
+}
+
+/**
  * 从任一阶段只结算一次取消；非发送类只有 active/retryQueued 占着队列或并发计数，已接纳的
  * 发送类交给发送调度器。交给调用方的错误按 jobAbortReason 区分超时与取消。
  * @param job 待取消的出站任务。

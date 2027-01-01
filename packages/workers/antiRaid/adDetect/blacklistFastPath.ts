@@ -29,7 +29,7 @@ import type {
   CachedCustomEmojiMeta,
 } from "../../../types/antiRaid/adDetect";
 import type { TelegramVisionSource } from "../../../types/media";
-import { requestMatchAdPackBlacklist } from "./blacklistLookup";
+import { requestMatchAdPackBlacklist } from "../mainThreadRequests";
 
 /** `matchCustomEmojiBlacklistFastPath` 的核对结果。 */
 export interface CustomEmojiBlacklistMatchResult {

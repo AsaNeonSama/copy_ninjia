@@ -5,6 +5,7 @@ import type { TelegramFileDownloadResult } from "../../packages/types/telegram";
 import { imageFixture } from "../helpers/image";
 import { waitUntil } from "../helpers/waitUntil";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 const sendCommandMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
 const downloads: Map<string, TelegramFileDownloadResult | Error> = new Map<string, TelegramFileDownloadResult | Error>();
@@ -31,7 +32,7 @@ const loggerError = mock((..._args: unknown[]): void => {});
 
 mock.module("../../packages/infra/telegram", () => ({ sendCommandMessage, replyCommandNotice: replyCommandNoticeVia(sendCommandMessage), sendPhotoWithResult: async (): Promise<undefined> => undefined }));
 mock.module("../../packages/infra/telegram/fileDownload", () => ({ downloadTelegramFileBytes }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission: (id: number, key: string): boolean => id === 5 && key === "isCanAddHImage" && permitted,
 }));
 const actualHImageConsts = await import("../../packages/consts/hImage");

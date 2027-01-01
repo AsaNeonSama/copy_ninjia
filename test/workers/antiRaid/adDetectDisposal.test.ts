@@ -31,10 +31,14 @@ const {
   deleteReferencedAdMessages,
   deleteStragglerAdMessage,
   disposeAdSender,
+  drainReferencedAdCleanupTasks,
   warnReferencedAdSender,
 } = await import("../../../packages/workers/antiRaid/adDetect/disposal");
-const { adDetectPublishHolder, inFlightReferencedAdCleanupTasks } =
-  await import("../../../packages/cache/workers/antiRaid/adDetect");
+const {
+  adDetectPublishHolder,
+  adDetectStopping,
+  inFlightReferencedAdCleanupTasks,
+} = await import("../../../packages/cache/workers/antiRaid/adDetect");
 const { TELEGRAM_DELETE_MESSAGES_BATCH_MAX } = await import("../../../packages/consts/telegram");
 const { AD_DETECT_MAX_IN_FLIGHT } = await import(
   "../../../packages/consts/antiRaid/adDetect"
@@ -43,6 +47,9 @@ const {
   applyBotPermissionsChange,
   resetWorkerBotPermissions,
 } = await import("../../../packages/workers/antiRaid/botPermissions");
+const { antiRaidDispatchAbort } = await import(
+  "../../../packages/cache/workers/antiRaid/tasks"
+);
 
 function bundle(): AdMessageBundle {
   return {
@@ -61,6 +68,7 @@ function bundle(): AdMessageBundle {
         senderText: "加我",
         directText: "加我",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_000,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -79,6 +87,7 @@ function bundle(): AdMessageBundle {
         senderText: "微信 xxx",
         directText: "微信 xxx",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_100,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -101,7 +110,8 @@ function bundle(): AdMessageBundle {
 
 beforeEach(() => {
   errorLogs.length = 0;
-  deleteMessage.mockClear();
+  deleteMessage.mockReset();
+  deleteMessage.mockImplementation(async (): Promise<boolean> => true);
   deleteMessages.mockReset();
   deleteMessages.mockImplementation(async (): Promise<boolean> => true);
   sendTemporaryMessageFromMain.mockReset();
@@ -110,8 +120,10 @@ beforeEach(() => {
     sentAt: 1_500,
   }));
   adDetectPublishHolder.current = null;
+  adDetectStopping.current = false;
   inFlightReferencedAdCleanupTasks.clear();
   resetWorkerBotPermissions();
+  antiRaidDispatchAbort.current = null;
 });
 
 describe("广告处置副作用", () => {
@@ -155,6 +167,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_000,
           withinReferencedWarning: false,
           stickerSetName: "SpamStickerPack",
@@ -181,6 +194,57 @@ describe("广告处置副作用", () => {
     expect(events[0]?.deleteMessageIds).toEqual([21]);
   });
 
+  test("入群显示名称命中样本标注 join_name，无 messageId 时不写入 deleteMessageIds 且透传 triggeredByJoinName", () => {
+    const events: AdDetectedEvent[] = [];
+    adDetectPublishHolder.current = (event: AdDetectedEvent): void => { events.push(event); };
+    const joinBundle: AdMessageBundle = {
+      ...bundle(),
+      entries: [
+        {
+          messageId: undefined,
+          seq: 1,
+          text: "日入过千 加V xxx",
+          senderText: "日入过千 加V xxx",
+          directText: "日入过千 加V xxx",
+          isForwarded: false,
+          isJoinName: true,
+          receivedAt: 1_000,
+          withinReferencedWarning: false,
+          stickerSetName: undefined,
+          stickerFileId: undefined,
+          stickerFileUniqueId: undefined,
+          imageFileId: undefined,
+          imageFileUniqueId: undefined,
+          customEmojiIds: undefined,
+          quote: undefined,
+          replyTo: undefined,
+        },
+      ],
+    };
+
+    disposeAdSender({
+      bundle: joinBundle,
+      judged: joinBundle.entries,
+      verdict: { isAd: true, reason: "入群名称引流" },
+      triggeredByJoinName: true,
+    });
+
+    expect(events).toEqual([{
+      type: "adDetected",
+      chatId: -1001,
+      senderId: 7,
+      isChannel: false,
+      triggeredByJoinName: true,
+      label: "@spammer",
+      meta: { firstName: "Spammer", lastName: "", username: "spammer" },
+      reason: "入群名称引流",
+      messages: [
+        { messageId: undefined, type: "join_name", text: "日入过千 加V xxx", stickerSetName: undefined, quote: undefined, replyTo: undefined },
+      ],
+      deleteMessageIds: [],
+    }]);
+  });
+
   test("无正文视觉媒体与图文条目按 type 分类输出，仅存在送检正文时写入 text，并仅透传非空归因包列表", () => {
     const events: AdDetectedEvent[] = [];
     adDetectPublishHolder.current = (event: AdDetectedEvent): void => { events.push(event); };
@@ -194,6 +258,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_000,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -212,6 +277,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_100,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -230,6 +296,7 @@ describe("广告处置副作用", () => {
           senderText: "Spammer 看图加我",
           directText: "Spammer 看图加我",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_200,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -248,6 +315,7 @@ describe("广告处置副作用", () => {
           senderText: "",
           directText: "",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_300,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -266,6 +334,7 @@ describe("广告处置副作用", () => {
           senderText: "Spammer 🔥",
           directText: "Spammer 🔥",
           isForwarded: false,
+          isJoinName: false,
           receivedAt: 1_400,
           withinReferencedWarning: false,
           stickerSetName: undefined,
@@ -355,6 +424,7 @@ describe("广告处置副作用", () => {
         senderText: "微信 xxx",
         directText: "微信 xxx",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_100,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -373,6 +443,7 @@ describe("广告处置副作用", () => {
         senderText: "带你上岸",
         directText: "带你上岸",
         isForwarded: false,
+        isJoinName: false,
         receivedAt: 1_200,
         withinReferencedWarning: false,
         stickerSetName: undefined,
@@ -551,6 +622,7 @@ describe("广告处置副作用", () => {
       senderText: "警告后回复",
       directText: "警告后回复",
       isForwarded: false,
+      isJoinName: false,
       // 本机时间早于发送回执也不影响 Telegram 群内的权威消息顺序。
       receivedAt: 1_400,
       withinReferencedWarning: true,
@@ -647,6 +719,95 @@ describe("广告处置副作用", () => {
       failure,
     ]);
     expect(inFlightReferencedAdCleanupTasks.size).toBe(0);
+  });
+
+  test("antiRaidDispatchSignal 触发后停止接纳新的引用广告清理任务", () => {
+    antiRaidDispatchAbort.current = new AbortController();
+    antiRaidDispatchAbort.current.abort(new DOMException("draining", "AbortError"));
+    const live: AdMessageBundle = bundle();
+
+    deleteReferencedAdMessages({
+      bundle: live,
+      judged: live.entries,
+      messageIdThrough: 555,
+    });
+
+    expect(inFlightReferencedAdCleanupTasks.size).toBe(0);
+    expect(deleteMessages).not.toHaveBeenCalled();
+  });
+
+  test("多批删除在首批执行期间收到停机取消信号时跳过剩余批次、不记误报且由 drainReferencedAdCleanupTasks 等待结算", async () => {
+    const live: AdMessageBundle = bundle();
+    live.pendingDeleteIds = Array.from(
+      { length: 150 },
+      (_value, index) => ({ messageId: 1_000 + index, seq: index + 1, receivedAt: 1_000 + index })
+    );
+    let resolveFirstBatch!: (deleted: boolean) => void;
+    deleteMessages.mockImplementationOnce((): Promise<boolean> =>
+      new Promise<boolean>((resolve: (deleted: boolean) => void): void => {
+        resolveFirstBatch = resolve;
+      }));
+
+    deleteReferencedAdMessages({
+      bundle: live,
+      judged: live.entries,
+      messageIdThrough: 2_000,
+    });
+    expect(inFlightReferencedAdCleanupTasks.size).toBe(1);
+    expect(deleteMessages).toHaveBeenCalledTimes(1);
+
+    let drained: boolean = false;
+    const drainPromise: Promise<void> = drainReferencedAdCleanupTasks().then((): void => {
+      drained = true;
+    });
+    await Bun.sleep(0);
+    expect(drained).toBeFalse();
+
+    antiRaidDispatchAbort.current!.abort(new DOMException("draining", "AbortError"));
+    resolveFirstBatch(false);
+    await drainPromise;
+
+    expect(drained).toBeTrue();
+    expect(inFlightReferencedAdCleanupTasks.size).toBe(0);
+    // 首批结束后检测到已取消，不再派发第二批，也不输出权限不足误报。
+    expect(deleteMessages).toHaveBeenCalledTimes(1);
+    expect(errorLogs).toEqual([]);
+  });
+
+  test("删除请求因停机取消抛出 AbortError 时静默释放槽位，不记错误日志", async () => {
+    deleteMessages.mockRejectedValueOnce(new DOMException("aborted", "AbortError"));
+    const live: AdMessageBundle = bundle();
+
+    deleteReferencedAdMessages({
+      bundle: live,
+      judged: live.entries,
+      messageIdThrough: 555,
+    });
+    await drainReferencedAdCleanupTasks();
+
+    expect(inFlightReferencedAdCleanupTasks.size).toBe(0);
+    expect(errorLogs).toEqual([]);
+  });
+
+  test("deleteStragglerAdMessage 正常执行、在停机取消后停止派发并记录非取消异常", async () => {
+    deleteStragglerAdMessage(-1001, 88);
+    expect(deleteMessage).toHaveBeenCalledWith(-1001, 88, { kind: "guard-api" });
+
+    const failure: Error = new Error("straggler delete failed");
+    deleteMessage.mockRejectedValueOnce(failure);
+    deleteStragglerAdMessage(-1001, 89);
+    await Bun.sleep(0);
+    expect(errorLogs).toContainEqual([
+      "Unexpected error while deleting straggler ad message:",
+      { chatId: -1001, messageId: 89 },
+      failure,
+    ]);
+
+    deleteMessage.mockClear();
+    antiRaidDispatchAbort.current = new AbortController();
+    antiRaidDispatchAbort.current.abort(new DOMException("draining", "AbortError"));
+    deleteStragglerAdMessage(-1001, 90);
+    expect(deleteMessage).not.toHaveBeenCalled();
   });
 
 });

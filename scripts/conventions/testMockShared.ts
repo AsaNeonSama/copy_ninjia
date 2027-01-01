@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { unwrapExpression } from "./staticAccess";
+import { isExpressionWrapperNode, unwrapExpression, unwrapParentNode } from "./staticAccess";
 
 /**
  * 测试替身复位（`testMockReset.ts`）与套件级 `spyOn` 还原（`testSpyRestore.ts`）共用的
@@ -271,27 +271,6 @@ export function lifecycleHookName(call: ts.CallExpression, hookNames: ReadonlySe
 }
 
 /**
- * 判断函数节点的逻辑父节点是否为包装表达式并向上跳过。
- *
- * @param node 起始父节点
- * @returns 剥离括号、类型断言与 satisfies 后的首个真实父节点
- */
-function unwrapParentNode(node: ts.Node | undefined): ts.Node | undefined {
-  let current: ts.Node | undefined = node;
-  while (
-    current !== undefined &&
-    (ts.isParenthesizedExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isTypeAssertionExpression(current) ||
-      ts.isSatisfiesExpression(current) ||
-      ts.isNonNullExpression(current))
-  ) {
-    current = current.parent;
-  }
-  return current;
-}
-
-/**
  * 若节点紧邻包装在一个 `describe` 套件回调内，返回该 `describe` 调用节点。
  *
  * @param node 待检查的 AST 节点
@@ -360,13 +339,7 @@ export function boundSpySymbol(checker: ts.TypeChecker, spyCall: ts.CallExpressi
   let current: ts.Node = spyCall;
   while (current.parent !== undefined) {
     const parent: ts.Node = current.parent;
-    if (
-      ts.isAsExpression(parent) ||
-      ts.isTypeAssertionExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      ts.isParenthesizedExpression(parent)
-    ) {
+    if (isExpressionWrapperNode(parent)) {
       current = parent;
       continue;
     }

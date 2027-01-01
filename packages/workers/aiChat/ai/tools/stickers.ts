@@ -16,7 +16,6 @@ import {
   STICKER_PACK_SUMMARY_PENDING,
 } from "../../../../consts/aiChat/stickers";
 import type { StickerSet } from "grammy/types";
-import type { AiToolDefinition } from "../../../../types/aiChat/provider";
 import { getStickerConfig } from "../../../../config/stickers";
 import { sendSticker } from "../../../../infra/telegram";
 import { logger } from "../../../../infra/logger";
@@ -38,7 +37,9 @@ import {
   stickerMenuCache,
   stickerMenuInflight,
   stickerMenuRevision,
+  stickerMenuToolDefinitions,
 } from "../../../../cache/workers/aiChat/stickers/menu";
+import type { CachedStickerMenuToolDefinitions } from "../../../../cache/workers/aiChat/stickers/menu";
 import { packSummaries } from "../../../../cache/workers/aiChat/stickers/catalog";
 import { aiChatWorkerAbortController } from "../../../../cache/workers/aiChat/worker";
 import { pauseThenSettle } from "./replyToolset/pacing";
@@ -160,52 +161,60 @@ function formatPackStickerList(candidate: StickerPackCandidate): string {
 }
 
 /**
- * 构造 view_sticker_pack 工具定义；菜单为空时返回 null。
+ * 按菜单数组引用与当前 `stickerMenuCache` 修订号构造或复用 `view_sticker_pack` / `send_sticker`
+ * 只读工具定义；空菜单直接返回 `null`。
  * @param menu 当前轮次可用的贴纸包菜单。
- * @returns 工具定义对象；菜单为空时返回 null。
+ * @returns 只读工具定义对；菜单为空时返回 `null`。
  */
-export function buildViewStickerPackToolDefinition(menu: readonly StickerPackCandidate[]): AiToolDefinition | null {
+export function buildStickerToolDefinitions(
+  menu: readonly StickerPackCandidate[]
+): CachedStickerMenuToolDefinitions | null {
   if (menu.length === 0) return null;
 
-  const listText: string = menu.map((p: StickerPackCandidate, i: number): string => `${i + 1}. 「${p.title}」（${p.stickers.length} 枚）：${p.summary}`).join("\n");
-  return {
-    name: VIEW_STICKER_PACK_TOOL,
-    description: VIEW_STICKER_PACK_TOOL_INSTRUCTION + listText,
-    parametersJsonSchema: {
-      type: "object",
-      properties: {
-        pack_index: { type: "integer", description: `要查看的贴纸包在清单里的编号，1 到 ${menu.length} 之间。` },
-        intent: {
-          type: "string",
-          description: `希望贴纸产生的回复效果，并说明需要避免的情绪或语气；写成一句具体短句，不超过 ${STICKER_INTENT_MAX_CHARS} 字。`,
-          maxLength: STICKER_INTENT_MAX_CHARS,
+  const currentCache: typeof stickerMenuCache.current = stickerMenuCache.current;
+  const cacheRevision: number | null =
+    currentCache?.menu === menu ? currentCache.revision : null;
+  const cached: CachedStickerMenuToolDefinitions | undefined = stickerMenuToolDefinitions.get(menu);
+  if (cached !== undefined && (cacheRevision === null || cached.revision === cacheRevision)) {
+    return cached;
+  }
+
+  const listText: string = menu.map(
+    (p: StickerPackCandidate, i: number): string => `${i + 1}. 「${p.title}」（${p.stickers.length} 枚）：${p.summary}`
+  ).join("\n");
+  const built: CachedStickerMenuToolDefinitions = {
+    revision: cacheRevision,
+    view: {
+      name: VIEW_STICKER_PACK_TOOL,
+      description: VIEW_STICKER_PACK_TOOL_INSTRUCTION + listText,
+      parametersJsonSchema: {
+        type: "object",
+        properties: {
+          pack_index: { type: "integer", description: `要查看的贴纸包在清单里的编号，1 到 ${menu.length} 之间。` },
+          intent: {
+            type: "string",
+            description: `希望贴纸产生的回复效果，并说明需要避免的情绪或语气；写成一句具体短句，不超过 ${STICKER_INTENT_MAX_CHARS} 字。`,
+            maxLength: STICKER_INTENT_MAX_CHARS,
+          },
         },
+        required: ["pack_index", "intent"],
       },
-      required: ["pack_index", "intent"],
+    },
+    send: {
+      name: SEND_STICKER_TOOL,
+      description: SEND_STICKER_TOOL_INSTRUCTION,
+      parametersJsonSchema: {
+        type: "object",
+        properties: {
+          pack_index: { type: "integer", description: `贴纸包在 view_sticker_pack 清单里的编号，1 到 ${menu.length} 之间。` },
+          sticker_index: { type: "integer", description: "贴纸在该包清单（view_sticker_pack 的返回结果）里的编号。" },
+        },
+        required: ["pack_index", "sticker_index"],
+      },
     },
   };
-}
-
-/**
- * 构造 send_sticker 工具定义；菜单为空时返回 null。
- * @param menu 当前轮次可用的贴纸包菜单。
- * @returns 工具定义对象；菜单为空时返回 null。
- */
-export function buildSendStickerToolDefinition(menu: readonly StickerPackCandidate[]): AiToolDefinition | null {
-  if (menu.length === 0) return null;
-
-  return {
-    name: SEND_STICKER_TOOL,
-    description: SEND_STICKER_TOOL_INSTRUCTION,
-    parametersJsonSchema: {
-      type: "object",
-      properties: {
-        pack_index: { type: "integer", description: `贴纸包在 view_sticker_pack 清单里的编号，1 到 ${menu.length} 之间。` },
-        sticker_index: { type: "integer", description: "贴纸在该包清单（view_sticker_pack 的返回结果）里的编号。" },
-      },
-      required: ["pack_index", "sticker_index"],
-    },
-  };
+  stickerMenuToolDefinitions.set(menu, built);
+  return built;
 }
 
 /**

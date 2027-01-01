@@ -20,7 +20,7 @@ export const aiMemoryRevisions: Map<number, number> = new Map();
 export const aiMemoryOperations: Map<number, "upsert" | "delete"> = new Map();
 /**
  * 需要在下次 SQLite 事务提交后发送即时持久化回执的群 ID 集合：
- * purge 后首份新快照入队时登记，事务提交结算（`settleAiContextPersisted`）、`markAiMemoryDeleted` 或 `resetAiMemoryCache` 时移除；
+ * purge 后首份新快照入队时登记，事务提交结算（`settleAiContextPersisted`）、`markAiMemoryDeleted`、`forgetAiMemoryChat` 或 `resetAiMemoryCache` 时移除；
  * 容量上限为受管群数，Worker 重建后从空集开始。
  */
 export const aiMemoryImmediateChats: Set<number> = new Set();
@@ -57,6 +57,19 @@ export function hydrateAiMemoryCache(snapshots: ReadonlyMap<number, string>): vo
 }
 
 /**
+ * 判断指定群的 AI 记忆 upsert revision 是否应被接纳（只读校验，不修改水位线缓存）。
+ *
+ * @param chatId 群聊 ID
+ * @param revision 本次写入的修订号
+ * @returns 该修订号未被更新 revision 或同 revision 的 delete 覆盖时返回 true
+ */
+export function canAcceptAiMemoryDirty(chatId: number, revision: number): boolean {
+  const currentRevision: number = aiMemoryRevisions.get(chatId) ?? -1;
+  const currentOperation: "delete" | "upsert" | undefined = aiMemoryOperations.get(chatId);
+  return !(revision < currentRevision || (revision === currentRevision && currentOperation === "delete"));
+}
+
+/**
  * 校验并记录指定群的 AI 记忆 upsert revision（拒绝过期或同 revision 已被 delete 覆盖的写入）。
  *
  * @param chatId 群聊 ID
@@ -64,12 +77,23 @@ export function hydrateAiMemoryCache(snapshots: ReadonlyMap<number, string>): vo
  * @returns 该修订号是否为最新有效写入并被接纳
  */
 export function markAiMemoryDirty(chatId: number, revision: number): boolean {
-  const currentRevision: number = aiMemoryRevisions.get(chatId) ?? -1;
-  const currentOperation: "delete" | "upsert" | undefined = aiMemoryOperations.get(chatId);
-  if (revision < currentRevision || (revision === currentRevision && currentOperation === "delete")) return false;
+  if (!canAcceptAiMemoryDirty(chatId, revision)) return false;
   aiMemoryRevisions.set(chatId, revision);
   aiMemoryOperations.set(chatId, "upsert");
   return true;
+}
+
+/**
+ * 判断指定群的 AI 记忆删除 revision 是否应被接纳（只读校验，不修改水位线缓存）。
+ *
+ * @param chatId 群聊 ID
+ * @param revision 本次删除的修订号
+ * @returns 该删除修订号未被更新 revision 或同 revision 的 upsert 覆盖时返回 true
+ */
+export function canAcceptAiMemoryDelete(chatId: number, revision: number): boolean {
+  const currentRevision: number = aiMemoryRevisions.get(chatId) ?? -1;
+  const currentOperation: "delete" | "upsert" | undefined = aiMemoryOperations.get(chatId);
+  return !(revision < currentRevision || (revision === currentRevision && currentOperation === "upsert"));
 }
 
 /**
@@ -80,9 +104,7 @@ export function markAiMemoryDirty(chatId: number, revision: number): boolean {
  * @returns 该删除修订号是否为最新有效操作并被接纳
  */
 export function markAiMemoryDeleted(chatId: number, revision: number): boolean {
-  const currentRevision: number = aiMemoryRevisions.get(chatId) ?? -1;
-  const currentOperation: "delete" | "upsert" | undefined = aiMemoryOperations.get(chatId);
-  if (revision < currentRevision || (revision === currentRevision && currentOperation === "upsert")) return false;
+  if (!canAcceptAiMemoryDelete(chatId, revision)) return false;
   aiMemoryRevisions.set(chatId, revision);
   aiMemoryOperations.set(chatId, "delete");
   aiMemoryImmediateChats.delete(chatId);
@@ -90,13 +112,14 @@ export function markAiMemoryDeleted(chatId: number, revision: number): boolean {
 }
 
 /**
- * 移除指定群的 AI 记忆 revision 水位线记录（由 forgetAiMemory 消息触发）。
+ * 移除指定群的 AI 记忆 revision 水位线与待结算即时持久化标记（由 forgetAiMemory 消息触发）。
  *
  * @param chatId 群聊 ID
  */
 export function forgetAiMemoryChat(chatId: number): void {
   aiMemoryRevisions.delete(chatId);
   aiMemoryOperations.delete(chatId);
+  aiMemoryImmediateChats.delete(chatId);
 }
 
 /** 清空全部群的 AI 记忆 revision 水位线与待回执集合。 */

@@ -8,6 +8,7 @@
 import {
   filterAllowedAdDetectPackNames,
   isAdDetectDecisionEnabled,
+  openAiDecisionPromptCacheKey,
   parseAdDetectPackNameList,
 } from "./ai/decisionShared";
 import { requestAdDetectDecision, requestAdDetectJson } from "./ai/provider";
@@ -16,6 +17,7 @@ import { getAdDetectConfig } from "../../../config/adDetectConfig";
 import { adDetectAgentConfigSnapshot, getAdDetectAgentConfig } from "../../../config/agent";
 import { logger } from "../../../infra/logger";
 import {
+  AD_DETECT_JSON_FENCE_PATTERN,
   AD_DETECT_MAX_OUTPUT_TOKENS,
   AD_DETECT_REASON_MAX_CHARS,
   AD_DETECT_TEMPERATURE,
@@ -50,7 +52,7 @@ export function parseAdVerdict(raw: string | null | undefined): AdVerdict | null
   const trimmed: string = raw.trim();
   const fenced: RegExpExecArray | null = trimmed.startsWith("{") && trimmed.endsWith("}")
     ? null
-    : /(?:^|[\r\n])[ \t]*```json[ \t]*(?:\r?\n)?([\s\S]*?)(?:\r?\n)?[ \t]*```(?=[ \t]*(?:[\r\n]|$))/i.exec(trimmed);
+    : AD_DETECT_JSON_FENCE_PATTERN.exec(trimmed);
   const normalized: string = fenced?.[1]?.trim() ?? trimmed;
   const start: number = normalized.indexOf("{");
   const end: number = normalized.lastIndexOf("}");
@@ -85,11 +87,18 @@ export function parseAdVerdict(raw: string | null | undefined): AdVerdict | null
  */
 function currentAdDetectPrompts(): AdDetectPrompts {
   if (adDetectPrompts.current !== null) return adDetectPrompts.current;
-  const instructions: string = buildAdDetectInstructions(getAdDetectConfig().samples);
+  const samples: readonly string[] = getAdDetectConfig().samples;
+  const instructions: string = buildAdDetectInstructions(samples);
+  const decisionTextInstructions: string = buildAdDetectDecisionInstructions(samples, false);
+  const decisionMediaInstructions: string = buildAdDetectDecisionInstructions(samples, true);
   const prompts: AdDetectPrompts = {
     instructions,
     justJoinedSystemPrompt: `${instructions}\n${adDetectFact(true)}`,
     establishedSystemPrompt: `${instructions}\n${adDetectFact(false)}`,
+    decisionTextInstructions,
+    decisionMediaInstructions,
+    openAiDecisionTextPromptCacheKey: openAiDecisionPromptCacheKey(decisionTextInstructions),
+    openAiDecisionMediaPromptCacheKey: openAiDecisionPromptCacheKey(decisionMediaInstructions),
   };
   adDetectPrompts.current = prompts;
   return prompts;
@@ -182,15 +191,25 @@ export async function classifyAdText({
 
   if (isAdDetectDecisionEnabled(agentConfig)) {
     if (!hasText && !hasAttachments) return { isAd: false, reason: "" };
+    const prompts: AdDetectPrompts = currentAdDetectPrompts();
     return requestAdDetectDecision({
       model: agentConfig.model,
-      instructions: buildAdDetectDecisionInstructions(getAdDetectConfig().samples, hasAttachments),
+      instructions: hasAttachments
+        ? prompts.decisionMediaInstructions
+        : prompts.decisionTextInstructions,
       fact: adDetectFact(justJoined),
       userContent: text,
       ...(hasAttachments ? { attachments: mediaAttachments } : {}),
       ...(stickerPacks.length > 0 ? { stickerPackCandidates: stickerPacks } : {}),
       ...(emojiPacks.length > 0 ? { emojiPackCandidates: emojiPacks } : {}),
       errorLabel: "Ad detection decision request",
+      ...(agentConfig.provider === "openai"
+        ? {
+          promptCacheKey: hasAttachments
+            ? prompts.openAiDecisionMediaPromptCacheKey
+            : prompts.openAiDecisionTextPromptCacheKey,
+        }
+        : {}),
     });
   }
 

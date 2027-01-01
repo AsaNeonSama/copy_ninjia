@@ -13,21 +13,83 @@ import {
 import {
   inFlightSelfSends,
   pendingSelfSentWaiters,
+  selfSentExpiryQueue,
   sentMessages,
 } from "../cache/perThread/selfSentTracker";
+import type { SelfSentExpiryNode } from "../cache/perThread/selfSentTracker";
 import type { SelfSentWaiter } from "../types/telegram";
 
 /**
- * TTL 到期：摘掉这一条，并在该群最后一条消失时把内层表一并删除。
- * @param chatId 目标会话或频道 ID。
- * @param messageId 自发消息 ID。
+ * 将节点从自发消息侵入式到期双向链表中摘除。调用方保证节点当前在链上。
+ * @param node 待摘除的到期链表节点。
  */
-function forgetSelfSent(chatId: number, messageId: number): void {
-  const byMessage: Map<number, ReturnType<typeof setTimeout>> | undefined =
-    sentMessages.get(chatId);
-  if (byMessage === undefined) return;
-  byMessage.delete(messageId);
-  if (byMessage.size === 0) sentMessages.delete(chatId);
+function unlinkSelfSentExpiryNode(node: SelfSentExpiryNode): void {
+  const older: SelfSentExpiryNode | null = node.older;
+  const newer: SelfSentExpiryNode | null = node.newer;
+  if (older === null) selfSentExpiryQueue.head = newer;
+  else older.newer = newer;
+  if (newer === null) selfSentExpiryQueue.tail = older;
+  else newer.older = older;
+  node.older = null;
+  node.newer = null;
+  selfSentExpiryQueue.size--;
+}
+
+/**
+ * 将游离节点追加到自发消息侵入式到期双向链表队尾（最晚到期端）。
+ * @param node 待追加的到期链表节点。
+ */
+function appendSelfSentExpiryNode(node: SelfSentExpiryNode): void {
+  const tail: SelfSentExpiryNode | null = selfSentExpiryQueue.tail;
+  node.older = tail;
+  node.newer = null;
+  if (tail === null) selfSentExpiryQueue.head = node;
+  else tail.newer = node;
+  selfSentExpiryQueue.tail = node;
+  selfSentExpiryQueue.size++;
+}
+
+/**
+ * 按队首最早到期时刻排期单共享清扫定时器；已有定时器在途或队列为空时直接返回。
+ * @param now 当前单调时钟毫秒值（`performance.now()`）。
+ */
+function scheduleSelfSentSweep(now: number): void {
+  if (selfSentExpiryQueue.timer !== null) return;
+  const head: SelfSentExpiryNode | null = selfSentExpiryQueue.head;
+  if (head === null) return;
+  const delayMs: number = Math.max(0, Math.ceil(head.expiresAt - now));
+  const generation: number = selfSentExpiryQueue.generation;
+  const timer: ReturnType<typeof setTimeout> = setTimeout(
+    sweepExpiredSelfSent,
+    delayMs,
+    generation
+  );
+  timer.unref();
+  selfSentExpiryQueue.timer = timer;
+}
+
+/**
+ * 单共享定时器到期回调：忽略复位前的迟到代际，批量摘除全部已达单调到期时刻的队首节点，
+ * 同步清理空内层表，并在队列仍非空时按新队首续挂下一次定时器。
+ * @param generation 排期本定时器时捕获的复位代际号。
+ */
+function sweepExpiredSelfSent(generation: number): void {
+  if (generation !== selfSentExpiryQueue.generation) return;
+  selfSentExpiryQueue.timer = null;
+  const now: number = performance.now();
+  let node: SelfSentExpiryNode | null = selfSentExpiryQueue.head;
+  while (node !== null && node.expiresAt <= now) {
+    const next: SelfSentExpiryNode | null = node.newer;
+    unlinkSelfSentExpiryNode(node);
+    const byMessage: Map<number, SelfSentExpiryNode> | undefined =
+      sentMessages.get(node.chatId);
+    if (byMessage?.get(node.messageId) === node) {
+      byMessage.delete(node.messageId);
+      if (byMessage.size === 0) sentMessages.delete(node.chatId);
+    }
+    node = next;
+  }
+  scheduleSelfSentSweep(now);
 }
 
 /**
@@ -102,24 +164,41 @@ export function needsBotOwnMessageWait(message: Message): boolean {
 }
 
 /**
- * 登记一条刚发出的消息；TTL 到期自动清理。仅主线程需要写入，工作线程零分配短路。
+ * 登记一条刚发出的消息；以单调时钟 `performance.now()` 记账并由单共享定时器到期清理。
+ * 同一 `(chatId, messageId)` 重复登记时原地刷新到期时刻并 O(1) 移至队尾，不膨胀过期队列。
+ * 仅主线程需要写入，工作线程零分配短路。
  * @param chatId 消息发往的会话或频道 ID。
  * @param messageId 发送成功返回的消息 ID。
  */
 export function markSelfSent(chatId: number, messageId: number): void {
   if (!Bun.isMainThread) return;
-  let byMessage: Map<number, ReturnType<typeof setTimeout>> | undefined =
+  const now: number = performance.now();
+  const expiresAt: number = now + SELF_SENT_MESSAGE_TTL_MS;
+  let byMessage: Map<number, SelfSentExpiryNode> | undefined =
     sentMessages.get(chatId);
   if (byMessage === undefined) {
-    byMessage = new Map<number, ReturnType<typeof setTimeout>>();
+    byMessage = new Map<number, SelfSentExpiryNode>();
     sentMessages.set(chatId, byMessage);
   }
-  const existing: ReturnType<typeof setTimeout> | undefined = byMessage.get(messageId);
-  if (existing !== undefined) clearTimeout(existing);
-  byMessage.set(
-    messageId,
-    setTimeout(forgetSelfSent, SELF_SENT_MESSAGE_TTL_MS, chatId, messageId).unref()
-  );
+  const existing: SelfSentExpiryNode | undefined = byMessage.get(messageId);
+  if (existing !== undefined) {
+    existing.expiresAt = expiresAt;
+    if (existing !== selfSentExpiryQueue.tail) {
+      unlinkSelfSentExpiryNode(existing);
+      appendSelfSentExpiryNode(existing);
+    }
+  } else {
+    const node: SelfSentExpiryNode = {
+      chatId,
+      messageId,
+      expiresAt,
+      older: null,
+      newer: null,
+    };
+    byMessage.set(messageId, node);
+    appendSelfSentExpiryNode(node);
+  }
+  scheduleSelfSentSweep(now);
   settleSelfSentWaiters(chatId, messageId);
 }
 

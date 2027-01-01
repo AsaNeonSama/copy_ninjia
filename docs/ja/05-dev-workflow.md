@@ -129,7 +129,7 @@
 
 ### このドキュメント版の実測値
 
-`bun run test:coverage`：**8011 tests / 697 files / 654774 `expect()` calls**。全ソースコードの**関数カバレッジは 97.09%、行カバレッジは 96.67%**です。3 言語の各プロジェクト README の Coverage badge は行カバレッジを表示します。
+`bun run test:coverage`：**8279 tests / 723 files / 690654 `expect()` calls**。全ソースコードの**関数カバレッジは 97.35%、行カバレッジは 96.92%**です。3 言語の各プロジェクト README の Coverage badge は行カバレッジを表示します。
 
 ---
 
@@ -157,9 +157,9 @@
 
 ## 障害注入スイート
 
-`bun run test:fault-injection` は、プロセスクラッシュ、異常停止、境界障害下での一貫性を検証します（完全な一覧は [`scripts/conventions/faultInjectionSuite.ts`](../../scripts/conventions/faultInjectionSuite.ts) の `FAULT_INJECTION_TESTS` に辞書順で 1 行 1 パス定義）：
-- **ライフサイクルと復元境界**：アプリ・Worker のライフサイクル（段階別停止予算と全体デッドラインを含む）、グループロック復元、AI 返信容量上限とキャンセル、認証情報スナップショット、Telegram 送信・自動削除の停止時ドレイン、グループ teardown を網羅します。
-- **データ永続化と整合性**：入室ログ未確認ミラーと処罰レシート、Anti-Raid タスクドレインと認証復旧、双方向 Worker 再生成時のキャンセル、SQLite 起動検証と停止時クローズ（残余書き込みコミットと WAL checkpoint）、コールドマイグレーション、Mini App の TOTP・設定ファイルのアトミック永続化およびサービス再起動境界（`test/mini-app-api-server/persistenceAndRestartFaults.test.ts`、`test/mini-app-api-server/totpStorageConcurrency.test.ts`）、Disk I/O Worker のアトミック書き込み障害復旧を検証します。
+`bun run test:fault-injection` は、プロセスクラッシュ、異常停止、境界障害下での一貫性を検証します（完全なテスト一覧 `FAULT_INJECTION_TESTS`〔辞書順・1 行 1 パス〕および受制約の永続化・停止・Worker ライフサイクル境界 `FAULT_INJECTION_BOUNDARIES` は [`scripts/conventions/faultInjectionRegistry.ts`](../../scripts/conventions/faultInjectionRegistry.ts) に定義され、[`scripts/conventions/faultInjectionSuite.ts`](../../scripts/conventions/faultInjectionSuite.ts) が再エクスポートとゲート検証を実行します）：
+- **ライフサイクルと復元境界**：アプリ・Worker のライフサイクル（段階別停止予算と全体デッドラインを含む）、動的設定ホットリロード（`app/configReload.ts`、`config/reload.ts`）、グループロック復元、AI 返信容量上限とキャンセル、認証情報スナップショット、Telegram 送信・429 リトライレーン（`infra/telegram/outboundRetryLane.ts`）・自動削除の停止時ドレイン、グループ teardown を網羅します。
+- **データ永続化と整合性**：入室ログ未確認ミラーと処罰レシート、Anti-Raid タスクドレインと認証引き継ぎ・復旧（`workers/antiRaid/verificationAdopt.ts` を含む）、双方向 Worker 再生成時のキャンセル、SQLite 障害注入および起動・停止境界（`test/database/sqliteFaultInjection.test.ts`：トランザクション原子ロールバック、スキーマ・マイグレーション系譜検査、コールドマイグレーション、起動検証、残余書き込みコミットと WAL checkpoint）、Mini App の TOTP・設定アトミック永続化・サーバー起動ロールバック／ハンドシェイク／セッション二段階確定およびサービス再起動境界（`test/mini-app-api-server/persistenceAndRestartFaults.test.ts`、`test/mini-app-api-server/totpStorageConcurrency.test.ts`、`test/mini-app-api-server/pageMaterializeAndHandshake.test.ts`、`test/mini-app-api-server/sessionHardening.test.ts`、`test/mini-app-api-server/sessionIvRotation.test.ts`、`test/mini-app-api-server/sessionLineageAndOrigin.test.ts`）、Disk I/O Worker のアトミック書き込み障害復旧を検証します。
 - **インタラクティブステートマシン**：`test/workers/antiRaid/verificationWelcome.test.ts`（双方向プロトコルと一時通知の自動削除）および `/wed` ステートマシン（管理上限 `STATE_MANAGED_CHAT_LIMIT`、待機キャンセル、アバター取得、停止時ドレイン）を検証します。
 
 ---
@@ -194,7 +194,7 @@
 
 ## ID データベース性能ベンチマーク
 
-`bun run perf:identity-database` は一時データルートと一時 SQLite 上で、メインスレッド LRU 読み取り、メインスレッドのライトスルー（Worker IPC・JSONB トランザクション・ACK）、ホット接続読み書き、コールド接続読み書きを測定します。件数は本番定数 `IDENTITY_READ_CACHE_MAX_ENTRIES` と `IDENTITY_WRITE_BATCH_MAX_ENTRIES` に揃え、GC と整合性検証は計測区間の外で実行します。
+`bun run perf:identity-database` は一時データルート、`createIdentityBenchmarkConfigRoot`（`scripts/perf/identityDatabase/roots.ts`）が生成する隔離設定コピー（プレースホルダー資格情報を置換し、リポジトリの `config_example/` を直接露出しない）、および一時 SQLite 上で、メインスレッド LRU 読み取り、メインスレッドのライトスルー（Worker IPC・JSONB トランザクション・ACK）、ホット接続読み書き、コールド接続読み書きを測定します。件数は本番定数 `IDENTITY_READ_CACHE_MAX_ENTRIES` と `IDENTITY_WRITE_BATCH_MAX_ENTRIES` に揃え、GC と整合性検証は計測区間の外で実行します。
 
 ---
 
@@ -213,7 +213,7 @@
 ## 全量パフォーマンスベンチマーク
 
 `bun run perf:full` はリリース時または明示的な指示がある場合にのみ実行します。合否閾値は設けず、6 セクションを各 `FULL_SUITE_ROUNDS` ラウンドの独立子プロセスで実行して平均・最小・最大・変動係数を出力します：
-1. **コールドスタート**：実データ規模フィクスチャでの起動・状態復元時間。
+1. **コールドスタート**：11 個の永続化ドメインを実データ規模で投入したフィクスチャ（ホワイトリスト、ブラックリスト、保留削除 outbox、`ad_pack_blacklists`、`temporary_ad_bypass_entries`、`chat_states`、`chat_qa`、AI 記憶スナップショット、入室ログ、`/wed` メンバー名簿、Mini App TOTP）での起動・状態復元時間。
 2. **本番ホットパス**：高頻度メッセージの受信からディスパッチまでの処理時間。
 3. **エンドツーエンド永続化チェーン**：メインスレッドの更新から Worker のディスク書き込み・ACK 返却までの往復遅延と完全コマンドチェーン。
 4. **SQLite とメインスレッドキャッシュ**：SQLite とメインスレッド LRU キャッシュ間の連携効率。

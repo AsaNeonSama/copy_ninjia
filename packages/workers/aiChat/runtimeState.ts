@@ -7,7 +7,7 @@ import {
   TIME_AWARENESS_INSTRUCTION,
 } from "../../consts/aiChat/prompts/memory";
 import { MOOD_STATE_PRECEDENCE_INSTRUCTION } from "../../consts/aiChat/prompts/mood";
-import { currentTimeSentence } from "./ai/timeSentence";
+import { currentTimeSentence } from "./ai/utils/timing";
 
 /**
  * 组装本轮运行时状态区块（当前心情、当前时间与本轮工具状态）。

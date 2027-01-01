@@ -4,6 +4,7 @@ import type { CachedUser } from "../../packages/types/chatState";
 import { replyCommandNoticeVia, settleTestBatch } from "../helpers/common";
 import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
 import { longestTemplatePart } from "../helpers/templateText";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 /** preload 接管的默认通知风格（`botAtmosphereState` 为 teasing）下 /white 的文案表。 */
 const TEASING_WHITE = ATMOSPHERE_TEXTS.teasing.WHITE_COMMAND_TEXTS;
@@ -33,7 +34,7 @@ mock.module("../../packages/infra/telegram", () => ({
   sendCommandMessage: sendMessage,
   replyCommandNotice: replyCommandNoticeVia(sendMessage),
 }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission,
   setWhitelistMembership,
 }));

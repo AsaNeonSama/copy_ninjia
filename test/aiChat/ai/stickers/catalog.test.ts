@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { aiChatWorkerAbortController } from "../../../../packages/cache/workers/aiChat/worker";
+import { adoptAgentDeploymentConfig, agentDeploymentConfigSnapshot } from "../../../../packages/config/agent";
+import { adoptMoodConfig, getMoodConfig } from "../../../../packages/config/mood";
 import { adoptStickerConfig, getStickerConfig } from "../../../../packages/config/stickers";
+import type { AgentDeploymentConfig, MoodConfig } from "../../../../packages/types/config";
 import type { AiTextResult } from "../../../../packages/types/aiChat/provider";
 import type { AiStickerCatalogEvent } from "../../../../packages/types/stickers/protocol";
 
@@ -61,9 +64,13 @@ const {
 const { stickerMenuRevision } = await import("../../../../packages/cache/workers/aiChat/stickers/menu");
 const { STICKER_CATALOG_RETRY_INTERVAL_MS } = await import("../../../../packages/consts/aiChat/stickers");
 const previousConfig: ReturnType<typeof getStickerConfig> = getStickerConfig();
+const previousAgentConfig: AgentDeploymentConfig | null = agentDeploymentConfigSnapshot();
+const previousMoodConfig: MoodConfig = getMoodConfig();
 
 afterEach((): void => {
   adoptStickerConfig(previousConfig);
+  adoptAgentDeploymentConfig(previousAgentConfig);
+  adoptMoodConfig(previousMoodConfig);
   stickerCatalogRetryState.lastAttemptAt = 0;
   transientDescriptionCache.clear();
 });
@@ -480,6 +487,35 @@ describe("workers/aiChat/ai/stickers/catalog generatePackCatalog 对账", () => 
     expect(generateTextMock).not.toHaveBeenCalled();
     expect(getCatalogEntry("mid-2")).toBeUndefined();
     expect(packSummaries.get(pack)).toBeUndefined();
+  });
+
+  test.each(["stickers", "agent", "mood"] as const)("生成途中 %s 配置被移除为 null 时安全停止且不抛错", async (removed) => {
+    const pack: string = `pack_null_${removed}`;
+    adoptStickerConfig({ packs: [pack] });
+    getStickerSetMock.mockImplementationOnce(async () => ({
+      title: "降级停跑包",
+      stickers: [sticker(`${pack}_1`, "😂"), sticker(`${pack}_2`, "😭")],
+    }));
+    describeMediaForStickerCatalogMock.mockImplementationOnce(async () => {
+      if (removed === "stickers") adoptStickerConfig(null);
+      else if (removed === "agent") adoptAgentDeploymentConfig(null);
+      else adoptMoodConfig(null);
+      return generatedText("第一枚描述");
+    });
+
+    ensureStickerCatalogs([pack]);
+    await drainStickerCatalogTasks();
+
+    expect(describeMediaForStickerCatalogMock).toHaveBeenCalledTimes(1);
+    expect(generateTextMock).not.toHaveBeenCalled();
+    expect(getCatalogEntry(`${pack}_2`)).toBeUndefined();
+    if (removed === "stickers") {
+      dirtyPacks.add(pack);
+      const posted: string[] = [];
+      flushDirtyStickerCatalogs((event: AiStickerCatalogEvent): void => { posted.push(event.pack); });
+      expect(posted).toContain(pack);
+      expect(catalogs.has(pack)).toBeFalse();
+    }
   });
 });
 

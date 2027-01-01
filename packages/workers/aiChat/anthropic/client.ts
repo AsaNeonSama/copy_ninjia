@@ -38,13 +38,15 @@ export function getAnthropicClient(capability: AgentCapability): AnthropicClient
 }
 
 /**
- * 判断响应的 `stop_reason` 是否属于不可用的截断状态。
+ * 判断响应的 `stop_reason` 是否属于不可用的收尾状态（达到输出上限、超出上下文窗口、服务端超时或结构化输出约束校验失败）。
  * @param message Anthropic Beta Messages 响应对象。
- * @returns 若因达到输出上限或超出上下文窗口而截断则返回 `true`，否则返回 `false`。
+ * @returns 属于不可用收尾状态时返回 `true`，否则返回 `false`。
  */
 function isUnusableStopReason(message: Anthropic.Beta.BetaMessage): boolean {
   return message.stop_reason === "max_tokens" ||
-    message.stop_reason === "model_context_window_exceeded";
+    message.stop_reason === "model_context_window_exceeded" ||
+    message.stop_reason === "server_timeout" ||
+    message.stop_reason === "schema_enforcement_failed";
 }
 
 /** Anthropic Messages 调用参数。 */

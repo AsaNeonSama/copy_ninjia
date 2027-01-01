@@ -19,9 +19,10 @@ export const botPermissionRequestTokens: Map<number, symbol> = new Map();
 /**
  * 各群权限现查的退避截止时刻（窗口长度 BOT_PERMISSION_PROBE_RETRY_MS）。
  *
- * 填充：admitBotPermissionProbe 每次放行现查前写入。
- * 清理：recordBotChatPermissions 记下确证快照或 forgetBotChatPermissions 失效时删除，
- * 过期条目在下次探测时覆盖。容量上界为 STATE_MANAGED_CHAT_LIMIT；进程重启后从空表开始。
+ * 填充：admitBotPermissionProbe 每次对已启用 `/init` 的群放行后台现查前写入。
+ * 清理：recordBotChatPermissions 记下确证快照、forgetBotChatPermissions 失效或未启用 `/init` 群进入
+ * markBotAdminObserved 时删除，过期或回拨条目在 admitBotPermissionProbe 判定前清扫。
+ * 容量上界为 STATE_MANAGED_CHAT_LIMIT；进程重启后从空表开始。
  */
 export const botPermissionProbeBackoff: Map<number, number> = new Map();
 

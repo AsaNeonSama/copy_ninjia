@@ -227,8 +227,8 @@ export type StorageDatabaseDomain = Extract<
   | "aiMemory"
 >;
 
-/** 计入未 ACK 写入预算的 SQLite 领域；aiMemory 每群至多一项，不计预算。 */
-export type BudgetedStorageDomain = Exclude<StorageDatabaseDomain, "aiMemory">;
+/** 计入未 ACK 写入预算的共享 SQLite 领域（与 `StorageDatabaseDomain` 同集，含 `aiMemory`）。 */
+export type BudgetedStorageDomain = StorageDatabaseDomain;
 
 /**
  * 单领域 flush 的结局，附带发起这一次请求所收到的失败领域名。
@@ -315,7 +315,7 @@ export interface LuckAppendStalledReply {
 
 /**
  * diskIOWorker -> 主线程：恢复缓冲重放期间有一条共享 SQLite 写消息被拒收，或镜像重放
- * 结束（storageFlushHold 关标记）时群状态 / 群问答的跨行聚合复核失败。
+ * 结束（storageFlushHold 关标记）时群状态、群问答或黑名单与待踢 outbox 的跨行聚合/引用复核失败。
  *
  * 与 LuckAppendStalledReply 一样是「Worker 内部错误只 console.error」的窄口径例外，
  * 但触发的是停机而不是日志：这些写入没有后续屏障查询，对应的 update 可能已经被确认过
@@ -331,13 +331,13 @@ export interface RecoveryReplayFailedReply {
 }
 
 /** 操作批次已顺序执行；SQLite 和快照 durable ACK 仍使用各自回执。 */
-export interface DiskOperationBatchAcceptedReply {
+interface DiskOperationBatchAcceptedReply {
   readonly type: "operationBatchAccepted";
   readonly batchId: number;
 }
 
 /** SQLite 连续失败或容量耗尽；宿主停止新业务，仍保留已接收事实供最终 flush。 */
-export interface StorageWriteStalledReply {
+interface StorageWriteStalledReply {
   readonly type: "storageWriteStalled";
 }
 

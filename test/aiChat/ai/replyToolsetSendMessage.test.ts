@@ -43,7 +43,7 @@ describe("send_message typo correction", () => {
     );
 
     const toolset = await createReplyToolset(replyToolContextFixture({ mediaToolsRequested: true }));
-    expect(JSON.parse(toolset.execute(SEND_MESSAGE_TOOL, JSON.stringify({ text: "😀🎉" }))).error)
+    expect(JSON.parse(toolset.executeOutcome(SEND_MESSAGE_TOOL, JSON.stringify({ text: "😀🎉" })).serialized).error)
       .toContain("Emoji-only messages are not allowed");
     expect(toolset.actionsUsed()).toBe(0);
     expect(sendMessageMock).not.toHaveBeenCalled();

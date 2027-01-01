@@ -46,6 +46,7 @@ export function recordEligibleTemporaryAdBypassActivity(
   let activity: Readonly<TemporaryAdBypassActivity> | undefined;
   let wasActive: boolean;
   if (policyEntry !== undefined) {
+    if (policyEntry === null) return false;
     const recorded: RecordedTemporaryAdBypassResult | undefined =
       recordTemporaryAdBypassActivityForEntry(senderId, policyEntry, now);
     if (recorded === undefined) return false;

@@ -247,7 +247,7 @@ test("直接轮边生成边发送；有序并行轮等直接轮发完，模型�
   for (const id of [3, 1, 2]) {
     const toolset = toolsets.get(id)!;
     for (const part of ["a", "b"]) {
-      const result = JSON.parse(toolset.execute("send_message", JSON.stringify({ text: `${id}${part}` })));
+      const result = JSON.parse(toolset.executeOutcome("send_message", JSON.stringify({ text: `${id}${part}` })).serialized);
       // 两种轮次都回接纳回执；直接轮的串行链不设闸，接纳后立即发出。
       expect(result).toEqual({ success: true, queued: true, actions_used: 1 });
     }

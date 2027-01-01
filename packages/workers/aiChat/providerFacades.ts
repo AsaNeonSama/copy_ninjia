@@ -3,8 +3,13 @@
  * @see ../../docs/cn/04-invariants.md
  */
 
+import {
+  QUEUE_REJECTED_REPLY_TURN,
+  QUEUE_REJECTED_SPEECH_ATTEMPT,
+  QUEUE_REJECTED_TEXT_RESULT,
+  QUEUE_REJECTED_WEB_SEARCH_RESULT,
+} from "../../consts/aiChat/provider";
 import { claimOperatorTtsUsage, refundOperatorTtsUsage } from "./ai/ttsUsage";
-import { failedReplyTurn } from "./ai/utils/replyTurn";
 import { ttsQuotaLimit } from "./ai/utils/ttsUsageWindow";
 import { quotaRunnerFor } from "./providerLanes";
 import type { PrioritizedBoundedTaskRunner } from "../../libs/prioritizedBoundedTaskRunner";
@@ -38,38 +43,6 @@ import type {
 import type { SpeechSynthesisAttempt, SynthesizedSpeech, TtsOperatorClaim } from "../../types/aiChat/voiceMessage";
 import type { AgentCapabilityConfig, AgentTtsCapabilityConfig } from "../../types/config";
 
-/**
- * 配额 lane 队列已满或排队期间被取消时回复轮次的回退结算值。
- * @returns 带 `LOCAL_PROVIDER_QUEUE_FULL` 终止原因的失败回复轮次结果。
- */
-function queueRejectedReplyTurn(): AiReplyTurn {
-  return failedReplyTurn({ webSearchCalls: 0, finishReason: "LOCAL_PROVIDER_QUEUE_FULL" });
-}
-
-/**
- * 配额 lane 队列已满或排队期间被取消时文本生成请求的回退结算值。
- * @returns 不可重试的失败文本生成结果。
- */
-function queueRejectedTextResult(): AiTextResult {
-  return { ok: false, retryable: false };
-}
-
-/**
- * 配额 lane 队列已满或排队期间被取消时语音合成请求的回退结算值。
- * @returns 标记为合成失败的语音合成尝试结果。
- */
-function queueRejectedSpeechAttempt(): SpeechSynthesisAttempt {
-  return { ok: false, reason: "synthesis failed" };
-}
-
-/**
- * 配额 lane 队列已满或排队期间被取消时联网检索请求的回退结算值。
- * @returns 检索次数为 0 的失败联网检索结果。
- */
-function queueRejectedWebSearchResult(): AiWebSearchResult {
-  return { ok: false, searchCalls: 0 };
-}
-
 /** runScheduled 的入参。 */
 interface ScheduledRunParams<T> {
   /** 目标配额 lane 的有界任务执行器。 */
@@ -78,20 +51,20 @@ interface ScheduledRunParams<T> {
   readonly priority: AiProviderTaskPriority;
   /** 外部取消信号。 */
   readonly signal: AbortSignal | undefined;
-  /** 队列已满或排队期间被取消时构造结算值。 */
-  readonly fallback: () => T;
+  /** 队列已满或排队期间被取消时返回的共享只读结算值。 */
+  readonly fallback: T;
   /** 排到执行位后实际发起供应商调用的任务回调。 */
   readonly task: () => Promise<T>;
 }
 
 /**
  * 将供应商调用交由配额 lane 排队执行；未执行时返回 fallback 结果。
- * @param params 配额 lane 执行器、调度优先级、取消信号、拒绝回退构造器与实际任务回调。
- * @returns 任务执行结果，或队列拒绝/排队取消时的 `fallback` 返回值。
+ * @param params 配额 lane 执行器、调度优先级、取消信号、拒绝回退值与实际任务回调。
+ * @returns 任务执行结果，或队列拒绝/排队取消时的 `fallback` 值。
  */
 async function runScheduled<T>({ runner, priority, signal, fallback, task }: ScheduledRunParams<T>): Promise<T> {
   const result: T | undefined = await runner.run(priority, task, signal);
-  return result ?? fallback();
+  return result ?? fallback;
 }
 
 /**
@@ -115,7 +88,7 @@ export function createTextFacade(
             runner,
             priority: "interactive",
             signal: params.signal,
-            fallback: queueRejectedReplyTurn,
+            fallback: QUEUE_REJECTED_REPLY_TURN,
             task: (): Promise<AiReplyTurn> => session.request(request),
           });
         },
@@ -143,7 +116,7 @@ export function createSummaryFacade(
         runner,
         priority: "background",
         signal: request.signal,
-        fallback: queueRejectedTextResult,
+        fallback: QUEUE_REJECTED_TEXT_RESULT,
         task: (): Promise<AiTextResult> => provider.generateText(request),
       });
     },
@@ -170,7 +143,7 @@ export function createMediaFacade(
     runner,
     priority,
     signal: request.signal,
-    fallback: queueRejectedTextResult,
+    fallback: QUEUE_REJECTED_TEXT_RESULT,
     task: (): Promise<AiTextResult> => provider.describeVision(request),
   });
   if (transcribeVoice === undefined) return { name: provider.name, describeVision };
@@ -182,19 +155,11 @@ export function createMediaFacade(
         runner,
         priority,
         signal: request.signal,
-        fallback: queueRejectedTextResult,
+        fallback: QUEUE_REJECTED_TEXT_RESULT,
         task: (): Promise<AiTextResult> => transcribeVoice(request),
       });
     },
   };
-}
-
-/**
- * 配额 lane 队列已满或排队期间被取消时生图请求的回退结算值。
- * @returns 表示未生成图片的 `null`。
- */
-function queueRejectedImageResult(): null {
-  return null;
 }
 
 /**
@@ -217,7 +182,7 @@ export function createImageFacade(
         runner,
         priority: "interactive",
         signal: request.signal,
-        fallback: queueRejectedImageResult,
+        fallback: null,
         task: (): Promise<GeneratedChatImage | null> => generateImage(request),
       });
     },
@@ -259,7 +224,7 @@ export function createSpeechFacade(
         runner,
         priority: "interactive",
         signal: request.signal,
-        fallback: queueRejectedSpeechAttempt,
+        fallback: QUEUE_REJECTED_SPEECH_ATTEMPT,
         task: (): Promise<SpeechSynthesisAttempt> => synthesize(request),
       });
     },
@@ -297,7 +262,7 @@ export function createWebSearchFacade({
         runner,
         priority,
         signal: request.signal,
-        fallback: queueRejectedWebSearchResult,
+        fallback: QUEUE_REJECTED_WEB_SEARCH_RESULT,
         task: (): Promise<AiWebSearchResult> => provider.searchWeb(capability, request),
       });
     },
@@ -322,7 +287,7 @@ export function createStructuredTextFacade(
         runner,
         priority: "background",
         signal: request.signal,
-        fallback: queueRejectedTextResult,
+        fallback: QUEUE_REJECTED_TEXT_RESULT,
         task: (): Promise<AiTextResult> => provider.generateJson(request),
       });
     },

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { NO_VERIFICATION_EFFECTS } from "../../../packages/consts/antiRaid/verification";
-import { handleGuardDisabled } from "../../../packages/states/verification/terminal";
+import {
+  handleCloseSession,
+  handleGuardDisabled,
+} from "../../../packages/states/verification/terminal";
 import type {
   ExpelSnapshot,
   PendingState,
@@ -127,5 +130,106 @@ describe("handleGuardDisabled：关闭入群守卫时的收尾", () => {
     handleGuardDisabled(state);
 
     expect(state).toEqual(pending(502, 503));
+  });
+});
+
+describe("handleCloseSession：外部处置关闭单成员验证会话", () => {
+  test("没有记录：保持 ABSENT，无副作用", () => {
+    const { next, effects }: VerificationTransition = handleCloseSession(undefined);
+
+    expect(next).toBeUndefined();
+    expect(effects).toBe(NO_VERIFICATION_EFFECTS);
+  });
+
+  test("pending：删掉提醒与入群公告后回到 ABSENT，不撤回入群计数", () => {
+    expect(handleCloseSession(pending(502, 503))).toEqual({
+      next: undefined,
+      effects: [
+        { kind: "deleteReminders", reminderMessageId: 502, replyReminderMessageId: 503 },
+        { kind: "deleteMessage", messageId: 701 },
+      ],
+    });
+    expect(handleCloseSession({ ...pending(502, undefined), announcementMessageId: undefined })).toEqual({
+      next: undefined,
+      effects: [
+        { kind: "deleteReminders", reminderMessageId: 502, replyReminderMessageId: undefined },
+      ],
+    });
+  });
+
+  test("checkingInviter 与 expelling：删除快照里的提醒与入群公告，不再踢人或播报", () => {
+    const checking: VerificationState = {
+      kind: "checkingInviter",
+      tokenId: 2,
+      inviterId: 88,
+      snapshot: SNAPSHOT,
+      executionStarted: true,
+    };
+    expect(handleCloseSession(checking)).toEqual({
+      next: undefined,
+      effects: [
+        { kind: "deleteReminders", reminderMessageId: 802, replyReminderMessageId: 803 },
+        { kind: "deleteMessage", messageId: 801 },
+      ],
+    });
+
+    for (const reason of ["timeout", "flood", "wrongAnswer"] as const) {
+      const expelling: VerificationState = {
+        kind: "expelling",
+        tokenId: 3,
+        reason,
+        snapshot: SNAPSHOT,
+        executionStarted: true,
+        failureNoticeSent: undefined,
+        unconfirmedNoticeSent: undefined,
+        successNoticeSent: undefined,
+        removalConfirmed: true,
+      };
+      expect(handleCloseSession(expelling)).toEqual({
+        next: undefined,
+        effects: [
+          { kind: "deleteReminders", reminderMessageId: 802, replyReminderMessageId: 803 },
+          { kind: "deleteMessage", messageId: 801 },
+        ],
+      });
+    }
+  });
+
+  test("kickPending：删除已记录的入群公告后回到 ABSENT，不撤回入群计数", () => {
+    const withAnnouncement: VerificationState = {
+      kind: "kickPending",
+      tokenId: 4,
+      label: "杂鱼D",
+      isBot: false,
+      requestedAt: NOW,
+      countedJoinAt: NOW,
+      announcementMessageId: 701,
+      effectStarted: true,
+      executionStarted: false,
+    };
+    expect(handleCloseSession(withAnnouncement)).toEqual({
+      next: undefined,
+      effects: [{ kind: "deleteMessage", messageId: 701 }],
+    });
+
+    const withoutAnnouncement: VerificationState = {
+      ...withAnnouncement,
+      announcementMessageId: undefined,
+    };
+    const transition: VerificationTransition = handleCloseSession(withoutAnnouncement);
+    expect(transition.next).toBeUndefined();
+    expect(transition.effects).toBe(NO_VERIFICATION_EFFECTS);
+  });
+
+  test("exempt 与 kicked：直接回到 ABSENT，无副作用且不改写输入对象", () => {
+    const exempt: VerificationState = { kind: "exempt", tokenId: 5, label: "杂鱼D", isBot: false };
+    const kicked: VerificationState = { kind: "kicked", tokenId: 6, label: "杂鱼D", isBot: true, kickedAt: NOW };
+    for (const state of [exempt, kicked]) {
+      const snapshot: VerificationState = structuredClone(state);
+      const { next, effects }: VerificationTransition = handleCloseSession(state);
+      expect(next).toBeUndefined();
+      expect(effects).toBe(NO_VERIFICATION_EFFECTS);
+      expect(state).toEqual(snapshot);
+    }
   });
 });

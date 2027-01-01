@@ -7,6 +7,8 @@ import {
   activeVerificationSnapshots,
   deferredVerificationRecords,
   deleteActiveVerificationSnapshot,
+  hasPendingVerificationClosureForActive,
+  pendingVerificationClosures,
   pendingVerificationDeferrals,
   pendingVerificationDeletes,
   persistedVerificationRevisions,
@@ -57,6 +59,9 @@ export function grantVerificationAttempt(
   ) {
     return { status: "stale", attempt: currentAttempt };
   }
+  if (hasPendingVerificationClosureForActive(request.key)) {
+    return { status: "stale", attempt: currentAttempt };
+  }
   if (currentAttempt >= VERIFICATION_TERMINAL_MAX_ATTEMPTS_PER_PROCESS) {
     return { status: "exhausted", attempt: currentAttempt };
   }
@@ -86,6 +91,12 @@ export function acceptVerificationDeferred(
     current.revision !== record.revision
   ) {
     return false;
+  }
+  if (hasPendingVerificationClosureForActive(key)) {
+    // 外部关闭意图已绑定到同一会话：Worker 在收到 closeVerificationSession 前先发出了延后，
+    // 主线程直接将本条转为删除墓碑，避免延后闩锁重新覆盖关闭意图。
+    deleteDeferredVerificationEntry(key, record);
+    return true;
   }
   terminalVerificationAttempts.set(
     key,
@@ -165,6 +176,32 @@ export function advanceDeferredVerificationGeneration(generation: number): void 
 }
 
 /**
+ * 删除单条延后验证记录并连同两张延后表与各镜像里的同键条目一并清理，同时投递删除 tombstone。
+ *
+ * @param key `chatId:userId` 复合验证键
+ * @param record 待清理的延后验证记录
+ */
+function deleteDeferredVerificationEntry(
+  key: string,
+  record: DeferredVerificationRecord
+): void {
+  const revision: number = record.revision + 1;
+  const deletion: DeferredVerificationRecord = {
+    chatId: record.chatId,
+    userId: record.userId,
+    generation: antiRaidRuntimeState.generation,
+    revision,
+  };
+  deferredVerificationRecords.delete(key);
+  pendingVerificationDeferrals.delete(key);
+  deleteActiveVerificationSnapshot(key);
+  terminalVerificationAttempts.delete(key);
+  persistedVerificationRevisions.delete(key);
+  pendingVerificationDeletes.set(key, deletion);
+  postDiskIO({ type: "verificationDelete", ...deletion });
+}
+
+/**
  * 扫描一张延后验证表中属于该群的键，连同两张延后表与各镜像里的同键条目一起删除，并投递删除 tombstone。
  *
  * @param records 待扫描的延后验证表（deferredVerificationRecords 或 pendingVerificationDeferrals）
@@ -178,23 +215,29 @@ function deleteDeferredVerificationEntriesForChat(
   let deleted: number = 0;
   for (const [key, record] of records) {
     if (!key.startsWith(prefix)) continue;
-    const revision: number = record.revision + 1;
-    const deletion: DeferredVerificationRecord = {
-      chatId: record.chatId,
-      userId: record.userId,
-      generation: antiRaidRuntimeState.generation,
-      revision,
-    };
-    deferredVerificationRecords.delete(key);
-    pendingVerificationDeferrals.delete(key);
-    deleteActiveVerificationSnapshot(key);
-    terminalVerificationAttempts.delete(key);
-    persistedVerificationRevisions.delete(key);
-    pendingVerificationDeletes.set(key, deletion);
-    postDiskIO({ type: "verificationDelete", ...deletion });
+    deleteDeferredVerificationEntry(key, record);
     deleted++;
   }
   return deleted;
+}
+
+/**
+ * 外部处置（如广告检测命中并移出/封禁）关闭单成员验证会话时，清理主线程中该成员可能持有的延后记录并落 tombstone。
+ *
+ * @param chatId 群聊 ID
+ * @param userId 目标成员用户 ID
+ * @returns 存在对应延后记录并已投递删除 tombstone 时返回 true，否则返回 false
+ */
+export function deleteDeferredVerificationForMember(
+  chatId: number,
+  userId: number
+): boolean {
+  const key: string = verificationKey(chatId, userId);
+  const record: DeferredVerificationRecord | undefined =
+    deferredVerificationRecords.get(key) ?? pendingVerificationDeferrals.get(key);
+  if (record === undefined) return false;
+  deleteDeferredVerificationEntry(key, record);
+  return true;
 }
 
 /**
@@ -211,10 +254,11 @@ export function deleteDeferredVerificationsForChat(chatId: number): number {
   );
 }
 
-/** 完整进程启动/终止边界清空所有非持久化预算与延后索引。 */
+/** 完整进程启动/终止边界清空所有非持久化预算、延后索引与待关闭意图。 */
 export function resetVerificationAttemptRuntime(): void {
   terminalVerificationAttempts.clear();
   deferredVerificationRecords.clear();
   pendingVerificationDeferrals.clear();
+  pendingVerificationClosures.clear();
   verificationCapacityFatalState.current = false;
 }

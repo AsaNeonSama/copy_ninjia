@@ -1,8 +1,10 @@
 /**
- * 语音合成响应载荷的解码、有界流式读取与失败日志收尾。
+ * 语音合成风格说明拼接与响应载荷的解码、有界流式读取及失败日志收尾。
  */
 
 import {
+  TTS_LANGUAGE_SEPARATOR,
+  TTS_TONE_SEPARATOR,
   VOICE_SPEECH_MAX_BYTES,
   VOICE_SPEECH_MAX_ENCODED_CHARS,
 } from "../../../../consts/aiChat/voiceMessage";
@@ -12,6 +14,24 @@ import type { BoundedResponseResult } from "../../../../libs/boundedResponse";
 import type { Base64PayloadDecodeResult } from "../../../../types/aiChat/payload";
 import type { SynthesizedSpeech, SynthesizedSpeechDecodeResult } from "../../../../types/aiChat/voiceMessage";
 import { decodeBase64Payload } from "./base64Payload";
+
+/**
+ * 拼接单句语音合成的风格说明：按固定分隔符依次拼接基础风格、可选朗读语言要求与可选本句语气。
+ * @param baseStyle 角色基础声线与说话风格描述。
+ * @param languageStyle 可选的朗读语种风格补充说明。
+ * @param tone 可选的单句语气提示。
+ * @returns 拼接后的完整语音合成风格说明。
+ */
+export function composeSpeechStyle(
+  baseStyle: string,
+  languageStyle: string | undefined,
+  tone: string | undefined
+): string {
+  const style: string = languageStyle === undefined
+    ? baseStyle
+    : baseStyle + TTS_LANGUAGE_SEPARATOR + languageStyle;
+  return tone === undefined ? style : style + TTS_TONE_SEPARATOR + tone;
+}
 
 /**
  * 校验音频 MIME 前缀并按语音大小上限解码 base64 音频载荷。

@@ -12,7 +12,7 @@ import {
   AD_DETECT_MESSAGE_MAX_CHARS,
   AD_DETECT_SENDER_NAME_MAX_CHARS,
 } from "../../../packages/consts/antiRaid/adDetect";
-import { formatAdSenderName } from "../../../packages/workers/antiRaid/adDetect/senderName";
+import { formatAdSenderName } from "../../../packages/workers/antiRaid/adDetect/queueState";
 import type { AdCandidateMessage, AdVerdict } from "../../../packages/types/antiRaid/adDetect";
 import type { DisposeAdSenderParams } from "../../../packages/workers/antiRaid/adDetect/disposal";
 import type { TelegramIdentityMetadata } from "../../../packages/types/identityPolicy";

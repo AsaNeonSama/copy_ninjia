@@ -48,19 +48,22 @@ function parseIdentityMetadata(
   if (!isPlainRecord(value) || !hasExactKeys(value, IDENTITY_META_KEYS)) {
     return invalidInput(source, path, "an object with firstName, lastName, and username strings");
   }
-  if (typeof value.firstName !== "string") {
+  const firstName: unknown = value.firstName;
+  if (typeof firstName !== "string") {
     return invalidInput(source, `${path}.firstName`, "a string");
   }
-  if (typeof value.lastName !== "string") {
+  const lastName: unknown = value.lastName;
+  if (typeof lastName !== "string") {
     return invalidInput(source, `${path}.lastName`, "a string");
   }
-  if (typeof value.username !== "string") {
+  const username: unknown = value.username;
+  if (typeof username !== "string") {
     return invalidInput(source, `${path}.username`, "a string");
   }
   return {
-    firstName: value.firstName,
-    lastName: value.lastName,
-    username: value.username,
+    firstName,
+    lastName,
+    username,
   };
 }
 
@@ -151,16 +154,16 @@ export function decodeWhitelistEntryData(
 }
 
 /**
- * 严格解码 blocklist_entries.data。
- * @param text 数据库列读出的 JSON 文本。
+ * 校验已解析或内存中的黑名单条目对象（`decodeBlocklistEntryData` 与 `encodeBlocklistEntryData` 共用）。
+ * 显式值为 `undefined` 的可选字段 `participantInvalidCount` 按缺省处理，返回标准化干净对象以防访问器在序列化时变异。
+ * @param value 待校验的黑名单条目对象。
  * @param source 来源标识，用于构造致命错误诊断。
- * @returns 已通过校验的黑名单条目数据。
+ * @returns 已通过校验的标准化黑名单条目数据。
  */
-export function decodeBlocklistEntryData(
-  text: string,
+function validateBlocklistEntryRecord(
+  value: unknown,
   source: string
 ): Readonly<BlocklistEntryData> {
-  const value: unknown = parseJsonInput(text, source);
   if (
     !isPlainRecord(value) ||
     !hasOnlyKeys(value, BLOCKLIST_DATA_KEYS) ||
@@ -170,13 +173,17 @@ export function decodeBlocklistEntryData(
     return invalidInput(source, "$", "an object with blockedAt, meta, and optional participantInvalidCount");
   }
   const blockedAt: unknown = value.blockedAt;
+  const rawMeta: unknown = value.meta;
+  if (blockedAt === undefined || rawMeta === undefined) {
+    return invalidInput(source, "$", "an object with blockedAt, meta, and optional participantInvalidCount");
+  }
   assertLocalTimestamp(blockedAt, source, "$.blockedAt");
   const meta: Readonly<TelegramIdentityMetadata> =
-    parseIdentityMetadata(value.meta, source, "$.meta");
-  if (!Object.hasOwn(value, "participantInvalidCount")) {
+    parseIdentityMetadata(rawMeta, source, "$.meta");
+  const participantInvalidCount: unknown = value.participantInvalidCount;
+  if (participantInvalidCount === undefined) {
     return { blockedAt, meta };
   }
-  const participantInvalidCount: unknown = value.participantInvalidCount;
   if (
     typeof participantInvalidCount !== "number" ||
     !Number.isSafeInteger(participantInvalidCount) ||
@@ -197,6 +204,19 @@ export function decodeBlocklistEntryData(
 }
 
 /**
+ * 严格解码 blocklist_entries.data。
+ * @param text 数据库列读出的 JSON 文本。
+ * @param source 来源标识，用于构造致命错误诊断。
+ * @returns 已通过校验的黑名单条目数据。
+ */
+export function decodeBlocklistEntryData(
+  text: string,
+  source: string
+): Readonly<BlocklistEntryData> {
+  return validateBlocklistEntryRecord(parseJsonInput(text, source), source);
+}
+
+/**
  * 判断未知值是否为受支持的待踢任务失败原因枚举。
  * @param value 待判定的值。
  * @returns 属于 `BlocklistRemovalFailure` 时返回 true。
@@ -207,76 +227,156 @@ function isFailureType(value: unknown): value is BlocklistRemovalFailure {
 }
 
 /**
- * 解码并校验待踢任务的参数载荷。
+ * 解码并校验待踢任务的参数载荷；显式值为 `undefined` 的可选字段按缺省处理，逐项单次读取以防访问器变异。
  * @param value 待校验的 `params` 字段值。
  * @param source 来源标识，用于构造致命错误诊断。
- * @returns 已通过校验的待踢任务参数。
+ * @returns 已通过校验的标准化待踢任务参数。
  */
-function decodePendingParams(
+function validatePendingParams(
   value: unknown,
   source: string
 ): PendingBlockedRemovalParams {
   if (!isPlainRecord(value) || !hasOnlyKeys(value, BLOCKLIST_REMOVAL_PARAM_KEYS)) {
     return invalidInput(source, "$.params", "the current pending removal parameter shape");
   }
-  if (!isTelegramGroupChatId(value.chatId)) {
+  const chatId: unknown = value.chatId;
+  if (!isTelegramGroupChatId(chatId)) {
     return invalidInput(
       source,
       "$.params.chatId",
       "a negative safe integer Telegram group or channel ID"
     );
   }
-  if (!Number.isSafeInteger(value.removalId) || (value.removalId as number) < 1) {
+  const removalId: unknown = value.removalId;
+  if (typeof removalId !== "number" || !Number.isSafeInteger(removalId) || removalId < 1) {
     return invalidInput(source, "$.params.removalId", "a positive safe integer");
   }
-  if (typeof value.probeMembership !== "boolean") {
+  const probeMembership: unknown = value.probeMembership;
+  if (typeof probeMembership !== "boolean") {
     return invalidInput(source, "$.params.probeMembership", "a boolean");
   }
-  const chatId: number = value.chatId;
-  const removalId: number = value.removalId as number;
-  if (value.probeMembership) {
+  const rawUserIds: unknown = value.userIds;
+  const rawJoinedAt: unknown = value.joinedAt;
+  const rawAnnouncementMessageId: unknown = value.announcementMessageId;
+  if (probeMembership) {
     if (
-      value.userIds !== undefined ||
-      value.joinedAt !== undefined ||
-      value.announcementMessageId !== undefined
+      rawUserIds !== undefined ||
+      rawJoinedAt !== undefined ||
+      rawAnnouncementMessageId !== undefined
     ) {
       return invalidInput(source, "$.params", "a sweep without frozen member fields");
     }
     return { chatId, probeMembership: true, removalId };
   }
-  if (
-    !Array.isArray(value.userIds) ||
-    value.userIds.length === 0 ||
-    value.userIds.some(
-      (id: unknown): boolean => !Number.isSafeInteger(id) || id === 0
-    )
-  ) {
+  if (!Array.isArray(rawUserIds) || rawUserIds.length === 0) {
     return invalidInput(source, "$.params.userIds", "a non-empty array of unique non-zero safe integers");
   }
-  const userIds: number[] = value.userIds as number[];
-  if (new Set<number>(userIds).size !== userIds.length) {
+  const count: number = rawUserIds.length;
+  const userIds: number[] = new Array<number>(count);
+  for (let index: number = 0; index < count; index++) {
+    const id: unknown = rawUserIds[index];
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id === 0) {
+      return invalidInput(source, "$.params.userIds", "a non-empty array of unique non-zero safe integers");
+    }
+    userIds[index] = id;
+  }
+  if (count === 2) {
+    if (userIds[0] === userIds[1]) {
+      return invalidInput(source, "$.params.userIds", "unique identity IDs");
+    }
+  } else if (count > 2 && new Set<number>(userIds).size !== count) {
     return invalidInput(source, "$.params.userIds", "unique identity IDs");
   }
   if (
-    value.joinedAt !== undefined &&
-    (!Number.isSafeInteger(value.joinedAt) || (value.joinedAt as number) < 0)
+    rawJoinedAt !== undefined &&
+    (typeof rawJoinedAt !== "number" || !Number.isSafeInteger(rawJoinedAt) || rawJoinedAt < 0)
   ) {
     return invalidInput(source, "$.params.joinedAt", "a non-negative safe integer");
   }
   if (
-    value.announcementMessageId !== undefined &&
-    (!Number.isSafeInteger(value.announcementMessageId) ||
-      (value.announcementMessageId as number) < 1)
+    rawAnnouncementMessageId !== undefined &&
+    (typeof rawAnnouncementMessageId !== "number" ||
+      !Number.isSafeInteger(rawAnnouncementMessageId) ||
+      rawAnnouncementMessageId < 1)
   ) {
     return invalidInput(source, "$.params.announcementMessageId", "a positive safe integer");
+  }
+  if (rawJoinedAt === undefined && rawAnnouncementMessageId === undefined) {
+    return {
+      chatId,
+      probeMembership: false,
+      userIds,
+      removalId,
+    };
+  }
+  if (rawAnnouncementMessageId === undefined) {
+    return {
+      chatId,
+      probeMembership: false,
+      userIds,
+      removalId,
+      joinedAt: rawJoinedAt,
+    };
+  }
+  if (rawJoinedAt === undefined) {
+    return {
+      chatId,
+      probeMembership: false,
+      userIds,
+      removalId,
+      announcementMessageId: rawAnnouncementMessageId,
+    };
   }
   return {
     chatId,
     probeMembership: false,
-    userIds: [...userIds],
+    userIds,
     removalId,
-    joinedAt: value.joinedAt as number | undefined,
-    announcementMessageId: value.announcementMessageId as number | undefined,
+    joinedAt: rawJoinedAt,
+    announcementMessageId: rawAnnouncementMessageId,
+  };
+}
+
+/**
+ * 校验已解析或内存中的待踢任务记录（`decodePendingBlockedRemovalData` 与 `encodePendingBlockedRemovalData` 共用）。
+ * 逐项单次读取并返回标准化干净对象，避免校验后再次序列化时触发访问器变异。
+ * @param value 待校验的待踢任务对象。
+ * @param source 来源标识，用于构造致命错误诊断。
+ * @returns 已通过校验的标准化待踢任务记录。
+ */
+function validatePendingBlockedRemovalRecord(
+  value: unknown,
+  source: string
+): PendingBlockedRemoval {
+  if (!isPlainRecord(value) || !hasExactKeys(value, BLOCKLIST_REMOVAL_ENTRY_KEYS)) {
+    return invalidInput(source, "$", "the current pending removal entry shape");
+  }
+  const rawParams: unknown = value.params;
+  const createdAt: unknown = value.createdAt;
+  const attempts: unknown = value.attempts;
+  const lastFailure: unknown = value.lastFailure;
+  if (
+    rawParams === undefined ||
+    createdAt === undefined ||
+    attempts === undefined ||
+    lastFailure === undefined
+  ) {
+    return invalidInput(source, "$", "the current pending removal entry shape");
+  }
+  if (typeof createdAt !== "number" || !Number.isSafeInteger(createdAt) || createdAt < 0) {
+    return invalidInput(source, "$.createdAt", "a non-negative safe integer");
+  }
+  if (typeof attempts !== "number" || !Number.isSafeInteger(attempts) || attempts < 0) {
+    return invalidInput(source, "$.attempts", "a non-negative safe integer");
+  }
+  if (lastFailure !== null && !isFailureType(lastFailure)) {
+    return invalidInput(source, "$.lastFailure", "null or a supported failure type");
+  }
+  return {
+    params: validatePendingParams(rawParams, source),
+    createdAt,
+    attempts,
+    lastFailure,
   };
 }
 
@@ -290,25 +390,7 @@ export function decodePendingBlockedRemovalData(
   text: string,
   source: string
 ): PendingBlockedRemoval {
-  const value: unknown = parseJsonInput(text, source);
-  if (!isPlainRecord(value) || !hasExactKeys(value, BLOCKLIST_REMOVAL_ENTRY_KEYS)) {
-    return invalidInput(source, "$", "the current pending removal entry shape");
-  }
-  if (!Number.isSafeInteger(value.createdAt) || (value.createdAt as number) < 0) {
-    return invalidInput(source, "$.createdAt", "a non-negative safe integer");
-  }
-  if (!Number.isSafeInteger(value.attempts) || (value.attempts as number) < 0) {
-    return invalidInput(source, "$.attempts", "a non-negative safe integer");
-  }
-  if (value.lastFailure !== null && !isFailureType(value.lastFailure)) {
-    return invalidInput(source, "$.lastFailure", "null or a supported failure type");
-  }
-  return {
-    params: decodePendingParams(value.params, source),
-    createdAt: value.createdAt as number,
-    attempts: value.attempts as number,
-    lastFailure: value.lastFailure,
-  };
+  return validatePendingBlockedRemovalRecord(parseJsonInput(text, source), source);
 }
 
 /**
@@ -317,32 +399,27 @@ export function decodePendingBlockedRemovalData(
  * @returns 校验通过并单次序列化的 JSON 字符串。
  */
 export function encodeWhitelistEntryData(value: Readonly<WhitelistEntryData>): string {
-  validateWhitelistEntryRecord(value, "whitelist entry");
-  return JSON.stringify(value);
+  return JSON.stringify(validateWhitelistEntryRecord(value, "whitelist entry"));
 }
 
 /**
- * 将黑名单条目编码为 JSON 文本并经 decodeBlocklistEntryData 复核。
+ * 将黑名单条目在内存中经 `validateBlocklistEntryRecord` 直接校验后单次 `JSON.stringify` 编码为 JSON 文本。
  * @param value 待编码的黑名单条目数据。
- * @returns 序列化并通过复核的 JSON 字符串。
+ * @returns 校验通过并单次序列化的 JSON 字符串。
  */
 export function encodeBlocklistEntryData(value: Readonly<BlocklistEntryData>): string {
-  const text: string = JSON.stringify(value);
-  decodeBlocklistEntryData(text, "blocklist entry");
-  return text;
+  return JSON.stringify(validateBlocklistEntryRecord(value, "blocklist entry"));
 }
 
 /**
- * 将待踢任务条目编码为 JSON 文本并经 decodePendingBlockedRemovalData 复核。
+ * 将待踢任务条目在内存中经 `validatePendingBlockedRemovalRecord` 直接校验后单次 `JSON.stringify` 编码为 JSON 文本。
  * @param value 待编码的待踢任务记录。
- * @param source 来源标识，用于复核失败时的错误诊断。
- * @returns 序列化并通过复核的 JSON 字符串。
+ * @param source 来源标识，用于校验失败时的错误诊断。
+ * @returns 校验通过并单次序列化的 JSON 字符串。
  */
 export function encodePendingBlockedRemovalData(
   value: PendingBlockedRemoval,
   source: string = "pending blocked removal"
 ): string {
-  const text: string = JSON.stringify(value);
-  decodePendingBlockedRemovalData(text, source);
-  return text;
+  return JSON.stringify(validatePendingBlockedRemovalRecord(value, source));
 }

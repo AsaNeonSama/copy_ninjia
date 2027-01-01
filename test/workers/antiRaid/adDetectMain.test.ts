@@ -1,19 +1,13 @@
 import { getTimeZone } from "../../../packages/config/time";
-import { diskIOStub } from "../../helpers/diskIOMock";
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { loggerStub } from "../../helpers/loggerMock";
 import type { Chat, Message } from "grammy/types";
-import type { RemoveBlockedMembersParams } from "../../../packages/types/blocklist";
 import type { ChatState } from "../../../packages/types/chatState";
 import { STATE_MANAGED_CHAT_LIMIT } from "../../../packages/consts/storage";
 import { AD_SAMPLE_CONTEXT_MAX_CHARS } from "../../../packages/consts/antiRaid/adDetect";
-import {
-  DEFAULT_WHITELIST_PERMISSIONS,
-  SUPER_ADMIN_WHITELIST_PERMISSIONS,
-  TEMPORARY_AD_BYPASS_PERMISSIONS,
-} from "../../../packages/consts/whitelist";
+import { TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD } from "../../../packages/consts/temporaryAdBypass";
+import { DEFAULT_WHITELIST_PERMISSIONS } from "../../../packages/consts/whitelist";
 import type { BotConfig } from "../../../packages/types/config";
-import type { WhitelistPermissions } from "../../../packages/types/identityPolicy";
 import { botPermissions } from "../../helpers/botPermissions";
 import { chatStateOf } from "../../helpers/chatState";
 import { identityFieldView } from "../../helpers/identityCacheView";
@@ -25,41 +19,9 @@ const temporaryAdBypassField: IdentityFieldView<"temporaryAdBypass"> = identityF
 const chatStates = new Map<number, ChatState>();
 const getChatState = mock((chatId: number) => chatStates.get(chatId) ?? chatStateOf());
 const activeVerificationSnapshots = new Map<string, unknown>();
-const errorLogs: unknown[][] = [];
-const blockedIds = new Set<number>();
-const temporaryAdBypassIds = new Set<number>();
-const blockUser = mock((userId: number): boolean => blockedIds.has(userId) ? false : (blockedIds.add(userId), true));
-const confirmBlocklistPersisted = mock(async (): Promise<boolean> => true);
-const isUserBlocked = mock((userId: number): boolean => blockedIds.has(userId));
-const diskMessages: unknown[] = [];
-const postDiskIO = mock((message: unknown): boolean => (diskMessages.push(message), true));
-let removalCounter: number = 0;
-const resweepRequests: number[] = [];
-const requestBlocklistResweep = mock((chatId: number): void => { resweepRequests.push(chatId); });
-const trackBlockedRemoval = mock((params: Omit<RemoveBlockedMembersParams, "removalId">): RemoveBlockedMembersParams => ({
-  ...params,
-  removalId: ++removalCounter,
-}));
-/** 播报消息 id；真实 sendMessage 会把它同步交给 onSent，再作为返回值交出去。 */
-const NOTICE_MESSAGE_ID: number = 555;
-interface SendMessageMockParams {
-  readonly chatId: number;
-  readonly text: string;
-  readonly onSent?: (messageId: number) => void;
-}
-/**
- * 复刻真实 sendMessage 的 onSent 契约：远端收下的同步时点先回调 onSent，
- * 之后才把 id 作为返回值交出；停机 abort 吃掉返回值、不吃这次回调，
- * 删除 owner 挂在 onSent 上（见 infra/telegram/actions/core.ts）。
- */
-const sendMessage = mock(async (params: SendMessageMockParams): Promise<number | undefined> => {
-  params.onSent?.(NOTICE_MESSAGE_ID);
-  return NOTICE_MESSAGE_ID;
-});
-const deleteMessageAfter = mock((..._args: unknown[]): void => {});
-const clearTemporaryAdBypassActivity = mock((_id: number): boolean => true);
+
 mock.module("../../../packages/infra/logger", () => ({
-  logger: loggerStub({ error(...args: unknown[]): void { errorLogs.push(args); } }),
+  logger: loggerStub(),
 }));
 mock.module("../../../packages/config/bot", () => ({
   SUPER_ADMIN_USER_ID: 1,
@@ -71,71 +33,10 @@ mock.module("../../../packages/config/bot", () => ({
     superAdminUserId: 1,
   }),
 }));
-// 1 是超级管理员：SQLite 没有其白名单记录，但由 packages/infra/identityPolicy/whitelist.ts
-// 的读取边界直接算进白名单边界并持有全部权限，这里的 mock 照实模拟那层结论。
-mock.module("../../../packages/infra/identityPolicy/whitelist", () => ({
-  getEffectiveWhitelistPermissions: (id: number): Readonly<WhitelistPermissions> | undefined => {
-    if (id === 1) return SUPER_ADMIN_WHITELIST_PERMISSIONS;
-    if (id === 100 || id === -200) return DEFAULT_WHITELIST_PERMISSIONS;
-    if (id === 101) return { ...DEFAULT_WHITELIST_PERMISSIONS, isCanBypassAdDetection: false };
-    if (temporaryAdBypassIds.has(id)) return TEMPORARY_AD_BYPASS_PERMISSIONS;
-    return undefined;
-  },
-  hasPermanentWhitelistPermission: (id: number, key: string): boolean =>
-    id === 1 ||
-    ((id === 100 || id === -200) && key === "isCanBypassFloodControl"),
-  hasWhitelistPermission: (id: number, key: string): boolean =>
-    id === 1 ||
-    ((id === 100 || id === -200 || temporaryAdBypassIds.has(id)) &&
-      key === "isCanBypassAdDetection"),
-  isWhitelisted: (id: number): boolean =>
-    id === 1 || id === 100 || id === 101 || id === -200,
-  readEffectiveWhitelistOrBlocked: (id: number): "allowed" | "blocked" | "none" => {
-    if (
-      id === 1 ||
-      id === 100 ||
-      id === 101 ||
-      id === -200 ||
-      temporaryAdBypassIds.has(id)
-    ) {
-      return "allowed";
-    }
-    return isUserBlocked(id) ? "blocked" : "none";
-  },
-}));
-const realMessages = await import("../../../packages/infra/telegram/actions/messages");
-const realMessageLifecycle = await import("../../../packages/infra/telegram/actions/messageLifecycle");
-mock.module("../../../packages/infra/telegram/actions/messages", () => ({
-  ...realMessages,
-  sendMessage,
-}));
-mock.module("../../../packages/infra/telegram/actions/messageLifecycle", () => ({
-  ...realMessageLifecycle,
-  deleteMessageAfter,
-}));
-mock.module("../../../packages/infra/blocklist/membership", () => ({
-  blockUser,
-  confirmBlocklistPersisted,
-  isUserBlocked,
-}));
-mock.module("../../../packages/infra/identityPolicy/temporaryAdBypass", () => ({
-  clearTemporaryAdBypassActivity,
-  clearTemporaryAdBypassActivityOrThrow: (id: number): void => {
-    if (!clearTemporaryAdBypassActivity(id)) throw new Error(`Temporary ad bypass reset for identity ${id} was rejected.`);
-  },
-  hasActiveTemporaryAdBypassAt: (id: number): boolean => temporaryAdBypassIds.has(id),
-  storedTemporaryAdBypassActivities: (): ReadonlyMap<number, never> => new Map<number, never>(),
-  currentTemporaryAdBypassActivity: (): null => null,
-}));
-mock.module("../../../packages/infra/blocklist/outbox", () => ({
-  trackBlockedRemoval,
-}));
-mock.module("../../../packages/infra/blocklist/sweep", () => ({ requestBlocklistResweep }));
 mock.module("../../../packages/cache/main/antiRaid/verificationMirror", () => ({
   activeVerificationSnapshots,
   isActiveVerificationUser: (chatId: number, userId: number): boolean => activeVerificationSnapshots.has(`${chatId}:${userId}`),
 }));
-mock.module("../../../packages/infra/diskIO", () => (diskIOStub({ postDiskIODiagnostic: postDiskIO })));
 mock.module("../../../packages/infra/chatStateStorage", () => ({
   getChatStateCache: () => chatStates,
   getChatState,
@@ -144,12 +45,12 @@ const { adDetectionSenderId, buildAdCandidate: buildAdCandidateFromContext } = a
   "../../../packages/antiRaid/adCandidate"
 );
 const { visibleSenderChat } = await import("../../../packages/users/visibleSender");
-const { inFlightAdDisposals } = await import("../../../packages/cache/main/antiRaid/adDisposal");
-const { blocklistIdentityMutationQueues } = await import("../../../packages/cache/main/blocklist");
 const { inlineResultSources } = await import("../../../packages/cache/main/inlineResultSources");
 const { recordInlineResultSources } = await import("../../../packages/infra/inlineResultSources");
 const { markSelfSent } = await import("../../../packages/infra/selfSentTracker");
 const { resetSelfSentTracker } = await import("../../../packages/cache/perThread/selfSentTracker");
+
+const EMPTY_META = { firstName: "", lastName: "", username: "" } as const;
 
 function message(overrides: Partial<Message> = {}): Message {
   return {
@@ -166,9 +67,32 @@ function message(overrides: Partial<Message> = {}): Message {
  *
  * 生产侧每条 update 只读一次墙钟（infra/updateContext.ts 的 updateNow），
  * buildAdCandidate 把它原样写进 observedAt；这里固定成常量，同一条消息的多次构建得到同一个 observedAt。
- * 本文件把临时广告免检整层 mock 成纯集合判断，now 的唯一可观测去向就是 observedAt。
  */
 const OBSERVED_AT_MS: number = Date.parse("2026-03-01T00:00:00Z");
+
+/** 写入一条在 OBSERVED_AT_MS 有效的临时广告免检缓存记录。 */
+function seedTemporaryAdBypass(id: number): void {
+  whitelistField.set(id, null);
+  blocklistField.set(id, null);
+  temporaryAdBypassField.set(id, {
+    adBypass: true,
+    adBypassGrantedAt: OBSERVED_AT_MS,
+    qualifiedDays: 1,
+    sendCount: TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1,
+    countedAt: OBSERVED_AT_MS,
+    qualifiedAt: OBSERVED_AT_MS,
+  });
+}
+
+/** 写入一条永久黑名单缓存记录。 */
+function seedBlocked(id: number): void {
+  whitelistField.set(id, null);
+  blocklistField.set(id, {
+    blockedAt: "2026/03/01 00:00:00",
+    meta: EMPTY_META,
+  });
+  temporaryAdBypassField.set(id, null);
+}
 
 function buildAdCandidate(
   candidateMessage: Message,
@@ -193,17 +117,6 @@ beforeEach(() => {
     botPermissions: botPermissions(),
   }));
   activeVerificationSnapshots.clear();
-  errorLogs.length = 0;
-  removalCounter = 0;
-  resweepRequests.length = 0;
-  requestBlocklistResweep.mockClear();
-  trackBlockedRemoval.mockClear();
-  trackBlockedRemoval.mockImplementation((params: Omit<RemoveBlockedMembersParams, "removalId">): RemoveBlockedMembersParams => ({
-    ...params,
-    removalId: ++removalCounter,
-  }));
-  blockedIds.clear();
-  temporaryAdBypassIds.clear();
   blocklistField.clear();
   whitelistField.clear();
   temporaryAdBypassField.clear();
@@ -212,22 +125,17 @@ beforeEach(() => {
     whitelistField.set(id, null);
     temporaryAdBypassField.set(id, null);
   }
-  blockUser.mockClear();
-  clearTemporaryAdBypassActivity.mockClear();
-  confirmBlocklistPersisted.mockClear();
-  confirmBlocklistPersisted.mockImplementation(async (): Promise<boolean> => true);
-  isUserBlocked.mockClear();
-  inFlightAdDisposals.clear();
-  blocklistIdentityMutationQueues.clear();
-  sendMessage.mockClear();
-  sendMessage.mockImplementation(async (params: SendMessageMockParams): Promise<number | undefined> => {
-    params.onSent?.(NOTICE_MESSAGE_ID);
-    return NOTICE_MESSAGE_ID;
+  for (const id of [100, -200]) {
+    whitelistField.set(id, { permissions: DEFAULT_WHITELIST_PERMISSIONS, meta: EMPTY_META });
+    blocklistField.set(id, null);
+    temporaryAdBypassField.set(id, null);
+  }
+  whitelistField.set(101, {
+    permissions: { ...DEFAULT_WHITELIST_PERMISSIONS, isCanBypassAdDetection: false },
+    meta: EMPTY_META,
   });
-  deleteMessageAfter.mockClear();
-  diskMessages.length = 0;
-  postDiskIO.mockClear();
-  postDiskIO.mockImplementation((message: unknown): boolean => (diskMessages.push(message), true));
+  blocklistField.set(101, null);
+  temporaryAdBypassField.set(101, null);
   resetSelfSentTracker();
   inlineResultSources.clear();
 });
@@ -271,58 +179,7 @@ describe("广告检测投递门禁", () => {
     expect(buildAdCandidate(message({ text: undefined, caption: "扫码进群" }), 999)?.text).toBe("扫码进群");
   });
 
-  test("贴纸包与自定义表情 ID 随候选投递，且同样受广告豁免门禁约束", () => {
-    const stickerOnly = buildAdCandidate(message({
-      text: undefined,
-      sticker: {
-        file_id: "sticker-1",
-        file_unique_id: "u-1",
-        type: "regular",
-        width: 512,
-        height: 512,
-        is_animated: false,
-        is_video: false,
-        set_name: "SpamStickerPack",
-      },
-    }), 999);
-    expect(stickerOnly?.text).toBe("");
-    expect(stickerOnly?.stickerSetName).toBe("SpamStickerPack");
-    expect(stickerOnly?.stickerFileId).toBe("sticker-1");
-    expect(stickerOnly?.stickerFileUniqueId).toBe("u-1");
-    expect(stickerOnly?.customEmojiIds).toBeUndefined();
-
-    // 缺少 set_name 但含可下载静态图时仍作为视觉候选保留。
-    const looseStaticSticker = buildAdCandidate(message({
-      text: undefined,
-      sticker: {
-        file_id: "sticker-2",
-        file_unique_id: "u-2",
-        type: "regular",
-        width: 512,
-        height: 512,
-        is_animated: false,
-        is_video: false,
-      },
-    }), 999);
-    expect(looseStaticSticker?.text).toBe("");
-    expect(looseStaticSticker?.stickerSetName).toBeUndefined();
-    expect(looseStaticSticker?.stickerFileId).toBe("sticker-2");
-    expect(looseStaticSticker?.stickerFileUniqueId).toBe("u-2");
-
-    // 既缺少 set_name 又无可用视觉素材（无缩略图动态贴纸）且无正文/引用/自定义表情时不算有效候选。
-    expect(buildAdCandidate(message({
-      text: undefined,
-      sticker: {
-        file_id: "sticker-3",
-        file_unique_id: "u-3",
-        type: "regular",
-        width: 512,
-        height: 512,
-        is_animated: true,
-        is_video: false,
-      },
-    }), 999)).toBeUndefined();
-
+  test("自定义表情 ID 去重随候选投递，且贴纸与自定义表情同样受临时广告豁免约束", () => {
     const customEmojiCandidate = buildAdCandidate(message({
       text: "🔥",
       entities: [
@@ -334,7 +191,7 @@ describe("广告检测投递门禁", () => {
     expect(customEmojiCandidate?.customEmojiIds).toEqual(["emoji-1", "emoji-2"]);
 
     // 广告豁免成员发送贴纸或自定义表情同样不进入检测。
-    temporaryAdBypassIds.add(7);
+    seedTemporaryAdBypass(7);
     expect(buildAdCandidate(message({
       text: undefined,
       sticker: {
@@ -355,7 +212,7 @@ describe("广告检测投递门禁", () => {
   });
 
   test("已进入临时广告免检的成员回复、转发或引用广告都不生成候选", () => {
-    temporaryAdBypassIds.add(7);
+    seedTemporaryAdBypass(7);
 
     expect(buildAdCandidate(message(), 999)).toBeUndefined();
     expect(buildAdCandidate(message({
@@ -411,8 +268,6 @@ describe("广告检测投递门禁", () => {
     }
     expect(matched).toBe(STATE_MANAGED_CHAT_LIMIT * 1_000);
     expect(getChatState).not.toHaveBeenCalled();
-    expect(postDiskIO).not.toHaveBeenCalled();
-    expect(sendMessage).not.toHaveBeenCalled();
   });
 
   test("没开开关、私聊、无正文与机器人自己的消息都不判定", () => {
@@ -441,13 +296,6 @@ describe("广告检测投递门禁", () => {
         title: "Trusted Channel",
       },
     }), 999)).toBeUndefined();
-  });
-
-  test("永久白名单成员即使关闭广告豁免开关也不进入检测", () => {
-    const candidate = buildAdCandidate(message({
-      from: { id: 101, is_bot: false, first_name: "Audited Member" },
-    }), 999);
-    expect(candidate).toBeUndefined();
   });
 
   test("回复消息照常判定：正文在 message.text 里，回复关系不影响取值", () => {
@@ -799,14 +647,14 @@ describe("广告检测投递门禁", () => {
 
   test("已经在黑名单里的真人不再送检", () => {
     // 已在黑名单里的真人处置已排上，封禁尚未落地；不再送检。真人的封禁走 banChatMember，带 revoke_messages。
-    blockedIds.add(7);
+    seedBlocked(7);
     expect(buildAdCandidate(message(), 999)).toBeUndefined();
   });
 
   test("已经在黑名单里的频道马甲照常投递，带着 blocked 交给判定线程删", () => {
     // 频道身份的封禁走 banChatSenderChat，没有 revoke_messages；已在黑名单里的频道马甲照常投递并带 blocked，
     // 投递闸认得 blocked，直接删除而不进判定额度。
-    blockedIds.add(-1005);
+    seedBlocked(-1005);
     const candidate = buildAdCandidate(
       message({ sender_chat: { id: -1005, type: "channel", title: "广告频道" } }),
       999
@@ -816,7 +664,7 @@ describe("广告检测投递门禁", () => {
   });
 
   test("已封频道转发白名单内容仍投递给 Worker 清理残留消息", () => {
-    blockedIds.add(-1005);
+    seedBlocked(-1005);
     expect(buildAdCandidate(message({
       sender_chat: { id: -1005, type: "channel", title: "广告频道" },
       forward_origin: {

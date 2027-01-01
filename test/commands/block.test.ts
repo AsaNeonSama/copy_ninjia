@@ -17,6 +17,7 @@ import {
   seedMissingIdentity,
 } from "../helpers/identityStorage";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 55);
 const banChatMember = mock(async (..._args: unknown[]): Promise<boolean> => true);
@@ -61,7 +62,7 @@ async function unexpectedTelegramCall(): Promise<never> {
 mock.module("../../packages/config/bot", () => ({
   SUPER_ADMIN_USER_ID: 1,
 }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   isWhitelisted: (id: number): boolean => id === 1 || id === 100 || id === -500,
   hasWhitelistPermission: (id: number, key: string): boolean =>
     id === 1 || ((id === 100 || id === -500) && key === "isCanBlock"),

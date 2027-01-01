@@ -50,7 +50,7 @@ mock.module("../../../packages/infra/telegram/workerClient", () => ({
 const requestVerificationAttemptPermit = mock(
   async (): Promise<VerificationAttemptPermitResult> => ({ status: "granted", attempt: 1 })
 );
-mock.module("../../../packages/workers/antiRaid/verificationAttemptPermit", () => ({
+mock.module("../../../packages/workers/antiRaid/mainThreadRequests", () => ({
   requestVerificationAttemptPermit,
 }));
 

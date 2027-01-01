@@ -21,7 +21,9 @@ mock.module("../../../packages/libs/sleep", () => ({ sleep }));
 mock.module("../../../packages/infra/logger", () => ({
   logger: loggerStub({ error: logError }),
 }));
-mock.module("../../../packages/workers/aiChat/ai/timeSentence", () => ({
+const realTiming = { ...(await import("../../../packages/workers/aiChat/ai/utils/timing")) };
+mock.module("../../../packages/workers/aiChat/ai/utils/timing", () => ({
+  ...realTiming,
   currentTimeSentence: (): string => "当前实际时间：测试。",
 }));
 

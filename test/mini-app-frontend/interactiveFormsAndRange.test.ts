@@ -8,8 +8,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { act, createElement, useState } from "react";
 import type React from "react";
-import { createRoot } from "react-dom/client";
-import type { Root } from "react-dom/client";
 import { ChatJoinCleanCard } from "../../packages/mini-app-frontend/components/ChatJoinCleanCard";
 import {
   ChatTargetsMemberAddForm,
@@ -64,10 +62,10 @@ import {
   findElements,
   getReactPropHandler,
   hasClass,
-  installMiniDom,
 } from "../helpers/miniAppDom";
-import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
+import type { MiniDomNode } from "../helpers/miniAppDom";
 import { seedTestMiniAppSession, wrapEncryptedTestFetch } from "./helpers/encryptedFetchMock";
+import { withMountedMiniDom } from "./helpers/mountAndRouteFixtures";
 
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 const originalFetch: typeof fetch = globalThis.fetch;
@@ -122,23 +120,6 @@ function sampleChatDetail(overrides: Partial<MiniAppChatDetail> = {}): Readonly<
     },
     ...overrides,
   };
-}
-
-/** 在受管最小 DOM 环境下挂载并在结束后卸载 React 根容器。 */
-async function withMountedDom(
-  run: (ctx: { readonly env: MiniDomEnvironment; readonly container: MiniDomNode; readonly root: Root }) => Promise<void> | void
-): Promise<void> {
-  const env: MiniDomEnvironment = installMiniDom();
-  const container: MiniDomNode = env.document.createElement("div");
-  const root: Root = createRoot(container as unknown as Element);
-  try {
-    await run({ env, container, root });
-  } finally {
-    await act(async (): Promise<void> => {
-      root.unmount();
-    });
-    env.restore();
-  }
 }
 
 beforeEach((): void => {
@@ -227,7 +208,7 @@ describe("Mini App 前端表单、名单行与滑块动画 Hook 真实挂载 DOM
       },
     };
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       // 1. 加载骨架态。
       await act(async (): Promise<void> => {
         root.render(
@@ -376,7 +357,7 @@ describe("Mini App 前端表单、名单行与滑块动画 Hook 真实挂载 DOM
   test("IdentitySearchAndAddCard 覆盖防抖搜索、IME 组合输入、回车直提交、清空按钮与按 ID 添加表单交互", async () => {
     jest.useFakeTimers();
     const store = createIdentitiesStore();
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       await act(async (): Promise<void> => {
         root.render(createElement(IdentitySearchAndAddCard, { store }));
       });
@@ -512,7 +493,7 @@ describe("Mini App 前端表单、名单行与滑块动画 Hook 真实挂载 DOM
     const removedWl: number[] = [];
     const removedBl: number[] = [];
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       // 1. WhitelistEntryRowList：用户行展开抽屉、频道行点击配置与移除，closingEntryId 屏蔽点击。
       await act(async (): Promise<void> => {
         root.render(
@@ -658,7 +639,7 @@ describe("Mini App 前端表单、名单行与滑块动画 Hook 真实挂载 DOM
 
     try {
       installStubRaf();
-      await withMountedDom(async ({ container, root }): Promise<void> => {
+      await withMountedMiniDom(async ({ container, root }): Promise<void> => {
         // A. 挂载 ChatJoinCleanCard 验证 − / + / 预设 / range 拖拽 / 触发清理按钮事件处理器。
         const chatsStore = createChatsStore();
         chatsStore.setState({ selectedChatId: -1001, batchKickHours: 6 });
@@ -792,7 +773,7 @@ describe("Mini App 前端表单、名单行与滑块动画 Hook 真实挂载 DOM
       // C. 无 requestAnimationFrame 环境直接跳至目标值不报错。
       Reflect.deleteProperty(globalThis, "requestAnimationFrame");
       Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
-      await withMountedDom(async ({ root }): Promise<void> => {
+      await withMountedMiniDom(async ({ root }): Promise<void> => {
         let fallbackResult: AnimatedRangeProgressResult | null = null;
         const FallbackProbe = (): React.JSX.Element => {
           const [hours, setHours] = useState<number>(2);

@@ -21,7 +21,7 @@ import {
 } from "../../cache/workers/aiChat/replies";
 import type { BufferedMessage } from "../../types/aiChat/memory";
 import type { AiTextResult } from "../../types/aiChat/provider";
-import { currentTimeSentence } from "./ai/timeSentence";
+import { currentTimeSentence } from "./ai/utils/timing";
 import { replyGenerationSignal, trackReplyGenerationTask } from "./replyGeneration";
 
 /** 中期记忆轮换与压缩：镜像块攒满后按群串行执行旧摘要晋升与新镜像压缩。 */

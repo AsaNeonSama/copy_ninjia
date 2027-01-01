@@ -2,8 +2,9 @@
  * Anthropic Messages 协议的响应用量适配器。
  */
 
+import { isNonNegativeSafeInteger } from "../../libs/inputValidation";
 import { isPlainRecord } from "../../libs/record";
-import { isTokenCount, reportAiCacheUsage, reportAiSearchUsage, warnAiUsageUnavailable } from "./core";
+import { reportAiCacheUsage, reportAiSearchUsage, warnAiUsageUnavailable } from "./core";
 import type { AiCacheCapability } from "../../types/aiCache";
 import type Anthropic from "@anthropic-ai/sdk";
 
@@ -32,9 +33,9 @@ export function reportAnthropicUsage({ capability, model, usage, searchCalls = 0
   const input: number | undefined = usage?.input_tokens;
   const creation: number | null | undefined = usage?.cache_creation_input_tokens;
   const read: number | null | undefined = usage?.cache_read_input_tokens;
-  if ((input !== undefined && !isTokenCount(input)) ||
-    (creation !== undefined && creation !== null && !isTokenCount(creation)) ||
-    (read !== undefined && read !== null && !isTokenCount(read))) {
+  if ((input !== undefined && !isNonNegativeSafeInteger(input)) ||
+    (creation !== undefined && creation !== null && !isNonNegativeSafeInteger(creation)) ||
+    (read !== undefined && read !== null && !isNonNegativeSafeInteger(read))) {
     warnAiUsageUnavailable(capability, "anthropic", "invalid");
     reportAiSearchUsage({ capability, provider: "anthropic", model, searchCalls });
     return;

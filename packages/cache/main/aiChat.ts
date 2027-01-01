@@ -69,10 +69,12 @@ export const latestAiMemoryRevisions: Map<number, number> = new Map();
  * 本进程内各群已分配的最高记忆 revision。
  *
  * 填充：启动恢复与 nextAiMemoryRevision 分配时写入。清理：群 teardown 的 durable 删除与
- * Worker 失效均完成后由 forgetAiMemoryRevisionCounter 删除；`/ai_chat disable` 不删除，
- * postMemoryRecord 据「计数器仍在」判定 purge 后首条新记录需即时落盘。
+ * Worker 失效均完成后，或非 teardown/非显式 invalidate 删除（LRU 淘汰、空快照恢复、启动跳过未启用/孤儿群）
+ * 收到匹配 durable 删除回执后，由 forgetAiMemoryRevisionCounter 删除；普通 `/ai_chat disable` 与
+ * `/clear_context` 不删除，postMemoryRecord 据「计数器仍在或登记在 immediateFirstWriteAiMemoryChats」
+ * 判定清空后首条新记录需即时落盘。
  * Worker 崩溃重建不影响本表，进程重启后从空表重建；不按容量淘汰，容量受
- * STATE_MANAGED_CHAT_LIMIT 与在途 teardown 数约束。
+ * STATE_MANAGED_CHAT_LIMIT 与在途删除/teardown 数约束。
  */
 export const aiMemoryRevisionCounters: Map<number, number> = new Map();
 /** teardown 已释放计数器的最高 revision 下界；释放群计数器时写入抬高，nextAiMemoryRevision 从不低于该下界处递增。进程重启后归零，Worker 重建保留，容量为一个标量。 */
@@ -92,6 +94,27 @@ export const pendingAiMemoryTeardowns: Map<number, AiMemoryTeardown> = new Map()
  * 容量上限为 STATE_MANAGED_CHAT_LIMIT，不设淘汰。
  */
 export const pendingAiMemoryDeletes: Map<number, number> = new Map();
+/**
+ * 非 teardown、非显式 `invalidateAiChat` 删除路径（Worker LRU 淘汰、空快照 hydrate、启动跳过未启用或孤儿群）
+ * 中待在 durable 删除回执后释放 revision 水位线的群集合。
+ *
+ * 填充：`aiChat/memoryMirror.ts` 的 `scheduleAiMemoryForget` 在投递删除墓碑后登记。
+ * 清理：收到匹配 `aiMemoryDeletedPersisted` 回执后由 `finishPendingAiMemoryForget` 移除并调用
+ * `forgetAiMemoryRevisionCounter`；群进入 teardown、显式 `invalidateAiChat`、新消息记录或新记忆快照
+ * 接管时移除。Disk I/O Worker 重建期间保留并随 `pendingAiMemoryDeletes` 重放待删墓碑，AI Worker 重建不
+ * 影响，进程重启后从空集开始。容量为 `pendingAiMemoryDeletes` 的子集，无独立增长。
+ */
+export const pendingAiMemoryForgets: Set<number> = new Set();
+/**
+ * 已通过非 teardown 路径释放两端 revision 水位线、但仍位于受管群状态表中的群集合，用于独立保留
+ * 清空后首条新记录的 `persistImmediately` 责任。
+ *
+ * 填充：`scheduleAiMemoryForget` 针对仍在 `getChatStateCache()` 内的受管群登记（非受管群与孤儿群不入表）。
+ * 清理：`aiChat/messageIngress.ts` 的 `postMemoryRecord` 武装首份即时持久化并成功投递后移除，
+ * 收到新 `memory` 快照或群 teardown 完成时移除；投递失败时保留以便下次重试。
+ * AI Worker 与 Disk I/O Worker 重建期间保留，进程重启后从空集开始。容量上界为 STATE_MANAGED_CHAT_LIMIT。
+ */
+export const immediateFirstWriteAiMemoryChats: Set<number> = new Set();
 /**
  * purge 后首份新记忆的即时持久化追踪（null 表示已通知 AI Worker 待上报快照，number 表示已投递
  * Disk I/O 等待该 revision 的回执）。

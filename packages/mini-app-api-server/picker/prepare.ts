@@ -96,8 +96,7 @@ export async function prepareMiniAppPicker({
   language,
   api,
 }: PrepareMiniAppPickerParams): Promise<Readonly<PrepareMiniAppPickerResult>> {
-  const now: number = Date.now();
-  pruneExpiredMiniAppPickers(now);
+  pruneExpiredMiniAppPickers();
 
   const chatState: Readonly<ChatState> | undefined =
     chatId !== undefined ? getChatState(chatId) : undefined;
@@ -146,6 +145,8 @@ export async function prepareMiniAppPicker({
     };
   }
 
+  const createdAt: number = Date.now();
+  pruneExpiredMiniAppPickers(createdAt);
   const session: Readonly<MiniAppPreparedPickerSession> = {
     requestId,
     preparedButtonId: preparedButtonId.trim(),
@@ -153,7 +154,7 @@ export async function prepareMiniAppPicker({
     subjectKind,
     ...(chatId !== undefined ? { chatId } : {}),
     ...(language !== undefined ? { language } : {}),
-    createdAt: now,
+    createdAt,
   };
   miniAppPendingPickers.set(requestId, session);
 

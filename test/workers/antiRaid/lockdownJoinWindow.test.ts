@@ -14,6 +14,7 @@ import {
   recordJoinWindow,
   retractJoinWindow,
   stopJoinWindowRuntime,
+  sweepLockdownRetriggerCooldowns,
 } from "../../../packages/workers/antiRaid/lockdownJoinWindow";
 import { TimestampDeque } from "../../../packages/libs/timestampDeque";
 import type { JoinWindow } from "../../../packages/types/antiRaid/internal";
@@ -118,6 +119,23 @@ describe("重触发冷却", () => {
     beginLockdownRetriggerCooldown(CHAT_ID, "persistFailed", LOCKDOWN_RETRIGGER_COOLDOWN_MS);
     expect(lockdownRetriggerCooldowns.has(staleChatId)).toBeFalse();
     expect(lockdownRetriggerCooldowns.has(CHAT_ID)).toBeTrue();
+  });
+
+  test("sweepLockdownRetriggerCooldowns 仅清理已过期冷却并保留未到期群的抑制语义", (): void => {
+    jest.useFakeTimers({ now: BASE_MS });
+    const expiredChatId: number = -2010;
+    const activeChatId: number = -2011;
+    beginLockdownRetriggerCooldown(expiredChatId, "commitPreparationFailed", 1_000);
+    beginLockdownRetriggerCooldown(activeChatId, "persistFailed", LOCKDOWN_RETRIGGER_COOLDOWN_MS);
+
+    jest.advanceTimersByTime(1_000);
+    sweepLockdownRetriggerCooldowns(Date.now());
+
+    expect(lockdownRetriggerCooldowns.has(expiredChatId)).toBeFalse();
+    expect(lockdownRetriggerCooldowns.has(activeChatId)).toBeTrue();
+    // 仍在冷却期内的群继续抑制入群窗口越阈触发。
+    expect(recordUpToThreshold(activeChatId, Date.now())).toBeUndefined();
+    expect(joinWindows.has(activeChatId)).toBeFalse();
   });
 });
 

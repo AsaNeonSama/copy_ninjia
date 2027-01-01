@@ -2,7 +2,7 @@
  * Mini App 图库上传边界校验（格式、尺寸、长宽比、落盘异常）与 Picker 会话过期清理测试。
  */
 
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import type { MiniAppGalleryUploadResult } from "../../packages/types/miniApp/gallery";
 import type {
@@ -32,6 +32,9 @@ const { stopMiniAppServer } = await import("../../packages/mini-app-api-server")
 const { handlePostGalleryUploadRoute } = await import(
   "../../packages/mini-app-api-server/handlers/gallery"
 );
+const { prepareMiniAppPicker } = await import(
+  "../../packages/mini-app-api-server/picker/prepare"
+);
 const {
   getMiniAppPickerResult,
   pruneExpiredMiniAppPickers,
@@ -42,6 +45,7 @@ const { uploadMiniAppGalleryImage } = await import(
 );
 
 afterEach(async (): Promise<void> => {
+  setSystemTime();
   await stopMiniAppServer();
   resetMiniAppPickerState();
   resetMiniAppTestDiskIOState();
@@ -183,5 +187,36 @@ describe("Mini App gallery upload failure paths & picker TTL eviction", () => {
     expect(getMiniAppPickerResult(301)).toBeNull();
     expect(miniAppCompletedPickerResults.has(301)).toBeFalse();
     expect(getMiniAppPickerResult(302)?.requestId).toBe(302);
+  });
+
+  test("prepareMiniAppPicker 在慢请求完成后采集 createdAt，确保会话拥有完整 MINI_APP_PICKER_TTL_MS 有效期", async () => {
+    const startMs: number = 1_788_000_000_000;
+    const slowDurationMs: number = MINI_APP_PICKER_TTL_MS - 1_000;
+    setSystemTime(new Date(startMs));
+
+    const prepared = await prepareMiniAppPicker({
+      targetList: "whitelist",
+      subjectKind: "users",
+      api: {
+        savePreparedKeyboardButton: async (): Promise<{ readonly id: string }> => {
+          setSystemTime(new Date(startMs + slowDurationMs));
+          return { id: "slow-prepared-btn" };
+        },
+      },
+    });
+    expect(prepared.ok).toBeTrue();
+    if (!prepared.ok) return;
+
+    const readyMs: number = startMs + slowDurationMs;
+    const session = miniAppPendingPickers.get(prepared.requestId);
+    expect(session?.createdAt).toBe(readyMs);
+
+    // 越过 startMs + TTL 后（仍在 readyMs + TTL 内）会话仍保持存活。
+    pruneExpiredMiniAppPickers(readyMs + MINI_APP_PICKER_TTL_MS - 500);
+    expect(miniAppPendingPickers.has(prepared.requestId)).toBeTrue();
+
+    // 超过 readyMs + TTL 后被正常淘汰。
+    pruneExpiredMiniAppPickers(readyMs + MINI_APP_PICKER_TTL_MS + 1);
+    expect(miniAppPendingPickers.has(prepared.requestId)).toBeFalse();
   });
 });

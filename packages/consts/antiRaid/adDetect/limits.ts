@@ -61,7 +61,7 @@ export const AD_DETECT_MAX_PENDING_DELETE_IDS: number = 500;
  */
 export const AD_DETECT_MESSAGE_MAX_CHARS: number = 512;
 
-/** 发言者 first_name、last_name 各自的送检上限；独立于正文配额，截断保留完整代理对。所属模块：workers/antiRaid/adDetect/senderName.ts。 */
+/** 发言者 first_name、last_name 各自的送检上限；独立于正文配额，截断保留完整代理对。所属模块：workers/antiRaid/adDetect/queueState.ts。 */
 export const AD_DETECT_SENDER_NAME_MAX_CHARS: number = 128;
 
 /**
@@ -117,6 +117,13 @@ export const AD_DETECT_DECISION_AD_THRESHOLD: number = 0.8;
 
 /** Decisions API（Google / OpenAI）将单个贴纸包或自定义表情包归因为广告并自动拉黑的最低置信度概率阈值（含）。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts 与 workers/antiRaid/adDetect/ai/openaiDecision.ts。 */
 export const AD_DETECT_DECISION_PACK_THRESHOLD: number = 0.8;
+
+/** 匹配模型返回文本中 Markdown `json` 代码块围栏的无状态正则表达式。所属模块：workers/antiRaid/adDetect/classifier.ts。 */
+export const AD_DETECT_JSON_FENCE_PATTERN: Readonly<RegExp> =
+  /(?:^|[\r\n])[ \t]*```json[ \t]*(?:\r?\n)?([\s\S]*?)(?:\r?\n)?[ \t]*```(?=[ \t]*(?:[\r\n]|$))/i;
+
+/** 匹配 Decisions API 自定义端点 URL 尾部连续斜杠的无状态正则表达式。所属模块：workers/antiRaid/adDetect/ai/openaiDecision.ts 与 workers/antiRaid/adDetect/ai/googleDecision.ts。 */
+export const AD_DETECT_TRAILING_SLASHES_PATTERN: Readonly<RegExp> = /\/+$/u;
 
 /** 匹配以 `/<apiVersion>/decisions` 结尾的 Google Decisions 自定义端点 URL。所属模块：workers/antiRaid/adDetect/ai/googleDecision.ts。 */
 export const AD_DETECT_DECISIONS_FULL_PATH_PATTERN: Readonly<RegExp> =

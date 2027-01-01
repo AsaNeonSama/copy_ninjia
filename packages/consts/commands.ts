@@ -46,6 +46,13 @@ export const USERNAME_ARG_PATTERN: Readonly<RegExp> = new RegExp(
 );
 
 /**
+ * 规范十进制正整数字符串的完整匹配规则（不接受前导零、正负号、指数与小数）；
+ * 最终的安全整数范围由调用方经 `Number.isSafeInteger` 判定。
+ * 所属模块：`libs/positiveInt.ts` 与 `consts/commands.ts`（`USER_ID_ARG_PATTERN`）。
+ */
+export const POSITIVE_INTEGER_PATTERN: Readonly<RegExp> = /^[1-9]\d*$/;
+
+/**
  * 命令参数中裸用户 id 的完整匹配规则：十进制正整数，不接受正负号、前导零、
  * 指数与小数；最终的安全整数边界由调用方统一判定。
  *
@@ -53,7 +60,14 @@ export const USERNAME_ARG_PATTERN: Readonly<RegExp> = new RegExp(
  * 由 CHAT_ID_ARG_PATTERN 按命令开关处理（见 libs/telegramId.ts、commands/targetResolution.ts）。
  * 位数不在这里限制，调用方还要过一次 `Number.isSafeInteger`。
  */
-export const USER_ID_ARG_PATTERN: Readonly<RegExp> = /^[1-9]\d*$/;
+export const USER_ID_ARG_PATTERN: Readonly<RegExp> = POSITIVE_INTEGER_PATTERN;
+
+/**
+ * `/delete_message stop [目标]` 与 `/translate stop [目标]` 共用的停止子命令参数结构：
+ * `stop` 不区分大小写，其后可选用户名或 ID 交给共享身份目标解析器校验。
+ * 所属模块：`commands/deleteMessage.ts`、`commands/translate.ts`。
+ */
+export const STOP_SUBCOMMAND_ARGUMENT_PATTERN: Readonly<RegExp> = /^stop(?:\s+([\s\S]+))?$/iu;
 
 /**
  * 命令参数中裸会话 id（频道/群）的完整匹配规则：带负号的十进制整数，同样不接受
@@ -167,11 +181,6 @@ export const QUIET_DEFAULT_MINUTES: number = 3;
 export const QUIET_MIN_MINUTES: number = 1;
 /** /quiet 允许的最长分钟数。 */
 export const QUIET_MAX_MINUTES: number = 15;
-/**
- * /quiet 时长参数的形态：只接受 ASCII 十进制整数；小数、正负号、`0x5`、`1e1` 一律回用法提示。
- * 所属模块：commands/quiet.ts。
- */
-export const QUIET_MINUTES_PATTERN: Readonly<RegExp> = /^\d+$/;
 /** /quiet 的最大有效持续时间；剩余时长超出它加 QUIET_CLOCK_SKEW_TOLERANCE_MS 时视为墙钟回拨，由 libs/chatState.ts 的 normalizeChatState 收敛。 */
 export const QUIET_MAX_DURATION_MS: number = QUIET_MAX_MINUTES * 60_000;
 

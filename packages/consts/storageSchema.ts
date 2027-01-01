@@ -45,8 +45,8 @@ export const CACHED_USER_KEYS: readonly string[] = [
   "isChannel",
 ];
 
-/** 群锁定状态持久化字段闭集，用于严格解析。 */
-export const LOCKDOWN_KEYS: readonly string[] = [
+/** 群锁定状态持久化字段闭集，用于构造只读集合视图 `LOCKDOWN_KEY_SET`。 */
+const LOCKDOWN_KEYS: readonly string[] = [
   "phase",
   "intentId",
   "originalPermissions",

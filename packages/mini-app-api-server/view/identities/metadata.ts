@@ -67,6 +67,7 @@ export function cleanIdentityUsername(username: string): string {
 
 /**
  * 当身份元数据包含非空 `@username` 时，同步刷新 Bot 主线程发送者缓存（`userCache`、`senderUsernameCache`、`identityById`）。
+ * 传入 `firstName` 为空时会保留 Bot 发送者缓存中该身份已有的真实姓名（及未显式覆盖的姓氏），避免缺名资料冲掉既有名称。
  * 对象属性顺序与 `packages/users/visibleSender.ts` 的 `channelIdentity` / `userIdentity` 保持严格一致。
  * @param id 用户（正整数）或频道（负整数）身份 ID。
  * @param meta 规范化后的 Telegram 身份展示元数据。
@@ -77,8 +78,18 @@ export function cacheIdentityMetadataInBot(
 ): void {
   const cleanUsername: string = stripLeadingAtSigns(meta.username.trim());
   if (cleanUsername.length === 0) return;
-  const firstName: string = meta.firstName.trim();
-  const lastName: string = meta.lastName.trim();
+  const existingMeta: TelegramIdentityMetadata =
+    identityMetadataFromCachedUser(resolveIdTarget(id));
+  const incomingFirstName: string = meta.firstName.trim();
+  const incomingLastName: string = meta.lastName.trim();
+  const firstName: string =
+    incomingFirstName.length > 0 ? incomingFirstName : existingMeta.firstName;
+  const lastName: string =
+    incomingFirstName.length > 0
+      ? incomingLastName
+      : incomingLastName.length > 0
+        ? incomingLastName
+        : existingMeta.lastName;
   const cached: CachedUser =
     id < 0
       ? {
@@ -164,7 +175,8 @@ export function syncIdentityMetadataWithBotCache(
 }
 
 /**
- * 为待写入白名单或黑名单的目标身份补齐 `TelegramIdentityMetadata`（优先采用调用方提供的资料，其次读取主线程发送者缓存，最后尽力通过 `getChat` 探测），并同步更新主线程发送者缓存。
+ * 为待写入白名单或黑名单的目标身份补齐 `TelegramIdentityMetadata`（以调用方传入的非空字段与主线程发送者缓存合并，
+ * 传入缺名时保留缓存已有真实姓名，两者皆空时尽力通过 `getChat` 探测），并按需同步更新主线程发送者缓存。
  * @param id 目标身份 ID。
  * @param fallback 调用方传入的可选部分元数据。
  * @returns 完整的只读 `TelegramIdentityMetadata`。
@@ -178,21 +190,39 @@ export async function resolveIdentityMetadataForMiniApp(
   const usernameFromFallback: string = stripLeadingAtSigns(
     fallback?.username?.trim() ?? ""
   );
-  if (firstNameFromFallback.length > 0 || usernameFromFallback.length > 0) {
-    const resolved: Readonly<TelegramIdentityMetadata> = {
-      firstName: firstNameFromFallback,
-      lastName: lastNameFromFallback,
-      username: usernameFromFallback,
-    };
-    cacheIdentityMetadataInBot(id, resolved);
-    return resolved;
-  }
-
   const cachedUser: CachedUser = resolveIdTarget(id);
   const fromCached: TelegramIdentityMetadata =
     identityMetadataFromCachedUser(cachedUser);
-  if (fromCached.firstName.length > 0 || fromCached.username.length > 0) {
-    return fromCached;
+
+  const merged: Readonly<TelegramIdentityMetadata> = {
+    firstName:
+      firstNameFromFallback.length > 0
+        ? firstNameFromFallback
+        : fromCached.firstName,
+    lastName:
+      firstNameFromFallback.length > 0
+        ? lastNameFromFallback
+        : lastNameFromFallback.length > 0
+          ? lastNameFromFallback
+          : fromCached.lastName,
+    username:
+      usernameFromFallback.length > 0
+        ? usernameFromFallback
+        : fromCached.username,
+  };
+  if (
+    merged.firstName.length > 0 ||
+    merged.lastName.length > 0 ||
+    merged.username.length > 0
+  ) {
+    if (
+      firstNameFromFallback.length > 0 ||
+      lastNameFromFallback.length > 0 ||
+      usernameFromFallback.length > 0
+    ) {
+      cacheIdentityMetadataInBot(id, merged);
+    }
+    return merged;
   }
 
   const chatInfo: ChatFullInfo | undefined = await probeTelegramChatInfoSilent(id);

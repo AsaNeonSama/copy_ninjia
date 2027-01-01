@@ -2,8 +2,9 @@
  * Google Gemini 协议（generateContent、Interactions、Decisions）的响应用量适配器。
  */
 
+import { isNonNegativeSafeInteger } from "../../libs/inputValidation";
 import { isPlainRecord } from "../../libs/record";
-import { isTokenCount, reportAiCacheUsage, reportAiSearchUsage, warnAiUsageUnavailable } from "./core";
+import { reportAiCacheUsage, reportAiSearchUsage, warnAiUsageUnavailable } from "./core";
 import type { AiCacheCapability } from "../../types/aiCache";
 import type { GenerateContentResponseUsageMetadata, Interactions } from "@google/genai";
 
@@ -14,9 +15,9 @@ import type { GenerateContentResponseUsageMetadata, Interactions } from "@google
  * @returns 累加后的输入 token 总数；prompt 未提供且 toolUse 合法时返回 undefined，任一值非法时返回 NaN。
  */
 function geminiInputTokens(prompt: unknown, toolUse: unknown): number | undefined {
-  if (toolUse !== undefined && !isTokenCount(toolUse)) return Number.NaN;
+  if (toolUse !== undefined && !isNonNegativeSafeInteger(toolUse)) return Number.NaN;
   if (prompt === undefined) return undefined;
-  if (!isTokenCount(prompt)) return Number.NaN;
+  if (!isNonNegativeSafeInteger(prompt)) return Number.NaN;
   return prompt + (toolUse ?? 0);
 }
 
@@ -28,8 +29,8 @@ function geminiInputTokens(prompt: unknown, toolUse: unknown): number | undefine
  */
 function geminiOutputTokens(output: unknown, thoughts: unknown): number | undefined {
   if (output === undefined && thoughts === undefined) return undefined;
-  if (output !== undefined && !isTokenCount(output)) return Number.NaN;
-  if (thoughts !== undefined && !isTokenCount(thoughts)) return Number.NaN;
+  if (output !== undefined && !isNonNegativeSafeInteger(output)) return Number.NaN;
+  if (thoughts !== undefined && !isNonNegativeSafeInteger(thoughts)) return Number.NaN;
   return (output ?? 0) + (thoughts ?? 0);
 }
 

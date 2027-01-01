@@ -10,7 +10,7 @@
  * 权限只在开表单那一步查（见 ./qa/ingress.ts 的文件头注）。
  */
 
-import { chatQaEntries, qaFormSessions } from "../cache/main/qa";
+import { chatQaEntries, inFlightQaFormDeletions, qaFormSessions } from "../cache/main/qa";
 import type { AtmosphereTexts } from "../types/atmosphere";
 import { chatAtmosphere } from "../infra/atmosphere";
 
@@ -25,7 +25,7 @@ import {
   ChatQaCapacityError,
 } from "../infra/qaStore";
 import { forumTopicThreadId } from "../libs/forumTopic";
-import { assertTimeoutMs, settleWithinBudget } from "../libs/inflight";
+import { assertTimeoutMs, drainInFlightSetWithinBudget, trackInflight } from "../libs/inflight";
 import { logger } from "../infra/logger";
 import { runOutsideUpdateScope, throwIfUpdateAborted } from "../infra/updateContext";
 import { replyCommandNotice, sendCommandMessage } from "../infra/telegram";
@@ -89,9 +89,10 @@ function requiresQaPermission(ctx: CommandContext<Context>): Promise<CachedUser 
  */
 function discardQaForm(session: QaFormSession): void {
   runOutsideUpdateScope((): void => {
-    void deleteQaForm(session).catch((error: unknown): void => {
+    const deletion: Promise<void> = deleteQaForm(session).catch((error: unknown): void => {
       logger.error("Failed to delete the qa form:", { chatId: session.chatId }, error);
     });
+    void trackInflight(inFlightQaFormDeletions, deletion);
   });
 }
 
@@ -372,23 +373,22 @@ export function teardownQaInChat(chatId: number, reason: ChatTeardownReason): vo
 }
 
 /**
- * 停机在 Telegram 总闸关闭前收走全部未完成表单，并在预算内等删除请求结算。
+ * 停机在 Telegram 总闸关闭前收走全部未完成表单，并在预算内等所有表单删除请求（含先前已在途的删除任务）结算。
  *
- * 表单不挂固定延迟删除，TTL timer 不阻止进程退出。零预算不发起新请求；发送仍在途的
- * 表单由迟到的 onSent 回调接手删除。
+ * 表单不挂固定延迟删除，TTL timer 不阻止进程退出。无未完成表单且无在途删除时直接返回 `"flushed"`；
+ * 零预算不发起新请求并直接返回 `"timedOut"`；发送仍在途的表单由迟到的 `onSent` 回调接手删除。
  * @param timeoutMs 最大等待毫秒数。
  * @returns 排空完成或超时结果。
  */
 export async function drainQaForms(timeoutMs: number): Promise<FlushResult> {
   assertTimeoutMs(timeoutMs, "QA form drain timeout");
-  if (qaFormSessions.size === 0) return "flushed";
+  if (qaFormSessions.size === 0 && inFlightQaFormDeletions.size === 0) return "flushed";
   if (timeoutMs <= 0) return "timedOut";
-  const deletions: Promise<void>[] = [];
   for (const session of [...qaFormSessions.values()]) {
     closeQaFormSession(session);
-    deletions.push(deleteQaForm(session));
+    discardQaForm(session);
   }
-  return await settleWithinBudget(deletions, timeoutMs) ? "flushed" : "timedOut";
+  return drainInFlightSetWithinBudget(inFlightQaFormDeletions, timeoutMs);
 }
 
 registerChatTeardown("qa", teardownQaInChat);

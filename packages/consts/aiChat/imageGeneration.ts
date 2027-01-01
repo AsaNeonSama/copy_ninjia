@@ -41,3 +41,10 @@ export const IMAGE_GENERATION_ASPECT_RATIOS: readonly ImageGenerationAspectRatio
 
 /** 没有参考图或显式比例时使用的默认正方形比例。 */
 export const DEFAULT_IMAGE_GENERATION_ASPECT_RATIO: ImageGenerationAspectRatio = "1:1";
+
+/**
+ * 匹配生图宽高比输入文本 `<宽>[:/x×]<高>`（无 `g`/`y` 标志，无状态），
+ * 所属模块：`workers/aiChat/ai/utils/aspectRatio.ts`。
+ */
+export const IMAGE_ASPECT_RATIO_INPUT_PATTERN: Readonly<RegExp> =
+  /^(\d+(?:\.\d+)?)\s*(?::|\/|x|×)\s*(\d+(?:\.\d+)?)$/i;

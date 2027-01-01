@@ -135,6 +135,28 @@ describe("广告命中样本旁路", () => {
     expect(samples["-1001:11"]?.reason).toBe("引流加微信");
   });
 
+  test("无 messageId 的入群名称样本使用独立复合键且省略 messageId，不同成员互不覆盖", async () => {
+    await appendSample(sample({
+      senderId: 71,
+      detectedAt: "2026/07/28 11:44:01",
+      messages: [{ type: "join_name", text: "高价收U 加V xxx", quote: undefined, replyTo: undefined }],
+    }));
+    await appendSample(sample({
+      senderId: 72,
+      detectedAt: "2026/07/28 11:44:01",
+      messages: [{ type: "join_name", text: "兼职日结 私聊", quote: undefined, replyTo: undefined }],
+    }));
+
+    const samples = await readSamples();
+    expect(Object.keys(samples)).toEqual([
+      "-1001:join:71:2026/07/28 11:44:01",
+      "-1001:join:72:2026/07/28 11:44:01",
+    ]);
+    const firstMessages = samples["-1001:join:71:2026/07/28 11:44:01"]?.messages as Record<string, unknown>[];
+    expect(firstMessages).toEqual([{ type: "join_name", text: "高价收U 加V xxx" }]);
+    expect("messageId" in firstMessages[0]!).toBeFalse();
+  });
+
   test("被截断的旧文件按追加机制自愈，不阻塞新样本", async () => {
     mkdirSync(AD_SAMPLE_MEMORY_DIR, { recursive: true });
     await Bun.write(AD_SAMPLE_FILE_PATH, '{\n  "-1001:1": {\n    "reason": "旧的"\n  },\n  "-1001:2": {\n    "rea');

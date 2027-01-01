@@ -14,7 +14,7 @@ export interface GeneratedChatImage {
 }
 
 /** 生图载荷不可用的具体原因，只用于错误日志定位；上层都按无可用图片处理。 */
-export type GeneratedImageDecodeFailure =
+type GeneratedImageDecodeFailure =
   | Base64PayloadDecodeFailure
   | "byte signature matches neither PNG nor JPEG";
 

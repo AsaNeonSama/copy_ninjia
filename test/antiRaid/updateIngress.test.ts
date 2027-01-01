@@ -6,7 +6,7 @@
  * 入群守卫开关的投递边界见 joinGuardSwitch.test.ts。
  */
 
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { loggerStub } from "../helpers/loggerMock";
 import { botPermissions } from "../helpers/botPermissions";
 import type { Message } from "grammy/types";
@@ -37,6 +37,7 @@ mock.module("../../packages/antiRaid/workerBridge/controller", () => ({
 }));
 mock.module("../../packages/antiRaid/adCandidate", () => ({
   adDetectionSenderId: (message: Message): number | undefined => message.from?.id,
+  buildJoinAdCandidate: (): undefined => undefined,
   buildAdCandidate: ({ message, now, senderId }: AdDetectionMessageContext): AdCandidateMessage => {
     adPipelineOrder.push(`build:${senderId}:${message.message_id}`);
     return {
@@ -217,5 +218,123 @@ describe("广告候选被 Worker 拒收的边沿日志", () => {
       `build:${temporaryBypassId}:4`,
     ]);
     expect(attemptedCandidateIds()).toEqual([3, 4]);
+  });
+
+  test("广告检测与防刷屏双开时单条群消息仅读取一次合并身份 LRU 并正确透传豁免、频道马甲与冷缺失语义", () => {
+    const chatState: ChatState = getOrCreateChatState(CHAT_ID);
+    chatState.isFloodControlEnabled = true;
+
+    const normalUserId: number = 420;
+    const floodExemptWhitelistId: number = 421;
+    const nonFloodWhitelistId: number = 422;
+    const coldMissUserId: number = 423;
+    const otherHotUserId: number = 424;
+
+    identityPolicyCache.set(normalUserId, {
+      whitelist: null,
+      blocklist: null,
+      temporaryAdBypass: null,
+    });
+    identityPolicyCache.set(otherHotUserId, {
+      whitelist: null,
+      blocklist: null,
+      temporaryAdBypass: null,
+    });
+    identityPolicyCache.set(floodExemptWhitelistId, {
+      whitelist: {
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: { firstName: "Vip", lastName: "", username: "" },
+      },
+      blocklist: null,
+      temporaryAdBypass: null,
+    });
+    identityPolicyCache.set(nonFloodWhitelistId, {
+      whitelist: {
+        permissions: {
+          ...DEFAULT_WHITELIST_PERMISSIONS,
+          isCanBypassFloodControl: false,
+        },
+        meta: { firstName: "NoFloodExempt", lastName: "", username: "" },
+      },
+      blocklist: null,
+      temporaryAdBypass: null,
+    });
+
+    const getSpy: ReturnType<typeof spyOn> = spyOn(identityPolicyCache, "get");
+    try {
+      // 1. 普通已预热用户：单次 LRU 读取共享给广告检测与防刷屏，且刷新该条目的 LRU 热度。
+      getSpy.mockClear();
+      attemptedPosts.length = 0;
+      expect(ingest(10, CHAT_ID, normalUserId)).toBe(false);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(getSpy).toHaveBeenCalledWith(normalUserId);
+      expect(attemptedPosts.map((msg: AntiRaidWorkerMessage): string => msg.type)).toEqual([
+        "adCandidate",
+        "floodCandidate",
+      ]);
+
+      // 2. 拥有 isCanBypassFloodControl 的永久白名单用户：单次 LRU 读取同时短路广告与刷屏。
+      getSpy.mockClear();
+      attemptedPosts.length = 0;
+      expect(ingest(11, CHAT_ID, floodExemptWhitelistId)).toBe(false);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(attemptedPosts).toEqual([]);
+
+      // 3. 永久白名单但关闭 isCanBypassFloodControl：单次 LRU 读取短路广告，照常投递 floodCandidate。
+      getSpy.mockClear();
+      attemptedPosts.length = 0;
+      expect(ingest(12, CHAT_ID, nonFloodWhitelistId)).toBe(false);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(attemptedPosts.map((msg: AntiRaidWorkerMessage): string => msg.type)).toEqual([
+        "floodCandidate",
+      ]);
+
+      // 4. 冷缺失用户：单次 LRU 未命中同时复用给防刷屏，不产生二次查找，按非白名单投递两路候选。
+      getSpy.mockClear();
+      attemptedPosts.length = 0;
+      expect(ingest(13, CHAT_ID, coldMissUserId)).toBe(false);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+      expect(attemptedPosts.map((msg: AntiRaidWorkerMessage): string => msg.type)).toEqual([
+        "adCandidate",
+        "floodCandidate",
+      ]);
+
+      // 5. 超级管理员：零 LRU 读取，同时短路广告与防刷屏。
+      getSpy.mockClear();
+      attemptedPosts.length = 0;
+      expect(ingest(14, CHAT_ID, SUPER_ADMIN_USER_ID)).toBe(false);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(attemptedPosts).toEqual([]);
+
+      // 6. 频道马甲与匿名管理员：不投递 floodCandidate。
+      getSpy.mockClear();
+      attemptedPosts.length = 0;
+      expect(handleAntiRaidMessageIngress({
+        chat: { id: CHAT_ID, type: "supergroup", title: "群" },
+        message_id: 15,
+        date: 1,
+        from: { id: 136_817_688, is_bot: true, first_name: "Channel" },
+        sender_chat: { id: -500, type: "channel", title: "马甲频道" },
+        text: "频道发言",
+      } as Message, BOT_ID, chatState)).toBe(false);
+      expect(attemptedPosts.some(
+        (msg: AntiRaidWorkerMessage): boolean => msg.type === "floodCandidate"
+      )).toBeFalse();
+
+      attemptedPosts.length = 0;
+      expect(handleAntiRaidMessageIngress({
+        chat: { id: CHAT_ID, type: "supergroup", title: "群" },
+        message_id: 16,
+        date: 1,
+        from: { id: 108_796_8824, is_bot: true, first_name: "GroupAnonymousBot" },
+        sender_chat: { id: CHAT_ID, type: "supergroup", title: "群" },
+        text: "匿名管理员发言",
+      } as Message, BOT_ID, chatState)).toBe(false);
+      expect(attemptedPosts.some(
+        (msg: AntiRaidWorkerMessage): boolean => msg.type === "floodCandidate"
+      )).toBeFalse();
+    } finally {
+      getSpy.mockRestore();
+    }
   });
 });

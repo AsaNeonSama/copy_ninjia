@@ -3,7 +3,7 @@ import type { PhotoSize } from "grammy/types";
 import type { TelegramFileDownloadResult } from "./telegram";
 
 /** 指定 grammY RawApi 方法的 JSON payload。 */
-export type TelegramRawPayload<M extends keyof RawApi> = Parameters<RawApi[M]>[0];
+type TelegramRawPayload<M extends keyof RawApi> = Parameters<RawApi[M]>[0];
 
 /** Worker 允许通过主线程调用的 JSON Telegram Bot API 方法。 */
 export type TelegramWorkerJsonCall =
@@ -26,7 +26,7 @@ export type TelegramWorkerJsonCall =
   | { readonly method: "unbanChatMember"; readonly payload: TelegramRawPayload<"unbanChatMember"> };
 
 /** Worker 上传图片所需的可克隆载荷；主线程重新构造 grammY InputFile。 */
-export interface TelegramWorkerSendPhotoRequest {
+interface TelegramWorkerSendPhotoRequest {
   readonly operation: "sendPhoto";
   readonly chatId: number | string;
   readonly bytes: Uint8Array;
@@ -35,7 +35,7 @@ export interface TelegramWorkerSendPhotoRequest {
 }
 
 /** Worker 上传语音消息所需的可克隆载荷；主线程重新构造 grammY InputFile。 */
-export interface TelegramWorkerSendVoiceRequest {
+interface TelegramWorkerSendVoiceRequest {
   readonly operation: "sendVoice";
   readonly chatId: number | string;
   readonly bytes: Uint8Array;
@@ -44,7 +44,7 @@ export interface TelegramWorkerSendVoiceRequest {
 }
 
 /** 主线程代 Worker 完成 getFile + Telegram 文件下载的两段式请求。 */
-export interface TelegramWorkerDownloadFileRequest {
+interface TelegramWorkerDownloadFileRequest {
   readonly operation: "downloadFile";
   readonly fileId: string;
   readonly purpose: "vision" | "voice";
@@ -76,7 +76,7 @@ export interface TelegramWorkerTemporaryMessageSentResult {
 }
 
 /** 主线程发现目标当前拥有广告检测豁免，未向 Telegram 发出提示。 */
-export interface TelegramWorkerTemporaryMessageSuppressedResult {
+interface TelegramWorkerTemporaryMessageSuppressedResult {
   readonly suppressed: true;
 }
 
@@ -182,7 +182,7 @@ export type TelegramApi = Pick<Api,
 };
 
 /** 仅主线程提供的 Telegram 方法；不属于任何 Worker 的能力白名单。 */
-export type TelegramMainOnlyMethod =
+type TelegramMainOnlyMethod =
   | "copyMessage"
   | "deleteEphemeralMessage"
   | "editMessageText"

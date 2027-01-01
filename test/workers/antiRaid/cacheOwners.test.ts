@@ -35,7 +35,10 @@ import {
 } from
   "../../../packages/consts/antiRaid/lockdown";
 import type { AntiRaidWorkerEvent } from "../../../packages/types/antiRaid/events";
+import { atmosphereState as antiRaidAtmosphereState } from "../../../packages/cache/workers/antiRaid/atmosphere";
+import { workerAtmosphere } from "../../../packages/workers/antiRaid/atmosphere";
 import { ATMOSPHERE_TEXTS } from "../../../packages/consts/atmosphere";
+import { BOT_ATMOSPHERES, DEFAULT_BOT_ATMOSPHERE } from "../../../packages/consts/bot";
 
 const lockdownEvents: AntiRaidWorkerEvent[] = [];
 const permissionWrites: Record<string, boolean | undefined>[] = [];
@@ -49,7 +52,7 @@ const getChat = mock(async (): Promise<{ permissions?: Record<string, boolean | 
   permissions: { ...currentPermissions },
 }));
 const getChatAdministrators = mock(async (): Promise<{
-  user: { id: number };
+  user: { id: number; is_bot?: boolean };
   is_anonymous: boolean;
 }[]> => []);
 const setChatPermissions = mock(async (
@@ -163,10 +166,10 @@ describe("Anti-Raid cache owners", () => {
     expect(linkedChannels.has(ANTI_RAID_CHAT_CACHE_MAX + 1)).toBeTrue();
   });
 
-  test("管理员 owner 去重在途请求，并按用户合并拉取期间的最新增量", async () => {
-    let resolveFetch!: (value: Set<number>) => void;
+  test("管理员 owner 去重在途请求，并按用户合并拉取期间的最新三态角色增量", async () => {
+    let resolveFetch!: (value: { inviterExemptAdminIds: Set<number>; humanAdminIds: Set<number> }) => void;
     let createCalls: number = 0;
-    const create = (): Promise<Set<number>> => {
+    const create = (): Promise<{ inviterExemptAdminIds: Set<number>; humanAdminIds: Set<number> }> => {
       createCalls++;
       return new Promise((resolve) => { resolveFetch = resolve; });
     };
@@ -176,28 +179,36 @@ describe("Anti-Raid cache owners", () => {
     expect(second).toBe(first);
     expect(createCalls).toBe(1);
 
-    bufferAdminChangeDuringFetch(-1001, 42, true);
-    bufferAdminChangeDuringFetch(-1001, 42, false);
-    bufferAdminChangeDuringFetch(-1001, 43, true);
-    expect([...takePendingAdminChanges(-1001)!]).toEqual([[42, false], [43, true]]);
+    bufferAdminChangeDuringFetch(-1001, 42, "inviterExemptAdmin");
+    bufferAdminChangeDuringFetch(-1001, 42, "anonymousHumanAdmin");
+    bufferAdminChangeDuringFetch(-1001, 43, "inviterExemptAdmin");
+    bufferAdminChangeDuringFetch(-1001, 44, "none");
+    expect([...takePendingAdminChanges(-1001)!]).toEqual([
+      [42, "anonymousHumanAdmin"],
+      [43, "inviterExemptAdmin"],
+      [44, "none"],
+    ]);
     expect(pendingAdminChangesDuringFetch.has(-1001)).toBeFalse();
 
-    resolveFetch(new Set([1]));
-    expect(await first).toEqual(new Set([1]));
+    const resolvedRoles = { inviterExemptAdminIds: new Set([1]), humanAdminIds: new Set([1]) };
+    resolveFetch(resolvedRoles);
+    expect(await first).toEqual(resolvedRoles);
     expect(adminFetches.has(-1001)).toBeFalse();
 
-    bufferAdminChangeDuringFetch(-1001, 99, true);
+    bufferAdminChangeDuringFetch(-1001, 99, "inviterExemptAdmin");
     expect(pendingAdminChangesDuringFetch.has(-1001)).toBeFalse();
   });
 
-  test("全量管理员快照只缓存身份可归因的非匿名管理员", async () => {
+  test("全量管理员快照区分非匿名邀请/审批集合与全部真人管理员本人保护集合", async () => {
     getChatAdministrators.mockResolvedValueOnce([
-      { user: { id: 41 }, is_anonymous: false },
-      { user: { id: 42 }, is_anonymous: true },
+      { user: { id: 41, is_bot: false }, is_anonymous: false },
+      { user: { id: 42, is_bot: false }, is_anonymous: true },
+      { user: { id: 43, is_bot: true }, is_anonymous: false },
     ]);
 
     await expect(adminCache.fetchAdminIds(-1002)).resolves.toEqual(new Set([41]));
-    expect(chatAdmins.get(-1002)?.adminIds).toEqual(new Set([41]));
+    expect(chatAdmins.get(-1002)?.inviterExemptAdminIds).toEqual(new Set([41]));
+    expect(chatAdmins.get(-1002)?.humanAdminIds).toEqual(new Set([41, 42]));
   });
 
   test("拉取在途期间到达的增量重放在快照之上，不被迟到的 resolve 覆盖", async () => {
@@ -207,13 +218,15 @@ describe("Anti-Raid cache owners", () => {
     );
 
     const fetching = adminCache.fetchAdminIds(-1003);
-    // 快照还在路上时 chat_member 已经权威地告知：42 升管理员、41 被撤。
-    adminCache.applyAdminChange(-1003, 42, true);
-    adminCache.applyAdminChange(-1003, 41, false);
+    // 快照还在路上时 chat_member 已经权威地告知：42 升非匿名管理员、43 切匿名管理员、41 被撤。
+    adminCache.applyAdminChange(-1003, 42, "inviterExemptAdmin");
+    adminCache.applyAdminChange(-1003, 43, "anonymousHumanAdmin");
+    adminCache.applyAdminChange(-1003, 41, "none");
     resolveAdmins([{ user: { id: 41 }, is_anonymous: false }]);
 
     await expect(fetching).resolves.toEqual(new Set([42]));
-    expect(chatAdmins.get(-1003)?.adminIds).toEqual(new Set([42]));
+    expect(chatAdmins.get(-1003)?.inviterExemptAdminIds).toEqual(new Set([42]));
+    expect(chatAdmins.get(-1003)?.humanAdminIds).toEqual(new Set([42, 43]));
     expect(pendingAdminChangesDuringFetch.has(-1003)).toBeFalse();
   });
 
@@ -223,7 +236,7 @@ describe("Anti-Raid cache owners", () => {
     });
 
     const failing = adminCache.fetchAdminIds(-1004);
-    adminCache.applyAdminChange(-1004, 42, true);
+    adminCache.applyAdminChange(-1004, 42, "inviterExemptAdmin");
 
     await expect(failing).rejects.toThrow("getChatAdministrators failed");
     expect(pendingAdminChangesDuringFetch.has(-1004)).toBeFalse();
@@ -239,7 +252,7 @@ describe("Anti-Raid cache owners", () => {
     );
     const stale = adminCache.fetchAdminIds(-1010);
     // 陈旧拉取期间到达的降权：reset 会把它一起丢掉。
-    adminCache.applyAdminChange(-1010, 42, false);
+    adminCache.applyAdminChange(-1010, 42, "none");
 
     resetAdminCache();
 
@@ -248,7 +261,7 @@ describe("Anti-Raid cache owners", () => {
       () => new Promise((resolve) => { resolveFresh = resolve; })
     );
     const fresh = adminCache.fetchAdminIds(-1010);
-    const freshSlot: Promise<Set<number>> | undefined = adminFetches.get(-1010);
+    const freshSlot = adminFetches.get(-1010);
     expect(freshSlot).toBeDefined();
 
     // 陈旧拉取此刻才 settle：不删新槽位，也不把 reset 前的快照写回刚清空的表。
@@ -259,7 +272,8 @@ describe("Anti-Raid cache owners", () => {
 
     resolveFresh([{ user: { id: 7 }, is_anonymous: false }]);
     await expect(fresh).resolves.toEqual(new Set([7]));
-    expect(chatAdmins.get(-1010)?.adminIds).toEqual(new Set([7]));
+    expect(chatAdmins.get(-1010)?.inviterExemptAdminIds).toEqual(new Set([7]));
+    expect(chatAdmins.get(-1010)?.humanAdminIds).toEqual(new Set([7]));
     expect(adminFetches.has(-1010)).toBeFalse();
   });
 
@@ -273,32 +287,37 @@ describe("Anti-Raid cache owners", () => {
       .mockImplementationOnce(() => new Promise((resolve) => { resolveOther = resolve; }));
     const stale = adminCache.fetchAdminIds(-1011);
     const otherInFlight = adminCache.fetchAdminIds(-1013);
-    adminCache.applyAdminChange(-1011, 41, false);
-    adminCache.applyAdminChange(-1013, 88, true);
+    adminCache.applyAdminChange(-1011, 41, "none");
+    adminCache.applyAdminChange(-1013, 88, "inviterExemptAdmin");
 
     clearChatAdminCache(-1011);
 
     expect(chatAdmins.has(-1011)).toBeFalse();
     expect(adminFetches.has(-1011)).toBeFalse();
     expect(pendingAdminChangesDuringFetch.has(-1011)).toBeFalse();
-    expect(chatAdmins.get(-1012)?.adminIds).toEqual(new Set([99]));
+    expect(chatAdmins.get(-1012)?.inviterExemptAdminIds).toEqual(new Set([99]));
 
     resolveStale([{ user: { id: 41 }, is_anonymous: false }]);
     resolveOther([{ user: { id: 77 }, is_anonymous: false }]);
     await expect(stale).resolves.toEqual(new Set([41]));
     await expect(otherInFlight).resolves.toEqual(new Set([77, 88]));
     expect(chatAdmins.has(-1011)).toBeFalse();
-    expect(chatAdmins.get(-1013)?.adminIds).toEqual(new Set([77, 88]));
+    expect(chatAdmins.get(-1013)?.inviterExemptAdminIds).toEqual(new Set([77, 88]));
+    expect(chatAdmins.get(-1013)?.humanAdminIds).toEqual(new Set([77, 88]));
   });
 
   test("增量只原地改已有快照；没拉取过的群不建条目也不留增量", () => {
     cacheAdminIds(-1005, new Set([41]), Date.now());
 
-    adminCache.applyAdminChange(-1005, 42, true);
-    adminCache.applyAdminChange(-1005, 41, false);
-    expect(chatAdmins.get(-1005)?.adminIds).toEqual(new Set([42]));
+    adminCache.applyAdminChange(-1005, 42, "inviterExemptAdmin");
+    adminCache.applyAdminChange(-1005, 41, "anonymousHumanAdmin");
+    expect(chatAdmins.get(-1005)?.inviterExemptAdminIds).toEqual(new Set([42]));
+    expect(chatAdmins.get(-1005)?.humanAdminIds).toEqual(new Set([41, 42]));
 
-    adminCache.applyAdminChange(-1006, 42, true);
+    adminCache.applyAdminChange(-1005, 41, "none");
+    expect(chatAdmins.get(-1005)?.humanAdminIds).toEqual(new Set([42]));
+
+    adminCache.applyAdminChange(-1006, 42, "inviterExemptAdmin");
     expect(chatAdmins.has(-1006)).toBeFalse();
     expect(pendingAdminChangesDuringFetch.has(-1006)).toBeFalse();
   });
@@ -878,5 +897,19 @@ describe("Lockdown write-ahead runtime", () => {
     expect(lockdownEvents.some((event) =>
       event.type === "unlock" && event.chatId === chatId
     )).toBeFalse();
+  });
+
+  test("Anti-Raid 通知风格经共享 libs/atmosphere 解析辅助读取本线程 atmosphereState 并在缺省时回退默认风格", () => {
+    const previous = antiRaidAtmosphereState.current;
+    try {
+      antiRaidAtmosphereState.current = null;
+      expect(workerAtmosphere()).toBe(ATMOSPHERE_TEXTS[BOT_ATMOSPHERES[DEFAULT_BOT_ATMOSPHERE]]);
+      antiRaidAtmosphereState.current = "plain";
+      expect(workerAtmosphere()).toBe(ATMOSPHERE_TEXTS.plain);
+      antiRaidAtmosphereState.current = "teasing";
+      expect(workerAtmosphere()).toBe(ATMOSPHERE_TEXTS.teasing);
+    } finally {
+      antiRaidAtmosphereState.current = previous;
+    }
   });
 });

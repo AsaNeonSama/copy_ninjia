@@ -141,29 +141,40 @@ async function readIdentityPolicyChunk(
   verdicts?: IdentityPolicyVerdictSets
 ): Promise<void> {
   const reply: IdentityPolicyRawReadResult = await diskIO.readIdentityPolicies(ids);
-  const requested: Set<number> = new Set(ids);
-  const whitelistRows: Map<number, string> = rawIdentityPolicyRows(
-    reply.whitelist,
-    requested,
-    "whitelist"
-  );
-  const blocklistRows: Map<number, string> = rawIdentityPolicyRows(
-    reply.blocklist,
-    requested,
-    "blocklist"
-  );
-  const temporaryAdBypassRows: ReadonlyMap<number, Readonly<TemporaryAdBypassActivity>> =
-    storedTemporaryAdBypassActivities(reply.temporaryAdBypass, requested);
+  let whitelistRows: Map<number, string> | undefined;
+  let blocklistRows: Map<number, string> | undefined;
+  let temporaryAdBypassRows:
+    | ReadonlyMap<number, Readonly<TemporaryAdBypassActivity>>
+    | undefined;
+  if (
+    reply.whitelist.length > 0 ||
+    reply.blocklist.length > 0 ||
+    reply.temporaryAdBypass.length > 0
+  ) {
+    const requested: Set<number> = new Set(ids);
+    if (reply.whitelist.length > 0) {
+      whitelistRows = rawIdentityPolicyRows(reply.whitelist, requested, "whitelist");
+    }
+    if (reply.blocklist.length > 0) {
+      blocklistRows = rawIdentityPolicyRows(reply.blocklist, requested, "blocklist");
+    }
+    if (reply.temporaryAdBypass.length > 0) {
+      temporaryAdBypassRows = storedTemporaryAdBypassActivities(
+        reply.temporaryAdBypass,
+        requested
+      );
+    }
+  }
   for (const id of ids) {
     const whitelistText: string | null = currentIdentityPolicyText(
       "whitelist",
       id,
-      whitelistRows.get(id)
+      whitelistRows?.get(id)
     );
     const blocklistText: string | null = currentIdentityPolicyText(
       "blocklist",
       id,
-      blocklistRows.get(id)
+      blocklistRows?.get(id)
     );
     if (whitelistText !== null && blocklistText !== null) {
       throw new Error(`Identity ${id} exists in both whitelist and blocklist views.`);
@@ -366,22 +377,22 @@ export async function readIdentityPolicyEntries(
       index + IDENTITY_PREFETCH_CHUNK_MAX_ENTRIES
     );
     const reply: IdentityPolicyRawReadResult = await diskIO.readIdentityPolicies(chunk);
-    const requested: Set<number> = new Set(chunk);
-    const whitelistRows: Map<number, string> = rawIdentityPolicyRows(
-      reply.whitelist,
-      requested,
-      "whitelist"
-    );
-    const blocklistRows: Map<number, string> = rawIdentityPolicyRows(
-      reply.blocklist,
-      requested,
-      "blocklist"
-    );
+    let whitelistRows: Map<number, string> | undefined;
+    let blocklistRows: Map<number, string> | undefined;
+    if (reply.whitelist.length > 0 || reply.blocklist.length > 0) {
+      const requested: Set<number> = new Set(chunk);
+      if (reply.whitelist.length > 0) {
+        whitelistRows = rawIdentityPolicyRows(reply.whitelist, requested, "whitelist");
+      }
+      if (reply.blocklist.length > 0) {
+        blocklistRows = rawIdentityPolicyRows(reply.blocklist, requested, "blocklist");
+      }
+    }
     for (const id of chunk) {
       const whitelistText: string | null = currentIdentityPolicyText(
         "whitelist",
         id,
-        whitelistRows.get(id)
+        whitelistRows?.get(id)
       );
       if (whitelistText !== null) {
         whitelist.set(
@@ -392,7 +403,7 @@ export async function readIdentityPolicyEntries(
       const blocklistText: string | null = currentIdentityPolicyText(
         "blocklist",
         id,
-        blocklistRows.get(id)
+        blocklistRows?.get(id)
       );
       if (blocklistText !== null) {
         blocklist.set(

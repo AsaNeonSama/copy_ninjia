@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { acceptForwardedLogBatch as acceptForwardedLogBatchViaLogger } from "../../packages/infra/logger";
 import {
   acceptForwardedLogBatch,
   enqueueForwardedLogDropSummary,
@@ -296,6 +297,36 @@ describe("Worker 侧日志转发通道", () => {
     } finally {
       await worker.terminate();
       URL.revokeObjectURL(workerUrl);
+    }
+  });
+
+  test("packages/infra/logger.ts 的 acceptForwardedLogBatch 经 self.postMessage 续发下一批并拒绝非协议消息", () => {
+    const posted: ForwardedLogBatch[] = [];
+    const globalRecord: Record<string, unknown> = globalThis as unknown as Record<string, unknown>;
+    const hadSelf: boolean = Object.hasOwn(globalRecord, "self");
+    const previousSelf: unknown = globalRecord.self;
+    globalRecord.self = {
+      postMessage: (batch: ForwardedLogBatch): void => {
+        posted.push(batch);
+      },
+    };
+    try {
+      const { sink, batches } = createSink();
+      forwardWorkerLog(logMessage("batch-1"), sink);
+      forwardWorkerLog(logMessage("batch-2"), sink);
+      expect(batches).toHaveLength(1);
+      expect(posted).toHaveLength(0);
+
+      expect(acceptForwardedLogBatchViaLogger({ type: "not-log-ack" })).toBeFalse();
+      expect(acceptForwardedLogBatchViaLogger({ __logBatchAccepted: batches[0]!.__logBatch.batchId })).toBeTrue();
+      expect(posted).toHaveLength(1);
+      expect(firstArg(posted[0]!)).toBe("batch-2");
+    } finally {
+      if (hadSelf) {
+        globalRecord.self = previousSelf;
+      } else {
+        delete globalRecord.self;
+      }
     }
   });
 });

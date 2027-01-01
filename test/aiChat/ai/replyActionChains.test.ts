@@ -129,16 +129,16 @@ test("发送等待期间立即回接纳结果，真实发送结果只交给自�
   const ctx = context();
   const toolset = await createReplyToolset(ctx);
   try {
-    const receipt = JSON.parse(toolset.execute("send_message", JSON.stringify({ text: "稍后到达", reply_to_trigger: true })));
+    const receipt = JSON.parse(toolset.executeOutcome("send_message", JSON.stringify({ text: "稍后到达", reply_to_trigger: true })).serialized);
     expect(receipt).toEqual({ success: true, queued: true, actions_used: 1 });
     expect(receipt.message_id).toBeUndefined();
     await waitUntil((): boolean => sendMessage.mock.calls.length === 1);
     expect(ctx.onMessageSent).not.toHaveBeenCalled();
     expect(toolset.actionsCompleted()).toBe(0);
-    const second = JSON.parse(toolset.execute("add_reaction", '{"emoji":"👍"}'));
+    const second = JSON.parse(toolset.executeOutcome("add_reaction", '{"emoji":"👍"}').serialized);
     expect(second.queued).toBe(true);
     expect(reaction).not.toHaveBeenCalled();
-    expect(JSON.parse(toolset.execute("send_message", '{"text":"稍后到达"}')).skipped).toBe("duplicate");
+    expect(JSON.parse(toolset.executeOutcome("send_message", '{"text":"稍后到达"}').serialized).skipped).toBe("duplicate");
     pending.resolve({ messageId: 201, repliedToMessageId: 50 });
     await toolset.settle();
     expect(ctx.onMessageSent).toHaveBeenCalledWith("稍后到达", 201, 50);
@@ -189,8 +189,8 @@ test("单条发送链抛错后其它链仍执行，失败不会记成真实成�
   sendMessage.mockImplementationOnce(async (): Promise<never> => { throw new Error("send failed"); });
   const ctx = context();
   const toolset = await createReplyToolset(ctx);
-  toolset.execute("send_message", '{"text":"失败消息"}');
-  toolset.execute("send_message", '{"text":"成功消息"}');
+  toolset.executeOutcome("send_message", '{"text":"失败消息"}');
+  toolset.executeOutcome("send_message", '{"text":"成功消息"}');
   await toolset.settle();
   expect(ctx.onMessageSent).toHaveBeenCalledTimes(1);
   expect(ctx.onMessageSent).toHaveBeenCalledWith("成功消息", 101, undefined);
@@ -204,13 +204,13 @@ test("view 在模拟输入与发送挂起时返回真实清单，发送贴纸先
   const ctx = context();
   const toolset = await createReplyToolset(ctx);
   try {
-    toolset.execute("send_message", '{"text":"先说一句"}');
-    const viewed = JSON.parse(toolset.execute("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}'));
+    toolset.executeOutcome("send_message", '{"text":"先说一句"}');
+    const viewed = JSON.parse(toolset.executeOutcome("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}').serialized);
     expect(viewed.stickers).toContain("1. 👋 猫咪挥手");
     expect(viewed.intent).toBe("打招呼");
     expect(viewed.queued).toBeUndefined();
-    expect(JSON.parse(toolset.execute("send_sticker", '{"pack_index":1,"sticker_index":1}')).queued).toBe(true);
-    expect(JSON.parse(toolset.execute("send_sticker", '{"pack_index":1,"sticker_index":1}')).error).toContain("Sticker limit reached");
+    expect(JSON.parse(toolset.executeOutcome("send_sticker", '{"pack_index":1,"sticker_index":1}').serialized).queued).toBe(true);
+    expect(JSON.parse(toolset.executeOutcome("send_sticker", '{"pack_index":1,"sticker_index":1}').serialized).error).toContain("Sticker limit reached");
     expect(sendSticker).not.toHaveBeenCalled();
     paused.resolve();
     await toolset.settle();
@@ -228,18 +228,18 @@ test("媒体生成挂起时模型继续调用，长图注预算在接纳时预�
   const toolset = await createReplyToolset(context());
   try {
     const caption: string = "长".repeat(TELEGRAM_CAPTION_MAX_CHARS + 1);
-    const receipt = JSON.parse(toolset.execute("generate_image", JSON.stringify({ prompt: "画一只猫", caption })));
+    const receipt = JSON.parse(toolset.executeOutcome("generate_image", JSON.stringify({ prompt: "画一只猫", caption })).serialized);
     expect(receipt.actions_used).toBe(2);
     expect(receipt.queued).toBe(true);
-    expect(JSON.parse(toolset.execute("send_message", JSON.stringify({ text: caption }))).skipped).toBe("duplicate");
+    expect(JSON.parse(toolset.executeOutcome("send_message", JSON.stringify({ text: caption })).serialized).skipped).toBe("duplicate");
     // 语音在工具调用内合成（回执带真实结果），不受前面挂起的生图阻塞；发送仍按调用顺序排在图后面。
-    expect(JSON.parse(toolset.execute("send_voice", '{"text":"バカ"}')).queued).toBe(true);
+    expect(JSON.parse(toolset.executeOutcome("send_voice", '{"text":"バカ"}').serialized).queued).toBe(true);
     expect(synthesizeSpeech).toHaveBeenCalledTimes(1);
     expect(sendVoice).not.toHaveBeenCalled();
     expect(sendPhoto).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
-    expect(JSON.parse(toolset.execute("generate_image", '{"prompt":"another"}')).error).toContain("Image limit reached");
-    expect(JSON.parse(toolset.execute("send_voice", '{"text":"ざぁこ"}')).error).toContain("Voice limit reached");
+    expect(JSON.parse(toolset.executeOutcome("generate_image", '{"prompt":"another"}').serialized).error).toContain("Image limit reached");
+    expect(JSON.parse(toolset.executeOutcome("send_voice", '{"text":"ざぁこ"}').serialized).error).toContain("Voice limit reached");
     image.resolve({ bytes: new Uint8Array([1]), mimeType: "image/png" });
     await toolset.settle();
     expect(sendVoice).toHaveBeenCalledTimes(1);
@@ -259,7 +259,7 @@ test("连续调用在发送挂起时也严格遵守单轮动作硬顶", async ()
   const toolset = await createReplyToolset(context());
   try {
     const results: string[] = [];
-    for (let i: number = 0; i < 100; i++) results.push(toolset.execute("send_message", JSON.stringify({ text: `第${i}条` })));
+    for (let i: number = 0; i < 100; i++) results.push(toolset.executeOutcome("send_message", JSON.stringify({ text: `第${i}条` })).serialized);
     expect(results.filter((result: string): boolean => JSON.parse(result).queued === true)).toHaveLength(HARD_MAX_ACTIONS_PER_REPLY);
     expect(toolset.actionsUsed()).toBe(HARD_MAX_ACTIONS_PER_REPLY);
     expect(toolset.actionsCompleted()).toBe(0);
@@ -278,9 +278,9 @@ test("错字补发先预占额度并判重，只在原消息真实发送完成�
   const toolset = await createReplyToolset(ctx);
   const random = spyOn(Math, "random").mockReturnValue(0);
   try {
-    const accepted = JSON.parse(toolset.execute("send_message", '{"text":"天气","typo_original_char":"气","typo_replacement_char":"汽"}'));
+    const accepted = JSON.parse(toolset.executeOutcome("send_message", '{"text":"天气","typo_original_char":"气","typo_replacement_char":"汽"}').serialized);
     expect(accepted.actions_used).toBe(2);
-    expect(JSON.parse(toolset.execute("send_message", '{"text":"气"}')).skipped).toBe("duplicate");
+    expect(JSON.parse(toolset.executeOutcome("send_message", '{"text":"气"}').serialized).skipped).toBe("duplicate");
     await waitUntil((): boolean => sendMessage.mock.calls.length === 1);
     expect(sendMessage.mock.calls[0]![0]).toMatchObject({ text: "天汽" });
     expect(ctx.onMessageSent).not.toHaveBeenCalled();
@@ -301,7 +301,7 @@ test("已接纳链取消后不发送，settle 等链收尾并把本轮状态收�
   const controller = new AbortController();
   const ctx = context(controller);
   const toolset = await createReplyToolset(ctx);
-  toolset.execute("send_message", '{"text":"取消消息"}');
+  toolset.executeOutcome("send_message", '{"text":"取消消息"}');
   let settled: boolean = false;
   const draining: Promise<void> = toolset.settle().then((): void => { settled = true; });
   await waitUntil((): boolean => sleep.mock.calls.length === 1);
@@ -327,10 +327,10 @@ test("429 由原出站队列重试，view 不等冷却，完成时仅回调一�
   });
   const ctx = context();
   const toolset = await createReplyToolset(ctx);
-  toolset.execute("send_message", '{"text":"等待出站退避"}');
+  toolset.executeOutcome("send_message", '{"text":"等待出站退避"}');
   await waitUntil((): boolean => telegramOutboundStats().messageRetryPending === 1);
   expect(ctx.onMessageSent).not.toHaveBeenCalled();
-  expect(JSON.parse(toolset.execute("view_sticker_pack", '{"pack_index":1,"intent":"挥手"}')).stickers).toContain("猫咪挥手");
+  expect(JSON.parse(toolset.executeOutcome("view_sticker_pack", '{"pack_index":1,"intent":"挥手"}').serialized).stickers).toContain("猫咪挥手");
   await toolset.settle();
   expect(attempts).toBe(2);
   expect(sendMessage).toHaveBeenCalledTimes(1);
@@ -354,7 +354,7 @@ test("取消已经进入 429 队列的发送链会摘掉重试项，且不会回
   });
   const toolset = await createReplyToolset(ctx);
   try {
-    expect(JSON.parse(toolset.execute("send_message", '{"text":"等待取消"}')).queued).toBe(true);
+    expect(JSON.parse(toolset.executeOutcome("send_message", '{"text":"等待取消"}').serialized).queued).toBe(true);
     await waitUntil((): boolean => telegramOutboundStats().messageRetryPending === 1);
     controller.abort();
     await toolset.settle();
@@ -394,10 +394,10 @@ test("聊天状态按工具调用顺序串行：前一条消息模拟输入期�
   }));
   const toolset = await createReplyToolset(context());
   try {
-    toolset.execute("send_message", '{"text":"先说一句"}');
-    toolset.execute("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}');
-    toolset.execute("send_sticker", '{"pack_index":1,"sticker_index":1}');
-    expect(JSON.parse(toolset.execute("send_voice", '{"text":"バカ"}')).success).toBe(true);
+    toolset.executeOutcome("send_message", '{"text":"先说一句"}');
+    toolset.executeOutcome("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}');
+    toolset.executeOutcome("send_sticker", '{"pack_index":1,"sticker_index":1}');
+    expect(JSON.parse(toolset.executeOutcome("send_voice", '{"text":"バカ"}').serialized).success).toBe(true);
     await Bun.sleep(0);
     // 语音已在后台合成完，但链上还停在第一条消息的输入里：状态只有 typing。
     expect(events).toEqual(["typing"]);
@@ -436,14 +436,14 @@ test("语音回执当场交回；前台窗口到点时链收回录音继续后�
     return realSetTimeout((): void => {}, delay);
   }) as typeof setTimeout);
   try {
-    const receipt = JSON.parse(toolset.execute("send_voice", '{"text":"バカ"}'));
+    const receipt = JSON.parse(toolset.executeOutcome("send_voice", '{"text":"バカ"}').serialized);
     expect(receipt).toMatchObject({ success: true, queued: true, actions_used: 1 });
     expect(receipt.synthesis).toBeUndefined();
     expect(toolset.actionsUsed()).toBe(1);
     await waitUntil((): boolean => events.includes("record_voice") && closeWindow !== null);
     closeWindow!();
 
-    toolset.execute("send_message", '{"text":"继续说"}');
+    toolset.executeOutcome("send_message", '{"text":"继续说"}');
     await waitUntil((): boolean => events.includes("message sent"));
     expect(sendVoice).not.toHaveBeenCalled();
     expect(events.filter((event: string): boolean => event !== "idle")).toEqual(["record_voice", "typing", "message sent"]);
@@ -506,7 +506,7 @@ test("直接轮：还没接纳过动作的请求亮「正在输入」；send_mes
     expect(events).toEqual([]);
     toolset.beforeModelRequest();
     expect(events).toEqual(["typing"]);
-    const result = JSON.parse(toolset.execute("send_message", JSON.stringify({ text: "直接发", reply_to_trigger: true })));
+    const result = JSON.parse(toolset.executeOutcome("send_message", JSON.stringify({ text: "直接发", reply_to_trigger: true })).serialized);
     expect(result).toEqual({ success: true, queued: true, actions_used: 1 });
     // 第一条沿用请求期间亮着的「正在输入」直接发出，不做拟人停顿；回执不等它落地。
     await waitUntil((): boolean => sendMessage.mock.calls.length === 1);
@@ -577,10 +577,10 @@ test("直接轮：看过贴纸包后的那次模型请求亮「正在选择贴�
   });
   const toolset = await createReplyToolset({ ...context(), direct: true });
   toolset.beforeModelRequest();
-  toolset.execute("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}');
+  toolset.executeOutcome("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}');
   // 模型带着贴纸清单被再请求一次：这次是在挑贴纸。
   toolset.beforeModelRequest();
-  expect(JSON.parse(toolset.execute("send_sticker", '{"pack_index":1,"sticker_index":1}')))
+  expect(JSON.parse(toolset.executeOutcome("send_sticker", '{"pack_index":1,"sticker_index":1}').serialized))
     .toEqual({ success: true, queued: true, actions_used: 1 });
   toolset.beforeModelRequest();
   await toolset.settle();
@@ -599,8 +599,8 @@ test("直接轮：串行链还在发上一条时，挑贴纸请求的「正在�
   const toolset = await createReplyToolset({ ...context(), direct: true });
   try {
     toolset.beforeModelRequest();
-    toolset.execute("send_message", '{"text":"先说一句"}');
-    toolset.execute("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}');
+    toolset.executeOutcome("send_message", '{"text":"先说一句"}');
+    toolset.executeOutcome("view_sticker_pack", '{"pack_index":1,"intent":"打招呼"}');
     await waitUntil((): boolean => events.includes("message sent"));
     toolset.beforeModelRequest();
     expect(events).toEqual(["typing", "typing", "idle", "message sent"]);
@@ -625,7 +625,7 @@ test("直接轮：语音当场回接纳回执，等合成期间链上亮「正�
   const toolset = await createReplyToolset({ ...context(), direct: true });
   try {
     toolset.beforeModelRequest();
-    const result = JSON.parse(toolset.execute("send_voice", '{"text":"バカ"}'));
+    const result = JSON.parse(toolset.executeOutcome("send_voice", '{"text":"バカ"}').serialized);
     expect(result).toMatchObject({ success: true, queued: true, actions_used: 1 });
     expect(typeof result.voice_remaining_today).toBe("number");
     await waitUntil((): boolean => events.includes("record_voice"));
@@ -652,7 +652,7 @@ test("模型阶段结束：直接轮只收回没被动作接走的请求挡位�
   sendMessage.mockImplementation(async (): Promise<TelegramSendResult> => ({ messageId: 201, repliedToMessageId: undefined }));
   const directWithAction = await createReplyToolset({ ...context(), direct: true });
   directWithAction.beforeModelRequest();
-  directWithAction.execute("send_message", '{"text":"发出去了"}');
+  directWithAction.executeOutcome("send_message", '{"text":"发出去了"}');
   directWithAction.beforeModelRequest();
   directWithAction.afterModel();
   await directWithAction.settle();
@@ -670,7 +670,7 @@ test("模型阶段结束：直接轮只收回没被动作接走的请求挡位�
 test("直接轮：发送抛错时模型已拿到接纳回执，链上的失败不计完成动作", async () => {
   sendMessage.mockImplementationOnce(async (): Promise<never> => { throw new Error("send failed"); });
   const toolset = await createReplyToolset({ ...context(), direct: true });
-  const result = JSON.parse(toolset.execute("send_message", '{"text":"会失败"}'));
+  const result = JSON.parse(toolset.executeOutcome("send_message", '{"text":"会失败"}').serialized);
   expect(result).toEqual({ success: true, queued: true, actions_used: 1 });
   await toolset.settle();
   expect(toolset.actionsUsed()).toBe(1);
@@ -687,8 +687,8 @@ test("直接轮：一次响应交回的多个动作逐个发出，第一个直�
   });
   const toolset = await createReplyToolset({ ...context(), direct: true });
   toolset.beforeModelRequest();
-  toolset.execute("send_message", '{"text":"第一句"}');
-  toolset.execute("send_message", '{"text":"第二句"}');
+  toolset.executeOutcome("send_message", '{"text":"第一句"}');
+  toolset.executeOutcome("send_message", '{"text":"第二句"}');
   await toolset.settle();
   expect(events).toEqual([
     "typing",
@@ -697,7 +697,7 @@ test("直接轮：一次响应交回的多个动作逐个发出，第一个直�
   ]);
   events.length = 0;
   toolset.beforeModelRequest();
-  toolset.execute("send_message", '{"text":"第三句"}');
+  toolset.executeOutcome("send_message", '{"text":"第三句"}');
   await toolset.settle();
   expect(events).toEqual(["typing", "pause yes", "idle", "sent 第三句", "idle"]);
 });
@@ -717,7 +717,7 @@ test("直接轮：「正在输入」请求交回的第一个动作是生图时�
   const toolset = await createReplyToolset({ ...context(), direct: true });
   toolset.beforeModelRequest();
   const caption: string = "长".repeat(TELEGRAM_CAPTION_MAX_CHARS + 1);
-  const result = JSON.parse(toolset.execute("generate_image", JSON.stringify({ prompt: "画一只猫", caption })));
+  const result = JSON.parse(toolset.executeOutcome("generate_image", JSON.stringify({ prompt: "画一只猫", caption })).serialized);
   expect(result).toMatchObject({ success: true, queued: true, actions_used: 2, caption_delivery: "separate_message" });
   await toolset.settle();
   expect(events.slice(events.indexOf("photo sent"))).toEqual([

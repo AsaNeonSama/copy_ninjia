@@ -8,16 +8,18 @@ import {
 import {
   computeAxisScrollbarThumbMetrics,
   computeScrollbarPointerScrollOffset,
-  engageScrollbarDragCapture,
-  releaseScrollbarDragCapture,
-  resolveScrollbarDragGrab,
 } from "../libs/customScrollbar";
 import type {
   AxisScrollbarThumbMetrics,
+  CustomScrollbarAxis,
   CustomScrollbarThumbNode,
   CustomScrollbarTrackNode,
-  ResolvedScrollbarDragGrab,
 } from "../libs/customScrollbar";
+import { useCustomScrollbarDrag } from "../libs/useCustomScrollbarDrag";
+import type {
+  CustomScrollbarNodePair,
+  UseCustomScrollbarDragResult,
+} from "../libs/useCustomScrollbarDrag";
 import { ChevronDownSvgIcon } from "../resource";
 import type {
   MiniAppConfigFileItem,
@@ -179,9 +181,6 @@ function ConfigFileSelectorView({
     useRef<CustomScrollbarTrackNode | null>(null);
   const thumbRef: React.RefObject<CustomScrollbarThumbNode | null> =
     useRef<CustomScrollbarThumbNode | null>(null);
-  const dragPointerIdRef: React.RefObject<number | null> =
-    useRef<number | null>(null);
-  const dragGrabOffsetPxRef: React.RefObject<number> = useRef<number>(0);
   const prevMenuOpenRef: React.RefObject<boolean> = useRef<boolean>(false);
 
   const selectedIndex: number = items.findIndex(
@@ -239,15 +238,8 @@ function ConfigFileSelectorView({
     const justOpened: boolean = menuOpen && !prevMenuOpenRef.current;
     prevMenuOpenRef.current = menuOpen;
 
-    if (displayOpen === null || isClosing || disabled) {
-      if (dragPointerIdRef.current !== null) {
-        const pointerId: number = dragPointerIdRef.current;
-        dragPointerIdRef.current = null;
-        releaseScrollbarDragCapture(trackRef.current, thumbRef.current, pointerId);
-      }
-      if (displayOpen === null || isClosing) {
-        return;
-      }
+    if (displayOpen === null || isClosing) {
+      return;
     }
 
     const list: SelectorScrollableListNode | null = listRef.current;
@@ -283,11 +275,25 @@ function ConfigFileSelectorView({
     syncScrollbarThumb,
   ]);
 
+  const resolveScrollbarNodes: () => Readonly<CustomScrollbarNodePair> =
+    useCallback(
+      (): Readonly<CustomScrollbarNodePair> => ({
+        track: trackRef.current,
+        thumb: thumbRef.current,
+      }),
+      []
+    );
+
   const applyPointerPositionToScroll: (
+    _axis: CustomScrollbarAxis,
     clientY: number,
     grabOffsetPx: number
   ) => void = useCallback(
-    (clientY: number, grabOffsetPx: number): void => {
+    (
+      _axis: CustomScrollbarAxis,
+      clientY: number,
+      grabOffsetPx: number
+    ): void => {
       const list: SelectorScrollableListNode | null = listRef.current;
       if (list === null) {
         return;
@@ -312,60 +318,12 @@ function ConfigFileSelectorView({
     [syncScrollbarThumb]
   );
 
-  const handleScrollbarPointerDown: (
-    event: React.PointerEvent<HTMLDivElement>
-  ) => void = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>): void => {
-      if (isClosing || disabled) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      const { grabOffsetPx, clickedThumbDirectly }: Readonly<ResolvedScrollbarDragGrab> =
-        resolveScrollbarDragGrab({
-          clientCoord: event.clientY,
-          thumbRect: thumbRef.current?.getBoundingClientRect?.(),
-          axis: "v",
-        });
-      dragPointerIdRef.current = event.pointerId;
-      dragGrabOffsetPxRef.current = grabOffsetPx;
-      engageScrollbarDragCapture(trackRef.current, thumbRef.current, event.pointerId);
-      if (!clickedThumbDirectly) {
-        applyPointerPositionToScroll(event.clientY, grabOffsetPx);
-      }
-    },
-    [applyPointerPositionToScroll, disabled, isClosing]
-  );
-
-  const handleScrollbarPointerMove: (
-    event: React.PointerEvent<HTMLDivElement>
-  ) => void = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>): void => {
-      if (
-        disabled ||
-        isClosing ||
-        dragPointerIdRef.current !== event.pointerId
-      ) {
-        return;
-      }
-      event.preventDefault();
-      applyPointerPositionToScroll(event.clientY, dragGrabOffsetPxRef.current);
-    },
-    [applyPointerPositionToScroll, disabled, isClosing]
-  );
-
-  const handleScrollbarPointerEnd: (
-    event: React.PointerEvent<HTMLDivElement>
-  ) => void = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>): void => {
-      if (dragPointerIdRef.current !== event.pointerId) {
-        return;
-      }
-      dragPointerIdRef.current = null;
-      releaseScrollbarDragCapture(trackRef.current, thumbRef.current, event.pointerId);
-    },
-    []
-  );
+  const { verticalHandlers: scrollbarHandlers }: Readonly<UseCustomScrollbarDragResult> =
+    useCustomScrollbarDrag({
+      disabled: displayOpen === null || isClosing || disabled,
+      resolveNodes: resolveScrollbarNodes,
+      onApplyPointer: applyPointerPositionToScroll,
+    });
 
   const handleBackdropClick: () => void = useCallback((): void => {
     if (!isClosing) {
@@ -494,11 +452,7 @@ function ConfigFileSelectorView({
                 ref={setTrackNode}
                 className="config-selector-scrollbar"
                 aria-hidden="true"
-                onPointerDown={handleScrollbarPointerDown}
-                onPointerMove={handleScrollbarPointerMove}
-                onPointerUp={handleScrollbarPointerEnd}
-                onPointerCancel={handleScrollbarPointerEnd}
-                onLostPointerCapture={handleScrollbarPointerEnd}
+                {...scrollbarHandlers}
               >
                 <div
                   ref={setThumbNode}

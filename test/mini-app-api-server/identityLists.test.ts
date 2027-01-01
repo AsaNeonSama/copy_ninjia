@@ -40,6 +40,12 @@ const {
   resolveUsernameTarget,
   updateCachedIdentity,
 } = await import("../../packages/users/senderIdentity");
+const { collectCursorPageSlice } = await import(
+  "../../packages/libs/cursorPageSlice"
+);
+const { compareNumbersAscending } = await import(
+  "../../packages/libs/pagination"
+);
 const { listIdentityPolicyPage } = await import(
   "../../packages/mini-app-api-server/view/identities/page"
 );
@@ -566,5 +572,130 @@ describe("Mini App 名单读取与 Bot 合并身份缓存隔离", () => {
 
     const searched = await listWhitelistEntries({ query: "@clean_handle" });
     expect(searched.items.map((item) => item.id)).toEqual([500_001]);
+  });
+
+  test("collectCursorPageSlice 完整覆盖多趟尾页夹紧、未夹紧游标耗尽越界、总数归零与游标不推进保护", async () => {
+    // 1. 多趟扫描 + clampPage=true + 陈旧偏高 knownTotal：耗尽后按实际条数夹紧至末页。
+    const pages: readonly (readonly number[])[] = [[1, 2, 3], [4, 5]];
+    const clampedTail = await collectCursorPageSlice({
+      requestedPage: 5,
+      pageSize: 2,
+      clampPage: true,
+      readPage: async (cursor: number | null) => {
+        if (cursor === null) return { items: pages[0]!, nextCursor: 3, done: false };
+        return { items: pages[1]!, nextCursor: 5, done: true };
+      },
+      knownTotal: (): number => 20,
+      compare: compareNumbersAscending,
+    });
+    expect(clampedTail).toEqual({
+      items: [5],
+      page: 3,
+      pageSize: 2,
+      total: 5,
+      totalPages: 3,
+      nextCursor: null,
+      outOfRange: false,
+    });
+
+    // 2. clampPage=true 且多趟扫描实际条数为 0（首趟与末趟全被删除清空）：夹紧至第 1 页空切片。
+    const emptied = await collectCursorPageSlice({
+      requestedPage: 3,
+      pageSize: 2,
+      clampPage: true,
+      readPage: async (cursor: number | null) =>
+        cursor === null
+          ? { items: [], nextCursor: 10, done: false }
+          : { items: [], nextCursor: 10, done: true },
+      knownTotal: (): number => 10,
+      compare: compareNumbersAscending,
+    });
+    expect(emptied).toEqual({
+      items: [],
+      page: 1,
+      pageSize: 2,
+      total: 0,
+      totalPages: 1,
+      nextCursor: null,
+      outOfRange: false,
+    });
+
+    // 3. clampPage=false：单趟越界、停滞游标耗尽越界、以及扫完多趟发现越界均返回 outOfRange=true。
+    const singleOut = await collectCursorPageSlice({
+      requestedPage: 3,
+      pageSize: 2,
+      clampPage: false,
+      readPage: async () => ({ items: [1, 2], nextCursor: 2, done: true }),
+      knownTotal: (): number => 2,
+      compare: compareNumbersAscending,
+    });
+    expect(singleOut.outOfRange).toBeTrue();
+    expect(singleOut.items).toEqual([]);
+
+    let multiReadCount: number = 0;
+    const stalledOut = await collectCursorPageSlice({
+      requestedPage: 5,
+      pageSize: 2,
+      clampPage: false,
+      readPage: async () => {
+        multiReadCount += 1;
+        return { items: [1, 2], nextCursor: 2, done: false };
+      },
+      knownTotal: (): number => 4,
+      compare: compareNumbersAscending,
+    });
+    expect(stalledOut).toEqual({
+      items: [],
+      page: 5,
+      pageSize: 2,
+      total: 4,
+      totalPages: 2,
+      nextCursor: null,
+      outOfRange: true,
+    });
+    expect(multiReadCount).toBe(2);
+
+    const lateOut = await collectCursorPageSlice({
+      requestedPage: 3,
+      pageSize: 2,
+      clampPage: false,
+      readPage: async (cursor: number | null) =>
+        cursor === null
+          ? { items: [1, 2], nextCursor: 2, done: false }
+          : { items: [3], nextCursor: 3, done: true },
+      knownTotal: (): number => 8,
+      compare: compareNumbersAscending,
+    });
+    expect(lateOut).toEqual({
+      items: [],
+      page: 3,
+      pageSize: 2,
+      total: 3,
+      totalPages: 2,
+      nextCursor: null,
+      outOfRange: true,
+    });
+
+    // 4. 非推进游标（nextCursor <= cursor）与未耗尽时 total 抬升保护。
+    const stalled = await collectCursorPageSlice({
+      requestedPage: 2,
+      pageSize: 2,
+      clampPage: true,
+      readPage: async (cursor: number | null) =>
+        cursor === null
+          ? { items: [1, 2], nextCursor: 2, done: false }
+          : { items: [3], nextCursor: 2, done: false },
+      knownTotal: (): number => 10,
+      compare: compareNumbersAscending,
+    });
+    expect(stalled).toEqual({
+      items: [3],
+      page: 2,
+      pageSize: 2,
+      total: 3,
+      totalPages: 2,
+      nextCursor: null,
+      outOfRange: false,
+    });
   });
 });

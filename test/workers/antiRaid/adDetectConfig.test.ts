@@ -52,6 +52,10 @@ const OLD_PROMPTS: AdDetectPrompts = {
   instructions: "old instructions",
   justJoinedSystemPrompt: "old prompt",
   establishedSystemPrompt: "old prompt",
+  decisionTextInstructions: "old decision text instructions",
+  decisionMediaInstructions: "old decision media instructions",
+  openAiDecisionTextPromptCacheKey: "hunhebi-ad-detect:old-text",
+  openAiDecisionMediaPromptCacheKey: "hunhebi-ad-detect:old-media",
 };
 
 /** 装上按旧快照派生的客户端、视觉探测态与提示词缓存。 */

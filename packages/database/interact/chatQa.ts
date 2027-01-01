@@ -1,8 +1,8 @@
-import { eq } from "drizzle-orm";
 import { chatQa } from "../schema/chatQa";
 import { jsonbTextProjection } from "../schema/jsonb";
 import type {
   StorageDatabase,
+  StorageDatabaseReader,
   StoredChatQaRow,
 } from "../../types/storageDatabase";
 
@@ -25,18 +25,14 @@ export function readStoredChatQa(
 }
 
 /**
- * 读取指定群在 `chat_qa` 中已提交的全部问题主键。
- * @param database 共享存储数据库连接。
+ * 通过连接级预编译语句读取指定群在 `chat_qa` 中已提交的全部问题主键。
+ * @param reader 共享存储数据库的预编译读取句柄。
  * @param chatId 目标群会话 ID。
  * @returns 该群已存储的问题主键行列表。
  */
 export function readStoredChatQaQuestions(
-  database: StorageDatabase,
+  reader: StorageDatabaseReader,
   chatId: number
 ): readonly Pick<StoredChatQaRow, "q">[] {
-  return database
-    .select({ q: chatQa.q })
-    .from(chatQa)
-    .where(eq(chatQa.chatId, chatId))
-    .all();
+  return reader.chatQaQuestionsByChat.all({ chatId });
 }

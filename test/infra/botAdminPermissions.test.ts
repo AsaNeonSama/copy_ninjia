@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { loggerStub } from "../helpers/loggerMock";
 import type { ChatMember, ChatMemberAdministrator } from "grammy/types";
 import type { BotChatPermissions } from "../../packages/types/telegram";
+import { BOT_PERMISSION_PROBE_RETRY_MS } from "../../packages/consts/botAdmin";
+import { currentUpdateAbortSignal, runWithUpdateAbortSignal } from "../../packages/infra/updateContext";
 import { settleBackgroundWork, settleTestBatch } from "../helpers/common";
 import { botPermissions } from "../helpers/botPermissions";
 
@@ -60,10 +62,13 @@ function setStatePermissions(permissions: BotChatPermissions, chatId: number = C
 let member: ChatMember = adminMember({ can_restrict_members: true });
 let getChatMemberCalls: number = 0;
 let getChatMemberFails: boolean = false;
+let getChatMemberError: unknown = null;
 let onGetChatMember: (() => void) | undefined;
 /** 设成一个未完成的 Promise 就能把现查悬在途中，用来验证调用方没有被它挡住。 */
 let getChatMemberGate: Promise<void> | undefined;
 let persistChatStateError: Error | null = null;
+/** 记录每次 getChatMember 调用收到的信号与当时的 update 上下文信号。 */
+const observedFetchSignals: { passedSignal: unknown; updateSignal: AbortSignal | undefined }[] = [];
 
 /** logger.error 的完整参数列表，按调用顺序记录。 */
 const loggedErrors: unknown[][] = [];
@@ -74,10 +79,19 @@ mock.module("../../packages/infra/telegram/mainClient", () => ({
   bot: {
     botInfo: { id: 99 },
     api: {
-      getChatMember: async (): Promise<ChatMember> => {
+      getChatMember: async (
+        _chatId: number,
+        _userId: number,
+        signal?: unknown
+      ): Promise<ChatMember> => {
         getChatMemberCalls++;
+        observedFetchSignals.push({
+          passedSignal: signal,
+          updateSignal: currentUpdateAbortSignal(),
+        });
         onGetChatMember?.();
         if (getChatMemberGate !== undefined) await getChatMemberGate;
+        if (getChatMemberError !== null) throw getChatMemberError;
         if (getChatMemberFails) throw new Error("telegram unavailable");
         return member;
       },
@@ -169,9 +183,11 @@ beforeEach(() => {
   member = adminMember({ can_restrict_members: true });
   getChatMemberCalls = 0;
   getChatMemberFails = false;
+  getChatMemberError = null;
   onGetChatMember = undefined;
   getChatMemberGate = undefined;
   persistChatStateError = null;
+  observedFetchSignals.length = 0;
 });
 
 function observe(): void {
@@ -554,5 +570,120 @@ describe("机器人自身权限 State 快照", () => {
         permissions: botPermissions({ canRestrictMembers: true }),
       },
     ]);
+  });
+
+  test("同群并发权限现查脱离 update 作用域共享单次请求，取消任一等待者不影响另一路与快照回填", async () => {
+    const gate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    getChatMemberGate = gate.promise;
+    const firstController: AbortController = new AbortController();
+    const secondController: AbortController = new AbortController();
+
+    const firstWaiter: Promise<BotChatPermissions | undefined> = runWithUpdateAbortSignal(
+      firstController.signal,
+      (): Promise<BotChatPermissions | undefined> => botChatPermissionsIn(CHAT_ID)
+    );
+    const secondWaiter: Promise<BotChatPermissions | undefined> = runWithUpdateAbortSignal(
+      secondController.signal,
+      (): Promise<BotChatPermissions | undefined> => botChatPermissionsIn(CHAT_ID)
+    );
+
+    expect(getChatMemberCalls).toBe(1);
+    // 底层共享请求脱离首位调用方的 update 作用域，不绑定单条 update 信号。
+    expect(observedFetchSignals).toEqual([{ passedSignal: undefined, updateSignal: undefined }]);
+
+    const firstReason: DOMException = new DOMException("first update aborted", "AbortError");
+    firstController.abort(firstReason);
+    await expect(firstWaiter).rejects.toBe(firstReason);
+
+    gate.resolve();
+    const expected: BotChatPermissions = botPermissions({ canRestrictMembers: true });
+    await expect(secondWaiter).resolves.toEqual(expected);
+    expect(statePermissions()).toEqual(expected);
+    expect(botPermissionFetches.size).toBe(0);
+    expect(botPermissionRequestTokens.size).toBe(0);
+  });
+
+  test("同群并发权限现查中取消第二个等待者时首位等待者照常拿回结果，已中止信号不发起请求", async () => {
+    const alreadyAborted: AbortController = new AbortController();
+    const preReason: DOMException = new DOMException("already aborted", "AbortError");
+    alreadyAborted.abort(preReason);
+    await expect(
+      runWithUpdateAbortSignal(
+        alreadyAborted.signal,
+        (): Promise<BotChatPermissions | undefined> => botChatPermissionsIn(CHAT_ID)
+      )
+    ).rejects.toBe(preReason);
+    expect(getChatMemberCalls).toBe(0);
+
+    const gate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    getChatMemberGate = gate.promise;
+    const firstController: AbortController = new AbortController();
+    const secondController: AbortController = new AbortController();
+
+    const firstWaiter: Promise<BotChatPermissions | undefined> = runWithUpdateAbortSignal(
+      firstController.signal,
+      (): Promise<BotChatPermissions | undefined> => botChatPermissionsIn(CHAT_ID)
+    );
+    const secondWaiter: Promise<BotChatPermissions | undefined> = runWithUpdateAbortSignal(
+      secondController.signal,
+      (): Promise<BotChatPermissions | undefined> => botChatPermissionsIn(CHAT_ID)
+    );
+
+    const secondReason: DOMException = new DOMException("second update aborted", "AbortError");
+    secondController.abort(secondReason);
+    await expect(secondWaiter).rejects.toBe(secondReason);
+
+    gate.resolve();
+    await expect(firstWaiter).resolves.toEqual(botPermissions({ canRestrictMembers: true }));
+    expect(getChatMemberCalls).toBe(1);
+  });
+
+  test("停机出站总闸中止底层现查时传播 AbortError 且不误记权限读取失败日志", async () => {
+    const shutdownAbort: DOMException = new DOMException("Telegram outbound gate closed.", "AbortError");
+    getChatMemberError = shutdownAbort;
+
+    await expect(botChatPermissionsIn(CHAT_ID)).rejects.toBe(shutdownAbort);
+    expect(statePermissions()).toBeUndefined();
+    expect(loggedErrors).toHaveLength(0);
+    expect(botPermissionFetches.size).toBe(0);
+  });
+
+  test("未启用 /init 的群不经 markBotAdminObserved 发起探测也不留退避键，按需现查仍可用并清旧退避键", async () => {
+    states.clear();
+    botPermissionProbeBackoff.set(CHAT_ID, Date.now() + BOT_PERMISSION_PROBE_RETRY_MS);
+
+    await markBotAdminObserved(CHAT_ID);
+    expect(getChatMemberCalls).toBe(0);
+    expect(botPermissionProbeBackoff.has(CHAT_ID)).toBeFalse();
+
+    // 即使预先残留退避键，命令按需现查成功后同样清理且不写入 State。
+    botPermissionProbeBackoff.set(CHAT_ID, Date.now() + BOT_PERMISSION_PROBE_RETRY_MS);
+    expect(await botChatPermissionsIn(CHAT_ID)).toEqual(botPermissions({ canRestrictMembers: true }));
+    expect(botPermissionProbeBackoff.has(CHAT_ID)).toBeFalse();
+    expect(states.size).toBe(0);
+  });
+
+  test("markBotAdminObserved 后台探测脱离触发 update 作用域，且退避表自动清扫其他群的过期条目", async () => {
+    const staleChatId: number = -2002;
+    const activeOtherChatId: number = -2003;
+    const now: number = Date.now();
+    botPermissionProbeBackoff.set(staleChatId, now - 1);
+    botPermissionProbeBackoff.set(activeOtherChatId, now + BOT_PERMISSION_PROBE_RETRY_MS);
+
+    const gate: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    getChatMemberGate = gate.promise;
+    const updateController: AbortController = new AbortController();
+
+    await runWithUpdateAbortSignal(updateController.signal, (): Promise<void> => markBotAdminObserved(CHAT_ID));
+    expect(botPermissionProbeBackoff.has(staleChatId)).toBeFalse();
+    expect(botPermissionProbeBackoff.has(activeOtherChatId)).toBeTrue();
+    expect(observedFetchSignals).toEqual([{ passedSignal: undefined, updateSignal: undefined }]);
+
+    // 取消触发 update 后，后台探测仍正常落定并回填权限快照。
+    updateController.abort(new DOMException("trigger update aborted", "AbortError"));
+    gate.resolve();
+    await settleBackgroundWork();
+    expect(statePermissions()).toEqual(botPermissions({ canRestrictMembers: true }));
+    expect(botPermissionProbeBackoff.has(CHAT_ID)).toBeFalse();
   });
 });

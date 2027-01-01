@@ -31,14 +31,17 @@ mock.module("../../../packages/workers/antiRaid/adDetect/ai/provider", () => ({
   requestAdDetectJson,
   requestAdDetectDecision,
 }));
+let currentSamples: readonly string[] = ["加溦拉群"];
+
 mock.module("../../../packages/config/adDetectConfig", () => ({
   getAdDetectConfig: (): AdDetectConfig => ({
     punishment: { kind: "kick", blockScope: "global" },
-    samples: ["加溦拉群"],
+    samples: currentSamples,
   }),
 }));
 
 const { classifyAdText, parseAdVerdict } = await import("../../../packages/workers/antiRaid/adDetect/classifier");
+const { openAiDecisionPromptCacheKey } = await import("../../../packages/workers/antiRaid/adDetect/ai/decisionShared");
 const {
   AD_DETECT_EMPTY_TEXT_MEDIA_PLACEHOLDER,
   AD_DETECT_MAX_OUTPUT_TOKENS,
@@ -77,6 +80,7 @@ const SAMPLE_ATTACHMENT: AdDetectMediaAttachment = {
 
 beforeEach(() => {
   adoptAdDetectAgentConfig(INITIAL_AD_DETECT_CONFIG);
+  currentSamples = ["加溦拉群"];
   adDetectPrompts.current = null;
   adDetectVisionSupport.current = "unknown";
   errorLogs.length = 0;
@@ -281,16 +285,21 @@ describe("广告判定请求", () => {
         adStickerPacks: ["SpamPack"],
       });
 
+      const expectedDecisionMediaInstructions: string =
+        buildAdDetectDecisionInstructions(["加溦拉群"], true);
       expect(requestAdDetectJson).not.toHaveBeenCalled();
       expect(requestAdDetectDecision).toHaveBeenCalledWith({
         model,
-        instructions: buildAdDetectDecisionInstructions(["加溦拉群"], true),
+        instructions: expectedDecisionMediaInstructions,
         fact: adDetectFact(true),
         userContent: "",
         attachments: [SAMPLE_ATTACHMENT],
         stickerPackCandidates: ["SpamPack"],
         emojiPackCandidates: ["EmojiPack"],
         errorLabel: "Ad detection decision request",
+        ...(provider === "openai"
+          ? { promptCacheKey: openAiDecisionPromptCacheKey(expectedDecisionMediaInstructions) }
+          : {}),
       });
 
       // 无文字且无附件直接返回非广告，不发起请求。
@@ -298,6 +307,81 @@ describe("广告判定请求", () => {
       await expect(classifyAdText({ text: "  ", justJoined: false })).resolves.toEqual({ isAd: false, reason: "" });
       expect(requestAdDetectDecision).not.toHaveBeenCalled();
     }
+  });
+
+  test("Decisions API 缓存纯文本与多模态两档规则及 OpenAI promptCacheKey，配置重载与重建后按新示例重建", async () => {
+    adoptAdDetectAgentConfig({
+      provider: "openai",
+      apiKey: "openai-key",
+      baseUrl: undefined,
+      model: "gpt-6-luna",
+      useDecision: true,
+    });
+
+    const cachedPrompts = (): AdDetectPrompts | null => adDetectPrompts.current;
+
+    // 1. 首次构建：纯文本与多模态共享同一份 AdDetectPrompts 快照且产出两档不同指令与缓存键。
+    await classifyAdText({ text: "1. 闲聊", justJoined: false });
+    const firstSnapshot: AdDetectPrompts | null = cachedPrompts();
+    expect(firstSnapshot).not.toBeNull();
+    const expectedTextV1: string = buildAdDetectDecisionInstructions(["加溦拉群"], false);
+    const expectedMediaV1: string = buildAdDetectDecisionInstructions(["加溦拉群"], true);
+    expect(firstSnapshot?.decisionTextInstructions).toBe(expectedTextV1);
+    expect(firstSnapshot?.decisionMediaInstructions).toBe(expectedMediaV1);
+    expect(firstSnapshot?.openAiDecisionTextPromptCacheKey).toBe(
+      openAiDecisionPromptCacheKey(expectedTextV1)
+    );
+    expect(firstSnapshot?.openAiDecisionMediaPromptCacheKey).toBe(
+      openAiDecisionPromptCacheKey(expectedMediaV1)
+    );
+    expect(firstSnapshot?.openAiDecisionTextPromptCacheKey).not.toBe(
+      firstSnapshot?.openAiDecisionMediaPromptCacheKey
+    );
+    expect(requestAdDetectDecision.mock.calls[0]?.[0]).toMatchObject({
+      instructions: expectedTextV1,
+      promptCacheKey: firstSnapshot?.openAiDecisionTextPromptCacheKey,
+    });
+
+    // 2. 缓存命中：带视觉附件复用同一份快照并切换到 media 档指令与缓存键。
+    await classifyAdText({ text: "1. 看图", justJoined: true, attachments: [SAMPLE_ATTACHMENT] });
+    expect(cachedPrompts()).toBe(firstSnapshot);
+    expect(requestAdDetectDecision.mock.calls[1]?.[0]).toMatchObject({
+      instructions: expectedMediaV1,
+      promptCacheKey: firstSnapshot?.openAiDecisionMediaPromptCacheKey,
+    });
+
+    // 3. 配置重载多条示例并清空提示词缓存后，按新示例重建两档指令与 SHA-256 缓存键。
+    currentSamples = ["刷单日结 500", "免费机票包吃住", "私信拉群领福利"];
+    adDetectPrompts.current = null;
+    await classifyAdText({ text: "1. 新消息", justJoined: false });
+    const reloadedSnapshot: AdDetectPrompts | null = cachedPrompts();
+    expect(reloadedSnapshot).not.toBeNull();
+    expect(reloadedSnapshot).not.toBe(firstSnapshot);
+    const expectedTextV2: string = buildAdDetectDecisionInstructions(currentSamples, false);
+    const expectedMediaV2: string = buildAdDetectDecisionInstructions(currentSamples, true);
+    expect(reloadedSnapshot?.decisionTextInstructions).toBe(expectedTextV2);
+    expect(reloadedSnapshot?.decisionMediaInstructions).toBe(expectedMediaV2);
+    expect(reloadedSnapshot?.openAiDecisionTextPromptCacheKey).toBe(
+      openAiDecisionPromptCacheKey(expectedTextV2)
+    );
+    expect(reloadedSnapshot?.openAiDecisionMediaPromptCacheKey).toBe(
+      openAiDecisionPromptCacheKey(expectedMediaV2)
+    );
+    expect(reloadedSnapshot?.openAiDecisionTextPromptCacheKey).not.toBe(
+      firstSnapshot?.openAiDecisionTextPromptCacheKey
+    );
+
+    // 4. 空示例快照同样可正确重建（模拟 Worker 重建后从空 cache 启动）。
+    currentSamples = [];
+    adDetectPrompts.current = null;
+    await classifyAdText({ text: "", justJoined: false, attachments: [SAMPLE_ATTACHMENT] });
+    const emptySamplesSnapshot: AdDetectPrompts | null = cachedPrompts();
+    expect(emptySamplesSnapshot?.decisionMediaInstructions).toBe(
+      buildAdDetectDecisionInstructions([], true)
+    );
+    expect(emptySamplesSnapshot?.openAiDecisionMediaPromptCacheKey).toBe(
+      openAiDecisionPromptCacheKey(buildAdDetectDecisionInstructions([], true))
+    );
   });
 
   test("生成式多模态路径附带视觉与包归因提示，按候选集过滤模型输出并记忆支持状态", async () => {

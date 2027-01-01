@@ -41,7 +41,7 @@ export interface RunFlipCollapseTransitionOptions {
   readonly wasOneFrInDom: boolean;
   /** 是否同步对内层节点执行透明度过渡（缺省按容器类名自动判定）。 */
   readonly fadeInner?: boolean;
-  /** 收起过渡结束时的清理通知回调（同步复位 `closingActiveRef`）。 */
+  /** 收起过渡结束时的清理通知回调（同步复位 `closingActiveRef` 与派生关闭态）。 */
   readonly onClosingCleared?: () => void;
   /** 展开起始时解析同帧视口跟滚目标的回调（入参为展开完成后的高度）。 */
   readonly resolveFollowScroll?: FlipFollowScrollResolver;
@@ -49,6 +49,30 @@ export interface RunFlipCollapseTransitionOptions {
   readonly resolveCollapseScroll?: FlipFollowScrollResolver;
   /** 多个面板可同时过渡时共享的跟滚槽位：新的视口滚动启动时停止槽内旧滚动，仅保留最后启动的一次驱动视口。 */
   readonly followScrollSlotRef?: React.RefObject<ViewportAnchorScroll | null>;
+}
+
+/**
+ * 同步配对 `TriggerCollapseGrid` 节点的收起飞行态类名、`dataset` 标记及提交阶段状态回调。
+ *
+ * @param triggerEl 配对触发器外层容器节点
+ * @param closing 是否处于收起飞行态
+ */
+function setPairedTriggerClosing(
+  triggerEl: FlipAnimatableElement,
+  closing: boolean
+): void {
+  if (closing) {
+    triggerEl.classList?.add("flip-closing");
+    if (triggerEl.dataset !== undefined) {
+      triggerEl.dataset.flipTriggerClosing = "1";
+    }
+  } else {
+    triggerEl.classList?.remove("flip-closing");
+    if (triggerEl.dataset !== undefined) {
+      delete triggerEl.dataset.flipTriggerClosing;
+    }
+  }
+  triggerEl.onFlipTriggerClosingChange?.(closing);
 }
 
 /**
@@ -103,14 +127,12 @@ export function runFlipCollapseTransition({
   if (!expanded) {
     gridEl.classList?.add("flip-closing");
     if (triggerEl !== null) {
-      triggerEl.classList?.remove("flip-closing");
-      if (triggerEl.dataset !== undefined) delete triggerEl.dataset.flipTriggerClosing;
+      setPairedTriggerClosing(triggerEl, false);
     }
   } else {
     gridEl.classList?.remove("flip-closing");
     if (triggerEl !== null) {
-      triggerEl.classList?.add("flip-closing");
-      if (triggerEl.dataset !== undefined) triggerEl.dataset.flipTriggerClosing = "1";
+      setPairedTriggerClosing(triggerEl, true);
     }
   }
 
@@ -143,8 +165,7 @@ export function runFlipCollapseTransition({
       gridEl.classList?.remove("flip-closing");
       onClosingCleared?.();
     } else if (triggerEl !== null) {
-      triggerEl.classList?.remove("flip-closing");
-      if (triggerEl.dataset !== undefined) delete triggerEl.dataset.flipTriggerClosing;
+      setPairedTriggerClosing(triggerEl, false);
     }
     return undefined;
   }
@@ -228,8 +249,7 @@ export function runFlipCollapseTransition({
 
   const clearInlineStyles = (): void => {
     if (triggerEl !== null) {
-      triggerEl.classList?.remove("flip-closing");
-      if (triggerEl.dataset !== undefined) delete triggerEl.dataset.flipTriggerClosing;
+      setPairedTriggerClosing(triggerEl, false);
     }
     if (triggerInnerStyle !== undefined) {
       triggerInnerStyle.transform = "";

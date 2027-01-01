@@ -114,16 +114,19 @@ export function storedTemporaryAdBypassActivities(
  * 本地未 ACK 最终值覆盖数据库迟到值后的当前临时累计；都没有时为 null（确证不存在）。
  *
  * @param id 目标用户或频道身份 ID。
- * @param stored 从数据库读取并校验后的临时累计映射。
+ * @param stored 从数据库读取并校验后的临时累计映射；数据库零命中时可省略。
  * @returns 叠加本地未确认写入后的当前临时累计记录；确证无记录时返回 `null`。
  */
 export function currentTemporaryAdBypassActivity(
   id: number,
-  stored: ReadonlyMap<number, Readonly<TemporaryAdBypassActivity>>
+  stored?: ReadonlyMap<number, Readonly<TemporaryAdBypassActivity>>
 ): Readonly<TemporaryAdBypassActivity> | null {
+  if (unacknowledgedTemporaryAdBypassWrites.size === 0) {
+    return stored?.get(id) ?? null;
+  }
   const pending: UnacknowledgedTemporaryAdBypassWrite | undefined =
     unacknowledgedTemporaryAdBypassWrites.get(id);
-  return pending === undefined ? stored.get(id) ?? null : pending.activity;
+  return pending === undefined ? stored?.get(id) ?? null : pending.activity;
 }
 
 /**

@@ -24,10 +24,12 @@ import type { ApplicationLifecycleDependencies } from
 import type { CachedUser } from "../../../packages/types/chatState";
 import type { AssetConfig } from "../../../packages/types/config";
 import type { LoadedData } from "../../../packages/types/diskIO/replies";
+import type { MiniAppTotpRecord } from "../../../packages/types/miniAppTotp";
 import type {
   ColdStartPhaseTimings,
   ColdStartRecovered,
   ColdStartRound,
+  ProcessIoDelta,
 } from "./types";
 
 /**
@@ -139,6 +141,14 @@ async function runColdStartChild(): Promise<ColdStartRound> {
     for (const questions of loaded.chatQa.values()) {
       chatQaEntries += questions.size;
     }
+    let wedMemberEntries: number = 0;
+    for (const members of loaded.wedMembers.values()) {
+      wedMemberEntries += members.size;
+    }
+    const loadMiniAppTotpRecord: () => Promise<Readonly<MiniAppTotpRecord> | null> = (
+      await import("../../../packages/mini-app-api-server/auth/totpStorage")
+    ).loadMiniAppTotpRecord;
+    const totpEnabled: boolean = (await loadMiniAppTotpRecord()) !== null;
     recovered = {
       aiMemoryChats: loaded.aiMemories.size,
       chatStates: loaded.chatStates.size,
@@ -146,6 +156,12 @@ async function runColdStartChild(): Promise<ColdStartRound> {
       permissionList: loaded.permissionEntryCount,
       blocklistEntries: loaded.blocklistEntryCount,
       pendingRemovals: loaded.pendingBlockedRemovals.size,
+      adPackBlacklistEntries:
+        loaded.adPackBlacklistCounts.sticker + loaded.adPackBlacklistCounts.emoji,
+      temporaryAdBypassEntries: 0,
+      wedMemberChats: loaded.wedMembers.size,
+      wedMemberEntries,
+      totpEnabled,
     };
   } finally {
     await lifecycleDependencies.terminateDiskIO();
@@ -154,16 +170,27 @@ async function runColdStartChild(): Promise<ColdStartRound> {
     );
   }
 
+  const ioDelta: ProcessIoDelta = diffProcessIo(io, readProcessIo());
+  const peakRssBytes: number = Math.max(
+    process.memoryUsage().rss,
+    process.resourceUsage().maxRSS * 1_024
+  );
+  // 计时窗口与 I/O 增量结算后再核对临时广告免检留存行数，不计入冷启动阶段耗时与 I/O 读数。
+  const readBenchmarkTemporaryAdBypassCount: () => number = (
+    await import("./fixture")
+  ).readBenchmarkTemporaryAdBypassCount;
+  recovered = {
+    ...recovered,
+    temporaryAdBypassEntries: readBenchmarkTemporaryAdBypassCount(),
+  };
+
   return {
     bunVersion: Bun.version,
     bunRevision: Bun.revision,
     phases,
     recovered,
-    io: diffProcessIo(io, readProcessIo()),
-    peakRssBytes: Math.max(
-      process.memoryUsage().rss,
-      process.resourceUsage().maxRSS * 1_024
-    ),
+    io: ioDelta,
+    peakRssBytes,
   };
 }
 

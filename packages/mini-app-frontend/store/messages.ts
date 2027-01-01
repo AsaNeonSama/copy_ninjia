@@ -3,7 +3,14 @@ import type { StoreApi } from "zustand";
 import { fetchMiniAppChatMessages } from "../api/chats";
 import { MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE } from "../consts/miniApp/chats";
 import { errorMessage } from "../libs/errorMessage";
-import { waitMinimumLoadingDuration } from "../libs/loading";
+import {
+  createClampedPageDeduplicator,
+  createSequencedLoader,
+} from "../libs/storeRequestHelpers";
+import type {
+  ClampedPageDeduplicator,
+  SequencedLoader,
+} from "../libs/storeRequestHelpers";
 import type { MiniAppMessagePage } from "../types/miniApp/chats";
 import { notifyMiniAppIfAuthError, useMiniAppStore } from "./app";
 
@@ -41,8 +48,11 @@ export function createMessagesStore(): MiniAppMessagesStore {
     (
       set: (partial: Partial<MiniAppMessagesStoreState>) => void
     ): MiniAppMessagesStoreState => {
-      let requestSeq: number = 0;
-      let clampedFollowUpKey: string | null = null;
+      const listLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
+      const clampedDedup: Readonly<ClampedPageDeduplicator> =
+        createClampedPageDeduplicator();
 
       return {
         pageSize: MINI_APP_MESSAGES_DEFAULT_PAGE_SIZE,
@@ -56,45 +66,31 @@ export function createMessagesStore(): MiniAppMessagesStore {
           nextPageSize: number
         ): Promise<void> => {
           const currentKey: string = `${chatId}:${nextPage}:${nextPageSize}`;
-          if (clampedFollowUpKey !== null) {
-            const skipKey: string = clampedFollowUpKey;
-            clampedFollowUpKey = null;
-            if (skipKey === currentKey) {
-              return;
-            }
+          if (clampedDedup.consume(currentKey)) {
+            return;
           }
-          const reqId: number = ++requestSeq;
-          const startedAt: number = Date.now();
-          set({ loading: true });
-          try {
-            const data: MiniAppMessagePage = await fetchMiniAppChatMessages(
-              chatId,
-              nextPage,
-              nextPageSize
-            );
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== requestSeq) {
-              return;
-            }
-            if (data.page !== nextPage) {
-              clampedFollowUpKey = `${chatId}:${data.page}:${nextPageSize}`;
-              set({ pageData: data, pageNumber: data.page });
-            } else {
-              set({ pageData: data });
-            }
-          } catch (error: unknown) {
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== requestSeq) {
-              notifyMiniAppIfAuthError(error);
-              return;
-            }
-            const message: string = errorMessage(error);
-            useMiniAppStore.getState().notify(message, "info", error);
-          } finally {
-            if (reqId === requestSeq) {
+          await listLoader.run<MiniAppMessagePage>({
+            onStart: (): void => {
+              set({ loading: true });
+            },
+            fetcher: (): Promise<MiniAppMessagePage> =>
+              fetchMiniAppChatMessages(chatId, nextPage, nextPageSize),
+            onSuccess: (data: MiniAppMessagePage): void => {
+              if (data.page !== nextPage) {
+                clampedDedup.remember(`${chatId}:${data.page}:${nextPageSize}`);
+                set({ pageData: data, pageNumber: data.page });
+              } else {
+                set({ pageData: data });
+              }
+            },
+            onError: (error: unknown): void => {
+              const message: string = errorMessage(error);
+              useMiniAppStore.getState().notify(message, "info", error);
+            },
+            onFinallyCurrent: (): void => {
               set({ loading: false });
-            }
-          }
+            },
+          });
         },
 
         setPageNumber: (page: number): void => {
@@ -106,7 +102,8 @@ export function createMessagesStore(): MiniAppMessagesStore {
         },
 
         dispose: (): void => {
-          requestSeq += 1;
+          listLoader.invalidate();
+          clampedDedup.clear();
         },
       };
     }

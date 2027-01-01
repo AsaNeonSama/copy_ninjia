@@ -47,6 +47,8 @@ export interface BenchmarkCopy {
   readonly metricLabels: Readonly<Record<string, string>>;
   readonly variationColumn: string;
   readonly coldStartCaption: string;
+  readonly totpEnabledLabel: string;
+  readonly totpDisabledLabel: string;
   readonly metricColumn: string;
   readonly valueColumn: string;
   readonly footer: string;
@@ -148,8 +150,11 @@ const ZH: BenchmarkCopy = {
   },
   variationColumn: "波动",
   coldStartCaption:
-    "本轮恢复：{whitelist} 条白名单 · {blocklist} 条黑名单 · {chats} 群状态 · " +
-    "{qa} 条群问答 · {memories} 份 AI 记忆快照；进程峰值 RSS {rss}。",
+    "本轮恢复：{whitelist} 条白名单 · {blocklist} 条黑名单 · {adPackBlacklists} 条广告包黑名单 · " +
+    "{temporaryAdBypass} 条临时免检 · {chats} 群状态 · {qa} 条群问答 · {memories} 份 AI 记忆快照 · " +
+    "{wedChats} 群 `/wed` 名册（{wedMembers} 条成员记录） · TOTP {totp}；进程峰值 RSS {rss}。",
+  totpEnabledLabel: "已启用",
+  totpDisabledLabel: "未启用",
   metricColumn: "指标",
   valueColumn: "读数",
   footer: "复现：`bun run perf:full`。",
@@ -261,8 +266,11 @@ const EN: BenchmarkCopy = {
   },
   variationColumn: "Variation",
   coldStartCaption:
-    "Recovered this round: {whitelist} whitelist · {blocklist} blocklist · {chats} chat states · " +
-    "{qa} chat Q&A entries · {memories} AI memory snapshots; process peak RSS {rss}.",
+    "Recovered this round: {whitelist} whitelist · {blocklist} blocklist · {adPackBlacklists} ad-pack blacklists · " +
+    "{temporaryAdBypass} temporary ad-bypass · {chats} chat states · {qa} chat Q&A entries · " +
+    "{memories} AI memory snapshots · {wedChats} `/wed` rosters ({wedMembers} members) · TOTP {totp}; process peak RSS {rss}.",
+  totpEnabledLabel: "enabled",
+  totpDisabledLabel: "disabled",
   metricColumn: "Metric",
   valueColumn: "Value",
   footer: "Reproduce with `bun run perf:full`.",
@@ -370,8 +378,11 @@ const JA: BenchmarkCopy = {
   },
   variationColumn: "変動",
   coldStartCaption:
-    "このラウンドの復元：ホワイトリスト {whitelist} 件 · ブロックリスト {blocklist} 件 · チャット状態 {chats} 件 · " +
-    "チャット Q&A {qa} 件 · AI メモリスナップショット {memories} 件、プロセスのピーク RSS {rss}。",
+    "このラウンドの復元：ホワイトリスト {whitelist} 件 · ブロックリスト {blocklist} 件 · 広告パックブロックリスト {adPackBlacklists} 件 · " +
+    "一時免除 {temporaryAdBypass} 件 · チャット状態 {chats} 件 · チャット Q&A {qa} 件 · AI メモリスナップショット {memories} 件 · " +
+    "`/wed` 名簿 {wedChats} グループ（{wedMembers} 名） · TOTP {totp}、プロセスのピーク RSS {rss}。",
+  totpEnabledLabel: "有効",
+  totpDisabledLabel: "無効",
   metricColumn: "指標",
   valueColumn: "計測値",
   footer: "再現方法：`bun run perf:full`。",

@@ -69,10 +69,14 @@ function isQuotaLaneInUse(lane: AiProviderQuotaLane, config: AgentDeploymentConf
 }
 
 /**
- * 原地移除新配置快照中不再被任何能力引用的配额 lane。
- * @param config 热重载后的完整 agent 部署配置快照。
+ * 原地移除新配置快照中不再被任何能力引用的配额 lane；配置被移除（null）时清空全部 lane。
+ * @param config 热重载后的完整 agent 部署配置快照，或表示配置已移除的 null。
  */
-export function pruneQuotaLanes(config: AgentDeploymentConfig): void {
+export function pruneQuotaLanes(config: AgentDeploymentConfig | null): void {
+  if (config === null) {
+    aiProviderQuotaLanes.length = 0;
+    return;
+  }
   let kept: number = 0;
   for (const lane of aiProviderQuotaLanes) {
     if (isQuotaLaneInUse(lane, config)) aiProviderQuotaLanes[kept++] = lane;

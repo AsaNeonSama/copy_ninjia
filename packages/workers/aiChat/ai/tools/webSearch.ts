@@ -16,7 +16,7 @@ import {
   WEB_SEARCH_SOURCES_HEADING,
 } from "../../../../consts/aiChat/tools";
 import { WEB_SEARCH_EXECUTOR_INSTRUCTION } from "../../../../consts/aiChat/prompts/search";
-import { currentTimeSentence } from "../timeSentence";
+import { currentTimeSentence } from "../utils/timing";
 import { WEB_SEARCH_TIME_LABEL } from "../../../../consts/aiChat/prompts/researchTime";
 import { logger } from "../../../../infra/logger";
 import { sanitizeInline, truncateAtClauseBoundary, truncateInline } from "../../../../libs/text";

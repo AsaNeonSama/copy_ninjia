@@ -9,6 +9,8 @@ import {
 import { getMiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
+import { createSequencedLoader } from "../libs/storeRequestHelpers";
+import type { SequencedLoader } from "../libs/storeRequestHelpers";
 import type {
   MiniAppTotpMutationResponse,
   MiniAppTotpSetupResponse,
@@ -59,7 +61,9 @@ export function createTotpStore(): MiniAppTotpStore {
       set: (partial: Partial<MiniAppTotpStoreState>) => void,
       get: () => MiniAppTotpStoreState
     ): MiniAppTotpStoreState => {
-      let requestSeq: number = 0;
+      const statusLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
 
       return {
         totpStatus: null,
@@ -69,29 +73,22 @@ export function createTotpStore(): MiniAppTotpStore {
         loadingStatus: true,
 
         loadTotpStatus: async (): Promise<void> => {
-          const reqId: number = ++requestSeq;
-          const startedAt: number = Date.now();
-          set({ loadingStatus: true });
-          try {
-            const next: Readonly<MiniAppTotpStatusView> =
-              await fetchMiniAppTotpStatus();
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== requestSeq) {
-              return;
-            }
-            set({ totpStatus: next, loadingStatus: false });
-            useMiniAppStore
-              .getState()
-              .setAuthMode(next.enabled ? "totp" : "password");
-          } catch (error: unknown) {
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== requestSeq) {
-              notifyMiniAppIfAuthError(error);
-              return;
-            }
-            set({ loadingStatus: false });
-            useMiniAppStore.getState().notify(errorMessage(error), "info", error);
-          }
+          await statusLoader.run<Readonly<MiniAppTotpStatusView>>({
+            onStart: (): void => {
+              set({ loadingStatus: true });
+            },
+            fetcher: fetchMiniAppTotpStatus,
+            onSuccess: (next: Readonly<MiniAppTotpStatusView>): void => {
+              set({ totpStatus: next, loadingStatus: false });
+              useMiniAppStore
+                .getState()
+                .setAuthMode(next.enabled ? "totp" : "password");
+            },
+            onError: (error: unknown): void => {
+              set({ loadingStatus: false });
+              useMiniAppStore.getState().notify(errorMessage(error), "info", error);
+            },
+          });
         },
 
         startSetup: async (): Promise<void> => {
@@ -135,9 +132,9 @@ export function createTotpStore(): MiniAppTotpStore {
           try {
             const res: Readonly<MiniAppTotpMutationResponse> =
               await enableMiniAppTotp(trimmed);
-            requestSeq += 1;
+            statusLoader.invalidate();
             await waitMinimumLoadingDuration(startedAt);
-            requestSeq += 1;
+            statusLoader.invalidate();
             set({
               totpStatus: res.status,
               setupData: null,
@@ -175,15 +172,15 @@ export function createTotpStore(): MiniAppTotpStore {
             );
           if (!confirmed || get().busy) return;
           const prevStatus: Readonly<MiniAppTotpStatusView> | null = get().totpStatus;
-          requestSeq += 1;
+          statusLoader.invalidate();
           const startedAt: number = Date.now();
           set({ busy: true, loadingStatus: true, totpStatus: null });
           try {
             const res: Readonly<MiniAppTotpMutationResponse> =
               await deleteMiniAppTotp();
-            requestSeq += 1;
+            statusLoader.invalidate();
             await waitMinimumLoadingDuration(startedAt);
-            requestSeq += 1;
+            statusLoader.invalidate();
             set({
               totpStatus: res.status,
               setupData: null,
@@ -205,7 +202,7 @@ export function createTotpStore(): MiniAppTotpStore {
         },
 
         dispose: (): void => {
-          requestSeq += 1;
+          statusLoader.invalidate();
         },
       };
     }

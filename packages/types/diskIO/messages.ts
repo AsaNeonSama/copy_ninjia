@@ -54,7 +54,7 @@ export interface LogEnvelope extends LogMessage {
  * 见 types/aiChat/protocol.ts 的 AiMemoryEvent.snapshot），落盘端校验后原样排入共享
  * SQLite 事务缓冲（`chat_states.ai_context`）。
  */
-export interface AiMemoryDiskMessage {
+interface AiMemoryDiskMessage {
   type: "aiMemory";
   chatId: number;
   /** 进程内按 chat 单调递增；只用于消息竞态与 durable 回执，不写入快照文本。 */
@@ -65,7 +65,7 @@ export interface AiMemoryDiskMessage {
 }
 
 /** 主线程 -> diskIOWorker：彻底删除某群 AI 记忆快照。 */
-export interface AiMemoryDeleteDiskMessage {
+interface AiMemoryDeleteDiskMessage {
   type: "deleteAiMemory";
   chatId: number;
   revision: number;
@@ -80,7 +80,7 @@ export interface AiMemoryDeleteDiskMessage {
  * 本消息只释放 Worker 水位，不删除文件；边界见 aiChat/memoryMirror.ts 的
  * forgetAiMemoryRevisionCounter。
  */
-export interface AiMemoryForgetDiskMessage {
+interface AiMemoryForgetDiskMessage {
   type: "forgetAiMemory";
   chatId: number;
 }
@@ -89,7 +89,7 @@ export interface AiMemoryForgetDiskMessage {
  * 主线程 -> diskIOWorker：覆盖式写入某个白名单贴纸包的目录快照。
  * snapshot 为 StickerCatalogSnapshot 序列化后的 JSON 文本，机制同 AiMemoryDiskMessage。
  */
-export interface StickerCatalogDiskMessage {
+interface StickerCatalogDiskMessage {
   type: "stickerCatalog";
   pack: string;
   snapshot: string;

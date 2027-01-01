@@ -57,7 +57,7 @@ export type SpeechSynthesisAttempt =
   | { readonly ok: false; readonly reason: "synthesis failed" | "daily limit reached" };
 
 /** 合成载荷不可用的具体原因，只用于错误日志定位。 */
-export type SynthesizedSpeechDecodeFailure =
+type SynthesizedSpeechDecodeFailure =
   | Base64PayloadDecodeFailure
   | "missing audio mime type"
   | "audio body exceeds the size limit";
@@ -85,7 +85,7 @@ export type WavPcmDecodeResult =
  * 供应商直接交回 Telegram 语音格式（OGG/Opus 或 MP3）时，容器校验不通过的具体原因，
  * 只用于错误日志定位。
  */
-export type VoiceContainerFailure =
+type VoiceContainerFailure =
   | "not an Ogg Opus stream"
   | "truncated Ogg page"
   | "invalid Ogg granule position"
@@ -108,7 +108,7 @@ export interface EncodedVoiceMessage {
 }
 
 /** 语音编码失败的具体原因，只用于错误日志定位。 */
-export type VoiceEncodeFailure =
+type VoiceEncodeFailure =
   | WavPcmDecodeFailure
   | VoiceContainerFailure
   | "unsupported speech mime type"

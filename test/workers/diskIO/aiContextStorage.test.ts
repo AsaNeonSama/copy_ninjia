@@ -10,10 +10,12 @@ import {
   pendingAiContextWrites,
   resetStorageDatabaseCache,
   storageDatabaseHandle,
+  storagePendingBudgets,
   storagePersistenceReplyHolder,
   storageWriteFlushTimer,
 } from "../../../packages/cache/workers/diskIO/storageDatabase";
 import {
+  aiMemoryImmediateChats,
   aiMemoryOperations,
   aiMemoryRevisions,
   aiMemoryDeletePersistedNotifier,
@@ -21,6 +23,14 @@ import {
   forgetAiMemoryChat,
   resetAiMemoryCache,
 } from "../../../packages/cache/workers/diskIO/snapshots";
+import {
+  STORAGE_PENDING_MAX_BYTES,
+  STORAGE_PENDING_MAX_ENTRIES,
+} from "../../../packages/consts/diskIO/business";
+import {
+  StorageWriteCapacityError,
+  storageWriteCost,
+} from "../../../packages/libs/storageWriteBudget";
 import {
   adoptAiMemorySnapshots,
   deleteAiMemorySnapshot,
@@ -219,19 +229,113 @@ test("启动 adopt 按磁盘快照重建水位线并交出恢复结果", () => {
   expect(aiMemoryOperations.get(chatId)).toBe("upsert");
 });
 
-test("回归：teardown 后 forgetAiMemoryChat 让重新启用的 revision 1 不再被当成迟到消息", () => {
+test("回归：teardown 后 forgetAiMemoryChat 让重新启用的 revision 1 不再被当成迟到消息，并同步清理即时回执标记", () => {
+  setStorageFlushHold(true, noReply);
   for (let revision: number = 1; revision <= 13; revision++) {
-    markAiMemorySnapshotDirty({ chatId, revision, snapshot });
+    markAiMemorySnapshotDirty({ chatId, revision, snapshot, persistImmediately: true });
   }
-  deleteAiMemorySnapshot(chatId, 14);
-  expect(aiMemoryRevisions.get(chatId)).toBe(14);
+  expect(aiMemoryImmediateChats.has(chatId)).toBeTrue();
+  expect(aiMemoryRevisions.get(chatId)).toBe(13);
 
-  // 主线程 teardown 把计数器归零时，Worker 侧同时丢掉水位线。
+  // 主线程 teardown 把计数器归零时，Worker 侧同时丢掉水位线与即时持久化标记（幂等）。
+  forgetAiMemoryChat(chatId);
   forgetAiMemoryChat(chatId);
   expect(aiMemoryRevisions.has(chatId)).toBeFalse();
+  expect(aiMemoryOperations.has(chatId)).toBeFalse();
+  expect(aiMemoryImmediateChats.has(chatId)).toBeFalse();
 
+  setStorageFlushHold(false, noReply);
+  expect(flushStorageDatabase(noReply)).toBeTrue();
   markAiMemorySnapshotDirty({ chatId, revision: 1, snapshot });
   expect(pendingAiContextWrites.get(chatId)).toEqual({ snapshot, revision: 1, coveredDeleteRevision: null });
+});
+
+test("pendingAiContextWrites 按最终值差额纳入 aiMemory 预算：替换、删除后重写、预算拒收不推进 revision 且不丢删除回执", () => {
+  const aiBudget = storagePendingBudgets.aiMemory as unknown as {
+    readonly entries: number;
+    readonly bytes: number;
+    reserve(entryDelta: number, byteDelta: number): void;
+  };
+  expect(aiBudget).toBeDefined();
+
+  // 1. 快照写入与同群替换按最终值差额计费，提交后预算归零。
+  const largerSnapshot: string = JSON.stringify({
+    version: 1,
+    buffer: [],
+    summaries: ["一段更长的对话摘要内容".repeat(20)],
+    pendingSummary: null,
+    savedAt: 2,
+  });
+  markAiMemorySnapshotDirty({ chatId, revision: 1, snapshot });
+  expect(aiBudget).toMatchObject({ entries: 1, bytes: storageWriteCost(snapshot) });
+  markAiMemorySnapshotDirty({ chatId, revision: 2, snapshot: largerSnapshot });
+  expect(aiBudget).toMatchObject({ entries: 1, bytes: storageWriteCost(largerSnapshot) });
+  expect(flushStorageDatabase(noReply)).toBeTrue();
+  expect(aiBudget).toMatchObject({ entries: 0, bytes: 0 });
+
+  // 2. 预算拒收新快照时：不得推进 aiMemoryRevisions / aiMemoryOperations / aiMemoryImmediateChats。
+  aiBudget.reserve(0, STORAGE_PENDING_MAX_BYTES - storageWriteCost(snapshot) + 1);
+  expect(() => {
+    markAiMemorySnapshotDirty({ chatId: -2002, revision: 5, snapshot, persistImmediately: true });
+  }).toThrow(StorageWriteCapacityError);
+  expect(aiMemoryRevisions.has(-2002)).toBeFalse();
+  expect(aiMemoryOperations.has(-2002)).toBeFalse();
+  expect(aiMemoryImmediateChats.has(-2002)).toBeFalse();
+  expect(pendingAiContextWrites.has(-2002)).toBeFalse();
+
+  // 3. 删除后在预算不足时重写：拒收不推进 revision，原删除仍保留并在提交后发出删除回执。
+  storagePendingBudgets.aiMemory.reset();
+  setStorageFlushHold(true, noReply);
+  deleteAiMemorySnapshot(chatId, 3);
+  expect(aiBudget).toMatchObject({ entries: 1, bytes: storageWriteCost(null) });
+  aiBudget.reserve(0, STORAGE_PENDING_MAX_BYTES - storageWriteCost(largerSnapshot) + 1);
+  expect(() => {
+    markAiMemorySnapshotDirty({ chatId, revision: 4, snapshot: largerSnapshot, persistImmediately: true });
+  }).toThrow(StorageWriteCapacityError);
+  expect(aiMemoryRevisions.get(chatId)).toBe(3);
+  expect(aiMemoryOperations.get(chatId)).toBe("delete");
+  expect(aiMemoryImmediateChats.has(chatId)).toBeFalse();
+  expect(pendingAiContextWrites.get(chatId)).toEqual({
+    snapshot: null,
+    revision: 3,
+    coveredDeleteRevision: null,
+  });
+
+  // 提交后原删除回执照常发出且预算归零，同 revision 4 的重试被正常接纳。
+  setStorageFlushHold(false, noReply);
+  expect(deleteReplies).toEqual([{ type: "aiMemoryDeletedPersisted", chatId, revision: 3 }]);
+  expect(aiBudget).toMatchObject({ entries: 0, bytes: 0 });
+  markAiMemorySnapshotDirty({ chatId, revision: 4, snapshot: largerSnapshot, persistImmediately: true });
+  expect(persistedReplies).toEqual([{ type: "aiMemoryPersisted", chatId, revision: 4 }]);
+  expect(aiBudget).toMatchObject({ entries: 0, bytes: 0 });
+
+  // 4. 事务失败退避期间：预算持续累计不提前释放，覆盖写入按差额计费，重试提交成功后预算归零。
+  const errors = spyOn(console, "error").mockImplementation((): void => {});
+  const transaction = spyOn(database, "transaction").mockImplementationOnce((): never => {
+    throw new Error("fixture transaction rejected");
+  });
+  try {
+    markAiMemorySnapshotDirty({ chatId, revision: 5, snapshot, persistImmediately: true });
+    expect(aiBudget).toMatchObject({ entries: 1, bytes: storageWriteCost(snapshot) });
+    markAiMemorySnapshotDirty({ chatId, revision: 6, snapshot: largerSnapshot, persistImmediately: true });
+    expect(aiBudget).toMatchObject({ entries: 1, bytes: storageWriteCost(largerSnapshot) });
+    transaction.mockRestore();
+    expect(flushStorageDatabase(noReply)).toBeTrue();
+    expect(aiBudget).toMatchObject({ entries: 0, bytes: 0 });
+    expect(persistedReplies.at(-1)).toEqual({ type: "aiMemoryPersisted", chatId, revision: 6 });
+  } finally {
+    transaction.mockRestore();
+    errors.mockRestore();
+  }
+
+  // 5. 新群删除触及条目上限时拒收，不得推进 revision 也不得误发删除回执。
+  aiBudget.reserve(STORAGE_PENDING_MAX_ENTRIES, 0);
+  expect(() => {
+    deleteAiMemorySnapshot(-3003, 1);
+  }).toThrow(StorageWriteCapacityError);
+  expect(aiMemoryRevisions.has(-3003)).toBeFalse();
+  expect(aiMemoryOperations.has(-3003)).toBeFalse();
+  expect(deleteReplies).toHaveLength(1);
 });
 
 test.each([

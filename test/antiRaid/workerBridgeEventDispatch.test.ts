@@ -5,6 +5,11 @@
 
 import { beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { logger } from "../../packages/infra/logger";
+import {
+  acquireMemberBanIntent,
+  resetMemberModerationCoordinator,
+  shouldSuppressPureKick,
+} from "../../packages/infra/telegram/memberModerationCoordinator";
 import type { AdDetectedEvent, AdVerdictTrueEvent } from "../../packages/types/antiRaid/adDetect";
 import type { BlockedMembersRemovedEvent, LockdownEvent } from "../../packages/types/antiRaid/events";
 
@@ -43,6 +48,7 @@ function postToWorker(message: unknown): void {
 }
 
 beforeEach(() => {
+  resetMemberModerationCoordinator();
   posted.length = 0;
   for (const mocked of [handleAdDetected, handleAdVerdictTrue]) mocked.mockClear();
   settleBlockedRemoval.mockReset();
@@ -53,18 +59,35 @@ beforeEach(() => {
   );
 });
 
-test("黑名单移除回执先结算 outbox，再记录销号可读性", () => {
+test("黑名单移除回执先结算 outbox，释放对应 removalId 封禁意图租约，再记录销号可读性", () => {
   const order: string[] = [];
   settleBlockedRemoval.mockImplementationOnce((): void => { order.push("settle"); });
   recordBlocklistParticipantReadability.mockImplementationOnce((): void => { order.push("readability"); });
-  const event = { type: "blockedMembersRemoved", chatId: -1001, removalId: 3 } as unknown as BlockedMembersRemovedEvent;
+  acquireMemberBanIntent({ chatId: -1001, userId: 42, removalId: 3 });
+  expect(shouldSuppressPureKick(-1001, 42)).toBeTrue();
+  const event = { type: "blockedMembersRemoved", chatId: -1001, removalId: 3, complete: true } as unknown as BlockedMembersRemovedEvent;
 
   handleAntiRaidWorkerEvent(event, postToWorker);
 
   expect(settleBlockedRemoval).toHaveBeenCalledWith(event);
   expect(recordBlocklistParticipantReadability).toHaveBeenCalledWith(event);
+  expect(shouldSuppressPureKick(-1001, 42)).toBeFalse();
   expect(order).toEqual(["settle", "readability"]);
   expect(posted).toEqual([]);
+
+  // complete=false 或 permissionDenied=true 回执同样释放对应 removalId 租约，不无限挂起。
+  acquireMemberBanIntent({ chatId: -1001, userId: 43, removalId: 4 });
+  acquireMemberBanIntent({ chatId: -1001, userId: 44, removalId: 5 });
+  handleAntiRaidWorkerEvent(
+    { type: "blockedMembersRemoved", chatId: -1001, removalId: 4, complete: false } as unknown as BlockedMembersRemovedEvent,
+    postToWorker
+  );
+  handleAntiRaidWorkerEvent(
+    { type: "blockedMembersRemoved", chatId: -1001, removalId: 5, complete: false, permissionDenied: true } as unknown as BlockedMembersRemovedEvent,
+    postToWorker
+  );
+  expect(shouldSuppressPureKick(-1001, 43)).toBeFalse();
+  expect(shouldSuppressPureKick(-1001, 44)).toBeFalse();
 });
 
 test("广告确证交给 handleAdDetected，ad=true 判定交给 handleAdVerdictTrue", () => {

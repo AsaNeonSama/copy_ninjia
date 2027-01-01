@@ -5,36 +5,32 @@
 import { logger } from "../../infra/logger";
 import {
   LOCKDOWN_KICK_DEDUPE_MS,
-  VERIFICATION_RUNTIME_CAPACITY,
   VERIFICATION_TIMEOUT_MS,
 } from "../../consts/antiRaid/verification";
 import {
+  allocateVerificationSessionId,
   allocateVerificationTokenId,
-  canAdmitVerificationRevision,
   deferredVerificationRecords,
+  resetVerificationSessionId,
   threadCommentConfirmations,
   verificationEntries,
   verificationGeneration,
   verificationRevisions,
   verificationRevisionCapacityFatalState,
   verificationRuntimeCapacityFatalState,
+  verificationSessionIds,
 } from "../../cache/workers/antiRaid/verification";
 import type {
   AdoptVerificationsMessage,
   VerificationPersistedMessage,
 } from "../../types/antiRaid/protocol";
-import type {
-  DeferredVerificationRecord,
-} from "../../types/antiRaid/verification";
+import type { DeferredVerificationRecord } from "../../types/antiRaid/verification";
 import type {
   VerificationDeleteEvent,
   VerificationDeferredEvent,
   VerificationUpsertEvent,
 } from "../../types/antiRaid/events";
-import {
-  adoptVerificationState,
-  transitionVerification,
-} from "../../states/verification";
+import { transitionVerification } from "../../states/verification";
 import type {
   VerificationEvent,
   VerificationState,
@@ -51,7 +47,6 @@ import { runVerificationEffects } from "./verificationEffects";
 import {
   cancelReminderDelivery,
   clearReminderDeliveries,
-  ensurePendingReminder,
 } from "./verificationReminders";
 import { trackAntiRaidTask } from "./taskTracker";
 import type { VerificationEntry } from "../../types/antiRaid/internal";
@@ -60,10 +55,7 @@ import {
   verificationSnapshot,
 } from "./verificationSnapshot";
 import { isTerminalVerificationPhase } from "../../states/verificationPhase";
-import {
-  reportVerificationRevisionCapacity,
-  reportVerificationRuntimeCapacity,
-} from "./verificationAdmission";
+import { adoptVerificationsWithRuntime } from "./verificationAdopt";
 
 declare const self: Worker;
 
@@ -133,12 +125,20 @@ export function dispatchVerification(
     snapshotChanged = false,
     rescheduleTimer = false,
     retainPersistedSnapshot = false,
+    startedNewSession = false,
   }: VerificationTransition = transitionVerification(
     entry?.state,
     event,
     allocateVerificationTokenId
   );
   const tokenChanged: boolean = next?.tokenId !== previousTokenId;
+  if (isPersistedVerificationState(next)) {
+    if (startedNewSession || !verificationSessionIds.has(key)) {
+      verificationSessionIds.set(key, allocateVerificationSessionId());
+    }
+  } else {
+    verificationSessionIds.delete(key);
+  }
   if (tokenChanged) {
     if (entry?.state.kind !== next?.kind && next?.kind === "expelling") {
       logger.info(
@@ -256,10 +256,16 @@ function publishVerificationChange(
   const revision: number =
     (verificationRevisions.get(key)?.revision ?? 0) + 1;
   if (isPersistedVerificationState(state)) {
+    let sessionId: number | undefined = verificationSessionIds.get(key);
+    if (sessionId === undefined) {
+      sessionId = allocateVerificationSessionId();
+      verificationSessionIds.set(key, sessionId);
+    }
     verificationRevisions.set(key, { revision });
     self.postMessage({
       type: "verificationUpsert",
       record: verificationSnapshot({ chatId, userId, state, revision }),
+      sessionId,
     } satisfies VerificationUpsertEvent);
   } else if (previousWasPersisted) {
     verificationRevisions.set(key, { revision, retiredAt: Date.now() });
@@ -274,109 +280,16 @@ function publishVerificationChange(
 }
 
 /**
- * 为主线程已有持久责任保留恢复槽；满额时只释放非持久去重。
- * 释放前经 reportVerificationRuntimeCapacity 锁住新 key（见 verificationAdmission.ts）。
- * @param key 待验证键（`chatId:userId`）。
- * @returns 已在表中或成功腾出恢复槽位时返回 true；全部槽位均为持久阶段无法腾出时返回 false。
- */
-function reserveVerificationRecoverySlot(key: string): boolean {
-  if (verificationEntries.has(key) || verificationEntries.size < VERIFICATION_RUNTIME_CAPACITY) return true;
-  reportVerificationRuntimeCapacity();
-  for (const [dedupeKey, entry] of verificationEntries) {
-    if (isPersistedVerificationState(entry.state)) continue;
-    if (entry.timer !== undefined) clearTimeout(entry.timer);
-    cancelReminderDelivery(dedupeKey);
-    verificationEntries.delete(dedupeKey);
-    return true;
-  }
-  return false;
-}
-
-/**
- * Worker 重建时先清上一代运行态，再接管主线程持久镜像；重复 adopt 按 revision 幂等。
- * 同代增量恢复优先接管已有持久责任，运行态满额时不淘汰持久阶段。
+ * Worker 重建时接管主线程持久镜像，并按 `pendingClosures` 先执行恢复前关闭
+ * （实现位于 `verificationAdopt.ts` 的 `adoptVerificationsWithRuntime`）。
  * @param message 主线程发来的验证恢复快照消息。
  */
 export function adoptVerifications(message: AdoptVerificationsMessage): void {
-  if (message.generation < verificationGeneration.current) return;
-  if (message.generation > verificationGeneration.current) {
-    for (const entry of verificationEntries.values()) {
-      if (entry.timer !== undefined) clearTimeout(entry.timer);
-    }
-    verificationEntries.clear();
-    verificationRevisions.clear();
-    verificationRevisionCapacityFatalState.current = false;
-    verificationRuntimeCapacityFatalState.current = false;
-    deferredVerificationRecords.clear();
-    threadCommentConfirmations.clear();
-    clearReminderDeliveries();
-    verificationGeneration.current = message.generation;
-  }
-
-  const now: number = Date.now();
-  for (const record of message.deferredVerifications ?? []) {
-    if (record.generation !== message.generation) continue;
-    const key: string = verificationKey(record.chatId, record.userId);
-    if (!canAdmitVerificationRevision(key)) {
-      reportVerificationRevisionCapacity();
-      return;
-    }
-    deferredVerificationRecords.set(key, { ...record });
-    verificationRevisions.set(key, {
-      revision: record.revision,
-      retiredAt: now,
-    });
-  }
-
-  for (const record of message.verifications) {
-    const key: string = verificationKey(record.chatId, record.userId);
-    if (!canAdmitVerificationRevision(key)) {
-      reportVerificationRevisionCapacity();
-      return;
-    }
-    if ((verificationRevisions.get(key)?.revision ?? 0) >= record.revision) {
-      continue;
-    }
-    if (!reserveVerificationRecoverySlot(key)) return;
-    verificationRevisions.set(key, { revision: record.revision });
-    // 快照 → 状态的形状转换是纯逻辑，留在 states/verification/adopt.ts；本函数
-    // 只负责计时器、提醒与补投这些有副作用的部分。
-    const state: VerificationState = adoptVerificationState(
-      record,
-      now,
-      allocateVerificationTokenId
-    );
-    // 同代增量重放先清旧 timer。
-    const previousEntry: VerificationEntry | undefined = verificationEntries.get(key);
-    if (previousEntry?.timer !== undefined) clearTimeout(previousEntry.timer);
-    cancelReminderDelivery(key);
-    verificationEntries.set(key, {
-      state,
-      timer: startVerificationTimer(record.chatId, record.userId, state),
-      terminalRetries: 0,
-      cleanupSettled: false,
-      challenge: undefined,
-    });
-    if (state.kind === "pending" && record.expiresAt <= now) {
-      dispatchVerification(
-        record.chatId,
-        record.userId,
-        { type: "verifyTimeout", now }
-      );
-    } else if (state.kind === "pending") {
-      ensurePendingReminder({
-        chatId: record.chatId,
-        userId: record.userId,
-        state,
-        dispatchVerification,
-      });
-    } else if (
-      isTerminalVerificationPhase(state.kind) &&
-      message.resumePersistedTerminals === true
-    ) {
-      dispatchVerification(record.chatId, record.userId, { type: "terminalPersisted" });
-    }
-  }
+  adoptVerificationsWithRuntime(message, {
+    startVerificationTimer,
+    dispatchVerification,
+    closeVerificationSession,
+  });
 }
 
 /**
@@ -425,6 +338,42 @@ function deleteChatDeferredVerifications(chatId: number, prefix: string): void {
 }
 
 /**
+ * 外部处置（如广告检测确认命中并移出/封禁）请求关闭单个成员在本群的入群守卫会话：
+ * 传入 `expectedSessionId` 时仅关闭匹配同一会话序号的运行态，防止迟到关闭误删同成员重新入群的新会话；
+ * 清理该成员的频道评论确认 owner 与延后终态记录，并经 `closeSession` 状态机转移收敛回 ABSENT、删除验证提醒与入群公告。
+ * @param chatId 群组 ID。
+ * @param userId 成员 ID。
+ * @param expectedSessionId 可选的目标会话序号；提供时仅关闭匹配会话。
+ */
+export function closeVerificationSession(
+  chatId: number,
+  userId: number,
+  expectedSessionId?: number
+): void {
+  const key: string = verificationKey(chatId, userId);
+  if (expectedSessionId !== undefined) {
+    const entry: VerificationEntry | undefined = verificationEntries.get(key);
+    if (entry !== undefined) {
+      if (
+        !isPersistedVerificationState(entry.state) ||
+        verificationSessionIds.get(key) !== expectedSessionId
+      ) {
+        return;
+      }
+      threadCommentConfirmations.delete(key);
+      dispatchVerification(chatId, userId, { type: "closeSession" });
+      return;
+    }
+    threadCommentConfirmations.delete(key);
+    deleteDeferredVerification(chatId, userId);
+    return;
+  }
+  threadCommentConfirmations.delete(key);
+  deleteDeferredVerification(chatId, userId);
+  dispatchVerification(chatId, userId, { type: "closeSession" });
+}
+
+/**
  * 关闭入群守卫（`/antiraid disable`）：清理本群频道评论确认 owner，将每条验证记录经 `guardDisabled` 状态机转移收尾，并将延后记录转为删除墓碑。
  * @param chatId 群组 ID。
  */
@@ -452,6 +401,7 @@ export function deactivateVerificationChat(chatId: number): void {
     cancelReminderDelivery(key);
     if (entry.timer !== undefined) clearTimeout(entry.timer);
     verificationEntries.delete(key);
+    verificationSessionIds.delete(key);
     if (isPersistedVerificationState(entry.state)) publishVerificationChange(chatId, userId, true);
   }
   deleteChatDeferredVerifications(chatId, prefix);
@@ -465,9 +415,11 @@ export function stopVerificationRuntime(): void {
     if (entry.timer !== undefined) clearTimeout(entry.timer);
   }
   verificationEntries.clear();
+  verificationSessionIds.clear();
   verificationRevisions.clear();
   verificationRevisionCapacityFatalState.current = false;
   verificationRuntimeCapacityFatalState.current = false;
   deferredVerificationRecords.clear();
   verificationGeneration.current = 0;
+  resetVerificationSessionId();
 }

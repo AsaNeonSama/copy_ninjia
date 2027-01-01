@@ -8,9 +8,12 @@ import {
   readIdentityPolicyEntries,
   readIdentitySweepPage,
 } from "../../../infra/identityStorage";
+import { collectCursorPageSlice } from "../../../libs/cursorPageSlice";
+import type { CollectedCursorPageSlice } from "../../../libs/cursorPageSlice";
 import {
   clampPageSize,
   clampRequestedPage,
+  compareNumbersAscending,
   overlayCursorPage,
   totalPagesFor,
 } from "../../../libs/pagination";
@@ -71,7 +74,7 @@ async function readOverlaySweepPage(
     done: sweep.done,
     pendingWrites,
     isDeleted: (change: UnacknowledgedIdentityWrite): boolean => change.data === null,
-    compare: (left: number, right: number): number => left - right,
+    compare: compareNumbersAscending,
   });
   return {
     ids: overlaid.items,
@@ -167,22 +170,6 @@ function matchesIdentitySearchQuery(
   return String(candidate.id).includes(query.normalized);
 }
 
-/** 身份名单分页切片与总量统计结果。 */
-interface CollectedIdentityPageSlice {
-  /** 当前页目标身份 ID 列表。 */
-  readonly sliceIds: readonly number[];
-  /** 规范化后的当前页码（从 1 开始）。 */
-  readonly page: number;
-  /** 规范化后的每页条数。 */
-  readonly pageSize: number;
-  /** 当前名单总条数。 */
-  readonly total: number;
-  /** 当前名单总页数（至少为 1）。 */
-  readonly totalPages: number;
-  /** 下一页游标 ID；无下一页时为 `null`。 */
-  readonly nextAfterId: number | null;
-}
-
 /**
  * 按页码（`page` + `pageSize`）或游标（`afterId` + `limit`）收集一页身份 ID 及总条数/总页数统计。
  *
@@ -193,138 +180,31 @@ interface CollectedIdentityPageSlice {
 async function collectIdentityPageIds(
   table: IdentityPolicyTable,
   params: ListIdentityPageParams
-): Promise<Readonly<CollectedIdentityPageSlice>> {
+): Promise<Readonly<CollectedCursorPageSlice<number>>> {
   const pageSize: number = clampPageSize(
     params.pageSize ?? params.limit,
     MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE,
     MINI_APP_IDENTITY_MAX_PAGE_SIZE
   );
   const requestedPage: number = clampRequestedPage(params.page);
-
-  if (params.afterId !== undefined && params.afterId !== null) {
-    const collected: number[] = [];
-    let cursor: number = params.afterId;
-    let sweep: IdentityIdPage;
-    while (true) {
-      sweep = await readOverlaySweepPage(table, cursor);
-      for (const id of sweep.ids) {
-        collected.push(id);
-      }
-      if (
-        collected.length >= pageSize ||
-        sweep.done ||
-        sweep.nextCursor === null ||
-        sweep.nextCursor <= cursor
-      ) {
-        break;
-      }
-      cursor = sweep.nextCursor;
-    }
-    const knownTotal: number = getIdentityEntryCount(table);
-    const sliceIds: readonly number[] = collected.slice(0, pageSize);
-    const sweepExhausted: boolean =
-      sweep.done || sweep.nextCursor === null || sweep.nextCursor <= cursor;
-    const hasMore: boolean =
-      collected.length > sliceIds.length || !sweepExhausted;
-    const nextAfterId: number | null =
-      hasMore && sliceIds.length > 0 ? sliceIds[sliceIds.length - 1]! : null;
-    const total: number = Math.max(knownTotal, collected.length);
-    const totalPages: number = totalPagesFor(total, pageSize);
-    return {
-      sliceIds,
-      page: requestedPage,
-      pageSize,
-      total,
-      totalPages,
-      nextAfterId,
-    };
-  }
-
-  const firstSweep: IdentityIdPage = await readOverlaySweepPage(table, null);
-  const knownTotal: number = getIdentityEntryCount(table);
-  if (firstSweep.done) {
-    const total: number = firstSweep.ids.length;
-    const totalPages: number = totalPagesFor(total, pageSize);
-    const page: number = Math.min(requestedPage, totalPages);
-    const offset: number = (page - 1) * pageSize;
-    const sliceIds: readonly number[] = firstSweep.ids.slice(
-      offset,
-      offset + pageSize
-    );
-    const hasMore: boolean = offset + sliceIds.length < total;
-    const nextAfterId: number | null =
-      hasMore && sliceIds.length > 0 ? sliceIds[sliceIds.length - 1]! : null;
-    return {
-      sliceIds,
-      page,
-      pageSize,
-      total,
-      totalPages,
-      nextAfterId,
-    };
-  }
-
-  let total: number = Math.max(knownTotal, firstSweep.ids.length + 1);
-  let totalPages: number = totalPagesFor(total, pageSize);
-  let page: number = Math.min(requestedPage, totalPages);
-  let offset: number = (page - 1) * pageSize;
-  const targetEnd: number = offset + pageSize;
-  const sliceIds: number[] = [];
-  let lastPageIds: number[] = [];
-  let scanned: number = 0;
-  let cursor: number | null = null;
-  let currentSweep: IdentityIdPage = firstSweep;
-  let sweepExhausted: boolean;
-
-  while (true) {
-    for (const id of currentSweep.ids) {
-      if (scanned % pageSize === 0) {
-        lastPageIds = [];
-      }
-      lastPageIds.push(id);
-      if (scanned >= offset && sliceIds.length < pageSize) {
-        sliceIds.push(id);
-      }
-      scanned += 1;
-    }
-    sweepExhausted =
-      currentSweep.done ||
-      currentSweep.nextCursor === null ||
-      (cursor !== null && currentSweep.nextCursor <= cursor);
-    if (scanned >= targetEnd || sweepExhausted) {
-      break;
-    }
-    cursor = currentSweep.nextCursor!;
-    currentSweep = await readOverlaySweepPage(table, cursor);
-  }
-
-  let finalSliceIds: readonly number[] = sliceIds;
-  if (sweepExhausted) {
-    total = scanned;
-    totalPages = totalPagesFor(total, pageSize);
-    if (page > totalPages) {
-      page = totalPages;
-      offset = (page - 1) * pageSize;
-      finalSliceIds = total === 0 ? [] : lastPageIds;
-    }
-  } else {
-    total = Math.max(total, scanned + 1);
-    totalPages = totalPagesFor(total, pageSize);
-  }
-  const hasMore: boolean =
-    offset + finalSliceIds.length < total || !sweepExhausted;
-  const nextAfterId: number | null =
-    hasMore && finalSliceIds.length > 0
-      ? finalSliceIds[finalSliceIds.length - 1]!
-      : null;
-  return {
-    sliceIds: finalSliceIds,
-    page,
+  return collectCursorPageSlice({
+    requestedPage,
     pageSize,
-    total,
-    totalPages,
-    nextAfterId,
-  };
+    afterCursor: params.afterId ?? null,
+    clampPage: true,
+    readPage: async (
+      cursor: number | null
+    ): Promise<Readonly<OverlaidCursorPage<number>>> => {
+      const sweep: IdentityIdPage = await readOverlaySweepPage(table, cursor);
+      return {
+        items: sweep.ids,
+        nextCursor: sweep.nextCursor,
+        done: sweep.done,
+      };
+    },
+    knownTotal: (): number => getIdentityEntryCount(table),
+    compare: compareNumbersAscending,
+  });
 }
 
 /** 身份策略表名到条目持久化载荷类型的映射。 */
@@ -502,18 +382,18 @@ export async function listIdentityPolicyPage<
     };
   }
 
-  const slice: Readonly<CollectedIdentityPageSlice> =
+  const slice: Readonly<CollectedCursorPageSlice<number>> =
     await collectIdentityPageIds(table, params);
   const otherTableTotal: number = getIdentityEntryCount(otherTable);
   const entries: ReadonlyMap<
     number,
     Readonly<IdentityPolicyEntryDataMap[TTable]>
-  > = (await readIdentityPolicyEntries(slice.sliceIds))[table] as ReadonlyMap<
+  > = (await readIdentityPolicyEntries(slice.items))[table] as ReadonlyMap<
     number,
     Readonly<IdentityPolicyEntryDataMap[TTable]>
   >;
   const items: Readonly<TView>[] = [];
-  for (const id of slice.sliceIds) {
+  for (const id of slice.items) {
     const entry: Readonly<IdentityPolicyEntryDataMap[TTable]> | undefined =
       entries.get(id);
     if (entry === undefined) continue;
@@ -528,6 +408,6 @@ export async function listIdentityPolicyPage<
     totalPages: slice.totalPages,
     whitelistTotal: isWhitelist ? slice.total : otherTableTotal,
     blocklistTotal: isWhitelist ? otherTableTotal : slice.total,
-    nextAfterId: slice.nextAfterId,
+    nextAfterId: slice.nextCursor,
   };
 }

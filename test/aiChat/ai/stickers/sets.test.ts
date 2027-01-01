@@ -1,9 +1,17 @@
+import { defaultStickerConfigCache } from "../../../../packages/cache/perThread/config";
 import { adoptStickerConfig } from "../../../../packages/config/stickers";
-import { describe, expect, mock, test } from "bun:test";
+import type { StickerConfig } from "../../../../packages/types/config";
+import { afterEach, describe, expect, mock, test } from "bun:test";
+
+const previousStickerConfig: StickerConfig | null = defaultStickerConfigCache.current;
 
 const { getStickerSet } = await import("../../../../packages/workers/aiChat/ai/stickers/sets");
 const { failedPacks, inflightStickerSets, stickerSetCache } = await import("../../../../packages/cache/workers/aiChat/stickers/sets");
 const { aiChatWorkerAbortController } = await import("../../../../packages/cache/workers/aiChat/worker");
+
+afterEach((): void => {
+  adoptStickerConfig(previousStickerConfig);
+});
 
 describe("workers/aiChat/ai/stickers/sets getStickerSet 失败恢复", () => {
   test("瞬时失败只在负缓存窗口内拦截，过期后同一进程会重新请求并恢复", async () => {
@@ -208,6 +216,57 @@ describe("workers/aiChat/ai/stickers/sets getStickerSet 失败恢复", () => {
       expect(await waitingSecond).toBe(expected);
       expect(stickerSetCache.get(pack)).toBe(expected);
       expect(api.getStickerSet).toHaveBeenCalledTimes(1);
+      expect(failedPacks.has(pack)).toBeFalse();
+      expect(inflightStickerSets.has(pack)).toBeFalse();
+    } finally {
+      failedPacks.delete(pack);
+      stickerSetCache.delete(pack);
+      inflightStickerSets.delete(pack);
+    }
+  });
+
+  test("在途请求期间贴纸配置降级为 null 时不抛错，也不写回正负缓存", async () => {
+    const pack: string = "degraded_null_pack";
+    adoptStickerConfig({ packs: [pack] });
+    const expected: any = {
+      name: pack,
+      title: "Degraded pack",
+      sticker_type: "regular",
+      stickers: [],
+    };
+
+    try {
+      let resolveSuccess!: (set: any) => void;
+      const successApi = {
+        getStickerSet: mock((): Promise<any> => new Promise<any>((
+          resolve: (set: any) => void
+        ): void => {
+          resolveSuccess = resolve;
+        })),
+      };
+      const pendingSuccess: Promise<any> = getStickerSet(pack, successApi);
+      adoptStickerConfig(null);
+      resolveSuccess(expected);
+      expect(await pendingSuccess).toBe(expected);
+      expect(stickerSetCache.has(pack)).toBeFalse();
+      expect(failedPacks.has(pack)).toBeFalse();
+      expect(inflightStickerSets.has(pack)).toBeFalse();
+
+      adoptStickerConfig({ packs: [pack] });
+      let rejectFailure!: (error: Error) => void;
+      const failApi = {
+        getStickerSet: mock((): Promise<any> => new Promise<any>((
+          _resolve: (set: any) => void,
+          reject: (error: Error) => void
+        ): void => {
+          rejectFailure = reject;
+        })),
+      };
+      const pendingFail: Promise<any> = getStickerSet(pack, failApi);
+      adoptStickerConfig(null);
+      rejectFailure(new Error("degraded failure"));
+      expect(await pendingFail).toBeNull();
+      expect(stickerSetCache.has(pack)).toBeFalse();
       expect(failedPacks.has(pack)).toBeFalse();
       expect(inflightStickerSets.has(pack)).toBeFalse();
     } finally {

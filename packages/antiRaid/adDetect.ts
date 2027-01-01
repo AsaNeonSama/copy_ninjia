@@ -1,40 +1,29 @@
 /**
  * 广告命中后的主线程处置：在该身份的黑名单串行位里复核开关与受保护身份，裁决通过后才删消息并按
  * ad_detect.json 的处罚设置选定动作（见 states/adPunishment.ts）；裁决被拒或非全局封禁处置结算后
- * 立即通知 Anti-Raid Worker 释放 `recentlyDisposedAdKeys`。全局封禁写入永久黑名单并落盘，再把跨群
- * 封禁登记进 durable outbox 交回 Anti-Raid Worker；禁言、只踢不封、本群封禁与频道只删消息见 adPunishment.ts。
+ * 立即通知 Anti-Raid Worker 释放 `recentlyDisposedAdKeys`。全局封禁写入永久黑名单并交由
+ * adGlobalBlock.ts 落盘确认与跨群封禁扇出；禁言、只踢不封、本群封禁与频道只删消息见 adPunishment.ts。
  * 若命中事件携带模型归因的广告贴纸包或自定义表情包，则并行经 adBlacklistPersistence.ts 写入 SQLite 并同步 Worker。
  * 候选消息构建位于 adCandidate.ts。
  */
-import type { AtmosphereTexts } from "../types/atmosphere";
-import { chatAtmosphere } from "../infra/atmosphere";
 import { botCanDeleteMessagesIn } from "../infra/botAdmin";
 import { logger } from "../infra/logger";
 import { isIdentityPolicyCached, prefetchIdentityPolicies } from "../infra/identityStorage";
-import {
-  createMonotonicDeadline,
-  remainingMonotonicTime,
-} from "../libs/monotonicDeadline";
 import { isProtectedFromAdDisposal } from "./memberFacts";
-import {
-  blockUser,
-  confirmBlocklistPersisted,
-  managedAdminChatIds,
-} from "../infra/blocklist/membership";
-import { isManagedAdminChat } from "../infra/blocklist/sweepEligibility";
-import { trackBlockedRemoval } from "../infra/blocklist/outbox";
-import { blockedMemberRemoverHolder, blocklistIdentityMutationRunner } from "../cache/main/blocklist";
-import { requestBlocklistResweep } from "../infra/blocklist/sweep";
-import { getChatStateCache, getChatState } from "../infra/chatStateStorage";
+import { blockUser } from "../infra/blocklist/membership";
+import { blocklistIdentityMutationRunner } from "../cache/main/blocklist";
+import { getChatState } from "../infra/chatStateStorage";
 import { postDiskIODiagnostic } from "../infra/diskIO";
 import { deleteMessages } from "../infra/telegram/actions/messageLifecycle";
-import { sendTemporaryMessageOnMain } from "../infra/telegram/temporaryMessage";
+import { acquireMemberBanIntent } from "../infra/telegram/memberModerationCoordinator";
+import type { MemberBanIntentHandle } from "../types/telegramModeration";
 import {
   adDetectDedupReleaserHolder,
   inFlightAdDisposals,
+  verificationSessionCloserHolder,
 } from "../cache/main/antiRaid/adDisposal";
 import { trackBackgroundTask } from "../infra/backgroundTasks";
-import { settleWithinBudget } from "../libs/inflight";
+import { drainInFlightSetWithinBudget } from "../libs/inflight";
 import { formatLocalTime } from "../libs/time";
 import { runProtectedIdentityMutation } from "../infra/identityPolicy/coordination";
 import { clearTemporaryAdBypassActivityOrThrow } from
@@ -44,13 +33,21 @@ import { AD_DETECT_CONFIG_PATH } from "../consts/paths";
 import { deleteMessageIdBatches } from "../libs/messageDeletion";
 import { resolveAdPunishmentAction } from "../states/adPunishment";
 import { persistAutoBlacklistedAdPacks } from "./adBlacklistPersistence";
-import { formatAdNoticeHead, punishAdSenderInChat } from "./adPunishment";
+import {
+  announceAdDisposal,
+  enforceGlobalAdBlock,
+  formatAdNotice,
+} from "./adGlobalBlock";
+import type {
+  FormatAdNoticeParams,
+  GlobalAdBlockResult,
+} from "./adGlobalBlock";
+import { punishAdSenderInChat } from "./adPunishment";
 import type {
   AdDetectedEvent,
   AdVerdictTrueEvent,
 } from "../types/antiRaid/adDetect";
 import type { AdDetectPunishment } from "../types/config";
-import type { RemoveBlockedMembersParams } from "../types/blocklist";
 import type { AdSampleDiskMessage } from "../types/diskIO/messages";
 import type { FlushResult } from "../types/lifecycle";
 import type {
@@ -58,15 +55,8 @@ import type {
   AdPunishmentAction,
 } from "../types/states/adPunishment";
 
-/** `enforceGlobalAdBlock` 登记并派发跨群封禁批次后的结算结果。 */
-interface GlobalAdBlockResult {
-  /** 成功登记封禁批次的群数。 */
-  readonly enforcedChats: number;
-  /** 登记失败、转入补扫的群数。 */
-  readonly failedChats: number;
-  /** 触发群的移除批次是否已交回 Anti-Raid Worker（由 `blocklistEffects` 负责释放处置抑制标记）。 */
-  readonly triggerChatHandedOff: boolean;
-}
+export { formatAdNotice };
+export type { FormatAdNoticeParams };
 
 /**
  * 黑名单串行位临界区对一次广告命中的裁决：放弃处置的原因、已在临界区写入黑名单的全局封禁，或本群处罚动作。
@@ -121,7 +111,11 @@ function ruleAdDisposal(event: AdDetectedEvent): AdDisposalRuling {
   if (punishment === null) return "unconfigured";
   clearTemporaryAdBypassActivityOrThrow(event.senderId);
   recordAdSample(event);
-  const action: AdPunishmentAction = resolveAdPunishmentAction(punishment, event.isChannel);
+  const action: AdPunishmentAction = resolveAdPunishmentAction(
+    punishment,
+    event.isChannel,
+    event.triggeredByJoinName === true
+  );
   if (action.kind !== "blockGlobal") return action;
   return { kind: "blockGlobal", newlyBlocked: blockUser(event.senderId, event.meta) };
 }
@@ -173,8 +167,32 @@ function scheduleDeleteAdMessages(event: AdDetectedEvent): void {
 }
 
 /**
+ * 命中事件带有待自动拉黑的贴纸包或自定义表情包时，将写回任务并行登记到 `inFlightAdDisposals`，
+ * 既不延迟发送者处罚，又确保停机排空等待落盘完成；写回异常由 `trackBackgroundTask` 统一记录。
+ *
+ * @param event Worker 上报的广告命中事件
+ */
+function scheduleAutoBlacklistAdPacks(event: AdDetectedEvent): void {
+  if (
+    (event.adStickerPacks?.length ?? 0) === 0 &&
+    (event.adEmojiPacks?.length ?? 0) === 0
+  ) return;
+  trackBackgroundTask(
+    inFlightAdDisposals,
+    persistAutoBlacklistedAdPacks({
+      stickerPacks: event.adStickerPacks ?? [],
+      emojiPacks: event.adEmojiPacks ?? [],
+    }),
+    {
+      message: "Failed to persist auto-blacklisted ad packs:",
+      context: { chatId: event.chatId, senderId: event.senderId },
+    }
+  );
+}
+
+/**
  * 执行广告命中处置：放弃时绝不删消息并立即释放 Worker 处置抑制标记；裁决通过后才删消息并按处罚设置执行
- * 全局封禁（enforceGlobalAdBlock）或本群处罚（adPunishment.ts），非全局封禁或未把触发群批次交回 Worker 时
+ * 全局封禁（adGlobalBlock.ts）或本群处罚（adPunishment.ts），非全局封禁或未把触发群批次交回 Worker 时
  * 在 finally 中释放处置抑制标记。
  *
  * @param event Worker 上报的广告命中事件
@@ -230,115 +248,35 @@ async function disposeDetectedAdLocked(event: AdDetectedEvent): Promise<void> {
     }
     scheduleAutoBlacklistAdPacks(event);
     scheduleDeleteAdMessages(event);
-    if (ruling.kind === "blockGlobal") {
-      const result: GlobalAdBlockResult = await enforceGlobalAdBlock(event, ruling.newlyBlocked);
-      releaseDedup = !result.triggerChatHandedOff;
-      await announceAdDisposal(event, result.enforcedChats, result.failedChats);
-      return;
+    const shouldAcquireBanIntent: boolean =
+      !event.isChannel &&
+      (ruling.kind === "blockGlobal" || ruling.kind === "banChat");
+    const banIntent: MemberBanIntentHandle | null = shouldAcquireBanIntent
+      ? acquireMemberBanIntent({ chatId: event.chatId, userId: event.senderId })
+      : null;
+    try {
+      if (
+        !event.isChannel &&
+        (ruling.kind === "blockGlobal" || ruling.kind === "banChat" || ruling.kind === "kick")
+      ) {
+        // 处罚将移出或封禁成员时，同步请求入群守卫关闭其在本群的验证会话，避免残留提醒消息或并发重复踢人。
+        verificationSessionCloserHolder.current?.(event.chatId, event.senderId);
+      }
+      if (ruling.kind === "blockGlobal") {
+        const result: GlobalAdBlockResult = await enforceGlobalAdBlock(event, ruling.newlyBlocked);
+        releaseDedup = !result.triggerChatHandedOff;
+        await announceAdDisposal(event, result.enforcedChats, result.failedChats);
+        return;
+      }
+      await punishAdSenderInChat(event, ruling);
+    } finally {
+      banIntent?.release();
     }
-    await punishAdSenderInChat(event, ruling);
   } finally {
     if (releaseDedup) {
       adDetectDedupReleaserHolder.current?.(event.chatId, event.senderId);
     }
   }
-}
-
-/**
- * 命中事件带有待自动拉黑的贴纸包或自定义表情包时，将写回任务并行登记到 `inFlightAdDisposals`，
- * 既不延迟发送者处罚，又确保停机排空等待落盘完成；写回异常由 `trackBackgroundTask` 统一记录。
- *
- * @param event Worker 上报的广告命中事件
- */
-function scheduleAutoBlacklistAdPacks(event: AdDetectedEvent): void {
-  if (
-    (event.adStickerPacks?.length ?? 0) === 0 &&
-    (event.adEmojiPacks?.length ?? 0) === 0
-  ) return;
-  trackBackgroundTask(
-    inFlightAdDisposals,
-    persistAutoBlacklistedAdPacks({
-      stickerPacks: event.adStickerPacks ?? [],
-      emojiPacks: event.adEmojiPacks ?? [],
-    }),
-    {
-      message: "Failed to persist auto-blacklisted ad packs:",
-      context: { chatId: event.chatId, senderId: event.senderId },
-    }
-  );
-}
-
-/**
- * 全局封禁：确认黑名单落盘后为受管群登记封禁批次并交回 Worker。同一身份重复命中
- * （newlyBlocked 为 false）时仅补登记触发群的封禁批次。
- *
- * @param event Worker 上报的广告命中事件
- * @param newlyBlocked 本次是否新加入永久黑名单
- * @returns 已登记群数、登记失败群数，以及触发群移除批次是否已移交 Worker
- */
-async function enforceGlobalAdBlock(
-  event: AdDetectedEvent,
-  newlyBlocked: boolean
-): Promise<GlobalAdBlockResult> {
-  if (newlyBlocked && !await confirmBlocklistPersisted(event.senderId, false)) {
-    logger.error(
-      "Ad detection blocklist entry is memory-only; it will be lost on restart.",
-      { senderId: event.senderId }
-    );
-  }
-
-  const managed: number[] = managedAdminChatIds(
-    event.chatId,
-    isManagedAdminChat(getChatStateCache().get(event.chatId))
-  );
-  const enforcementChatIds: number[] = newlyBlocked
-    ? managed
-    : managed.filter((chatId: number): boolean => chatId === event.chatId);
-  const removals: RemoveBlockedMembersParams[] = [];
-  let failedChats: number = 0;
-  for (const chatId of enforcementChatIds) {
-    try {
-      removals.push(trackBlockedRemoval({
-        chatId,
-        userIds: [event.senderId],
-        probeMembership: false,
-      }));
-    } catch (error: unknown) {
-      failedChats++;
-      logger.error(
-        "Failed to queue the ad removal of sender:",
-        { chatId, senderId: event.senderId },
-        error
-      );
-      requestBlocklistResweep(chatId);
-    }
-  }
-  if (removals.length === 0) {
-    logger.error(
-      "Ad detection has no chat to enforce the block in; the blocklist entry still applies to future joins.",
-      { senderId: event.senderId, failedChatCount: failedChats }
-    );
-    return { enforcedChats: 0, failedChats, triggerChatHandedOff: false };
-  }
-  if (failedChats > 0) {
-    logger.error(
-      "Ad detection could not queue removal in some chats; those chats now owe a resweep.",
-      { senderId: event.senderId, failedChatCount: failedChats }
-    );
-  }
-  await blockedMemberRemoverHolder.current(removals);
-  const triggerChatHandedOff: boolean = removals.some(
-    (params: RemoveBlockedMembersParams): boolean => params.chatId === event.chatId
-  );
-  logger.info(
-    "Ad detection blocked sender and queued removals.",
-    {
-      senderId: event.senderId,
-      reason: event.reason || null,
-      queuedChatCount: removals.length,
-    }
-  );
-  return { enforcedChats: removals.length, failedChats, triggerChatHandedOff };
 }
 
 /**
@@ -352,55 +290,6 @@ function disposeDetectedAd(event: AdDetectedEvent): Promise<void> {
     event.senderId,
     (): Promise<void> => disposeDetectedAdLocked(event)
   );
-}
-
-/** 生成全局封禁播报文案所需的参数。 */
-export interface FormatAdNoticeParams {
-  /** 发送者的展示标签（见 users/userLabel.ts 的 formatUserLabel）。 */
-  label: string;
-  /** 模型返回的判定理由；空串时使用默认文案。 */
-  reason: string;
-  /** 成功登记封禁批次的群数。 */
-  enforcedChats: number;
-  /** 登记失败、交由补扫接手的群数。 */
-  failedChats: number;
-  /** 当前机器人的群氛围文案表。 */
-  readonly atmosphere: AtmosphereTexts;
-}
-
-/**
- * 生成全局封禁的群内播报文案，仅包含展示标签、判定理由及封禁群统计，不回显广告原文。
- *
- * @param params 发送者展示标签、判定理由、封禁群统计与氛围文案表
- * @returns 组装完成的广告处置播报 HTML/纯文本文案
- */
-export function formatAdNotice({ label, reason, enforcedChats, failedChats, atmosphere }: FormatAdNoticeParams): string {
-  const head: string = formatAdNoticeHead({ label, reason, atmosphere });
-  if (enforcedChats === 0) {
-    return atmosphere.NOTICE_TEXTS.adNoManagedChat(head);
-  }
-  if (failedChats > 0) {
-    return atmosphere.NOTICE_TEXTS.adPartialBan(head, enforcedChats, failedChats);
-  }
-  return atmosphere.NOTICE_TEXTS.adBanned(head);
-}
-
-/**
- * 经统一临时消息边界发送全局封禁播报并登记延迟删除（见 infra/telegram/temporaryMessage.ts）。
- *
- * @param event Worker 上报的广告命中事件
- * @param enforcedChats 成功登记封禁批次的群数
- * @param failedChats 登记封禁批次失败的群数
- */
-async function announceAdDisposal(
-  event: AdDetectedEvent,
-  enforcedChats: number,
-  failedChats: number
-): Promise<void> {
-  await sendTemporaryMessageOnMain({
-    chatId: event.chatId,
-    text: formatAdNotice({ label: event.label, reason: event.reason, enforcedChats, failedChats, atmosphere: chatAtmosphere() }),
-  });
 }
 
 /**
@@ -461,16 +350,12 @@ export function handleAdVerdictTrue(event: AdVerdictTrueEvent): void {
  * @returns 全部结算返回 flushed；预算耗尽仍有在途任务返回 timedOut。
  */
 export async function drainAdDisposals(timeoutMs: number): Promise<FlushResult> {
-  const deadline: number = createMonotonicDeadline(timeoutMs);
-  while (inFlightAdDisposals.size > 0) {
-    const remaining: number = remainingMonotonicTime(deadline);
-    if (remaining === 0 || !await settleWithinBudget([...inFlightAdDisposals], remaining)) {
-      logger.error(
-        "Ad disposal drain timed out with tasks still in flight; blocklist entries and removal batches stay in their durable outbox, while pending in-chat mutes, kicks and bans are abandoned.",
-        { inFlightTaskCount: inFlightAdDisposals.size }
-      );
-      return "timedOut";
-    }
+  const result: FlushResult = await drainInFlightSetWithinBudget(inFlightAdDisposals, timeoutMs);
+  if (result === "timedOut") {
+    logger.error(
+      "Ad disposal drain timed out with tasks still in flight; blocklist entries and removal batches stay in their durable outbox, while pending in-chat mutes, kicks and bans are abandoned.",
+      { inFlightTaskCount: inFlightAdDisposals.size }
+    );
   }
-  return "flushed";
+  return result;
 }

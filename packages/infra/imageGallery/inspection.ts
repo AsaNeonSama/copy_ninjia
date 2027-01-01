@@ -16,6 +16,7 @@ import { isErrno } from "../../libs/errno";
 import { InputValidationError } from "../../libs/inputValidation";
 import { logger } from "../logger";
 import {
+  bumpRandomImageCacheGeneration,
   setRandomImageDirectoryCache,
   setRandomImageGalleryCache,
 } from "./cache";
@@ -122,6 +123,7 @@ export function adoptRandomImageDirectory(
     }
     logger.info("Created the random image directory.", { directory });
   }
+  bumpRandomImageCacheGeneration();
   setRandomImageDirectoryCache(directory, [...inspection.names]);
   setRandomImageGalleryCache(directory, [...inspection.galleryEntries]);
 }

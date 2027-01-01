@@ -211,7 +211,16 @@ describe("共享存储库的启动 schema 闸", () => {
       );
     });
 
-    expect(() => inspectStorageDatabase()).not.toThrow();
+    const inspection = inspectStorageDatabase();
+    expect(storageDatabaseHandle.current).toBeNull();
+    expect(inspection.hydration).toEqual({
+      blocklistEntryCount: 0,
+      permissionEntryCount: 0,
+      pendingBlockedRemovals: new Map(),
+      chatStates: new Map(),
+      chatQa: new Map(),
+      adPackBlacklistCounts: { sticker: 0, emoji: 0 },
+    });
   });
 
   test("临时广告免检跨东京日的合格时间损坏时拒绝启动", () => {
@@ -251,7 +260,10 @@ describe("共享存储库的启动 schema 闸", () => {
         database.$client.run("UPDATE __drizzle_migrations SET hash = ?1 WHERE created_at = ?2;", [base.hash, base.createdAt]);
       });
     }
-    expect(() => inspectStorageDatabase()).not.toThrow();
+    const restored = inspectStorageDatabase();
+    expect(storageDatabaseHandle.current).toBeNull();
+    expect(restored.hydration.blocklistEntryCount).toBe(0);
+    expect(restored.hydration.permissionEntryCount).toBe(0);
   });
 
   test("群状态字段损坏时拒绝启动而不按宽松 JSON 恢复", () => {
@@ -398,17 +410,26 @@ describe("共享存储库的启动 schema 闸", () => {
         database.$client.run(
           "INSERT INTO ad_pack_blacklists (kind, pack) VALUES ('invalid', 'Pack_1');"
         )
-      ).toThrow();
+      ).toThrow(/CHECK constraint failed/);
       expect(() =>
         database.$client.run(
           "INSERT INTO ad_pack_blacklists (kind, pack) VALUES ('sticker', 'bad-pack');"
         )
-      ).toThrow();
+      ).toThrow(/CHECK constraint failed/);
       expect(() =>
         database.$client.run(
           "INSERT INTO ad_pack_blacklists (kind, pack) VALUES ('sticker', '');"
         )
-      ).toThrow();
+      ).toThrow(/CHECK constraint failed/);
+      const persistedRows = database.$client
+        .query<{ readonly kind: string; readonly pack: string }, []>(
+          "SELECT kind, pack FROM ad_pack_blacklists ORDER BY kind ASC, pack ASC;"
+        )
+        .all();
+      expect(persistedRows).toEqual([
+        { kind: "emoji", pack: "SpamEmoji_1" },
+        { kind: "sticker", pack: "SpamPack_1" },
+      ]);
     });
 
     const inspection = inspectStorageDatabase();

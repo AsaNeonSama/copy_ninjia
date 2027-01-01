@@ -1,11 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { drizzle } from "drizzle-orm/bun-sqlite";
-import { storageDatabaseSchema } from
-  "../../../packages/database/schema/storage";
 import {
   pendingBlocklistWrites,
   pendingTemporaryAdBypassWrites,
@@ -49,6 +45,7 @@ import type { StoredTemporaryAdBypassActivity } from "../../../packages/types/te
 interface IdPageTable {
   readonly label: string;
   readonly sqlTable: string;
+  readonly dataColumn: string;
   readonly pending: Map<number, PendingIdentityPolicyWrite>;
   readonly read: (requestId: number, afterId: number | null) => IdentityIdPageReadReply;
 }
@@ -64,40 +61,48 @@ function readPageOf(table: IdentityPolicyTable): IdPageTable["read"] {
 }
 
 const TABLES: readonly IdPageTable[] = [
-  { label: "黑名单", sqlTable: "blocklist_entries", pending: pendingBlocklistWrites, read: readPageOf("blocklist") },
-  { label: "白名单", sqlTable: "permission_list", pending: pendingWhitelistWrites, read: readPageOf("whitelist") },
+  { label: "黑名单", sqlTable: "blocklist_entries", dataColumn: "data", pending: pendingBlocklistWrites, read: readPageOf("blocklist") },
+  { label: "白名单", sqlTable: "permission_list", dataColumn: "policy", pending: pendingWhitelistWrites, read: readPageOf("whitelist") },
 ];
 
-function seedTable(database: StorageDatabase, sqlTable: string, count: number): void {
+function seedTable(database: StorageDatabase, table: IdPageTable, count: number): void {
   const insert = database.$client.prepare(
-    `INSERT INTO ${sqlTable} (id, data) VALUES (?, x'00');`
+    `INSERT INTO ${table.sqlTable} (id, ${table.dataColumn}) VALUES (?, jsonb('{}'));`
   );
   database.$client.transaction((): void => {
     for (let id: number = 1; id <= count; id++) insert.run(id);
   })();
 }
 
+let pageTempRoot: string | null = null;
+let pageDatabase: StorageDatabase | null = null;
+
 beforeEach(() => {
   resetStorageDatabaseCache();
-  const client: Database = new Database(":memory:", { strict: true });
-  for (const { sqlTable } of TABLES) {
-    client.run(`CREATE TABLE ${sqlTable} (id INTEGER PRIMARY KEY, data BLOB NOT NULL);`);
-  }
-  storageDatabaseHandle.current = drizzle({
-    client,
-    schema: storageDatabaseSchema,
-  });
+  pageTempRoot = mkdtempSync(join(tmpdir(), "copy-ninjia-diskio-id-page-"));
+  const dbPath: string = join(pageTempRoot, "storage.sqlite");
+  createStorageDatabase(dbPath);
+  pageDatabase = openStorageDatabase({ path: dbPath });
+  storageDatabaseHandle.current = pageDatabase;
 });
 
 afterEach(() => {
   resetStorageDatabaseCache();
+  if (pageDatabase !== null) {
+    closeStorageDatabase(pageDatabase);
+    pageDatabase = null;
+  }
+  if (pageTempRoot !== null) {
+    rmSync(pageTempRoot, { recursive: true, force: true });
+    pageTempRoot = null;
+  }
 });
 
 for (const table of TABLES) {
   describe(`Disk I/O ${table.label}稳定游标页`, () => {
     test("单页载荷受硬顶，按唯一主键续读且不重复，只读本表", () => {
       const database: StorageDatabase = storageDatabaseHandle.current!;
-      seedTable(database, table.sqlTable, BLOCKLIST_SWEEP_PAGE_SIZE + 2);
+      seedTable(database, table, BLOCKLIST_SWEEP_PAGE_SIZE + 2);
 
       const first = table.read(1, null);
       expect(first.type).toBe("identityIdPageRead");
@@ -121,7 +126,7 @@ for (const table of TABLES) {
 
     test("事务内删除和新增只叠加到有界候选页，另一表的缓冲不参与", () => {
       const database: StorageDatabase = storageDatabaseHandle.current!;
-      seedTable(database, table.sqlTable, BLOCKLIST_SWEEP_PAGE_SIZE + 1);
+      seedTable(database, table, BLOCKLIST_SWEEP_PAGE_SIZE + 1);
       table.pending.set(1, { data: null, revision: 1 });
       table.pending.set(BLOCKLIST_SWEEP_PAGE_SIZE + 2, {
         data: "{}",

@@ -34,3 +34,9 @@ export const LEADING_AT_SIGNS_PATTERN: Readonly<RegExp> = /^@+/;
 
 /** 代码围栏语言标签不允许包含的空白与反引号。 */
 export const FENCE_LANGUAGE_REJECT: Readonly<RegExp> = /[\s`]/;
+
+/**
+ * 纯 ASCII 十进制非负数字串匹配规则（允许前导零，拒绝正负号、小数与空白）。
+ * 不带 `g`/`y` 标志，可安全复用；所属模块：`libs/boundedResponse.ts`、`commands/quiet.ts` 与 `commands/gag/rendering.ts`。
+ */
+export const ASCII_DIGITS_PATTERN: Readonly<RegExp> = /^\d+$/;

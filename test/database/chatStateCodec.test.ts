@@ -14,11 +14,20 @@ describe("chat_states codec", () => {
   test("当前翻译开关严格往返，运行时拒绝旧开关名称", () => {
     const text: string = encodeChatStateData(chatStateOf({ isTranslationEnabled: true }), "chat_states[-1001].status");
     expect(decodeChatStateData(text, "chat_states[-1001].status").isTranslationEnabled).toBe(true);
-    for (const value of [
-      { isJATranslationEnabled: true },
-      { isJATranslationEnabled: true, isTranslationEnabled: true },
-      { isTranslationEnabled: "true" },
-    ]) expect(() => decodeChatStateData(JSON.stringify(value), "chat_states[-1001].status")).toThrow();
+    for (const [value, expectedMessage] of [
+      [{ isJATranslationEnabled: true }, "chat_states[-1001].status: $ must be an object containing only supported chat-state fields."],
+      [{ isJATranslationEnabled: true, isTranslationEnabled: true }, "chat_states[-1001].status: $ must be an object containing only supported chat-state fields."],
+      [{ isTranslationEnabled: "true" }, "chat_states[-1001].status: $.isTranslationEnabled must be a boolean."],
+    ] as const) {
+      let thrown: unknown;
+      try {
+        decodeChatStateData(JSON.stringify(value), "chat_states[-1001].status");
+      } catch (error: unknown) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(InputValidationError);
+      expect((thrown as InputValidationError).message).toBe(expectedMessage);
+    }
   });
 
   test("完整权限、功能开关和 lockdown 严格往返", () => {
@@ -121,7 +130,7 @@ describe("chat_states codec", () => {
     expect(() => decodeChatStateData("{}", "chat_states[-1001].status"))
       .toThrow("a non-empty chat-state object");
     // 公告在占位落地那一刻就发出，因此 applying 阶段也可以是「已公告」。
-    expect(() => decodeChatStateData(
+    const applyingState = decodeChatStateData(
       JSON.stringify({
         lockdown: {
           phase: "applying",
@@ -133,7 +142,15 @@ describe("chat_states codec", () => {
         },
       }),
       "chat_states[-1001].status"
-    )).not.toThrow();
+    );
+    expect(applyingState.lockdown).toEqual({
+      phase: "applying",
+      intentId: 1,
+      announced: true,
+      announcementMessageId: 900,
+      originalPermissions: {},
+      expiresAt: 2_000,
+    });
     // message ID 只可能来自一次成功的发送。
     expect(() => decodeChatStateData(
       JSON.stringify({
@@ -168,7 +185,7 @@ describe("chat_states codec", () => {
     expect(() => assertTelegramChatId(1, "chat_states")).toThrow("$.chatId");
     expect(() => assertTelegramChatId(Number.MAX_SAFE_INTEGER + 1, "chat_states"))
       .toThrow("$.chatId");
-    expect(() => assertTelegramChatId(-1001, "chat_states")).not.toThrow();
+    expect(assertTelegramChatId(-1001, "chat_states")).toBeUndefined();
   });
 });
 
@@ -364,10 +381,12 @@ describe("chat_states 开关的持久化表示", () => {
       "chat state -1001",
       -1001
     )).toThrow("chat state -1001: $.deleteMessageTargets[0] must be a user or channel ID other than the chat itself.");
-    expect(() => encodeChatStateData(
+    const encoded: string = encodeChatStateData(
       chatStateOf({ isInitEnabled: true, deleteMessageTargets: [-1002] }),
       "chat state -1001",
       -1001
-    )).not.toThrow();
+    );
+    expect(encoded).toBe('{"isInitEnabled":true,"deleteMessageTargets":[-1002]}');
+    expect(decodeChatStateData(encoded, "chat state -1001", -1001).deleteMessageTargets).toEqual([-1002]);
   });
 });

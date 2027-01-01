@@ -51,10 +51,6 @@ const downloadTelegramFileFromMain = mock(async (
   status: "ok",
   bytes: PNG_BYTES,
 }));
-const sendTemporaryMessageFromMain = mock(async (): Promise<TelegramWorkerTemporaryMessageResult | undefined> => ({
-  messageId: 555,
-  sentAt: 1_000,
-}));
 const cachedAdmins: Map<number, Set<number>> = new Map<number, Set<number>>();
 const fetchedAdmins: Map<number, Set<number>> = new Map<number, Set<number>>();
 const warnLogs: unknown[][] = [];
@@ -81,7 +77,6 @@ mock.module("../../../packages/infra/telegram", () => ({
 }));
 mock.module("../../../packages/infra/telegram/workerClient", () => ({
   downloadTelegramFileFromMain,
-  sendTemporaryMessageFromMain,
 }));
 mock.module("../../../packages/workers/antiRaid/adDetect/disposal", () => ({
   disposeAdSender,
@@ -90,7 +85,7 @@ mock.module("../../../packages/workers/antiRaid/adDetect/disposal", () => ({
   deleteStragglerAdMessage,
 }));
 const blacklistedEmojiPacks: Set<string> = new Set<string>();
-mock.module("../../../packages/workers/antiRaid/adDetect/blacklistLookup", () => ({
+mock.module("../../../packages/workers/antiRaid/mainThreadRequests", () => ({
   requestMatchAdPackBlacklist: async (
     kind: AdPackBlacklistKind,
     packs: readonly string[]
@@ -103,8 +98,8 @@ mock.module("../../../packages/workers/antiRaid/adDetect/blacklistLookup", () =>
   },
 }));
 mock.module("../../../packages/workers/antiRaid/adminCache", () => ({
-  freshAdminIds: (chatId: number): Set<number> | undefined => cachedAdmins.get(chatId),
-  isChatAdmin: async (chatId: number, userId: number): Promise<boolean | undefined> => {
+  freshHumanAdminIds: (chatId: number): Set<number> | undefined => cachedAdmins.get(chatId),
+  isChatHumanAdmin: async (chatId: number, userId: number): Promise<boolean | undefined> => {
     const cached: Set<number> | undefined = cachedAdmins.get(chatId);
     if (cached !== undefined) return cached.has(userId);
     const admins: Set<number> | undefined = fetchedAdmins.get(chatId);
@@ -212,7 +207,6 @@ beforeEach((): void => {
     status: "ok",
     bytes: PNG_BYTES,
   }));
-  sendTemporaryMessageFromMain.mockClear();
   cachedAdmins.clear();
   fetchedAdmins.clear();
   fetchedAdmins.set(-1001, new Set<number>());

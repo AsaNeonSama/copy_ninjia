@@ -1,8 +1,7 @@
 /** `migrate:ad-pack-blacklists` 冷迁移入口：将 schema v13 库与旧 4 键 `ad_detect.json` 非破坏性迁移至 schema v14 与 2 键配置。 */
 import { chmodSync } from "node:fs";
-import type { Stats } from "node:fs";
-import { lstat, mkdir, realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { mkdir, realpath } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { parseAdDetectConfig } from "../packages/config/adDetectConfig";
 import { DYNAMIC_CONFIG_DIR_NAME } from "../packages/consts/configLayout";
 import { DATABASE_DIR_NAME } from "../packages/consts/dataRootLayout";
@@ -30,6 +29,19 @@ import type {
   MigrationFileRecord,
   MigrationFileRecordWithMtime,
 } from "./migrations/files";
+import {
+  assertUnchangedMigrationSnapshot,
+  assertUnlinkedDirectory,
+  checkOptionalUnlinkedDirectory,
+  finalizeMigrationStaging,
+  initializeMigrationStaging,
+  resolveMigrationSourceAndOutput,
+  STAGING_DIRECTORY_MODE,
+  STAGING_FILE_MODE,
+} from "./migrations/staging";
+import type { ResolvedSourceAndOutputRoots } from "./migrations/staging";
+
+export { STAGING_FILE_MODE };
 
 /** 源备份中参与冷迁移的 SQLite 主库及可选旁路文件相对路径。 */
 const SOURCE_DATABASE_FILES: readonly string[] = [
@@ -46,15 +58,6 @@ const CONFIG_AD_DETECT_RELATIVE_PATH: string = `${DYNAMIC_CONFIG_DIR_NAME}/ad_de
 
 /** 输出根目录内清理后 `ad_detect.json` 的相对路径（同时作为 `sourceFiles` 里的规范路径名）。 */
 const OUTPUT_AD_DETECT_RELATIVE_PATH: string = `config/${CONFIG_AD_DETECT_RELATIVE_PATH}`;
-
-/** 暂存目录仅当前账号可进入，部署权限由运维按清单手工恢复。 */
-const STAGING_DIRECTORY_MODE: number = 0o700;
-
-/** 暂存数据库副本与校验清单只允许当前账号读写。 */
-export const STAGING_FILE_MODE: number = 0o600;
-
-/** `ready.json` 与 `incomplete.json` 的 JSON 缩进空格数。 */
-const JSON_INDENT: number = 2;
 
 /** `prepareAdPackBlacklistsMigration` 执行广告包黑名单冷迁移的路径选项。 */
 export interface AdPackBlacklistsMigrationOptions {
@@ -128,18 +131,11 @@ async function resolveMigrationRoots({
   configRoot,
   outputRoot,
 }: AdPackBlacklistsMigrationOptions): Promise<ResolvedMigrationRoots> {
-  const source: string = await realpath(sourceRoot);
-  const resolvedOutput: string = resolve(outputRoot);
-  const output: string = join(await realpath(dirname(resolvedOutput)), basename(resolvedOutput));
-  if (migrationPathContains(source, output) || migrationPathContains(output, source)) {
-    return invalidInput(output, "$path", "a new directory outside the source backup");
-  }
+  const { source, output }: ResolvedSourceAndOutputRoots =
+    await resolveMigrationSourceAndOutput(sourceRoot, outputRoot);
   if (configRoot !== undefined) {
     const rawConfig: string = resolve(configRoot);
-    const rawStats: Stats = await lstat(rawConfig);
-    if (!rawStats.isDirectory() || rawStats.isSymbolicLink()) {
-      return invalidInput(rawConfig, "$type", "a directory without symbolic links");
-    }
+    await assertUnlinkedDirectory(rawConfig);
     const resolvedConfig: string = await realpath(rawConfig);
     if (migrationPathContains(resolvedConfig, output) || migrationPathContains(output, resolvedConfig)) {
       return invalidInput(output, "$path", "a new directory outside the source and config backups");
@@ -147,16 +143,9 @@ async function resolveMigrationRoots({
     return { source, existingConfig: resolvedConfig, configRootPath: resolvedConfig, output };
   }
   const defaultConfig: string = join(source, "config");
-  let existingConfig: string | null = null;
-  try {
-    const stats: Stats = await lstat(defaultConfig);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
-      return invalidInput(defaultConfig, "$type", "a directory without symbolic links");
-    }
-    existingConfig = defaultConfig;
-  } catch (error: unknown) {
-    if (!isErrno(error, "ENOENT")) throw error;
-  }
+  const existingConfig: string | null = await checkOptionalUnlinkedDirectory(defaultConfig)
+    ? defaultConfig
+    : null;
   return { source, existingConfig, configRootPath: defaultConfig, output };
 }
 
@@ -172,11 +161,7 @@ async function readSourceSnapshot(
   source: string,
   existingConfig: string | null
 ): Promise<SourceSnapshot> {
-  const databaseDir: string = join(source, DATABASE_DIR_NAME);
-  const databaseStats: Stats = await lstat(databaseDir);
-  if (!databaseStats.isDirectory() || databaseStats.isSymbolicLink()) {
-    return invalidInput(databaseDir, "$type", "a directory without symbolic links");
-  }
+  await assertUnlinkedDirectory(join(source, DATABASE_DIR_NAME));
   const databaseFiles: MigrationFileRecord[] = [];
   const mtimesMs: number[] = [];
   for (const relativePath of SOURCE_DATABASE_FILES) {
@@ -195,31 +180,11 @@ async function readSourceSnapshot(
   let adDetectFile: MigrationFileRecord | null = null;
   let adDetectAbsolutePath: string | null = null;
   const effectiveConfigRoot: string = existingConfig ?? join(source, "config");
-  let configDirExists: boolean = existingConfig !== null;
-  if (!configDirExists) {
-    try {
-      const stats: Stats = await lstat(effectiveConfigRoot);
-      if (!stats.isDirectory() || stats.isSymbolicLink()) {
-        return invalidInput(effectiveConfigRoot, "$type", "a directory without symbolic links");
-      }
-      configDirExists = true;
-    } catch (error: unknown) {
-      if (!isErrno(error, "ENOENT")) throw error;
-    }
-  }
+  const configDirExists: boolean = existingConfig !== null ||
+    await checkOptionalUnlinkedDirectory(effectiveConfigRoot);
   if (configDirExists) {
     const dynamicDir: string = join(effectiveConfigRoot, DYNAMIC_CONFIG_DIR_NAME);
-    let dynamicDirExists: boolean = false;
-    try {
-      const dynamicStats: Stats = await lstat(dynamicDir);
-      if (!dynamicStats.isDirectory() || dynamicStats.isSymbolicLink()) {
-        return invalidInput(dynamicDir, "$type", "a directory without symbolic links");
-      }
-      dynamicDirExists = true;
-    } catch (error: unknown) {
-      if (!isErrno(error, "ENOENT")) throw error;
-    }
-    if (dynamicDirExists) {
+    if (await checkOptionalUnlinkedDirectory(dynamicDir)) {
       try {
         const { record, mtimeMs }: MigrationFileRecordWithMtime =
           await readMigrationFileRecordWithMtime(
@@ -273,16 +238,14 @@ export async function prepareAdPackBlacklistsMigration(
   const { source, existingConfig, configRootPath, output }: ResolvedMigrationRoots =
     await resolveMigrationRoots(options);
   const initialSnapshot: SourceSnapshot = await readSourceSnapshot(source, existingConfig);
-  await mkdir(output, { mode: STAGING_DIRECTORY_MODE });
-  await mkdir(join(output, DATABASE_DIR_NAME), { mode: STAGING_DIRECTORY_MODE });
-  await atomicWriteText(
-    join(output, "incomplete.json"),
-    JSON.stringify({
+  await initializeMigrationStaging({
+    output,
+    subdirectories: [DATABASE_DIR_NAME],
+    incompletePayload: {
       sourceSchema: AD_PACK_BLACKLISTS_SOURCE_SCHEMA_VERSION,
       sourceFiles: initialSnapshot.sourceFiles,
-    }, null, JSON_INDENT),
-    STAGING_FILE_MODE
-  );
+    },
+  });
 
   for (const record of initialSnapshot.databaseFiles) {
     const target: string = join(output, record.path);
@@ -334,12 +297,12 @@ export async function prepareAdPackBlacklistsMigration(
   }
 
   const finalSnapshot: SourceSnapshot = await readSourceSnapshot(source, existingConfig);
-  if (
-    !Bun.deepEquals(finalSnapshot.sourceFiles, initialSnapshot.sourceFiles, true) ||
-    !Bun.deepEquals(finalSnapshot.mtimesMs, initialSnapshot.mtimesMs, true)
-  ) {
-    return invalidInput(source, "$snapshot", "an unchanged cold backup including metadata and SQLite sidecars");
-  }
+  assertUnchangedMigrationSnapshot({
+    source,
+    initial: initialSnapshot,
+    final: finalSnapshot,
+    expectedDescription: "an unchanged cold backup including metadata and SQLite sidecars",
+  });
 
   const outputFiles: readonly MigrationFileRecord[] = await readMigrationFileRecords(output, outputPaths);
   const result: AdPackBlacklistsMigrationResult = {
@@ -354,14 +317,7 @@ export async function prepareAdPackBlacklistsMigration(
     sourceFiles: initialSnapshot.sourceFiles,
     outputFiles,
   };
-  const incompletePath: string = join(output, "incomplete.json");
-  await atomicWriteText(
-    join(output, "ready.json"),
-    `${JSON.stringify(result, null, JSON_INDENT)}\n`,
-    STAGING_FILE_MODE
-  );
-  await Bun.file(incompletePath).delete();
-  await syncDirectory(incompletePath);
+  await finalizeMigrationStaging(output, result);
   return result;
 }
 

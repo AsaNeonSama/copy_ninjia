@@ -143,6 +143,7 @@ export function recordChatMedia(msg: AiRecordMediaMessage): void {
       chatQaCount: msg.chatQaCount,
       mediaComment: mediaCommentFor(msg, entry, ""),
       mediaPreparation: preparation.promise,
+      generation,
     });
   }
   const task: Promise<void> = describeMedia({

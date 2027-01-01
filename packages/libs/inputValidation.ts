@@ -37,6 +37,18 @@ export interface InputFieldContext {
 }
 
 /**
+ * 以字段上下文的来源与路径抛出统一的安全输入错误；返回 never 便于解码分支直接收窄类型。
+ * @param context 字段的来源文件与 JSONPath 上下文。
+ * @param expected 字段期望形态的英文描述。
+ */
+export function invalidInputAt(
+  context: InputFieldContext,
+  expected: string
+): never {
+  return invalidInput(context.source, context.path, expected);
+}
+
+/**
  * 派生子字段的输入校验上下文（`<context.path>.<key>`）。
  * @param context 父级对象的输入来源与字段路径上下文。
  * @param key 子属性名称。

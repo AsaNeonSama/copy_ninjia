@@ -5,8 +5,11 @@
 import { chatIsSupergroupById } from "../../cache/main/antiRaid/chatKind";
 import { antiRaidRuntimeState } from "../../cache/main/antiRaid/proxy";
 import {
+  activeVerificationSessionIds,
   activeVerificationSnapshots,
   deferredVerificationRecords,
+  deletePendingVerificationClosuresForChat,
+  pendingVerificationClosures,
   pendingVerificationDeferrals,
 } from "../../cache/main/antiRaid/verificationMirror";
 import { adDetectAgentConfigSnapshot } from "../../config/agent";
@@ -27,6 +30,7 @@ import type {
   AdPackBlacklistSyncMessage,
   AdoptVerificationsMessage,
   AntiRaidWorkerMessage,
+  PendingVerificationClosure,
 } from "../../types/antiRaid/protocol";
 import type {
   DeferredVerificationRecord,
@@ -47,7 +51,8 @@ export function nextAntiRaidGeneration(): number {
 
 /**
  * 构建当前代际的验证接管快照；已请求延后、尚在等待终态快照落盘回执的记录
- * （`pendingVerificationDeferrals`）直接归入延后列表，不重复列入活动集合。
+ * （`pendingVerificationDeferrals`）直接归入延后列表，不重复列入活动集合；
+ * 同时附带逐项对应的 `sessionIds` 与匹配活动会话的 `pendingClosures` 供 Worker 执行恢复前关闭。
  *
  * @param generation 将要接管快照的 Anti-Raid Worker 代际编号
  * @param resumePersistedTerminals 是否立即恢复已落盘的终态验证执行
@@ -58,8 +63,18 @@ export function buildAdoptVerificationsMessage(
   resumePersistedTerminals: boolean = false
 ): AdoptVerificationsMessage {
   const verifications: VerificationSnapshot[] = [];
+  const sessionIds: number[] = [];
+  const pendingClosures: PendingVerificationClosure[] = [];
   for (const [key, record] of activeVerificationSnapshots) {
-    if (!pendingVerificationDeferrals.has(key)) verifications.push(record);
+    if (pendingVerificationDeferrals.has(key)) continue;
+    verifications.push(record);
+    const sessionId: number = activeVerificationSessionIds.get(key) ?? 0;
+    sessionIds.push(sessionId);
+    const closure: PendingVerificationClosure | undefined =
+      pendingVerificationClosures.get(key);
+    if (closure?.sessionId === sessionId) {
+      pendingClosures.push({ ...closure });
+    }
   }
   const deferredVerifications: DeferredVerificationRecord[] = [
     ...deferredVerificationRecords.values(),
@@ -69,6 +84,8 @@ export function buildAdoptVerificationsMessage(
     type: "adoptVerifications",
     generation,
     verifications,
+    ...(sessionIds.length > 0 ? { sessionIds } : {}),
+    ...(pendingClosures.length > 0 ? { pendingClosures } : {}),
     deferredVerifications,
     resumePersistedTerminals,
   };
@@ -187,6 +204,7 @@ export function purgeDisabledJoinGuards(
   }
   if (purged.size === 0) return;
   for (const chatId of purged) {
+    deletePendingVerificationClosuresForChat(chatId);
     deleteDeferredVerificationsForChat(chatId);
     if (postTo({ type: "deactivateJoinGuard", chatId })) continue;
     logger.error(

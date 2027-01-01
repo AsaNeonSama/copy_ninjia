@@ -15,6 +15,8 @@ let kicks: number = 0;
 const deletedMessageIds: number[] = [];
 let blockNextDelete: boolean = false;
 let releaseBlockedDelete: (() => void) | undefined;
+let blockNextPermit: boolean = false;
+let releaseBlockedPermit: (() => void) | undefined;
 const reminderResults: (number | undefined)[] = [];
 const sentReplyToMessageIds: (number | undefined)[] = [];
 let reminderAttempts: number = 0;
@@ -43,8 +45,16 @@ async function recordDelete(messageId: number): Promise<string> {
 mock.module("../../../packages/infra/logger", () => ({
   logger: loggerStub(),
 }));
-mock.module("../../../packages/workers/antiRaid/verificationAttemptPermit", () => ({
-  requestVerificationAttemptPermit: async () => ({ status: "granted", attempt: 1 }),
+mock.module("../../../packages/workers/antiRaid/mainThreadRequests", () => ({
+  requestVerificationAttemptPermit: async (): Promise<{ status: "granted"; attempt: number }> => {
+    if (blockNextPermit) {
+      blockNextPermit = false;
+      await new Promise<void>((resolve: () => void): void => {
+        releaseBlockedPermit = resolve;
+      });
+    }
+    return { status: "granted", attempt: 1 };
+  },
 }));
 mock.module("../../../packages/infra/telegram", () => ({
   telegramApi: {
@@ -126,6 +136,8 @@ beforeEach(() => {
   deletedMessageIds.length = 0;
   blockNextDelete = false;
   releaseBlockedDelete = undefined;
+  blockNextPermit = false;
+  releaseBlockedPermit = undefined;
   reminderResults.length = 0;
   sentReplyToMessageIds.length = 0;
   reminderAttempts = 0;
@@ -134,6 +146,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   releaseBlockedDelete?.();
+  releaseBlockedPermit?.();
   await Bun.sleep(0);
   runtime.stopVerificationRuntime();
 });
@@ -882,5 +895,73 @@ describe("Anti-Raid Worker verification recovery", () => {
       generation: 1,
       revision: 3,
     });
+  });
+
+  test("5.2 回归：kickPending 正在等待终态许可时收到带 announcementMessageId 的重复入群事件不推进 revision 也不死锁，仍删公告并完成踢人", async () => {
+    const baselineKicks: number = kicks;
+    runtime.adoptVerifications({ type: "adoptVerifications", generation: 1, verifications: [] });
+
+    // 首次入群进入 kickPending（无 announcementMessageId）。
+    runtime.dispatchVerification(-2050, 91, {
+      type: "join",
+      memberId: 91,
+      label: "私密重投成员",
+      isBot: false,
+      identityExempt: false,
+      actorSyncExempt: false,
+      adminCacheFresh: true,
+      lockdownActive: true,
+      now: 50_000,
+    });
+    const key: string = "-2050:91";
+    expect(verificationEntries.get(key)?.state).toMatchObject({
+      kind: "kickPending",
+      effectStarted: false,
+      announcementMessageId: undefined,
+    });
+    const revisionBeforePersist: number | undefined = verificationRevisions.get(key)?.revision;
+    expect(revisionBeforePersist).toBe(1);
+
+    // 落盘回执置位 effectStarted=true 并在 acquireTerminalAttempt 处挂起。
+    blockNextPermit = true;
+    settleLatestTerminal(91);
+    await Bun.sleep(0);
+    expect(verificationEntries.get(key)?.state).toMatchObject({
+      kind: "kickPending",
+      effectStarted: true,
+    });
+    workerEvents.length = 0;
+
+    // 许可在途期间收到补充 announcementMessageId 的重复入群事件：
+    // 不得递增 revision、不得发布新 upsert，只直接发出删公告副作用，避免与 isSameTransition 死锁。
+    runtime.dispatchVerification(-2050, 91, {
+      type: "join",
+      memberId: 91,
+      label: "私密重投成员",
+      isBot: false,
+      announcementMessageId: 910,
+      identityExempt: false,
+      actorSyncExempt: false,
+      adminCacheFresh: true,
+      lockdownActive: true,
+      now: 50_100,
+    });
+    expect(verificationRevisions.get(key)?.revision).toBe(revisionBeforePersist);
+    expect(workerEvents.some((event: AntiRaidWorkerEvent): boolean =>
+      event.type === "verificationUpsert"
+    )).toBeFalse();
+
+    // 释放终态许可：isSameTransition 命中原 revision，踢人正常执行并结算，公告也被删除。
+    releaseBlockedPermit!();
+    await Bun.sleep(0);
+    await Bun.sleep(0);
+
+    expect(deletedMessageIds).toContain(910);
+    expect(kicks).toBe(baselineKicks + 1);
+    expect(verificationEntries.get(key)?.state.kind).toBe("kicked");
+    expect(workerEvents.some((event: AntiRaidWorkerEvent): boolean =>
+      event.type === "verificationDelete" && event.chatId === -2050 && event.userId === 91
+    )).toBeTrue();
+    runtime.deactivateVerificationChat(-2050);
   });
 });

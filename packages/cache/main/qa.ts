@@ -23,6 +23,14 @@ export const chatQaTriggerJson: Map<number, string> = new Map();
 export const qaFormSessions: Map<number, QaFormSession> = new Map();
 
 /**
+ * 已发起、尚未结算的 `/qa set` 表单提示消息删除任务集合（`packages/commands/qa.ts` 经 `trackInflight` 登记与移除）。
+ * - 填充：`discardQaForm` 与 `drainQaForms` 发起表单删除请求时登记；
+ * - 清理：删除任务结算（成功或失败）后由 `trackInflight` 自动移除，`resetChatQaCacheForTest` 时清空；
+ * - 容量：受活跃与刚关闭的表单数（与 `QA_FORM_SESSION_MAX` 同阶）约束，不淘汰；进程重启后从空集开始。
+ */
+export const inFlightQaFormDeletions: Set<Promise<unknown>> = new Set();
+
+/**
  * 群问答未确认落盘写入表（chatId -> question -> 最新写入状态）：写入或删除时登记，收到匹配 revision 的 durable ACK 时移除，Disk I/O Worker 重建时全表重放。
  * 容量受 STORAGE_PENDING_MAX_ENTRIES 与 STORAGE_PENDING_MAX_BYTES 约束，超限拒绝新写入且不淘汰未确认条目；进程重启后从空表开始。
  */
@@ -42,6 +50,7 @@ export function resetChatQaCacheForTest(): void {
     if (session.timer !== null) clearTimeout(session.timer);
   }
   qaFormSessions.clear();
+  inFlightQaFormDeletions.clear();
   unacknowledgedChatQaWrites.clear();
   unacknowledgedChatQaTotals.entries = 0;
   unacknowledgedChatQaTotals.bytes = 0;

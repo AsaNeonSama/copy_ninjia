@@ -6,6 +6,8 @@
 
 import { CHILD_TIMEOUT_MS } from "./constants";
 import { perfChildEnvironment } from "../childEnvironment";
+import { runCapturedCommandWithTimeout } from "../../fixtures/subprocess";
+import type { TimedCapturedCommandResult } from "../../fixtures/subprocess";
 
 /** 一次子进程调用的参数。 */
 export interface SpawnChildOptions {
@@ -33,30 +35,16 @@ export async function spawnJsonChild<TResult>({
   timeoutMs = CHILD_TIMEOUT_MS,
   onStderr,
 }: SpawnChildOptions): Promise<TResult> {
-  const subprocess: Bun.Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(
-    [Bun.argv[0]!, ...args],
-    {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: perfChildEnvironment(env),
-    }
-  );
-  const stdoutPromise: Promise<string> = subprocess.stdout.text();
-  const stderrPromise: Promise<string> = subprocess.stderr.text();
-  let timedOut: boolean = false;
-  const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
-    timedOut = true;
-    subprocess.kill();
-  }, timeoutMs);
-  let exitCode: number;
-  try {
-    exitCode = await subprocess.exited;
-  } finally {
-    clearTimeout(timer);
-  }
-  const stdout: string = await stdoutPromise;
-  const stderr: string = await stderrPromise;
+  const {
+    exitCode,
+    stdout,
+    stderr,
+    timedOut,
+  }: TimedCapturedCommandResult = await runCapturedCommandWithTimeout({
+    cmd: [Bun.argv[0]!, ...args],
+    env: perfChildEnvironment(env),
+    timeoutMs,
+  });
   if (timedOut) {
     throw new Error(
       `${label}: benchmark child exceeded ${timeoutMs} ms and was killed. ${stderr.trim()}`

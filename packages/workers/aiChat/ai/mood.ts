@@ -2,6 +2,7 @@
  * Worker 级共享心情状态：按配置档位及当前天气与时段倍率加权随机抽选，并在随机寿命到期或收到切换指令时重抽。
  */
 
+import { defaultMoodConfigCache } from "../../../cache/perThread/config";
 import { currentMoodState } from "../../../cache/workers/aiChat/mood";
 import { getMoodConfig } from "../../../config/mood";
 import { MOOD_REROLL_MAX_MS, MOOD_REROLL_MIN_MS } from "../../../consts/aiChat/mood";
@@ -13,6 +14,7 @@ import { getLocalHour } from "../../../libs/time";
 import { randomDelayMs } from "./utils/timing";
 import { weatherCache } from "../../../cache/workers/aiChat/weather";
 import type { CurrentMood, MoodOption, TimeBucket, WeatherBucket } from "../../../types/aiChat/mood";
+import type { MoodConfig } from "../../../types/config";
 
 /** 按当前天气与时段调整过权重的候选心情。 */
 interface WeightedMood {
@@ -129,11 +131,16 @@ export function currentMoodInstruction(): string {
 }
 
 /**
- * 配置热重载后将当前心情对齐到新快照中的同名档位并保留剩余寿命；同名档位已移除时清空缓存。
+ * 配置热重载后将当前心情对齐到新快照中的同名档位并保留剩余寿命；配置已移除或同名档位已删除时清空缓存。
  */
 export function refreshMood(): void {
   const current: CurrentMood | null = currentMoodState.current;
   if (current === null) return;
-  const next: MoodOption | undefined = getMoodConfig().moods.find((option: MoodOption): boolean => option.name === current.mood.name);
+  const config: MoodConfig | null = defaultMoodConfigCache.current;
+  if (config === null) {
+    currentMoodState.current = null;
+    return;
+  }
+  const next: MoodOption | undefined = config.moods.find((option: MoodOption): boolean => option.name === current.mood.name);
   currentMoodState.current = next === undefined ? null : { mood: next, expiresAt: current.expiresAt };
 }

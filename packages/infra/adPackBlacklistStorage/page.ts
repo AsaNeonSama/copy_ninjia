@@ -12,6 +12,8 @@ import {
   assertAdPackBlacklistKind,
   assertAdPackBlacklistPack,
 } from "../../database/codec/adPackBlacklist";
+import { collectCursorPageSlice } from "../../libs/cursorPageSlice";
+import type { CollectedCursorPageSlice } from "../../libs/cursorPageSlice";
 import {
   awaitCursorPageFlushBarrier,
   clampPageSize,
@@ -229,120 +231,32 @@ export async function listAdPackBlacklistPage({
     });
   }
 
-  const firstSweep: AdPackBlacklistPage = await readOverlayAdPackBlacklistPage(kind, null);
-  const knownTotal: number = getAdPackBlacklistCount(kind);
-  if (firstSweep.done) {
-    const total: number = firstSweep.packs.length;
-    const totalPages: number = totalPagesFor(total, pageSize);
-    if (!clampPage && total > 0 && requestedPage > totalPages) {
-      return {
-        packs: [],
-        page: requestedPage,
-        pageSize,
-        total,
-        totalPages,
-        kindTotal: total,
-        outOfRange: true,
-      };
-    }
-    const page: number = clampPage ? Math.min(requestedPage, totalPages) : requestedPage;
-    const offset: number = (page - 1) * pageSize;
-    return {
-      packs: firstSweep.packs.slice(offset, offset + pageSize),
-      page,
+  const slice: Readonly<CollectedCursorPageSlice<string>> =
+    await collectCursorPageSlice({
+      requestedPage,
       pageSize,
-      total,
-      totalPages,
-      kindTotal: total,
-      outOfRange: false,
-    };
-  }
-
-  let total: number = Math.max(knownTotal, firstSweep.packs.length + 1);
-  let totalPages: number = totalPagesFor(total, pageSize);
-  if (!clampPage && requestedPage > totalPages) {
-    return {
-      packs: [],
-      page: requestedPage,
-      pageSize,
-      total,
-      totalPages,
-      kindTotal: total,
-      outOfRange: true,
-    };
-  }
-  const page: number = clampPage ? Math.min(requestedPage, totalPages) : requestedPage;
-  const offset: number = (page - 1) * pageSize;
-  const targetEnd: number = offset + pageSize;
-  const slicePacks: string[] = [];
-  let tailPacks: string[] = [];
-  let scanned: number = 0;
-  let currentSweep: AdPackBlacklistPage = firstSweep;
-
-  while (true) {
-    for (const pack of currentSweep.packs) {
-      if (scanned >= offset && slicePacks.length < pageSize) {
-        slicePacks.push(pack);
-      }
-      scanned += 1;
-    }
-    if (clampPage && currentSweep.packs.length > 0) {
-      if (currentSweep.packs.length >= pageSize) {
-        tailPacks = currentSweep.packs.slice(currentSweep.packs.length - pageSize);
-      } else {
-        tailPacks.push(...currentSweep.packs);
-        if (tailPacks.length > pageSize) {
-          tailPacks = tailPacks.slice(tailPacks.length - pageSize);
-        }
-      }
-    }
-    if (
-      scanned >= targetEnd ||
-      currentSweep.done ||
-      currentSweep.nextCursor === null
-    ) {
-      break;
-    }
-    currentSweep = await readOverlayAdPackBlacklistPage(kind, currentSweep.nextCursor);
-  }
-
-  if (currentSweep.done) {
-    total = scanned;
-    totalPages = totalPagesFor(total, pageSize);
-  } else if (scanned >= total) {
-    total = scanned + 1;
-    totalPages = totalPagesFor(total, pageSize);
-  }
-  if (!clampPage && total > 0 && requestedPage > totalPages) {
-    return {
-      packs: [],
-      page: requestedPage,
-      pageSize,
-      total,
-      totalPages,
-      kindTotal: total,
-      outOfRange: true,
-    };
-  }
-  if (clampPage && currentSweep.done && total > 0 && page > totalPages) {
-    const lastPageCount: number = total - (totalPages - 1) * pageSize;
-    return {
-      packs: tailPacks.slice(tailPacks.length - lastPageCount),
-      page: totalPages,
-      pageSize,
-      total,
-      totalPages,
-      kindTotal: total,
-      outOfRange: false,
-    };
-  }
+      clampPage,
+      readPage: async (
+        cursor: string | null
+      ): Promise<Readonly<OverlaidCursorPage<string>>> => {
+        const sweep: AdPackBlacklistPage =
+          await readOverlayAdPackBlacklistPage(kind, cursor);
+        return {
+          items: sweep.packs,
+          nextCursor: sweep.nextCursor,
+          done: sweep.done,
+        };
+      },
+      knownTotal: (): number => getAdPackBlacklistCount(kind),
+      compare: compareStringsAscending,
+    });
   return {
-    packs: slicePacks,
-    page: clampPage ? Math.min(page, totalPages) : page,
-    pageSize,
-    total,
-    totalPages,
-    kindTotal: total,
-    outOfRange: false,
+    packs: slice.items,
+    page: slice.page,
+    pageSize: slice.pageSize,
+    total: slice.total,
+    totalPages: slice.totalPages,
+    kindTotal: slice.total,
+    outOfRange: slice.outOfRange,
   };
 }

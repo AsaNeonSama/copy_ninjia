@@ -16,6 +16,7 @@ import { lastReplyText } from "../helpers/replies";
 import type { ChatStateSwitchKey, LockdownRecord } from "../../packages/types/chatState";
 import type { ChatFeatureSwitchOutcome } from "../../packages/infra/chatFeatureSwitch";
 import { chatStateOf } from "../helpers/chatState";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
 const invalidateAiChat = mock((..._args: unknown[]): void => {});
@@ -35,7 +36,7 @@ mock.module("../../packages/config/bot", () => ({
 }));
 // 超级管理员由身份直接持有全部白名单权限（见 packages/infra/identityPolicy/whitelist.ts 的
 // getEffectiveWhitelistPermissions），其余身份按逐项授权表决定。
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission: (id: number, key: string): boolean =>
     id === 100 || delegatedPermissions.get(id)?.has(key) === true,
 }));

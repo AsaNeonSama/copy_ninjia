@@ -475,4 +475,79 @@ describe("acknowledgement-safe update runner", () => {
     expect(runner.activeTask()).toBeNull();
     expect(runner.hasFailedUpdate()).toBeTrue();
   });
+
+  test("复用 runner 级 AbortSignal 跨多次空轮询与重试零监听器泄漏，停机仍立即中止", async () => {
+    const signals: AbortSignal[] = [];
+    let attachedAbortListeners: number = 0;
+    let maxAttachedAbortListeners: number = 0;
+    let polls: number = 0;
+    const fakeBot = {
+      api: {
+        getUpdates: async (_args: unknown, signal: AbortSignal): Promise<Update[]> => {
+          signals.push(signal);
+          polls++;
+          if (polls <= 50) {
+            const onAbort = (): void => {};
+            attachedAbortListeners++;
+            maxAttachedAbortListeners = Math.max(maxAttachedAbortListeners, attachedAbortListeners);
+            signal.addEventListener("abort", onAbort, { once: true });
+            await Promise.resolve();
+            signal.removeEventListener("abort", onAbort);
+            attachedAbortListeners--;
+            return [];
+          }
+          return await new Promise<Update[]>((_resolve, reject: (reason?: unknown) => void): void => {
+            attachedAbortListeners++;
+            signal.addEventListener("abort", (): void => {
+              attachedAbortListeners--;
+              reject(new Error("aborted"));
+            }, { once: true });
+          });
+        },
+      },
+      handleUpdate: async (): Promise<void> => {},
+      errorHandler: (): void => {},
+    };
+
+    const runner = runAcknowledgedUpdateBatches(fakeBot as unknown as Bot, ["message"]);
+    expect(await waitUntil((): boolean => polls === 51)).toBeTrue();
+    // 所有轮询复用同一个 runner 级信号，无多余 AbortController 分配与监听器堆积。
+    expect(new Set(signals).size).toBe(1);
+    expect(maxAttachedAbortListeners).toBe(1);
+    expect(attachedAbortListeners).toBe(1);
+
+    await runner.stop();
+    expect(signals[0]!.aborted).toBeTrue();
+    expect(attachedAbortListeners).toBe(0);
+    expect(runner.hasFailedUpdate()).toBeFalse();
+  });
+
+  test("非 async handleUpdate 同步抛错时 task 拒绝、activeTask 正常兑现且不推进 offset", async () => {
+    const syncError: Error = new Error("sync boom");
+    const fetchOffsets: number[] = [];
+    const errorLog = spyOn(logger, "error").mockImplementation((): void => {});
+    const fakeBot = {
+      api: {
+        getUpdates: async (args: { offset: number }): Promise<Update[]> => {
+          fetchOffsets.push(args.offset);
+          return [{ update_id: 91 }] as Update[];
+        },
+      },
+      handleUpdate: (): Promise<void> => {
+        throw syncError;
+      },
+      errorHandler: (): void => {},
+    };
+
+    try {
+      const runner = runAcknowledgedUpdateBatches(fakeBot as unknown as Bot, ["message"]);
+      await expect(runner.task()).rejects.toBe(syncError);
+      expect(runner.size()).toBe(0);
+      expect(runner.activeTask()).toBeNull();
+      expect(runner.hasFailedUpdate()).toBeTrue();
+      expect(fetchOffsets).toEqual([0]);
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
 });

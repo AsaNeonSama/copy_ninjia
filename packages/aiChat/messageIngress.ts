@@ -1,6 +1,8 @@
 import {
   aiMemoryRevisionCounters,
+  immediateFirstWriteAiMemoryChats,
   latestAiMemories,
+  pendingAiMemoryForgets,
   postPurgeAiMemoryPersistRevisions,
   purgedAiMemoryChats,
   pendingAiMemoryTeardowns,
@@ -27,14 +29,21 @@ import { postAiChatOrThrow } from "./workerBridge";
 function postMemoryRecord(message: AiRecordMessage | AiRecordMediaMessage | AiRecordBotImageMessage): void {
   const armedRevision: number | null | undefined =
     postPurgeAiMemoryPersistRevisions.get(message.chatId);
+  const needsFirstWrite: boolean =
+    aiMemoryRevisionCounters.has(message.chatId) ||
+    immediateFirstWriteAiMemoryChats.has(message.chatId);
   const shouldArm: boolean = armedRevision === undefined &&
     !latestAiMemories.has(message.chatId) &&
-    aiMemoryRevisionCounters.has(message.chatId);
+    needsFirstWrite;
   if (shouldArm) postPurgeAiMemoryPersistRevisions.set(message.chatId, null);
   try {
     if (shouldArm || armedRevision === null) message.persistImmediately = true;
     postAiChatOrThrow(message);
-    if (shouldArm) pendingAiMemoryTeardowns.delete(message.chatId);
+    pendingAiMemoryForgets.delete(message.chatId);
+    if (shouldArm) {
+      pendingAiMemoryTeardowns.delete(message.chatId);
+      immediateFirstWriteAiMemoryChats.delete(message.chatId);
+    }
   } catch (error: unknown) {
     if (shouldArm) postPurgeAiMemoryPersistRevisions.delete(message.chatId);
     throw error;

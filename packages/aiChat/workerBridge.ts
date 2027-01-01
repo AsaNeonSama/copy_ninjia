@@ -10,23 +10,38 @@ import { logger } from "../infra/logger";
 import { postDiskIO } from "../infra/diskIO";
 import { relayAiCacheUsage } from "../infra/aiCacheUsageRelay";
 import { isAiChatConfigured } from "./availability";
-import { getAgentDeploymentConfig } from "../config/agent";
+import { agentDeploymentConfigSnapshot, getAgentDeploymentConfig } from "../config/agent";
 import { getMoodConfig } from "../config/mood";
 import { getPersona } from "../config/persona";
-import { voiceToolPromptCache } from "../cache/perThread/config";
-import { getStickerConfig } from "../config/stickers";
-import { beginAiMemoryTeardown, finishAiMemoryTeardown, nextAiMemoryRevision, requestAiMemoryDelete, settleAiMemoryTeardownWorker } from "./memoryMirror";
+import {
+  defaultMoodConfigCache,
+  defaultStickerConfigCache,
+  voiceToolPromptCache,
+} from "../cache/perThread/config";
+import { getStickerConfig, stickerPacksForRecovery } from "../config/stickers";
+import { getChatStateCache } from "../infra/chatStateStorage";
+import {
+  beginAiMemoryTeardown,
+  finishAiMemoryTeardown,
+  nextAiMemoryRevision,
+  requestAiMemoryDelete,
+  scheduleAiMemoryForget,
+  settleAiMemoryTeardownWorker,
+} from "./memoryMirror";
 import {
   aiChatBotInfo,
   aiChatWorkerState,
   aiChatInvalidateRequests,
+  aiMemoryDeleteWaiters,
   aiMemoryFlushBarrier,
   aiMemoryUsages,
+  immediateFirstWriteAiMemoryChats,
   lastInitState,
   latestAiMemories,
   latestAiMemoryRevisions,
   latestStickerCatalogs,
   moodRequests,
+  pendingAiMemoryForgets,
   postPurgeAiMemoryPersistRevisions,
   purgedAiMemoryChats,
   pendingAiMemoryTeardowns,
@@ -48,7 +63,12 @@ import type {
   AiConfigReloadMessage,
   AiInitMessage,
 } from "../types/aiChat/protocol";
-import type { HotDeploymentConfigChanges } from "../types/config";
+import type {
+  AgentDeploymentConfig,
+  HotDeploymentConfigChanges,
+  MoodConfig,
+  StickerConfig,
+} from "../types/config";
 import { SUPER_ADMIN_USER_ID } from "../config/bot";
 import { getLogLevel } from "../config/logLevel";
 import { getTimeZone } from "../config/time";
@@ -117,6 +137,8 @@ const { init: initAiChatWorker, post, terminate: terminateAiChatWorker }: Superv
           break;
         }
         {
+          pendingAiMemoryForgets.delete(event.chatId);
+          immediateFirstWriteAiMemoryChats.delete(event.chatId);
           const revision: number = nextAiMemoryRevision(event.chatId);
           const persistImmediately: boolean =
             event.persistImmediately === true &&
@@ -142,10 +164,18 @@ const { init: initAiChatWorker, post, terminate: terminateAiChatWorker }: Superv
           aiMemoryUsages.set(chatId, usage);
         }
         break;
-      case "memoryDeleted":
-        purgedAiMemoryChats.delete(event.chatId);
+      case "memoryDeleted": {
+        const wasPurged: boolean = purgedAiMemoryChats.delete(event.chatId);
+        const explicitDelete: boolean =
+          wasPurged ||
+          pendingAiMemoryTeardowns.has(event.chatId) ||
+          aiMemoryDeleteWaiters.has(event.chatId);
         requestAiMemoryDelete(event.chatId, false);
+        if (!explicitDelete) {
+          scheduleAiMemoryForget(event.chatId, getChatStateCache().has(event.chatId));
+        }
         break;
+      }
       case "stickerCatalog":
         mirrorStickerCatalog(event.pack, event.snapshot);
         break;
@@ -207,7 +237,8 @@ const { init: initAiChatWorker, post, terminate: terminateAiChatWorker }: Superv
       if (!latestAiMemories.has(chatId)) purgedAiMemoryChats.delete(chatId);
     }
     if (latestStickerCatalogs.size > 0) {
-      if (!postToNext({ type: "hydrateStickerCatalog", catalogs: activeStickerCatalogs() })) {
+      const catalogs: Map<string, string> = activeStickerCatalogs();
+      if (catalogs.size > 0 && !postToNext({ type: "hydrateStickerCatalog", catalogs })) {
         logger.error("AI Worker sticker catalog replay was rejected.");
       }
     }
@@ -289,28 +320,41 @@ export function initAiChat(botInfo: AiBotInfo): void {
 export type AiConfigDomains = Pick<HotDeploymentConfigChanges, "aiAgent" | "mood" | "stickers">;
 
 /**
- * 更新 `lastInitState` 中的配置快照并向运行中的 AI Worker 投递 `configReload`。
+ * 更新 `lastInitState` 中的配置快照并向运行中的 AI Worker 投递局部或全量 `configReload`（含降级期间被移除领域的 `null`）；
+ * 心情配置移除时立即失败结算在途心情等待者。
  * @param domains 发生变更并需同步给 AI Worker 的配置领域标记。
+ * @returns Worker 已运行且同步投递成功时返回 `true`，Worker 未启动或投递被拒绝时返回 `false`。
  */
-export function syncAiChatConfig(domains: AiConfigDomains): void {
-  if (domains.stickers) pruneStickerCatalogMirror(getStickerConfig().packs);
+export function syncAiChatConfig(domains: AiConfigDomains): boolean {
+  if (domains.stickers) pruneStickerCatalogMirror(stickerPacksForRecovery() ?? []);
   const init: AiInitMessage | null = lastInitState.current;
-  if (init === null) return;
+  if (init === null) return false;
+  const agent: AgentDeploymentConfig | null = agentDeploymentConfigSnapshot();
+  const mood: MoodConfig | null = defaultMoodConfigCache.current;
+  const stickers: StickerConfig | null = defaultStickerConfigCache.current;
+  if (domains.mood && mood === null) {
+    failAllWorkerRequests<WorkerRequestOutcome<string>, MoodResponseEventType>(
+      moodRequests,
+      { ok: false, error: new Error("AI mood configuration became unavailable.") }
+    );
+  }
   lastInitState.current = {
     ...init,
-    agent: getAgentDeploymentConfig(),
-    mood: getMoodConfig(),
-    stickers: getStickerConfig(),
+    agent,
+    mood,
+    stickers,
   };
   const message: AiConfigReloadMessage = {
     type: "configReload",
-    agent: domains.aiAgent ? getAgentDeploymentConfig() : undefined,
-    mood: domains.mood ? getMoodConfig() : undefined,
-    stickers: domains.stickers ? getStickerConfig() : undefined,
+    agent: domains.aiAgent ? agent : undefined,
+    mood: domains.mood ? mood : undefined,
+    stickers: domains.stickers ? stickers : undefined,
   };
   if (!post(message)) {
     logger.error("AI Worker rejected the deployment config reload; the next respawn replays the reloaded snapshot.");
+    return false;
   }
+  return true;
 }
 
 /**
@@ -342,11 +386,14 @@ export async function terminateAiChat(): Promise<void> {
 }
 
 /**
- * 向 AI Worker 查询或重抽全局心情并等待结果回执。
+ * 向 AI Worker 查询或重抽全局心情并等待结果回执；心情配置当前不可用时直接拒绝。
  * @param requestType 心情操作类型（查询当前心情或重抽心情）。
  * @returns 当前生效或新抽出的心情名称。
  */
 export async function requestAiMood(requestType: "queryMood" | "switchMood"): Promise<string> {
+  if (defaultMoodConfigCache.current === null) {
+    throw new Error("AI mood configuration is unavailable.");
+  }
   const deadlineAt: number = Date.now() + MOOD_REQUEST_TIMEOUT_MS;
   return unwrapWorkerRequestOutcome(await beginWorkerRequest<WorkerRequestOutcome<string>, MoodResponseEventType>({
     table: moodRequests,

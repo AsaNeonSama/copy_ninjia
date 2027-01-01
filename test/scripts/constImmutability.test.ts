@@ -16,6 +16,7 @@ const FUNCTIONS_FIXTURE: string = join(FIXTURE_DIR, "functions.ts");
 const REGEXP_FIXTURE: string = join(FIXTURE_DIR, "regexp.ts");
 const SHADOW_A_FIXTURE: string = join(FIXTURE_DIR, "shadowA.ts");
 const SHADOW_B_FIXTURE: string = join(FIXTURE_DIR, "shadowB.ts");
+const MUTABLE_FIXTURE: string = join(FIXTURE_DIR, "mutable.ts");
 const ASSERTION_FIXTURE: string = join(FIXTURE_DIR, "assertion.ts");
 
 await Bun.write(FUNCTIONS_FIXTURE, [
@@ -36,6 +37,10 @@ await Bun.write(SHADOW_A_FIXTURE, [
 ].join("\n"));
 await Bun.write(SHADOW_B_FIXTURE, [
   "export const SAME_NAME_TABLE: Readonly<{ readonly inner: Readonly<{ readonly label: string }> }> = { inner: { label: \"b\" } };",
+  "",
+].join("\n"));
+await Bun.write(MUTABLE_FIXTURE, [
+  "export const MUTABLE_TABLE: { inner: { label: string } } = { inner: { label: \"m\" } };",
   "",
 ].join("\n"));
 
@@ -96,6 +101,30 @@ describe("带对象元素的常量表必须有不可变性断言", () => {
       "",
     ].join("\n");
     expect(await problemsFor([SHADOW_A_FIXTURE, SHADOW_B_FIXTURE], assertionBothViaNamespace)).toEqual([]);
+  });
+
+  test("通过 as、satisfies 或尖括号类型断言伪装只读不能绕过不可变检查，括号与非空断言仍正常解析", async () => {
+    const mutableImport: string = `import { MUTABLE_TABLE } from "${MUTABLE_FIXTURE.replace(/\.ts$/, "")}";\n`;
+    const castAssertions: readonly string[] = [
+      `${mutableImport}// @ts-expect-error 试图通过 as Readonly 绕过\n(MUTABLE_TABLE as Readonly<{ readonly inner: Readonly<{ readonly label: string }> }>).inner = { label: "x" };\n`,
+      `${mutableImport}// @ts-expect-error 试图通过 as Readonly 改写嵌套属性\n(MUTABLE_TABLE as Readonly<{ readonly inner: Readonly<{ readonly label: string }> }>).inner.label = "x";\n`,
+      `${mutableImport}// @ts-expect-error 试图通过 satisfies Readonly 绕过\n(MUTABLE_TABLE satisfies Readonly<{ readonly inner: Readonly<{ readonly label: string }> }>).inner = { label: "x" };\n`,
+      `${mutableImport}// @ts-expect-error 试图通过尖括号类型断言绕过\n(<Readonly<{ readonly inner: Readonly<{ readonly label: string }> }>>MUTABLE_TABLE).inner = { label: "x" };\n`,
+    ];
+    for (const assertionSource of castAssertions) {
+      const problems: readonly string[] = await problemsFor([MUTABLE_FIXTURE], assertionSource);
+      expect(
+        problems.some((problem: string): boolean => problem.includes("MUTABLE_TABLE holds object elements"))
+      ).toBeTrue();
+    }
+
+    const wrappedDirectAccess: string = [
+      `import { SAME_NAME_TABLE } from "${SHADOW_A_FIXTURE.replace(/\.ts$/, "")}";`,
+      "// @ts-expect-error 只读",
+      "((SAME_NAME_TABLE)!).inner.label = \"x\";",
+      "",
+    ].join("\n");
+    expect(await problemsFor([SHADOW_A_FIXTURE], wrappedDirectAccess)).toEqual([]);
   });
 
   test("只读正则元素与只含函数值的表不要求对象断言，可变正则常量与容器元素直接报错", async () => {

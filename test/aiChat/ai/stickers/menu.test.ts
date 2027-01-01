@@ -21,9 +21,13 @@ mock.module("../../../../packages/workers/aiChat/ai/stickers/sets", () => ({
 }));
 mock.module("../../../../packages/config/stickers", () => ({
   getStickerConfig: (): { packs: readonly string[] } => ({ packs: ["pack_a"] }),
+  stickerPacksForRecovery: (): readonly string[] => ["pack_a"],
 }));
 
-const { buildStickerPackMenu } = await import("../../../../packages/workers/aiChat/ai/tools/stickers");
+const {
+  buildStickerPackMenu,
+  buildStickerToolDefinitions,
+} = await import("../../../../packages/workers/aiChat/ai/tools/stickers");
 const { catalogs } = await import("../../../../packages/cache/workers/aiChat/stickers/catalog");
 const {
   invalidateStickerMenu,
@@ -138,5 +142,50 @@ describe("贴纸包菜单的记忆化", () => {
     const menu: readonly any[] = await live;
     expect(menu).toHaveLength(1);
     expect(stickerMenuCache.current?.menu).toBe(menu);
+  });
+
+  test("同菜单版本跨轮复用 WeakMap 缓存的只读工具定义，空菜单直接返回 null", async () => {
+    expect(buildStickerToolDefinitions([])).toBeNull();
+
+    const firstMenu = await buildStickerPackMenu();
+    const firstDefs = buildStickerToolDefinitions(firstMenu);
+    expect(firstDefs).not.toBeNull();
+    expect(firstDefs?.revision).toBe(0);
+
+    const secondMenu = await buildStickerPackMenu();
+    expect(secondMenu).toBe(firstMenu);
+    const secondDefs = buildStickerToolDefinitions(secondMenu);
+    expect(secondDefs).toBe(firstDefs);
+    expect(secondDefs!.view).toBe(firstDefs!.view);
+    expect(secondDefs!.send).toBe(firstDefs!.send);
+  });
+
+  test("目录刷新失效后新菜单重建工具定义，旧轮次仍持有旧菜单对应的工具定义", async () => {
+    const oldMenu = await buildStickerPackMenu();
+    const oldDefs = buildStickerToolDefinitions(oldMenu);
+    expect(oldDefs).not.toBeNull();
+    expect(oldDefs!.view.description).toContain("1 枚");
+
+    catalogs.get("pack_a")!.set("a2", { emoji: "😭", description: "一只猫哭泣" });
+    getStickerSetMock.mockImplementation(async () => ({
+      title: "猫猫包",
+      stickers: [sticker("a1"), sticker("a2")],
+    }));
+    invalidateStickerMenu();
+
+    const freshMenu = await buildStickerPackMenu();
+    const freshDefs = buildStickerToolDefinitions(freshMenu);
+    expect(freshDefs).not.toBeNull();
+    expect(freshDefs).not.toBe(oldDefs);
+    expect(freshDefs!.revision).toBe(1);
+    expect(freshDefs!.view.description).toContain("2 枚");
+    expect(freshDefs!.view).not.toBe(oldDefs!.view);
+    expect(freshDefs!.send).not.toBe(oldDefs!.send);
+
+    // 旧轮次仍持有 oldMenu 引用时继续命中旧定义，与 oldMenu 一致且不被新菜单污染。
+    const reusedOldDefs = buildStickerToolDefinitions(oldMenu);
+    expect(reusedOldDefs).toBe(oldDefs);
+    expect(reusedOldDefs!.view).toBe(oldDefs!.view);
+    expect(reusedOldDefs!.send).toBe(oldDefs!.send);
   });
 });

@@ -10,9 +10,11 @@
  */
 
 import {
+  activeVerificationSessionIds,
   activeVerificationSnapshots,
   deferredVerificationRecords,
   isActiveVerificationUser,
+  pendingVerificationClosures,
   pendingVerificationDeferrals,
   pendingVerificationDeletes,
   persistedVerificationRevisions,
@@ -22,9 +24,25 @@ import type { VerificationSnapshot } from "../../packages/types/antiRaid/verific
 
 export function assertVerificationMirrorInvariants(): void {
   const violations: string[] = [];
+  if (activeVerificationSessionIds.size !== activeVerificationSnapshots.size) {
+    violations.push(
+      `activeVerificationSessionIds size ${activeVerificationSessionIds.size} !== activeVerificationSnapshots size ${activeVerificationSnapshots.size}`
+    );
+  }
   for (const key of activeVerificationSnapshots.keys()) {
     if (deferredVerificationRecords.has(key)) violations.push(`${key}: active and deferred`);
     if (pendingVerificationDeletes.has(key)) violations.push(`${key}: active and pending delete`);
+    const sessionId: number | undefined = activeVerificationSessionIds.get(key);
+    if (sessionId === undefined || !Number.isSafeInteger(sessionId) || sessionId <= 0) {
+      violations.push(`${key}: invalid active sessionId ${String(sessionId)}`);
+    }
+  }
+  for (const [key, closure] of pendingVerificationClosures) {
+    if (!activeVerificationSnapshots.has(key)) {
+      violations.push(`${key}: pending closure without active snapshot`);
+    } else if (activeVerificationSessionIds.get(key) !== closure.sessionId) {
+      violations.push(`${key}: pending closure sessionId ${closure.sessionId} !== active ${String(activeVerificationSessionIds.get(key))}`);
+    }
   }
   for (const key of deferredVerificationRecords.keys()) {
     if (pendingVerificationDeletes.has(key)) violations.push(`${key}: deferred and pending delete`);

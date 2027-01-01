@@ -969,7 +969,9 @@ describe("pending verification daily append JSON", () => {
     // 将目标目录替换成同名普通文件，令 mkdirSync 稳定抛出 EEXIST 进入失败清理分支。
     const blockedDir: string = join(dir, "blocked-dir-file");
     await Bun.write(blockedDir, "blocker");
-    await expect(maintainVerificationDay({ ...inspection, dir: blockedDir })).rejects.toThrow();
+    await expect(maintainVerificationDay({ ...inspection, dir: blockedDir }))
+      .rejects.toThrow(/EEXIST/);
+    expect(await Bun.file(blockedDir).text()).toBe("blocker");
     expect(verificationFileState.current).toBeNull();
     expect(verificationFileState.appendedEntries).toBe(0);
     expect(verificationFileState.appendedBytes).toBe(0);

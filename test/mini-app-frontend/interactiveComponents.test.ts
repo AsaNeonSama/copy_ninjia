@@ -7,8 +7,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { act, createElement } from "react";
 import type React from "react";
-import { createRoot } from "react-dom/client";
-import type { Root } from "react-dom/client";
 import { CapabilityBlock } from "../../packages/mini-app-frontend/components/CapabilityBlock";
 import { ChatTargetsMenuButtonList } from "../../packages/mini-app-frontend/components/ChatTargetsMenuButtonList";
 import { GalleryGridList } from "../../packages/mini-app-frontend/components/GalleryGridList";
@@ -44,10 +42,10 @@ import {
   findElements,
   getReactPropHandler,
   hasClass,
-  installMiniDom,
 } from "../helpers/miniAppDom";
-import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
+import type { MiniDomNode } from "../helpers/miniAppDom";
 import { seedTestMiniAppSession, wrapEncryptedTestFetch } from "./helpers/encryptedFetchMock";
+import { withMountedMiniDom } from "./helpers/mountAndRouteFixtures";
 
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 const originalFetch: typeof fetch = globalThis.fetch;
@@ -91,23 +89,6 @@ function sampleChatDetail(overrides: Partial<MiniAppChatDetail> = {}): Readonly<
   };
 }
 
-/** 在受管最小 DOM 环境下挂载并在结束后卸载 React 根容器。 */
-async function withMountedDom(
-  run: (ctx: { readonly env: MiniDomEnvironment; readonly container: MiniDomNode; readonly root: Root }) => Promise<void> | void
-): Promise<void> {
-  const env: MiniDomEnvironment = installMiniDom();
-  const container: MiniDomNode = env.document.createElement("div");
-  const root: Root = createRoot(container as unknown as Element);
-  try {
-    await run({ env, container, root });
-  } finally {
-    await act(async (): Promise<void> => {
-      root.unmount();
-    });
-    env.restore();
-  }
-}
-
 beforeEach((): void => {
   resetMiniAppStoreForTest();
   seedTestMiniAppSession("f".repeat(64), Date.now() + 600_000);
@@ -142,7 +123,7 @@ describe("Mini App 前端图库、分页、受管群菜单与能力卡片组件�
     const deleted: string[] = [];
     const loadedCalls: { readonly fileName: string; readonly epoch: number }[] = [];
 
-    await withMountedDom(async ({ env, container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ env, container, root }): Promise<void> => {
       // 使 <img> 节点将 setAttribute("src", ...) 同步到 .src 且暴露 complete=true 以测试缓存完成态探测。
       const origCreateElement = env.document.createElement.bind(env.document);
       let imgCompleteFlag: boolean = true;
@@ -380,7 +361,7 @@ describe("Mini App 前端图库、分页、受管群菜单与能力卡片组件�
     const pageChanges: number[] = [];
     const sizeChanges: number[] = [];
     try {
-      await withMountedDom(async ({ container, root }): Promise<void> => {
+      await withMountedMiniDom(async ({ container, root }): Promise<void> => {
         await act(async (): Promise<void> => {
           root.render(
             createElement(PaginationBar, {
@@ -466,7 +447,7 @@ describe("Mini App 前端图库、分页、受管群菜单与能力卡片组件�
       isTranslationEnabled: true,
     };
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       const renderMenu = async (open: boolean): Promise<void> => {
         await act(async (): Promise<void> => {
           root.render(
@@ -556,7 +537,7 @@ describe("Mini App 前端图库、分页、受管群菜单与能力卡片组件�
       switched += 1;
     };
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       await act(async (): Promise<void> => {
         root.render(
           createElement(CapabilityBlock, {

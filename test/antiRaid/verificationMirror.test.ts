@@ -31,14 +31,17 @@ const {
 } = await import("../helpers/verificationMirrorInvariants");
 const { antiRaidRuntimeState } = await import("../../packages/cache/main/antiRaid/proxy");
 const {
+  activeVerificationSessionIds,
   activeVerificationSnapshots,
   clearActiveVerificationSnapshots,
   deferredVerificationRecords,
   deleteActiveVerificationSnapshot,
   isActiveVerificationUser,
+  pendingVerificationClosures,
   pendingVerificationDeferrals,
   pendingVerificationDeletes,
   persistedVerificationRevisions,
+  recordPendingVerificationClosure,
   setActiveVerificationSnapshot,
   verificationCapacityFatalState,
 } =
@@ -85,9 +88,9 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
     expect(fatalErrors[0]?.message).toContain("verification runtime capacity");
   });
   test("同代际内仍然按 revision 拒绝迟到的 upsert 与 delete", () => {
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 5) })).toBeTrue();
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 4) })).toBeFalse();
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 5) })).toBeFalse();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 5), sessionId: 1 })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 4), sessionId: 1 })).toBeFalse();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 5), sessionId: 1 })).toBeFalse();
     expect(acceptVerificationDelete({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 1, revision: 5 })).toBeFalse();
     expect(acceptVerificationDelete({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 1, revision: 6 })).toBeTrue();
     // 墓碑仍是同代际水位线，重复的旧删除不得再次投递。
@@ -95,7 +98,7 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
   });
 
   test("非当前代际的事件一律拒绝", () => {
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(0, 99) })).toBeFalse();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(0, 99), sessionId: 1 })).toBeFalse();
     expect(acceptVerificationDelete({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 0, revision: 99 })).toBeFalse();
     expect(diskPosts).toEqual([]);
   });
@@ -103,7 +106,7 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
   test("回归：旧代际未确认墓碑不得压住新代际的 revision 1", () => {
     // 第一代爬到 revision 13，终态用 14 删除，磁盘回执还没回来。
     for (let revision: number = 1; revision <= 13; revision++) {
-      expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, revision) })).toBeTrue();
+      expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, revision), sessionId: 1 })).toBeTrue();
     }
     expect(acceptVerificationDelete({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 1, revision: 14 })).toBeTrue();
     expect(pendingVerificationDeletes.get(KEY)?.revision).toBe(14);
@@ -113,7 +116,7 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
     antiRaidRuntimeState.generation = 2;
     diskPosts.length = 0;
 
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(2, 1) })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(2, 1), sessionId: 2 })).toBeTrue();
     expect(activeVerificationSnapshots.get(KEY)?.revision).toBe(1);
     expect(activeVerificationSnapshots.get(KEY)?.generation).toBe(2);
     // 新记录发去落盘。
@@ -127,11 +130,11 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
   });
 
   test("回归：旧代际墓碑也不得压住新代际的删除", () => {
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 7) })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 7), sessionId: 1 })).toBeTrue();
     expect(acceptVerificationDelete({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 1, revision: 8 })).toBeTrue();
 
     antiRaidRuntimeState.generation = 2;
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(2, 1) })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(2, 1), sessionId: 2 })).toBeTrue();
     expect(acceptVerificationDelete({ type: "verificationDelete", chatId: -1001, userId: 42, generation: 2, revision: 2 })).toBeTrue();
     expect(pendingVerificationDeletes.get(KEY)).toMatchObject({ generation: 2, revision: 2 });
   });
@@ -149,6 +152,7 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
     expect(acceptVerificationUpsert({
       type: "verificationUpsert",
       record: record(1, 2),
+      sessionId: 1,
     })).toBeTrue();
     expect(fatalErrors).toHaveLength(0);
 
@@ -160,9 +164,9 @@ describe("antiRaid/verificationMirror 的 revision 水位线", () => {
       ...record(1, 1),
       userId: 50_002,
     };
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: firstNew }))
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: firstNew, sessionId: 50_001 }))
       .toBeFalse();
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: secondNew }))
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: secondNew, sessionId: 50_002 }))
       .toBeFalse();
     expect(activeVerificationSnapshots.size).toBe(VERIFICATION_RECORD_CAPACITY);
     expect(fatalErrors).toHaveLength(1);
@@ -204,7 +208,7 @@ describe("主线程验证镜像的具名写入口与五表不变量", () => {
     resetVerificationAttemptRuntime();
     const step = (): void => assertVerificationMirrorInvariants();
 
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 1) })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 1), sessionId: 1 })).toBeTrue();
     step();
     // 迟到或不匹配的落盘回执不改镜像。
     expect(recordVerificationPersisted(KEY, 1, 2)).toBeFalse();
@@ -212,7 +216,7 @@ describe("主线程验证镜像的具名写入口与五表不变量", () => {
     expect(persistedVerificationRevisions.get(KEY)).toEqual({ generation: 1, revision: 1 });
     step();
 
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: terminal(1, 2) })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: terminal(1, 2), sessionId: 1 })).toBeTrue();
     step();
     // 最新 revision 尚未落盘：延后请求挂在活动快照上等回执。
     expect(acceptVerificationDeferred({
@@ -242,10 +246,10 @@ describe("主线程验证镜像的具名写入口与五表不变量", () => {
   });
 
   test("代际提升只带走已精确落盘的水位线，hydrate 整体替换并以快照自身为水位", () => {
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 1) })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: record(1, 1), sessionId: 1 })).toBeTrue();
     expect(recordVerificationPersisted(KEY, 1, 1)).toBeTrue();
     const other: VerificationSnapshot = { ...record(1, 1), userId: 43 };
-    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: other })).toBeTrue();
+    expect(acceptVerificationUpsert({ type: "verificationUpsert", record: other, sessionId: 2 })).toBeTrue();
 
     advanceActiveVerificationGeneration(2);
     expect(activeVerificationSnapshots.get(KEY)?.generation).toBe(2);
@@ -265,5 +269,68 @@ describe("主线程验证镜像的具名写入口与五表不变量", () => {
     setActiveVerificationSnapshot(KEY, record(1, 1));
     pendingVerificationDeletes.set(KEY, { chatId: -1001, userId: 42, generation: 1, revision: 2 });
     expect(assertVerificationMirrorInvariants).toThrow(`${KEY}: active and pending delete`);
+  });
+
+  test("待关闭意图在同 sessionId 更新时保留、新 sessionId 重入时清除、陈旧 delete 不误删且延后请求直转删除墓碑", () => {
+    resetVerificationAttemptRuntime();
+    expect(acceptVerificationUpsert({
+      type: "verificationUpsert",
+      record: record(1, 1),
+      sessionId: 30,
+    })).toBeTrue();
+    recordPendingVerificationClosure(-1001, 42, 30);
+    expect(pendingVerificationClosures.get(KEY)?.sessionId).toBe(30);
+    assertVerificationMirrorInvariants();
+
+    // 同 sessionId 更高 revision 更新必须保留待关闭意图。
+    expect(acceptVerificationUpsert({
+      type: "verificationUpsert",
+      record: record(1, 2),
+      sessionId: 30,
+    })).toBeTrue();
+    expect(pendingVerificationClosures.get(KEY)?.sessionId).toBe(30);
+    assertVerificationMirrorInvariants();
+
+    // 新 sessionId 重入清除旧待关闭意图，并拒绝旧 revision 的迟到 delete。
+    expect(acceptVerificationUpsert({
+      type: "verificationUpsert",
+      record: record(1, 3),
+      sessionId: 31,
+    })).toBeTrue();
+    expect(pendingVerificationClosures.has(KEY)).toBeFalse();
+    expect(activeVerificationSessionIds.get(KEY)).toBe(31);
+    expect(acceptVerificationDelete({
+      type: "verificationDelete",
+      chatId: -1001,
+      userId: 42,
+      generation: 1,
+      revision: 2,
+    })).toBeFalse();
+    expect(activeVerificationSnapshots.has(KEY)).toBeTrue();
+    assertVerificationMirrorInvariants();
+
+    // 终态已登记待关闭时收到 verificationDeferred：直接转成删除墓碑，不落入延后索引。
+    diskPosts.length = 0;
+    expect(acceptVerificationUpsert({
+      type: "verificationUpsert",
+      record: terminal(1, 4),
+      sessionId: 31,
+    })).toBeTrue();
+    recordPendingVerificationClosure(-1001, 42, 31);
+    expect(acceptVerificationDeferred({
+      type: "verificationDeferred",
+      record: { chatId: -1001, userId: 42, generation: 1, revision: 4 },
+    })).toBeTrue();
+    expect(activeVerificationSnapshots.has(KEY)).toBeFalse();
+    expect(deferredVerificationRecords.has(KEY)).toBeFalse();
+    expect(pendingVerificationClosures.has(KEY)).toBeFalse();
+    expect(diskPosts).toContainEqual({
+      type: "verificationDelete",
+      chatId: -1001,
+      userId: 42,
+      generation: 1,
+      revision: 5,
+    });
+    assertVerificationMirrorInvariants();
   });
 });

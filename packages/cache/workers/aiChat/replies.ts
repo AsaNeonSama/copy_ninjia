@@ -12,10 +12,13 @@ import type { QueuedReplyTrigger, ReplyDeliveryWindow } from "../../../types/aiC
 
 /**
  * `chatId` -> 当前回复代际编号（本 isolate 内单调递增）。
- * - 填充：`cachedReplyGeneration` 首次读取该群时分配（回复轮、限频提示、`mediaIngest.ts` 后台识图、`botImages.ts`、`compaction.ts`）。
- * - 清理：`invalidateChatReplies` 或 `evictChatReplyGeneration` 经 `invalidateChatReplyCache` 删除，`resetAiChatReplyCache` 清空，
+ * - 填充：`cachedReplyGeneration` 按需分配（`startReplyRound` 通过全部准入与限频后、`notifyRateLimited` 越过冷却后、
+ *   `mediaIngest.ts` 后台识图、`botImages.ts`、`compaction.ts`）。
+ * - 清理：`invalidateChatReplies`、`evictChatReplyGeneration` 或 `abortActiveAiChatReplies` 经
+ *   `invalidateChatReplyCache` 删除；无记忆、无在途任务且限频窗口已清扫的彻底空闲群由
+ *   `pruneIdleReplyGeneration` / `pruneIdleReplyGenerations` 单独回收；`resetAiChatReplyCache` 清空，
  *   下次读取分配更大的新代际。
- * - 重建与容量：Worker 重启后从空表开始；容量不超过 `AI_MEMORY_MAX_CHATS`。
+ * - 重建与容量：Worker 重启后从空表开始；容量受存活记忆、在途任务与未过期限频群数约束。
  */
 export const replyGenerations: Map<number, number> = new Map();
 
@@ -84,11 +87,13 @@ export const pendingOverflowNotices: Map<number, number | undefined> = new Map()
 
 /**
  * `generation` -> 该代际的取消控制器。
- * - 填充：`replyGenerationSignal` 首次获取该代际信号时创建（回复轮、限频提示、`mediaIngest.ts` 后台识图、`botImages.ts`、`compaction.ts`）。
- * - 清理：`invalidateChatReplies` 中止当前代际，无在途任务时立即删除，否则在等待预算结束后删除；
- *   `evictChatReplyGeneration`（记忆 LRU 淘汰）不中止，无在途任务时立即删除，否则由 `trackReplyGenerationTask`
- *   在任务集合排空且代际已非当前时删除；`quiesceAiChatReplies` 与 `resetAiChatReplyCache` 全部中止并清空。
- * - 重建与容量：Worker 重启后为空；容量为当前存活群代际数（不超过 `AI_MEMORY_MAX_CHATS`）加尚未排空的已失效旧代际。
+ * - 填充：`replyGenerationSignal` 在非停机排空期间首次获取该代际信号时按需创建（回复轮、限频提示、
+ *   `mediaIngest.ts` 后台识图、`botImages.ts`、`compaction.ts`）；停机排空期间直接返回已中止信号且不入表。
+ * - 清理：`trackReplyGenerationTask` 在该代际在途任务集合排空时立即回收空闲控制器（同代后续新任务按需重建）；
+ *   `invalidateChatReplies` 中止当前代际，无在途任务时立即删除，否则在等待预算结束后删除；
+ *   `evictChatReplyGeneration`、`abortActiveAiChatReplies` 与 `pruneIdleReplyGeneration` 清理无任务控制器；
+ *   `quiesceAiChatReplies` 与 `resetAiChatReplyCache` 全部中止并清空。
+ * - 重建与容量：Worker 重启后为空；仅驻留当前存在在途任务的代际控制器。
  */
 export const replyAbortControllers: Map<number, AbortController> = new Map();
 

@@ -5,7 +5,14 @@ import { requestMiniAppPreparedPicker } from "../api/picker";
 import { MINI_APP_IDENTITY_DEFAULT_PAGE_SIZE } from "../consts/miniApp/ui";
 import { getMiniAppTranslations } from "../i18n";
 import { errorMessage } from "../libs/errorMessage";
-import { waitMinimumLoadingDuration } from "../libs/loading";
+import {
+  createClampedPageDeduplicator,
+  createSequencedLoader,
+} from "../libs/storeRequestHelpers";
+import type {
+  ClampedPageDeduplicator,
+  SequencedLoader,
+} from "../libs/storeRequestHelpers";
 import type {
   MiniAppBlocklistEntryView,
   MiniAppBlocklistPage,
@@ -135,8 +142,11 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
       set: (partial: Partial<MiniAppIdentitiesStoreState>) => void,
       get: () => MiniAppIdentitiesStoreState
     ): MiniAppIdentitiesStoreState => {
-      let requestSeq: number = 0;
-      let clampedFollowUpKey: string | null = null;
+      const listLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
+      const clampedDedup: Readonly<ClampedPageDeduplicator> =
+        createClampedPageDeduplicator();
       const pickerController: MiniAppNativePickerController =
         createMiniAppNativePickerController();
 
@@ -174,7 +184,7 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
             : { blocklistPage: null, ...(isOnTargetList ? { loadingList: true } : {}) }
         );
         if (isOnTargetList) {
-          clampedFollowUpKey = null;
+          clampedDedup.clear();
           const reloaded: boolean = await get().loadCurrentList();
           if (!reloaded) {
             return;
@@ -289,60 +299,67 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
           const currentPageSize: number =
             subTab === "whitelist" ? whitelistPageSize : blocklistPageSize;
           const currentKey: string = `${subTab}:${currentPageNumber}:${currentPageSize}:${debouncedQuery}`;
-          if (clampedFollowUpKey !== null) {
-            const skipKey: string = clampedFollowUpKey;
-            clampedFollowUpKey = null;
-            if (skipKey === currentKey) {
-              return true;
-            }
+          if (clampedDedup.consume(currentKey)) {
+            return true;
           }
-          const reqId: number = ++requestSeq;
-          const startedAt: number = Date.now();
-          if (!silent) {
+          const onStart = (): void => {
             set({ loadingList: true });
+          };
+          const onError = (error: unknown): void => {
+            notify(errorMessage(error), undefined, error);
+          };
+          const onFinallyCurrent = (): void => {
+            if (get().loadingList) {
+              set({ loadingList: false });
+            }
+          };
+          if (subTab === "whitelist") {
+            return await listLoader.run<MiniAppWhitelistPage>({
+              silent,
+              onStart,
+              fetcher: (): Promise<MiniAppWhitelistPage> =>
+                fetchMiniAppWhitelist(
+                  whitelistPageNumber,
+                  whitelistPageSize,
+                  debouncedQuery
+                ),
+              onSuccess: (page: MiniAppWhitelistPage): void => {
+                if (page.page !== whitelistPageNumber) {
+                  clampedDedup.remember(
+                    `whitelist:${page.page}:${whitelistPageSize}:${debouncedQuery}`
+                  );
+                  set({
+                    whitelistPage: page,
+                    whitelistTotal: page.whitelistTotal,
+                    blocklistTotal: page.blocklistTotal,
+                    whitelistPageNumber: page.page,
+                  });
+                } else {
+                  set({
+                    whitelistPage: page,
+                    whitelistTotal: page.whitelistTotal,
+                    blocklistTotal: page.blocklistTotal,
+                  });
+                }
+              },
+              onError,
+              onFinallyCurrent,
+            });
           }
-          try {
-            if (subTab === "whitelist") {
-              const page: MiniAppWhitelistPage = await fetchMiniAppWhitelist(
-                whitelistPageNumber,
-                whitelistPageSize,
-                debouncedQuery
-              );
-              if (!silent) {
-                await waitMinimumLoadingDuration(startedAt);
-              }
-              if (reqId !== requestSeq) {
-                return false;
-              }
-              if (page.page !== whitelistPageNumber) {
-                clampedFollowUpKey = `whitelist:${page.page}:${whitelistPageSize}:${debouncedQuery}`;
-                set({
-                  whitelistPage: page,
-                  whitelistTotal: page.whitelistTotal,
-                  blocklistTotal: page.blocklistTotal,
-                  whitelistPageNumber: page.page,
-                });
-              } else {
-                set({
-                  whitelistPage: page,
-                  whitelistTotal: page.whitelistTotal,
-                  blocklistTotal: page.blocklistTotal,
-                });
-              }
-            } else {
-              const page: MiniAppBlocklistPage = await fetchMiniAppBlocklist(
+          return await listLoader.run<MiniAppBlocklistPage>({
+            silent,
+            onStart,
+            fetcher: (): Promise<MiniAppBlocklistPage> =>
+              fetchMiniAppBlocklist(
                 blocklistPageNumber,
                 blocklistPageSize,
                 debouncedQuery
-              );
-              if (!silent) {
-                await waitMinimumLoadingDuration(startedAt);
-              }
-              if (reqId !== requestSeq) {
-                return false;
-              }
+              ),
+            onSuccess: (page: MiniAppBlocklistPage): void => {
               if (page.page !== blocklistPageNumber) {
-                clampedFollowUpKey = `blocklist:${page.page}:${blocklistPageSize}:${debouncedQuery}`;
+                clampedDedup.remember(
+                  `blocklist:${page.page}:${blocklistPageSize}:${debouncedQuery}`
+                );
                 set({
                   blocklistPage: page,
                   whitelistTotal: page.whitelistTotal,
@@ -356,23 +373,10 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
                   blocklistTotal: page.blocklistTotal,
                 });
               }
-            }
-            return true;
-          } catch (error: unknown) {
-            if (!silent) {
-              await waitMinimumLoadingDuration(startedAt);
-            }
-            if (reqId !== requestSeq) {
-              notifyMiniAppIfAuthError(error);
-              return false;
-            }
-            notify(errorMessage(error), undefined, error);
-            return false;
-          } finally {
-            if (reqId === requestSeq && get().loadingList) {
-              set({ loadingList: false });
-            }
-          }
+            },
+            onError,
+            onFinallyCurrent,
+          });
         },
 
         selectSubTab: (tab: MiniAppIdentitySubTabKey): void => {
@@ -451,9 +455,7 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
           get,
           notify,
           triggerDuplicateNotice,
-          clearClampedFollowUpKey: (): void => {
-            clampedFollowUpKey = null;
-          },
+          clearClampedFollowUpKey: clampedDedup.clear,
         }),
 
         togglePermissionDrawer: (entryId: number): void => {
@@ -485,8 +487,8 @@ export function createIdentitiesStore(): MiniAppIdentitiesStore {
         },
 
         dispose: (): void => {
-          requestSeq += 1;
-          clampedFollowUpKey = null;
+          listLoader.invalidate();
+          clampedDedup.clear();
           pickerController.cancel();
         },
       };

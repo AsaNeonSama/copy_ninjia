@@ -1,76 +1,10 @@
 /** 广告检测流水线的跨线程协议与 Worker 内部纯数据形状。 */
-import type { Chat, Message } from "grammy/types";
+import type { Chat, Message, User } from "grammy/types";
 import type { TelegramIdentityMetadata } from "../identityPolicy";
 import type { IdentityPolicyCacheEntry } from "../identityStorage";
-import type { VisionImage } from "../media";
+import type { AdDetectMediaKind } from "./adDetectClassification";
 
-/** 参与多模态广告检测的图片附件来源类型。 */
-export type AdDetectMediaKind = "photo" | "sticker" | "custom_emoji";
-
-/** 广告检测请求携带的单张视觉附件及其归属包元信息。 */
-export interface AdDetectMediaAttachment {
-  /** 本次消息束内稳定的附件标识（用于提示词与媒体顺序对齐）。 */
-  readonly id: string;
-  /** 附件来源类型：普通图片/图片文件、贴纸或自定义表情。 */
-  readonly kind: AdDetectMediaKind;
-  /** 贴纸或自定义表情所属包的 short name；普通图片或无所属包时为 undefined。 */
-  readonly packName: string | undefined;
-  /** 已转为 JPEG/PNG 的视觉输入字节。 */
-  readonly image: VisionImage;
-}
-
-/** 单次模型送检（整串或本人直发）携带的多模态视觉附件与合法包归因候选。 */
-export interface AdBundleMediaSlice {
-  /** 已下载并转为 JPEG/PNG 的视觉附件列表。 */
-  readonly attachments: readonly AdDetectMediaAttachment[];
-  /** 本切片附件中具备合法包名的贴纸包 short name 去重列表。 */
-  readonly stickerPackCandidates: readonly string[];
-  /** 本切片附件中具备合法包名的自定义表情包 short name 去重列表。 */
-  readonly emojiPackCandidates: readonly string[];
-}
-
-/** 消息束多模态素材解析结果，同时包含整串、发送者本人直发两份切片及未检附件标记。 */
-export interface ResolvedAdBundleMedia {
-  /** 整串入选条目（含转发与引用）对应的多模态切片。 */
-  readonly combined: AdBundleMediaSlice;
-  /** 仅发送者本人直发条目（`!entry.isForwarded`）对应的多模态切片。 */
-  readonly direct: AdBundleMediaSlice;
-  /** 至少有一张成功加载并纳入累积字节预算的附件来自未检条目（`entry.seq > checkedSeq`）时为 `true`。 */
-  readonly hasUncheckedAttachments: boolean;
-}
-
-/** 当前 `agent.ad_detect` 模型多模态图片输入能力探测状态。 */
-export type AdDetectVisionSupportState = "unknown" | "supported" | "unsupported";
-
-/** 自定义表情 ID 的缓存元数据：所属包名与可下载视觉素材标识。 */
-export interface CachedCustomEmojiMeta {
-  /** 自定义表情所属表情包 short name；未归属任何表情包时为 null。 */
-  readonly setName: string | null;
-  /** 可用于视觉下载的静态本体或缩略图 file_id；无可用静态图或缩略图时为 null。 */
-  readonly visionFileId: string | null;
-  /** 贴纸自身的稳定去重键 `file_unique_id`；不可用时为 null。 */
-  readonly fileUniqueId: string | null;
-}
-
-/** 广告检测各供应商传输层的统一返回态。 */
-export type AdDetectProviderResult =
-  | { readonly status: "ok"; readonly body: string }
-  | { readonly status: "visionUnsupported" }
-  | { readonly status: "failed" };
-
-/** 广告消息束分类入口（支持文本与多模态附件及包归因候选）的入参。 */
-export interface ClassifyAdBundleOptions {
-  /** 按行编号的待判定消息串（见 adDetect/bundle.ts）。 */
-  readonly text: string;
-  /** 发送者是否仍处于入群验证窗口内。 */
-  readonly justJoined: boolean;
-  /** 本次送检附带的视觉图片列表（照片、贴纸或自定义表情）。 */
-  readonly attachments?: readonly AdDetectMediaAttachment[];
-  /** 本次消息束中出现、需要模型显式归因的贴纸包 short name 候选列表。 */
-  readonly stickerPackCandidates?: readonly string[];
-  /** 本次消息束中出现、需要模型显式归因的自定义表情包 short name 候选列表。 */
-  readonly emojiPackCandidates?: readonly string[];
-}
+export type * from "./adDetectClassification";
 
 /**
  * 同一条群消息的广告累计与候选构建共用事实；构造后保持固定 shape。只为通过
@@ -87,78 +21,13 @@ export interface AdDetectionMessageContext {
   readonly senderId: number;
   /** 消息的可见频道身份（见 users/visibleSender.ts）；普通用户发言为 undefined。 */
   readonly senderChat: Chat | undefined;
-  /** 可选的同条消息已预取合并身份缓存条目（由 `updateIngress` 单次 LRU 读取后透传，避免重复查缓存）。 */
-  readonly policyEntry?: IdentityPolicyCacheEntry;
+  /**
+   * 可选的同条消息已预取合并身份缓存条目（由 `ingress/message.ts` 单次 LRU 读取后透传，避免重复查缓存）：
+   * 省略（`undefined`）表示尚未查询，由下游自行查表；`null` 表示已查表且冷缺失。
+   */
+  readonly policyEntry?: IdentityPolicyCacheEntry | null;
   /** 可选的由临时免检记账阶段一并产出的最终有效身份状态，供后续 `buildAdCandidate` 直接复用。 */
   resolvedSenderStatus?: "allowed" | "blocked" | "none";
-}
-
-/**
- * 广告检测向任一 provider 发送的中立结构化请求。模型与采样预算属于判定领域，
- * 传输实现只把这些语义映射到各自 SDK。
- */
-export interface AdDetectJsonRequestParams {
-  /** 模型名来自 config/dynamic/agent.json 的 agent.ad_detect。 */
-  readonly model: string;
-  /** 判定规则与部署示例段，不含系统事实；Gemini 路径的系统指令，Anthropic 路径带缓存断点的首个系统块。 */
-  readonly instructions: string;
-  /** 本次的系统事实一行；Gemini 路径把它作为 user 轮里排在 userContent 之前的独立 part，Anthropic 路径作为缓存断点之后的第二个系统块。 */
-  readonly fact: string;
-  /**
-   * instructions、换行与 fact 拼成的完整系统提示词；OpenAI 兼容路径的 system 段。
-   * OpenAI JSON 模式要求其中出现 json。
-   */
-  readonly systemPrompt: string;
-  /** 本次待处理的用户内容；一律当数据，不承担指令语义。 */
-  readonly userContent: string;
-  /** 模型采样温度（仅 OpenAI 兼容传输写入请求体；Anthropic 与 Google 路径省略该字段并沿用各自默认采样行为）。 */
-  readonly temperature: number;
-  /** 单次响应允许生成的最大输出 token 数。 */
-  readonly maxOutputTokens: number;
-  /** 出现在错误日志里的调用名（英文）。 */
-  readonly errorLabel: string;
-  /** 可选的多模态视觉附件列表；缺省或为空时按纯文本请求发送。 */
-  readonly attachments?: readonly AdDetectMediaAttachment[];
-  /** 本次送检待归因的贴纸包 short name 候选列表。 */
-  readonly stickerPackCandidates?: readonly string[];
-  /** 本次送检待归因的自定义表情包 short name 候选列表。 */
-  readonly emojiPackCandidates?: readonly string[];
-}
-
-/**
- * 广告检测向支持 Decisions API 的提供商（Google / OpenAI）发送的中立多问题判定请求。
- * 传输实现将规则与示例、入群事实、待判定正文、视觉附件与候选包映射到各自 SDK 的 `decisions.create`。
- */
-export interface AdDetectDecisionParams {
-  /** 模型名来自 `config/dynamic/agent.json` 的 `agent.ad_detect.model`。 */
-  readonly model: string;
-  /** 判定规则与部署示例段（不含生成式 JSON 格式要求）。 */
-  readonly instructions: string;
-  /** 本次的系统事实一行（入群验证状态）。 */
-  readonly fact: string;
-  /** 待判定的群聊消息串正文（可为空串，表示纯视觉消息）。 */
-  readonly userContent: string;
-  /** 可选的多模态视觉附件列表。 */
-  readonly attachments?: readonly AdDetectMediaAttachment[];
-  /** 本轮消息束中出现、需独立归因的贴纸包 short name 候选列表。 */
-  readonly stickerPackCandidates?: readonly string[];
-  /** 本轮消息束中出现、需独立归因的自定义表情包 short name 候选列表。 */
-  readonly emojiPackCandidates?: readonly string[];
-  /** 出现在错误日志里的调用名（英文）。 */
-  readonly errorLabel: string;
-}
-
-/**
- * 按当前广告检测配置（`config/dynamic/ad_detect.json`）中的示例拼好的判定提示词（见 `cache/workers/antiRaid/adDetect.ts`）。
- * 各系统提示词共用同一份 instructions 前缀；系统提示词 = instructions + 换行 + 对应的系统事实。
- */
-export interface AdDetectPrompts {
-  /** 判定规则与部署示例段，不含系统事实。 */
-  readonly instructions: string;
-  /** 发送者仍在入群验证窗口内时的完整系统提示词。 */
-  readonly justJoinedSystemPrompt: string;
-  /** 发送者不在入群验证窗口内时的完整系统提示词。 */
-  readonly establishedSystemPrompt: string;
 }
 
 /** 参与判定、同时写进命中样本的上下文。两项都可能缺席。 */
@@ -230,7 +99,67 @@ export interface AdCandidateMessage {
   sampleReplyTo: string | undefined;
 }
 
-/** 主线程 -> Worker：丢掉这个群尚未送检的广告判定队列。 */
+/** 构建入群成员显示名称广告检测候选所需的上下文参数。 */
+export interface AdJoinCandidateContext {
+  /** 目标群聊对象（私聊直接跳过）。 */
+  readonly chat: Chat;
+  /** 新入群的 Telegram 用户对象。 */
+  readonly user: User;
+  /** 本机器人的 Telegram 用户 ID。 */
+  readonly botId: number;
+  /** 本次 update 统一读取的观测时间戳（毫秒）。 */
+  readonly now: number;
+  /** 若由 `new_chat_members` 服务消息触发，携带该入群公告消息 ID；`chat_member` 更新触发时为 undefined。 */
+  readonly announcementMessageId?: number;
+  /** 若由 `chat_member` 更新确证该成员入群即具有群管理员/群主身份时置为 true。 */
+  readonly isExemptAdmin?: boolean;
+}
+
+/**
+ * 主线程 -> Worker：新成员入群时的显示名称广告检测候选（与入群守卫并发独立投递）。
+ * 仅送检 `firstName` 与 `lastName`；若由 `new_chat_members` 触发则一并附带入群公告消息 ID 供命中时删除。
+ */
+export interface AdJoinCandidateMessage {
+  readonly type: "adJoinCandidate";
+  readonly chatId: number;
+  readonly senderId: number;
+  /** 主线程观测到本次入群 update 的时刻（见 infra/updateContext.ts 的 updateNow）。 */
+  readonly observedAt: number;
+  /** 入群用户的原始 first_name，缺失时为空串。 */
+  readonly firstName: string;
+  /** 入群用户的原始 last_name，缺失时为空串。 */
+  readonly lastName: string;
+  /** 入群用户的原始 username（不带 `@`），缺失时为空串；仅用于命中元数据与展示标签，不参与广告内容判定。 */
+  readonly username: string;
+  /** `new_chat_members` 入群系统公告消息 ID；由 `chat_member` 更新触发时为 undefined。 */
+  readonly announcementMessageId: number | undefined;
+}
+
+/**
+ * 主线程 -> Worker：`chat_member` 已确证某新入群成员（含机器人管理员）以群管理员/群主身份入群。
+ * 用于在 `chat_member` 与 `new_chat_members` 双路乱序到达时清除或抑制同次入群的显示名称广告检测，
+ * 绝不授予机器人发言级管理员豁免。
+ */
+export interface AdJoinAdminExemptMessage {
+  readonly type: "adJoinAdminExempt";
+  readonly chatId: number;
+  readonly senderId: number;
+  /** 主线程观测到本次 `chat_member` 入群更新的时刻（见 infra/updateContext.ts 的 updateNow）。 */
+  readonly observedAt: number;
+}
+
+/**
+ * 主线程 -> Worker：开启广告检测的群中某成员离开了群聊；Worker 仅清除该成员本群的入群名称去重与
+ * 入群管理员豁免记录（保留未检普通发言，不向关闭中的入群验证发送 `left` 事件）。
+ */
+export interface AdMemberLeftMessage {
+  readonly type: "adMemberLeft";
+  readonly chatId: number;
+  readonly userId: number;
+}
+
+/**
+ * 主线程 -> Worker：丢掉这个群尚未送检的广告判定队列。 */
 export interface ClearAdDetectMessage {
   type: "clearAdDetect";
   chatId: number;
@@ -254,13 +183,14 @@ export interface ReleaseAdDetectDedupMessage {
   senderId: number;
 }
 
-/** 命中样本中单条消息的类型。 */
-export type AdSampleMessageType = "text" | AdDetectMediaKind;
+/** 命中样本中单条消息的类型（含纯入群名称检测条目 `"join_name"`）。 */
+export type AdSampleMessageType = "text" | "join_name" | AdDetectMediaKind;
 
 /** 命中样本里的一条消息：消息类型、实际送检文本（无送检文本时省略）、贴纸包名及单独保留的引用上下文。 */
 export interface AdSampleMessage extends AdSampleContext {
-  messageId: number;
-  /** 消息类型（`"text"`、`"photo"`、`"sticker"` 或 `"custom_emoji"`）。 */
+  /** 涉事群消息或入群公告的 Telegram `message_id`；仅由 `chat_member` 触发的无公告入群名称样本为 undefined。 */
+  messageId?: number;
+  /** 消息类型（`"text"`、`"join_name"`、`"photo"`、`"sticker"` 或 `"custom_emoji"`）。 */
   type: AdSampleMessageType;
   /**
    * 送检时的文本内容（当次用户姓名、已截断正文/图注与 text_link 落地页），与模型读到的完全一致；
@@ -277,6 +207,11 @@ export interface AdDetectedEvent {
   chatId: number;
   senderId: number;
   isChannel: boolean;
+  /**
+   * 本次命中是否由入群成员显示名称触发：为 `true` 时主线程复核 `ad_detect.json` 处罚配置时若配置为 `mute`，
+   * 改为本群只踢不封（`kick`），其余 `kick` 系列配置照常沿用。
+   */
+  readonly triggeredByJoinName?: boolean;
   /** 处置播报里的展示标签，Worker 按 meta 与本进程氛围算好。 */
   label: string;
   meta: Readonly<TelegramIdentityMetadata>;
@@ -292,9 +227,10 @@ export interface AdDetectedEvent {
   readonly adEmojiPacks?: readonly string[];
 }
 
-/** 一条参与广告判定的消息。 */
+/** 一条参与广告判定的消息或入群名称条目。 */
 export interface AdCandidateEntry extends AdSampleContext {
-  messageId: number;
+  /** Telegram `message_id`；来自 `chat_member` 无入群公告的入群名称条目为 undefined。 */
+  messageId: number | undefined;
   /** 本串内单调递增的序号，判定进度按它记账（见 AdMessageBundle.checkedSeq）。 */
   seq: number;
   /** 当次用户姓名与已限长的正文、落地页、引用上下文；参与整串送检预算。 */
@@ -305,6 +241,8 @@ export interface AdCandidateEntry extends AdSampleContext {
   directText: string;
   /** 当前消息是否为手工转发；键恒写。 */
   readonly isForwarded: boolean;
+  /** 当前条目是否为新成员入群显示名称候选（而非群内发言消息）；键恒写。 */
+  readonly isJoinName: boolean;
   /**
    * 主线程观测时刻（入队时的 now，缺省即 AdCandidateMessage.observedAt）；用于回收
    * 去重窗口外已经消费过的上下文与冻结引用广告警告窗口；处置抑制另用 Worker 单调时钟。
@@ -339,6 +277,18 @@ export interface AdPendingDeleteEntry {
   readonly receivedAt: number;
 }
 
+/** 同一发送者消息束内最近一次已入队入群显示名称的双路去重追踪状态。 */
+export interface AdJoinNameTracking {
+  /** 本次入群创建的入群名称条目在消息束内的单调序号。 */
+  readonly entrySeq: number;
+  /** 本次入群已观测到的 `new_chat_members` 入群公告消息 ID；尚未观测到时为 `undefined`。 */
+  seenAnnouncementId: number | undefined;
+  /** 本次入群对应的送检显示名称（`formatAdSenderName` 结果）。 */
+  readonly name: string;
+  /** 本次入群首次入队时的观测毫秒时间戳，用于已判条目超出保留窗口后的过期清理。 */
+  readonly observedAt: number;
+}
+
 /** 某个发言者在一个群里累积的待检消息串（队列里只排它的键）。 */
 export interface AdMessageBundle {
   /**
@@ -356,7 +306,7 @@ export interface AdMessageBundle {
    */
   meta: Readonly<TelegramIdentityMetadata>;
   /**
-   * 送检姓名（workers/antiRaid/adDetect/senderName.ts 的 formatAdSenderName），建串时算出，
+   * 送检姓名（workers/antiRaid/adDetect/queueState.ts 的 formatAdSenderName），建串时算出，
    * meta 的姓或名变化时随之重算；频道马甲恒为空串。
    */
   senderName: string;
@@ -389,6 +339,14 @@ export interface AdMessageBundle {
    * 数组下标。
    */
   checkedSeq: number;
+  /**
+   * 最近一次已入队入群显示名称的双路去重追踪状态；尚未收到入群候选、已确认离群或超出保留窗口时为 `undefined`。
+   */
+  joinNameTracking?: AdJoinNameTracking;
+  /**
+   * 本消息束因 `adJoinAdminExempt` 被豁免的最高入群名称条目序号；未触发入群管理员豁免时为 `0`。
+   */
+  joinAdminExemptedSeq?: number;
 }
 
 /** 一次广告判定的结果；请求失败时调用方拿到 null，不做任何处置。 */

@@ -1,6 +1,8 @@
-/** owner: main。`/h_image` 命令限流状态与图库目录缓存（packages/commands/hImage.ts、packages/infra/imageGallery/cache.ts）。 */
+/** owner: main。`/h_image` 命令限流状态与图库目录缓存（packages/commands/hImage.ts、packages/infra/imageGallery/）。 */
 
 import { H_IMAGE_RATE_LIMIT_MAX_CALLS_PER_WINDOW } from "../../consts/hImage";
+import { createKeyedSerialTaskRunner } from "../../libs/keyedSerialTaskRunner";
+import type { KeyedSerialTaskRunner } from "../../libs/keyedSerialTaskRunner";
 import { TimestampDeque } from "../../libs/timestampDeque";
 import type {
   RandomImageDirectoryCache,
@@ -45,3 +47,41 @@ export const randomImageGalleryCache: {
 } = {
   current: null,
 };
+
+/**
+ * 随机图库目录状态变更的单调递增代际号（供 `packages/infra/imageGallery/cache.ts` 与 `inspection.ts` 判定冷加载快照是否过期）。
+ * - 填充与推进：每次新增、删除、目录清空或 `adoptRandomImageDirectory` 接管目录时递增（无论当前双缓存是否已加载）。
+ * - 清理与重建：主线程独占标量 holder，不淘汰；进程重启后从 0 开始。
+ */
+export const randomImageCacheGeneration: { current: number } = { current: 0 };
+
+/**
+ * 按图库目录路径索引的在途字典序缓存冷加载 singleflight 表（`packages/infra/imageGallery/cache.ts` 读写）。
+ * - 填充：目录冷加载开始时写入对应目录的加载 Promise，同目录并发冷读共享同一加载任务。
+ * - 清理：加载任务结算（成功或失败）后在 `finally` 中仅当槽位仍指向自身时删除。
+ * - 容量与重建：容量等于当前并发冷加载的不同图库目录数（运行期通常不超过 1），不设淘汰；进程重启后从空表开始。
+ */
+export const randomImageDirectoryLoads: Map<string, Promise<RandomImageDirectoryCache>> = new Map();
+
+/**
+ * 按图库目录路径索引的在途 Mini App 图库缓存冷加载 singleflight 表（`packages/infra/imageGallery/cache.ts` 读写）。
+ * - 填充：图库缓存冷加载开始时写入对应目录的加载 Promise，同目录并发冷读共享同一加载任务。
+ * - 清理：加载任务结算（成功或失败）后在 `finally` 中仅当槽位仍指向自身时删除。
+ * - 容量与重建：容量等于当前并发冷加载的不同图库目录数（运行期通常不超过 1），不设淘汰；进程重启后从空表开始。
+ */
+export const randomImageGalleryLoads: Map<string, Promise<RandomImageGalleryCache>> = new Map();
+
+/**
+ * 按随机图库目标文件路径（`join(directory, fileName)`）索引的串行尾链表（`packages/infra/imageGallery/operations.ts` 经 `randomImageFileMutationRunner` 读写）。
+ * - 填充：同目标文件的保存或删除任务入队时写入。
+ * - 清理：任务结算后自动删除空闲键，失败不阻塞同目标后续重试。
+ * - 容量与重建：容量等于当前并发变更的不同目标文件数，不设淘汰；进程重启后从空表开始。
+ */
+export const randomImageFileMutationQueues: Map<string, Promise<void>> = new Map();
+
+/**
+ * `randomImageFileMutationQueues` 上的逐目标文件串行执行器单例：模块加载时创建并绑定尾链表，
+ * 任务入队填充与结算清理由底层表承担，不淘汰，进程重启后随模块重新创建。
+ */
+export const randomImageFileMutationRunner: KeyedSerialTaskRunner<string> =
+  createKeyedSerialTaskRunner(randomImageFileMutationQueues);

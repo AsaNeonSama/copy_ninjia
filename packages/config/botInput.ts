@@ -12,7 +12,7 @@ import {
 import { DEFAULT_LOG_LEVEL, LOG_LEVELS } from "../consts/logger";
 import { BOT_CONFIG_PATH } from "../consts/paths";
 import { TELEGRAM_BOT_TOKEN_PLACEHOLDER } from "../consts/telegram";
-import { invalidInput } from "../libs/inputValidation";
+import { invalidInput, requiredString } from "../libs/inputValidation";
 import { hasOnlyKeys, isPlainRecord } from "../libs/record";
 import type { BotConfig, BotMiniAppConfig } from "../types/config";
 import type { LogLevel } from "../types/diskIO/messages";
@@ -59,18 +59,14 @@ function parseBotMiniAppConfig(
   ) {
     return invalidInput(sourcePath, "$.mini_app.port", "an integer port in 1..65535");
   }
-  let host: string = MINI_APP_DEFAULT_HOST;
-  if (raw.host !== undefined) {
-    if (typeof raw.host !== "string" || raw.host.trim().length === 0) {
-      return invalidInput(sourcePath, "$.mini_app.host", "a non-empty string");
-    }
-    host = raw.host.trim();
-  }
+  const host: string = raw.host === undefined
+    ? MINI_APP_DEFAULT_HOST
+    : requiredString(raw.host, "$.mini_app.host", sourcePath);
+  const password: string = typeof raw.password === "string" ? raw.password.trim() : "";
   if (
-    typeof raw.password !== "string" ||
-    raw.password.trim().length === 0 ||
-    raw.password.trim() === MINI_APP_PASSWORD_PLACEHOLDER ||
-    !MINI_APP_PASSWORD_AT_LEAST_SIX_DIGITS_PATTERN.test(raw.password.trim())
+    password.length === 0 ||
+    password === MINI_APP_PASSWORD_PLACEHOLDER ||
+    !MINI_APP_PASSWORD_AT_LEAST_SIX_DIGITS_PATTERN.test(password)
   ) {
     return invalidInput(
       sourcePath,
@@ -82,7 +78,7 @@ function parseBotMiniAppConfig(
     url: parsedUrl.href,
     host,
     port: raw.port,
-    password: raw.password.trim(),
+    password,
   };
 }
 
@@ -134,11 +130,8 @@ export function parseBotConfig(
       "{ bot_token, super_admin_user_id, log_level?: info | operation | warn | error, atmosphere?: mesugaki | normal, time_zone?: IANA time zone, mini_app?: { url, port, host?, password } }"
     );
   }
-  if (
-    typeof value.bot_token !== "string" ||
-    value.bot_token.trim().length === 0 ||
-    value.bot_token.trim() === TELEGRAM_BOT_TOKEN_PLACEHOLDER
-  ) {
+  const botToken: string = typeof value.bot_token === "string" ? value.bot_token.trim() : "";
+  if (botToken.length === 0 || botToken === TELEGRAM_BOT_TOKEN_PLACEHOLDER) {
     return invalidInput(sourcePath, "$.bot_token", "a configured non-placeholder string");
   }
   if (
@@ -166,7 +159,7 @@ export function parseBotConfig(
   if (miniApp === undefined) {
     return {
       atmosphere,
-      botToken: value.bot_token.trim(),
+      botToken,
       superAdminUserId: value.super_admin_user_id,
       timeZone,
       logLevel,
@@ -174,7 +167,7 @@ export function parseBotConfig(
   }
   return {
     atmosphere,
-    botToken: value.bot_token.trim(),
+    botToken,
     superAdminUserId: value.super_admin_user_id,
     timeZone,
     logLevel,

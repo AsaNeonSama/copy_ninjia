@@ -9,6 +9,9 @@ import type { BotActionPermissions } from "../telegram";
 import type { TelegramWorkerRequest } from "../telegramWorker";
 import type {
   AdCandidateMessage,
+  AdJoinAdminExemptMessage,
+  AdJoinCandidateMessage,
+  AdMemberLeftMessage,
   ClearAdDetectMessage,
   ClearIdentityAdDetectMessage,
   ReleaseAdDetectDedupMessage,
@@ -41,14 +44,29 @@ export interface NewMemberMessage {
 }
 
 /** 主线程 -> Worker：某成员离开了群聊（取消其待验证记录）。 */
-export interface MemberLeftMessage {
+interface MemberLeftMessage {
   type: "left";
   chatId: number;
   userId: number;
 }
 
+/**
+ * 主线程 -> Worker：请求入群守卫立即关闭指定群与成员的验证会话（例如广告检测确认命中并执行移出/封禁时）。
+ * Worker 同步将该成员的验证状态收敛回 ABSENT、清理待验证提醒消息与入群公告，取消在途提醒与评论确认并清除延后记录。
+ */
+interface CloseVerificationSessionMessage {
+  readonly type: "closeVerificationSession";
+  readonly chatId: number;
+  readonly userId: number;
+  /**
+   * 发起关闭时主线程镜像对应的验证会话序号（不落盘）；存在时 Worker 仅关闭匹配该序号的会话，
+   * 防止迟到关闭误删同成员重新入群的新会话。
+   */
+  readonly sessionId?: number;
+}
+
 /** 主线程 -> Worker：统一拆除某群的验证计时器，并恢复、保留或放弃 lockdown owner。 */
-export interface DeactivateChatMessage {
+interface DeactivateChatMessage {
   type: "deactivateChat";
   chatId: number;
   /** 主动 `/init disable` 时清理验证按钮；失权/离群时不得发无权限请求。 */
@@ -91,7 +109,7 @@ interface VerifyCallbackMessageBase {
 }
 
 /** 本人作答按钮（`verify:` 前缀）的点击。 */
-export interface VerifySelfAnswerCallbackMessage extends VerifyCallbackMessageBase {
+interface VerifySelfAnswerCallbackMessage extends VerifyCallbackMessageBase {
   action: "self";
   /** 按钮所在消息 ID；Telegram 未给出消息时为 undefined。 */
   messageId: number | undefined;
@@ -100,7 +118,7 @@ export interface VerifySelfAnswerCallbackMessage extends VerifyCallbackMessageBa
 }
 
 /** 「通过」按钮（`approve:` 前缀）的点击。 */
-export interface VerifyApproveCallbackMessage extends VerifyCallbackMessageBase {
+interface VerifyApproveCallbackMessage extends VerifyCallbackMessageBase {
   action: "approve";
 }
 
@@ -128,11 +146,29 @@ export interface AdoptLockdownsMessage {
   lockdowns: AdoptableLockdown[];
 }
 
+/** 主线程 -> Worker：重建接管前须优先关闭的旧验证会话意图（仅内存与 IPC 传递，不落盘）。 */
+export interface PendingVerificationClosure {
+  readonly chatId: number;
+  readonly userId: number;
+  /** 待关闭的验证会话序号；Worker 仅在接管快照对应同一序号时执行恢复前关闭。 */
+  readonly sessionId: number;
+}
+
 /** 主线程 -> Worker：Worker 重建时接管尚未结束的验证。 */
 export interface AdoptVerificationsMessage {
   type: "adoptVerifications";
   generation: number;
   verifications: VerificationSnapshot[];
+  /**
+   * 与 `verifications` 逐项对应的进程内验证会话序号（不落盘，索引 `i` 对应 `verifications[i]`）；
+   * 缺省时由 Worker 按本地单调发号器补分配。
+   */
+  sessionIds?: readonly number[];
+  /**
+   * 需在启动计时器、补发提醒与续跑终态前优先关闭的旧会话意图；
+   * 匹配到对应 `sessionId` 的快照直接走关闭清理并由 Worker 生成删除 revision。
+   */
+  pendingClosures?: readonly PendingVerificationClosure[];
   /** 本进程因预算耗尽或许可无法确认而延后的最小索引；同 key 新事件不得重建运行态。 */
   deferredVerifications?: DeferredVerificationRecord[];
   /** 进程启动恢复来自磁盘，可直接续跑终态；Worker 内重建则重新等待落盘回执。 */
@@ -154,7 +190,7 @@ export interface VerificationAttemptPermitResult {
 }
 
 /** Anti-Raid Worker -> 主线程：按种类与候选包名列表核对是否命中广告包黑名单（先查主线程 768 LRU，冷缺失查 SQLite）。 */
-export interface MatchAdPackBlacklistRequest {
+interface MatchAdPackBlacklistRequest {
   readonly operation: "matchAdPackBlacklist";
   readonly kind: AdPackBlacklistKind;
   readonly packs: readonly string[];
@@ -174,13 +210,21 @@ export interface VerificationPersistedMessage {
   revision: number;
 }
 
-/** 主线程 -> Worker：某成员的邀请者管理员豁免资格发生变化。 */
-export interface AdminsChangedMessage {
+/**
+ * 群成员在 Anti-Raid 管理员缓存中的三态角色（机器人在发言与邀请口径下按 `"none"` 处理，不进入该表）：
+ * - `"none"`：非人类管理员；
+ * - `"anonymousHumanAdmin"`：匿名真人管理员（享有广告检测与防刷屏本人保护，不具备邀请豁免与验证代点审批资格）；
+ * - `"inviterExemptAdmin"`：非匿名真人管理员/群主（同时享有本人保护与邀请豁免/验证代点审批资格）。
+ */
+export type ChatAdminRole = "none" | "anonymousHumanAdmin" | "inviterExemptAdmin";
+
+/** 主线程 -> Worker：某真人成员的群管理员三态角色发生变化。 */
+interface AdminsChangedMessage {
   type: "adminsChanged";
   chatId: number;
   userId: number;
-  /** 变化后是否为非匿名管理员/群主。 */
-  isInviterExempt: boolean;
+  /** 变化后的管理员三态角色。 */
+  role: ChatAdminRole;
 }
 
 /** 主线程收到 SQLite 精确事务 ACK 后，允许 Worker 执行对应权限副作用。 */
@@ -229,13 +273,13 @@ export interface FloodCandidateMessage {
 }
 
 /** 主线程 -> Worker：关闭防刷屏后清除该群全部发言窗口。 */
-export interface ClearFloodControlMessage {
+interface ClearFloodControlMessage {
   type: "clearFloodControl";
   chatId: number;
 }
 
 /** 主线程 -> Worker：机器人自己的破坏性动作权限投影发生变化。 */
-export interface BotPermissionsChangedMessage {
+interface BotPermissionsChangedMessage {
   type: "botPermissionsChanged";
   chatId: number;
   /** 省略表示未知，Worker 不得沿用旧值。 */
@@ -243,7 +287,7 @@ export interface BotPermissionsChangedMessage {
 }
 
 /** 主线程 -> Worker：某群是否为超级群。 */
-export interface ChatKindChangedMessage {
+interface ChatKindChangedMessage {
   type: "chatKind";
   chatId: number;
   isSupergroup: boolean;
@@ -279,13 +323,13 @@ export interface AdPackBlacklistSyncMessage {
 }
 
 /** 主线程 -> Worker：FIFO mailbox barrier；此前消息完成同步状态转移后回执。 */
-export interface AntiRaidBarrierMessage {
+interface AntiRaidBarrierMessage {
   type: "barrier";
   barrierId: number;
 }
 
 /** 主线程 -> Worker：等待此前启动的异步副作用全部结算后回执。 */
-export interface AntiRaidDrainMessage {
+interface AntiRaidDrainMessage {
   type: "drain";
   drainId: number;
 }
@@ -296,6 +340,7 @@ export type AntiRaidWorkerMessage =
   | AdPackBlacklistSyncMessage
   | NewMemberMessage
   | MemberLeftMessage
+  | CloseVerificationSessionMessage
   | DeactivateChatMessage
   | DeactivateJoinGuardMessage
   | TrackedChatMessage
@@ -308,6 +353,9 @@ export type AntiRaidWorkerMessage =
   | AdminsChangedMessage
   | RemoveBlockedMembersMessage
   | AdCandidateMessage
+  | AdJoinCandidateMessage
+  | AdJoinAdminExemptMessage
+  | AdMemberLeftMessage
   | ClearAdDetectMessage
   | ClearIdentityAdDetectMessage
   | ReleaseAdDetectDedupMessage

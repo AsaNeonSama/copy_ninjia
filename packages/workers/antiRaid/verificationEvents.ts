@@ -73,7 +73,8 @@ export function handleJoinEvent(
   const invitedByOther: boolean =
     actorId !== undefined && actorId !== member.id;
   const adminIds: Set<number> | undefined = freshAdminIds(chatId);
-  const event: JoinEvent = {
+  const now: number = Date.now();
+  const baseEvent: JoinEvent = {
     type: "join",
     memberId: member.id,
     label: memberLabel(member),
@@ -89,13 +90,17 @@ export function handleJoinEvent(
     adminCacheFresh: adminIds !== undefined,
     lockdownActive: lockdownEntries.has(chatId),
     recentComment: takeRecentComment(chatId, member.id),
-    now: Date.now(),
+    now,
   };
-  if (joinCreatesNewRecord(entryState, event)) {
+  let event: JoinEvent = baseEvent;
+  if (joinCreatesNewRecord(entryState, baseEvent)) {
     // joinedAt 与滑动窗口使用同一个时间戳，retractJoinWindow 才能按值精确撤销。
-    recordJoin(chatId, event.now);
-    // 这一次 recordJoin 可能同步建立 lockdown 占位，事件刷新 lockdownActive 后再派发。
-    event.lockdownActive = lockdownEntries.has(chatId);
+    recordJoin(chatId, now);
+    // 这一次 recordJoin 可能同步建立 lockdown 占位，以不可变副本刷新 lockdownActive 后再派发。
+    const lockdownActive: boolean = lockdownEntries.has(chatId);
+    if (lockdownActive !== baseEvent.lockdownActive) {
+      event = { ...baseEvent, lockdownActive };
+    }
   }
   dispatchVerification(chatId, member.id, event);
 

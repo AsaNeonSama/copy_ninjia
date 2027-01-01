@@ -14,6 +14,7 @@ import {
   handleVerifyTimeout,
 } from "./verification/pending";
 import {
+  handleCloseSession,
   handleDedupeExpired,
   handleExpelNoticeSent,
   handleExpelSettled,
@@ -54,6 +55,7 @@ export { adoptVerificationState } from "./verification/adopt";
  *   KICK_PENDING ──离群────────────────────────────────────────> ABSENT
  *   EXEMPT/KICKED ──去重窗口到期 / 离群────────────────────> ABSENT
  *   任意状态 ──主动关闭守卫（guardDisabled）────────────> ABSENT（清理机器人验证按钮）
+ *   任意状态 ──外部关闭单成员会话（closeSession）───────> ABSENT（清理验证提醒与入群公告）
  *
  * 状态对象均为只读 Copy-on-Write 值：同代字段更新返回保留原 `tokenId` 的新状态对象（无变化时直接返回原对象）；
  * 换代时经 `allocateTokenId` 分配新 `tokenId`。单调 `tokenId` 驱动运行态条目的计时器/算术题保活与异步结果失效判定。
@@ -83,6 +85,8 @@ export function transitionVerification(
       return handleCallback(state, event, allocateTokenId);
     case "guardDisabled":
       return handleGuardDisabled(state);
+    case "closeSession":
+      return handleCloseSession(state);
     case "adminCheckResolved":
       return handleAdminCheckResolved(state, allocateTokenId);
     case "verifyTimeout":

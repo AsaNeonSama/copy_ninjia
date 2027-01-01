@@ -5,6 +5,7 @@ import {
   telegramOutboundGateState,
 } from "../../packages/cache/main/telegram";
 import type { TelegramRetryCategory, TelegramRetryLane } from "../../packages/types/telegramOutbound";
+import { resetMemberModerationCoordinator } from "../../packages/infra/telegram/memberModerationCoordinator";
 import { resetSendScheduler } from "../../packages/infra/telegram/sendScheduler";
 
 /** 原地复位成 createRetryLane 的初始字段（对象身份不变），先清掉在途的退避定时器。 */
@@ -18,6 +19,7 @@ function resetLane(lane: TelegramRetryLane): void {
  * 车道与额度窗口、排空等待者清空。
  */
 export function resetTelegramOutboundGateState(): void {
+  resetMemberModerationCoordinator();
   resetSendScheduler();
   telegramOutboundAbortController.current = new AbortController();
   telegramOutboundAccepting.current = true;

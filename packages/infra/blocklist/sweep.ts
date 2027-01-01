@@ -26,6 +26,7 @@ import {
   trackBlockedRemoval,
 } from "./outbox";
 import { settleRemovalOutcome } from "./sweepSettlement";
+import { transitionBlocklistSweep } from "../../states/blocklistSweep";
 import type { BlockedMembersRemovedEvent } from
   "../../types/antiRaid/events";
 import type {
@@ -36,10 +37,10 @@ import type {
 } from "../../types/blocklist";
 import type { ChatState } from "../../types/chatState";
 import type { IdentityIdPage } from "../../types/identityStorage";
+import type { BlocklistSweepTransition } from "../../types/states/blocklistSweep";
 import {
   noteSweepAttemptFailed,
   recordPendingRemovalFailure,
-  sweepRetryDelayMs,
 } from "./sweepRetryState";
 
 export { requestBlocklistResweep } from "./sweepRetryState";
@@ -90,14 +91,12 @@ function prepareBlocklistSweep(
     return null;
   }
   forgetSupersededChatSweepBatches(chatId, params.removalId);
-  blocklistSweepState.set(chatId, {
+  const claimed: BlocklistSweepTransition = transitionBlocklistSweep(progress, {
+    type: "claim",
     removalId: params.removalId,
-    sweptAt: null,
-    nextRetryAt: now + sweepRetryDelayMs(failedSweeps),
-    resweepRequested: false,
-    failedSweeps,
-    permissionBlocked: false,
+    now,
   });
+  if (claimed.changed) blocklistSweepState.set(chatId, claimed.next);
   blocklistSweepPages.set(params.removalId, {
     chatId,
     nextCursor: page.nextCursor,
@@ -367,10 +366,10 @@ function advanceSweepPage(event: BlockedMembersRemovedEvent): boolean {
     return false;
   }
   if (event.targetIsAdmin === true) {
-    blocklistSweepState.set(event.chatId, {
-      ...currentProgress,
-      resweepRequested: true,
+    const marked: BlocklistSweepTransition = transitionBlocklistSweep(currentProgress, {
+      type: "markResweepRequested",
     });
+    if (marked.changed) blocklistSweepState.set(event.chatId, marked.next);
   }
   if (page.nextCursor === null) {
     blocklistSweepPages.delete(event.removalId);

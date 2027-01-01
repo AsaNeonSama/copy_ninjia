@@ -9,6 +9,8 @@ import {
   pendingReplyTriggers,
   rateLimitNoticeTimes,
   replyAbortControllers,
+  replyDeliveryCounts,
+  replyDeliveryWindows,
   replyGenerationTasks,
   replyGenerations,
   replyDeliveryTotal,
@@ -20,6 +22,7 @@ import {
   RATE_LIMIT_LONG_WINDOW_MS,
   RATE_LIMIT_NOTICE_COOLDOWN_MS,
   REPLY_DELIVERY_MAX_PER_CHAT,
+  REPLY_DELIVERY_MAX_TOTAL,
 } from "../../../packages/consts/aiChat/rateLimit";
 import { anthropicClientCache } from "../../../packages/cache/workers/aiChat/anthropic";
 import { geminiClientCache } from "../../../packages/cache/workers/aiChat/gemini";
@@ -28,7 +31,8 @@ import { resetAiChatWorkerCacheForTest } from "../../../packages/cache/workers/a
 import { botInfoState } from "../../../packages/cache/workers/aiChat/identity";
 import { transientDescriptionCache } from "../../../packages/cache/workers/aiChat/imageDescription";
 import { mediaInputProbeCache, mediaInputSupportCache } from "../../../packages/cache/workers/aiChat/mediaInputSupport";
-import { chatBuffers, chatLastActivityTimes, dirtyMemoryChats } from "../../../packages/cache/workers/aiChat/memory";
+import { repliedBotImageBackfills } from "../../../packages/cache/workers/aiChat/botImages";
+import { chatBuffers, chatLastActivityTimes, chatSummaries, dirtyMemoryChats, pendingSummaries } from "../../../packages/cache/workers/aiChat/memory";
 import { currentMoodState } from "../../../packages/cache/workers/aiChat/mood";
 import { openAiClientCache } from "../../../packages/cache/workers/aiChat/openai";
 import { compactionChains, compactionPendingCounts } from "../../../packages/cache/workers/aiChat/compaction";
@@ -48,9 +52,12 @@ import { VERBATIM_CONTEXT_MAX } from "../../../packages/consts/aiChat/memory";
 import { reserveReplyDelivery } from "../../../packages/workers/aiChat/replyDelivery";
 import type { ChatActionHeartbeatEntry } from "../../../packages/types/aiChat/chatAction";
 import type { BufferedMessage } from "../../../packages/types/aiChat/memory";
-import type { QueuedReplyTrigger } from "../../../packages/types/aiChat/replies";
+import type { QueuedReplyTrigger, ReplyDeliveryTurn } from "../../../packages/types/aiChat/replies";
 import {
+  abortActiveAiChatReplies,
   invalidateChatReplies,
+  pruneIdleReplyGeneration,
+  pruneIdleReplyGenerations,
   quiesceAiChatReplies,
   replyGenerationSignal,
   trackReplyGenerationTask,
@@ -212,6 +219,65 @@ describe("AI 回复代际状态", () => {
     expect(replyAbortControllers.size).toBe(0);
   });
 
+  test("发送槽位打满期间排队入列且无 replyGenerations 键的群在 quiesceAiChatReplies 后彻底清理", async () => {
+    const busyChatId: number = -3100;
+    const queuedOnlyChatId: number = -3101;
+    const overflowOnlyChatId: number = -3102;
+
+    // 占满全局 REPLY_DELIVERY_MAX_TOTAL 发送槽位，模拟新触发落入排队与溢出提示且不分配 replyGenerations。
+    const turns: ReplyDeliveryTurn[] = [];
+    for (let index: number = 0; index < REPLY_DELIVERY_MAX_TOTAL; index += 1) {
+      const turn: ReplyDeliveryTurn | undefined = reserveReplyDelivery(busyChatId - index);
+      if (turn === undefined) throw new Error("Expected delivery reservation to succeed.");
+      turns.push(turn);
+    }
+
+    try {
+      expect(reserveReplyDelivery(queuedOnlyChatId)).toBeUndefined();
+
+      const activeGeneration: number = cachedReplyGeneration(busyChatId);
+      const activeSignal: AbortSignal = replyGenerationSignal(activeGeneration);
+      const activeTask: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+      trackReplyGenerationTask(busyChatId, activeGeneration, activeTask.promise);
+
+      const triggerQueue: LinkedQueue<QueuedReplyTrigger> = new LinkedQueue<QueuedReplyTrigger>();
+      triggerQueue.push({
+        triggerSenderId: 7,
+        replyToMessageId: 101,
+        telegramBackpressured: false,
+        messageThreadId: undefined,
+        imageGenerationRequested: false,
+        senderName: "Alice",
+        text: "queued-trigger",
+      });
+      pendingReplyTriggers.set(queuedOnlyChatId, triggerQueue);
+      longTriggerTimes.set(queuedOnlyChatId, timestampDequeOf([Date.now()], RATE_LIMIT_LONG_MAX_TRIGGERS));
+      rateLimitNoticeTimes.set(queuedOnlyChatId, Date.now());
+      pendingOverflowNotices.set(overflowOnlyChatId, 55);
+
+      expect(replyGenerations.has(queuedOnlyChatId)).toBeFalse();
+      expect(replyGenerations.has(overflowOnlyChatId)).toBeFalse();
+
+      const quiescing: Promise<void> = quiesceAiChatReplies();
+      expect(activeSignal.aborted).toBeTrue();
+      expect(replyGenerations.size).toBe(0);
+      expect(pendingReplyTriggers.has(queuedOnlyChatId)).toBeFalse();
+      expect(longTriggerTimes.has(queuedOnlyChatId)).toBeFalse();
+      expect(rateLimitNoticeTimes.has(queuedOnlyChatId)).toBeFalse();
+      expect(pendingOverflowNotices.has(overflowOnlyChatId)).toBeFalse();
+
+      activeTask.resolve();
+      await quiescing;
+      expect(replyGenerationTasks.size).toBe(0);
+      expect(replyAbortControllers.size).toBe(0);
+    } finally {
+      for (const turn of turns) {
+        turn.commit();
+        await turn.finish();
+      }
+    }
+  });
+
   test("Worker 重建清理边界会清空所有领域缓存并停止心跳 timer", () => {
     botInfoState.current = { id: 1, username: "bot", first_name: "Bot" };
     const messages = new BoundedDeque<BufferedMessage>(VERBATIM_CONTEXT_MAX);
@@ -371,5 +437,134 @@ describe("AI 回复代际状态", () => {
 
     expect(longTriggerTimes.has(-1005)).toBe(false);
     expect(rateLimitNoticeTimes.has(-1005)).toBe(false);
+  });
+
+  test("在途任务排空后立即释放空闲取消控制器；同代后续新任务按需重建且仍响应群失效与停机", async () => {
+    const chatId: number = -2001;
+    // 保留记忆，确保代际留在 replyGenerations 中，但空闲控制器仍应释放。
+    const messages = new BoundedDeque<BufferedMessage>(VERBATIM_CONTEXT_MAX);
+    messages.push(bufferedMessageFixture({ messageId: 1, id: 2, firstName: "Alice", lastName: "", text: "hi", at: "" }));
+    chatBuffers.set(chatId, messages);
+    const generation: number = cachedReplyGeneration(chatId);
+
+    const firstSignal: AbortSignal = replyGenerationSignal(generation);
+    const firstTask = Promise.withResolvers<void>();
+    trackReplyGenerationTask(chatId, generation, firstTask.promise);
+    expect(replyAbortControllers.has(generation)).toBeTrue();
+    expect(firstSignal.aborted).toBeFalse();
+
+    firstTask.resolve();
+    await firstTask.promise;
+    await Bun.sleep(0);
+    expect(replyGenerationTasks.has(generation)).toBeFalse();
+    expect(replyAbortControllers.has(generation)).toBeFalse();
+    expect(replyGenerations.get(chatId)).toBe(generation);
+
+    // 同一代后续任务再次获取信号时重建控制器，且群失效立即中止它。
+    const secondSignal: AbortSignal = replyGenerationSignal(generation);
+    expect(secondSignal.aborted).toBeFalse();
+    expect(replyAbortControllers.has(generation)).toBeTrue();
+    const secondTask = Promise.withResolvers<void>();
+    trackReplyGenerationTask(chatId, generation, secondTask.promise);
+
+    const invalidation = invalidateChatReplies(chatId);
+    expect(secondSignal.aborted).toBeTrue();
+    secondTask.resolve();
+    await invalidation;
+    expect(replyAbortControllers.has(generation)).toBeFalse();
+
+    // 再起一代并验证停机排空同样能中止重建出的控制器。
+    const nextGen: number = cachedReplyGeneration(chatId);
+    const thirdSignal: AbortSignal = replyGenerationSignal(nextGen);
+    const thirdTask = Promise.withResolvers<void>();
+    trackReplyGenerationTask(chatId, nextGen, thirdTask.promise);
+    const quiesce = quiesceAiChatReplies();
+    expect(thirdSignal.aborted).toBeTrue();
+    thirdTask.resolve();
+    await quiesce;
+    expect(replyAbortControllers.size).toBe(0);
+  });
+
+  test("停机排空期间调用 replyGenerationSignal 直接返回已中止信号且不写入 replyAbortControllers", () => {
+    const generation: number = cachedReplyGeneration(-2002);
+    aiChatWorkerQuiescing.current = true;
+
+    const signal: AbortSignal = replyGenerationSignal(generation);
+
+    expect(signal.aborted).toBeTrue();
+    expect(replyAbortControllers.size).toBe(0);
+  });
+
+  test("pruneIdleReplyGeneration 核对全部关联状态后才回收空闲代际，不重置限频且阻止迟到写回", async () => {
+    const chatId: number = -2003;
+    const now: number = 1_000_000;
+    const generation: number = cachedReplyGeneration(chatId);
+
+    // 1. 存在限频窗口时不回收，也不清空限频状态。
+    longTriggerTimes.set(chatId, timestampDequeOf([now], RATE_LIMIT_LONG_MAX_TRIGGERS));
+    rateLimitNoticeTimes.set(chatId, now);
+    expect(pruneIdleReplyGeneration(chatId)).toBeFalse();
+    expect(replyGenerations.get(chatId)).toBe(generation);
+    expect(longTriggerTimes.has(chatId)).toBeTrue();
+    expect(rateLimitNoticeTimes.has(chatId)).toBeTrue();
+
+    // 2. 限频窗口过期清扫后，只要仍有记忆、排队触发、溢出提示、投递计数、识图回填、压缩或心跳之一，均不得回收。
+    sweepAiChatReplyCache(now + Math.max(RATE_LIMIT_LONG_WINDOW_MS, RATE_LIMIT_NOTICE_COOLDOWN_MS) + 1);
+    expect(longTriggerTimes.has(chatId)).toBeFalse();
+    expect(rateLimitNoticeTimes.has(chatId)).toBeFalse();
+
+    const blockers: readonly Readonly<{ label: string; setup: () => void; cleanup: () => void }>[] = [
+      { label: "chatSummaries", setup: () => { const d = new BoundedDeque<string>(1); d.push("s"); chatSummaries.set(chatId, d); }, cleanup: () => { chatSummaries.delete(chatId); } },
+      { label: "pendingSummaries", setup: () => { pendingSummaries.set(chatId, "p"); }, cleanup: () => { pendingSummaries.delete(chatId); } },
+      { label: "activeReplyCounts", setup: () => { activeReplyCounts.set(chatId, 1); }, cleanup: () => { activeReplyCounts.delete(chatId); } },
+      { label: "pendingReplyTriggers", setup: () => { const q = new LinkedQueue<QueuedReplyTrigger>(); q.push({ triggerSenderId: 1, replyToMessageId: 1, telegramBackpressured: false, messageThreadId: undefined, imageGenerationRequested: false, senderName: "A", text: "t" }); pendingReplyTriggers.set(chatId, q); }, cleanup: () => { pendingReplyTriggers.delete(chatId); } },
+      { label: "pendingOverflowNotices", setup: () => { pendingOverflowNotices.set(chatId, undefined); }, cleanup: () => { pendingOverflowNotices.delete(chatId); } },
+      { label: "replyDeliveryWindows", setup: () => { replyDeliveryWindows.set(chatId, { queue: new LinkedQueue(), directModelActive: false }); }, cleanup: () => { replyDeliveryWindows.delete(chatId); } },
+      { label: "replyDeliveryCounts", setup: () => { replyDeliveryCounts.set(chatId, 1); }, cleanup: () => { replyDeliveryCounts.delete(chatId); } },
+      { label: "repliedBotImageBackfills", setup: () => { repliedBotImageBackfills.set(chatId, new Map([[1, Promise.resolve()]])); }, cleanup: () => { repliedBotImageBackfills.delete(chatId); } },
+      { label: "compactionPendingCounts", setup: () => { compactionPendingCounts.set(chatId, 1); }, cleanup: () => { compactionPendingCounts.delete(chatId); } },
+      { label: "compactionChains", setup: () => { compactionChains.set(chatId, Promise.resolve()); }, cleanup: () => { compactionChains.delete(chatId); } },
+    ];
+    for (const blocker of blockers) {
+      blocker.setup();
+      expect(pruneIdleReplyGeneration(chatId)).toBeFalse();
+      expect(replyGenerations.get(chatId)).toBe(generation);
+      blocker.cleanup();
+    }
+
+    // 3. 全部状态清空后，pruneIdleReplyGenerations 回收代际；旧代际彻底失效，新分配获得更大编号。
+    pruneIdleReplyGenerations();
+    expect(replyGenerations.has(chatId)).toBeFalse();
+    expect(isCachedReplyGenerationCurrent(chatId, generation)).toBeFalse();
+    const nextGeneration: number = cachedReplyGeneration(chatId);
+    expect(nextGeneration).toBeGreaterThan(generation);
+    expect(isCachedReplyGenerationCurrent(chatId, generation)).toBeFalse();
+  });
+
+  test("abortActiveAiChatReplies 中止在途代际并清掉排队触发，但不进入停机排空也不清记忆", async () => {
+    const chatId: number = -2004;
+    const messages = new BoundedDeque<BufferedMessage>(VERBATIM_CONTEXT_MAX);
+    messages.push(bufferedMessageFixture({ messageId: 1, id: 2, firstName: "Alice", lastName: "", text: "keep", at: "" }));
+    chatBuffers.set(chatId, messages);
+    const generation: number = cachedReplyGeneration(chatId);
+    const signal: AbortSignal = replyGenerationSignal(generation);
+    const pending = Promise.withResolvers<void>();
+    trackReplyGenerationTask(chatId, generation, pending.promise);
+    const queue = new LinkedQueue<QueuedReplyTrigger>();
+    queue.push({ triggerSenderId: 1, replyToMessageId: 1, telegramBackpressured: false, messageThreadId: undefined, imageGenerationRequested: false, senderName: "A", text: "t" });
+    pendingReplyTriggers.set(chatId, queue);
+
+    abortActiveAiChatReplies();
+
+    expect(signal.aborted).toBeTrue();
+    expect(aiChatWorkerQuiescing.current).toBeFalse();
+    expect(replyGenerations.has(chatId)).toBeFalse();
+    expect(pendingReplyTriggers.has(chatId)).toBeFalse();
+    expect(chatBuffers.has(chatId)).toBeTrue();
+
+    pending.resolve();
+    await pending.promise;
+    await Bun.sleep(0);
+    expect(replyAbortControllers.size).toBe(0);
   });
 });

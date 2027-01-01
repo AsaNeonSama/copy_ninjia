@@ -7,6 +7,26 @@ export interface CapturedCommandResult {
   readonly stderr: string;
 }
 
+/** 带手动超时判定的外部命令执行结果，可区分真实超时与外部信号（如 SIGTERM）终止。 */
+export interface TimedCapturedCommandResult extends CapturedCommandResult {
+  /** 是否因超过 `timeoutMs` 由父进程主动终止。 */
+  readonly timedOut: boolean;
+}
+
+/** runCapturedCommandWithTimeout 的参数；超过 `timeoutMs` 时由父进程手动定时器终止子进程并置位 `timedOut: true`。 */
+export interface TimedCapturedCommandOptions {
+  /** 待执行的命令行与参数数组。 */
+  readonly cmd: readonly string[];
+  /** 子进程工作目录。 */
+  readonly cwd?: string;
+  /** 子进程环境变量覆盖表。 */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** 超时毫秒数；到期后主动 kill 子进程并置位 `timedOut: true`。 */
+  readonly timeoutMs: number;
+  /** 超时时发送给子进程的终止信号。 */
+  readonly killSignal?: NodeJS.Signals;
+}
+
 /** runCapturedCommand 的参数；未给出的项沿用 Bun.spawn 的缺省行为。 */
 export interface CapturedCommandOptions {
   /** 待执行的命令行与参数数组。 */
@@ -62,6 +82,49 @@ export async function runCapturedCommand({
   const stderr: Promise<string> = subprocess.stderr.text();
   const exitCode: number = await subprocess.exited;
   return { exitCode, stdout: await stdout, stderr: await stderr };
+}
+
+/**
+ * 以异步 `Bun.spawn` 启动外部命令并通过手动 `timeoutMs` 定时器执行超时控制，并发收集 `stdout`/`stderr`。
+ * 定时器到期触发终止时返回 `timedOut: true`；子进程提前自然退出或由外部信号终止时清除定时器并保持 `timedOut: false`。
+ *
+ * @param options 外部命令、环境与手动超时预算选项
+ * @returns 包含退出码、标准输出、标准错误与是否超时标志的结果对象
+ */
+export async function runCapturedCommandWithTimeout({
+  cmd,
+  cwd,
+  env,
+  timeoutMs,
+  killSignal,
+}: TimedCapturedCommandOptions): Promise<TimedCapturedCommandResult> {
+  const subprocess: Bun.Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn({
+    cmd: [...cmd],
+    cwd,
+    env,
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const stdoutPromise: Promise<string> = subprocess.stdout.text();
+  const stderrPromise: Promise<string> = subprocess.stderr.text();
+  let timedOut: boolean = false;
+  const timer: ReturnType<typeof setTimeout> = setTimeout((): void => {
+    timedOut = true;
+    subprocess.kill(killSignal);
+  }, timeoutMs);
+  let exitCode: number;
+  try {
+    exitCode = await subprocess.exited;
+  } finally {
+    clearTimeout(timer);
+  }
+  return {
+    exitCode,
+    stdout: await stdoutPromise,
+    stderr: await stderrPromise,
+    timedOut,
+  };
 }
 
 /**

@@ -59,6 +59,7 @@ mock.module("../../packages/infra/diskIO", () => (diskIOStub({
 })));
 mock.module("../../packages/infra/logger", () => ({ logger: loggerStub({ error: loggerError }) }));
 mock.module("../../packages/antiRaid/verificationAttempts", () => ({
+  deleteDeferredVerificationForMember: (): boolean => false,
   deleteDeferredVerificationsForChat: (): void => {},
   settlePersistedVerificationDeferral: settleDeferral,
 }));
@@ -76,6 +77,11 @@ const { chatIsSupergroupById } = await import("../../packages/cache/main/antiRai
 const { antiRaidRuntimeState } = await import("../../packages/cache/main/antiRaid/proxy");
 const { blockedSenderChatDeleteDeniedChats } = await import("../../packages/cache/main/antiRaid/blocklistGuard");
 const { emergencyLockdownRecoveries } = await import("../../packages/cache/main/antiRaid/lockdownMirror");
+const {
+  acquireMemberBanIntent,
+  resetMemberModerationCoordinator,
+  shouldSuppressPureKick,
+} = await import("../../packages/infra/telegram/memberModerationCoordinator");
 
 registerAntiRaidBridgeObservers({ post, deactivateChat });
 
@@ -111,6 +117,7 @@ beforeEach(() => {
   antiRaidRuntimeState.initialized = false;
   blockedSenderChatDeleteDeniedChats.clear();
   emergencyLockdownRecoveries.clear();
+  resetMemberModerationCoordinator();
 });
 
 describe("Anti-Raid 主线程观察者", () => {
@@ -276,5 +283,29 @@ describe("Anti-Raid 主线程观察者", () => {
 
     captured.persisted?.({ type: "verificationPersisted", key: "-1001:9", generation: 1, revision: 3, deleted: true });
     expect(pendingVerificationDeletes.has("-1001:9")).toBeFalse();
+  });
+
+  test("群 teardown 与失去管理员权限时释放该群带 removalId 的交接封禁意图，不误伤其它群", () => {
+    acquireMemberBanIntent({ chatId: -1001, userId: 7, removalId: 11 });
+    acquireMemberBanIntent({ chatId: -1002, userId: 7, removalId: 12 });
+    expect(shouldSuppressPureKick(-1001, 7)).toBeTrue();
+    expect(shouldSuppressPureKick(-1002, 7)).toBeTrue();
+
+    // 失去管理员权限释放 -1001 的交接租约。
+    captured.permissions?.(-1001, {
+      isAdministrator: false,
+      canDeleteMessages: false,
+      canRestrictMembers: false,
+      canInviteUsers: false,
+      canPromoteMembers: false,
+      canChangeInfo: false,
+      canPinMessages: false,
+    } as unknown as BotChatPermissions);
+    expect(shouldSuppressPureKick(-1001, 7)).toBeFalse();
+    expect(shouldSuppressPureKick(-1002, 7)).toBeTrue();
+
+    // 群 teardown 释放 -1002 的交接租约。
+    captured.teardown?.(-1002, "lostAuthority");
+    expect(shouldSuppressPureKick(-1002, 7)).toBeFalse();
   });
 });

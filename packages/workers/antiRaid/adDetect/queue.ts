@@ -8,7 +8,6 @@
  */
 
 import { deleteStragglerAdMessage } from "./disposal";
-import { freshAdminIds } from "../adminCache";
 import {
   adDetectPublishHolder,
   adVerdictTruePublishHolder,
@@ -22,6 +21,7 @@ import {
   inFlightReferencedAdCleanupTasks,
   pendingAdMessages,
   queuedAdDetectKeys,
+  recentJoinAdminExemptions,
   recentlyDisposedAdKeys,
   referencedAdWarningStates,
   adDetectCapacitySaturated,
@@ -29,21 +29,17 @@ import {
 } from "../../../cache/workers/antiRaid/adDetect";
 import {
   AD_DETECT_BATCH_SIZE,
+  AD_DETECT_MAX_IN_FLIGHT,
   AD_DETECT_MESSAGE_MAX_CHARS,
   AD_DETECT_QUEUE_TICK_MS,
   EMPTY_AD_CANDIDATE_ENTRIES,
 } from "../../../consts/antiRaid/adDetect/limits";
 import { truncateInline } from "../../../libs/text";
-import {
-  admitNonEmptyAdCandidate,
-  isAdDispatchSaturated,
-  isKnownAdminCandidate,
-} from "../../../states/adDetect";
+import { admitNonEmptyAdCandidate } from "../../../states/adDetect";
 import {
   appendLinkUrls,
   boundSampleContextPart,
   claimSampleContextPart,
-  enforceBundleCapacity,
   latestSeq,
   pruneConsumedContext,
 } from "./bundle";
@@ -55,20 +51,25 @@ import {
 } from "./referencePolicy";
 import {
   clearPendingAdBundles,
+  commitAdBundleEntry,
   deletePendingAdBundle,
   deletePendingAdBundlesInChat,
   deletePendingAdBundlesOfSender,
   expireAdDetectDisposalMarkers,
-  hasActiveAdDisposalMarker,
+  expireJoinAdminExemptions,
+  hasTextEntry,
   noteAdDetectSaturation,
-  pendingAdBundle,
   pendingAdBundleForKey,
-  rejectNewAdBundleAtCapacity,
+  prepareAdBundleAdmission,
   requeueIfUnchecked,
-  storeBundle,
+  resolveBundleSenderName,
+  upsertAdMessageBundle,
+} from "./queueState";
+import type {
+  AdBundleAdmissionState,
+  ResolvedBundleSenderName,
 } from "./queueState";
 import { detectOne } from "./verdict";
-import { formatAdSenderName } from "./senderName";
 import type {
   AdCandidateEntry,
   AdCandidateMessage,
@@ -77,44 +78,10 @@ import type {
   AdMessageBundle,
 } from "../../../types/antiRaid/adDetect";
 import {
-  verificationKey,
   verificationKeyPrefix,
   verificationKeySuffix,
 } from "../../../libs/verificationKey";
 import type { AdCandidateDecision } from "../../../types/states/adDetectAdmission";
-import type { TelegramIdentityMetadata } from "../../../types/identityPolicy";
-
-/**
- * 提取候选消息携带的发送者身份元数据。
- *
- * @param message 待检候选消息。
- * @returns 只读的发送者身份元数据。
- */
-function candidateIdentityMetadata(
-  message: AdCandidateMessage
-): Readonly<TelegramIdentityMetadata> {
-  return {
-    firstName: message.firstName,
-    lastName: message.lastName,
-    username: message.username,
-  };
-}
-
-/**
- * 判断消息束中是否已存在携带非空送检文本的条目（即当前发送者姓名已进入送检上下文）。
- *
- * @param entries 消息束现有的条目列表。
- * @returns 任一条目 `text` 非空时返回 `true`。
- */
-function hasTextEntry(
-  entries: readonly AdCandidateEntry[] | undefined
-): boolean {
-  if (entries === undefined) return false;
-  for (const entry of entries) {
-    if (entry.text.length > 0) return true;
-  }
-  return false;
-}
 
 /**
  * 接收并合并一条待判定候选消息，按准入策略入队或触发频道尾随广告删除。
@@ -126,21 +93,16 @@ export function enqueueAdCandidate(
   message: AdCandidateMessage,
   now: number = message.observedAt
 ): void {
-  const existing: AdMessageBundle | undefined = pendingAdBundle(message.chatId, message.senderId);
-  let key: string | undefined = existing?.key;
-  const recentlyDisposed: boolean = recentlyDisposedAdKeys.size > 0 &&
-    hasActiveAdDisposalMarker(key ??= verificationKey(message.chatId, message.senderId));
-  if (
-    existing === undefined &&
-    !message.blocked &&
-    !recentlyDisposed &&
-    rejectNewAdBundleAtCapacity()
-  ) return;
-  if (existing !== undefined) pruneConsumedContext(existing, now);
-  if (isKnownAdminCandidate(
-    message.isChannel,
-    freshAdminIds(message.chatId, now)?.has(message.senderId) === true
-  )) return;
+  const admission: AdBundleAdmissionState | undefined = prepareAdBundleAdmission({
+    chatId: message.chatId,
+    senderId: message.senderId,
+    isChannel: message.isChannel,
+    blocked: message.blocked,
+    now,
+  });
+  if (admission === undefined) return;
+  const { existing, key, recentlyDisposed }: AdBundleAdmissionState = admission;
+
   const sampleQuote: string | undefined = boundSampleContextPart(message.sampleQuote);
   const sampleReplyTo: string | undefined = boundSampleContextPart(message.sampleReplyTo);
   const hasSampleContext: boolean = sampleQuote !== undefined || sampleReplyTo !== undefined;
@@ -148,11 +110,8 @@ export function enqueueAdCandidate(
     truncateInline(message.text, AD_DETECT_MESSAGE_MAX_CHARS),
     message.linkUrls
   );
-  const knownSenderName: string | undefined =
-    existing?.meta.firstName === message.firstName && existing.meta.lastName === message.lastName
-      ? existing.senderName
-      : undefined;
-  const senderName: string = message.isChannel ? "" : knownSenderName ?? formatAdSenderName(message);
+  const { knownSenderName, senderName }: ResolvedBundleSenderName =
+    resolveBundleSenderName(existing, message, message.isChannel);
   const senderText: string = senderName.length === 0
     ? textWithLinks
     : textWithLinks.length === 0 ? senderName : `${senderName} ${textWithLinks}`;
@@ -191,28 +150,17 @@ export function enqueueAdCandidate(
   }
   if (decision === "ignore") return;
 
-  const bundle: AdMessageBundle = existing ?? {
-    key: key ?? verificationKey(message.chatId, message.senderId),
+  const bundle: AdMessageBundle = upsertAdMessageBundle({
+    existing,
+    key,
     chatId: message.chatId,
     senderId: message.senderId,
-    meta: candidateIdentityMetadata(message),
+    message,
+    knownSenderName,
     senderName,
     isChannel: message.isChannel,
     justJoined: message.justJoined,
-    entries: [],
-    pendingDeleteIds: [],
-    pendingDeleteOverflowed: false,
-    uncheckedEvicted: false,
-    nextSeq: 1,
-    checkedSeq: 0,
-  };
-  if (existing !== undefined) {
-    if (knownSenderName === undefined || bundle.meta.username !== message.username) {
-      bundle.meta = candidateIdentityMetadata(message);
-      bundle.senderName = senderName;
-    }
-    bundle.justJoined ||= message.justJoined;
-  }
+  });
   const entry: AdCandidateEntry = {
     messageId: message.messageId,
     seq: bundle.nextSeq++,
@@ -220,6 +168,7 @@ export function enqueueAdCandidate(
     senderText: text.length === 0 ? "" : senderText,
     directText,
     isForwarded: message.isForwarded,
+    isJoinName: false,
     receivedAt: now,
     withinReferencedWarning: referencedAdWarningStates.size > 0 &&
       hasActiveReferencedAdWarning(bundle.key, now),
@@ -232,10 +181,7 @@ export function enqueueAdCandidate(
     quote: sampleQuote,
     replyTo: sampleReplyTo,
   };
-  bundle.entries.push(entry);
-  enforceBundleCapacity(bundle);
-  if (existing === undefined) storeBundle(bundle);
-  requeueIfUnchecked(bundle.key, bundle);
+  commitAdBundleEntry(bundle, entry, existing === undefined);
 }
 
 /**
@@ -247,7 +193,7 @@ export function runAdDetectBatch(now: number = Date.now()): Promise<void> {
   const tasks: Promise<void>[] = [];
   let saturated: boolean = false;
   for (let taken: number = 0; taken < AD_DETECT_BATCH_SIZE; taken++) {
-    if (isAdDispatchSaturated(inFlightAdDetectKeys.size)) {
+    if (inFlightAdDetectKeys.size >= AD_DETECT_MAX_IN_FLIGHT) {
       saturated = true;
       break;
     }
@@ -295,6 +241,9 @@ function clearAdDetectKeysWhere(predicate: (key: string) => boolean): void {
   recentlyDisposedAdKeys.forEach((_disposedAt: number, key: string): void => {
     if (predicate(key)) recentlyDisposedAdKeys.delete(key);
   });
+  recentJoinAdminExemptions.forEach((_exemptedAt: number, key: string): void => {
+    if (predicate(key)) recentJoinAdminExemptions.delete(key);
+  });
 }
 
 /**
@@ -328,6 +277,7 @@ export function clearIdentityAdDetect(identityId: number): void {
  */
 export function sweepAdDetect(now: number = Date.now()): void {
   expireAdDetectDisposalMarkers();
+  expireJoinAdminExemptions();
   for (const bundles of pendingAdMessages.values()) {
     for (const bundle of bundles.values()) {
       pruneConsumedContext(bundle, now);
@@ -376,6 +326,7 @@ export function stopAdDetectQueue(): void {
   adDetectQueue.clear();
   queuedAdDetectKeys.clear();
   recentlyDisposedAdKeys.clear();
+  recentJoinAdminExemptions.clear();
   customEmojiMetaCache.clear();
   adPackBlacklistCounts.sticker = 0;
   adPackBlacklistCounts.emoji = 0;

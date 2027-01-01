@@ -91,6 +91,51 @@ export async function probeChatMembershipWithOutcome(
 }
 
 /**
+ * 原始群成员状态在封禁复查口径下的分类：严格区分已确认封禁（`kicked` -> `"banned"`）与已离群（`"left"`），
+ * 用于封禁与纯踢人竞态后的补偿判定。
+ */
+export type ChatMemberBanStatus =
+  | "banned"
+  | "left"
+  | "present"
+  | "admin"
+  | "unknown";
+
+/** 原始成员状态分类所需的最小字段集合（兼容 grammY `ChatMember` 与原始 Bot API JSON 响应）。 */
+export interface RawChatMemberStatusInput {
+  /** Bot API 返回的成员 `status` 字段。 */
+  readonly status: string;
+  /** `status === "restricted"` 时指示成员是否仍在群内。 */
+  readonly is_member?: boolean;
+}
+
+/**
+ * 按原始 Bot API `ChatMember.status` 区分已确认封禁（`"banned"`）、已离群（`"left"`）、在群（`"present"`）、
+ * 管理员（`"admin"`）与未知状态（`"unknown"`）。
+ * @param member 含原始 `status`（及可选 `is_member`）的群成员对象。
+ * @returns 面向封禁复查与补偿的精确成员状态分类。
+ */
+export function classifyChatMemberBanStatus(
+  member: RawChatMemberStatusInput
+): ChatMemberBanStatus {
+  switch (member.status) {
+    case "kicked":
+      return "banned";
+    case "left":
+      return "left";
+    case "creator":
+    case "administrator":
+      return "admin";
+    case "member":
+      return "present";
+    case "restricted":
+      return member.is_member === false ? "left" : "present";
+    default:
+      return "unknown";
+  }
+}
+
+/**
  * 把「确认不在群」与「查询失败」分开。
  * @param chatId 目标群或频道 ID。
  * @param userId 目标用户 ID。

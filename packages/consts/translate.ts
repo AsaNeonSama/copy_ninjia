@@ -51,9 +51,6 @@ export const TRANSLATE_REGIONAL_MODEL: string = "general/translation-llm";
  */
 export const TRANSLATE_ARGUMENT_PATTERN: Readonly<RegExp> = new RegExp(`^(${TRANSLATE_LANGUAGE_SYNOPSIS})(?:\\s+([\\s\\S]+))?$`, "iu");
 
-/** /translate stop 的参数结构；stop 不区分大小写，可选用户名或 ID 交给共享目标解析器。 */
-export const TRANSLATE_STOP_ARGUMENT_PATTERN: Readonly<RegExp> = /^stop(?:\s+([\s\S]+))?$/iu;
-
 /** 日语同语种判定需要假名证据；纯汉字不据此判为日语。 */
 export const TRANSLATE_JAPANESE_EVIDENCE: Readonly<RegExp> = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 

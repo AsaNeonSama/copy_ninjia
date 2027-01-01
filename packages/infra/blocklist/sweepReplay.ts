@@ -4,11 +4,16 @@ import {
   blocklistSweepState,
   pendingBlockedRemovals,
 } from "../../cache/main/blocklist";
+import {
+  sweepRetryDelayMs,
+  transitionBlocklistSweep,
+} from "../../states/blocklistSweep";
 import type {
   BlocklistSweepRecord,
   RemoveBlockedMembersParams,
 } from "../../types/blocklist";
 import type { IdentityIdPage } from "../../types/identityStorage";
+import type { BlocklistSweepTransition } from "../../types/states/blocklistSweep";
 import { logger } from "../logger";
 import {
   hasAnyBlockedIdentity,
@@ -19,7 +24,6 @@ import {
   noteSweepAttemptFailed,
   recordPendingRemovalFailure,
   requestBlocklistResweep,
-  sweepRetryDelayMs,
   updatePendingRemovalFailure,
 } from "./sweepRetryState";
 
@@ -152,16 +156,16 @@ async function replayPendingBlockedRemovalsAsync(
       );
     }
     if (pending.params.probeMembership) {
-      const progress: BlocklistSweepRecord | undefined =
-        blocklistSweepState.get(pending.params.chatId);
-      if (progress?.removalId === removalId) {
-        blocklistSweepState.set(pending.params.chatId, {
-          ...progress,
-          nextRetryAt: Math.max(
-            progress.nextRetryAt,
-            Date.now() + sweepRetryDelayMs(progress.failedSweeps)
-          ),
-        });
+      const deferred: BlocklistSweepTransition = transitionBlocklistSweep(
+        blocklistSweepState.get(pending.params.chatId),
+        {
+          type: "deferReplayedSweep",
+          removalId,
+          now: Date.now(),
+        }
+      );
+      if (deferred.changed) {
+        blocklistSweepState.set(pending.params.chatId, deferred.next);
         replayedSweepRemovalIds.set(pending.params.chatId, removalId);
       }
       blocklistSweepPages.set(removalId, {

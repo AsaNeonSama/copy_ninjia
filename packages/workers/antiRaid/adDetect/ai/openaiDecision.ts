@@ -13,13 +13,11 @@ import { adDetectOpenAiDecisionClientHolder } from "../../../../cache/workers/an
 import { getAdDetectAgentConfig } from "../../../../config/agent";
 import { OPENAI_API_BASE_URL } from "../../../../consts/aiChat/openai";
 import {
-  AD_DETECT_DECISION_AD_THRESHOLD,
-  AD_DETECT_DECISION_PACK_THRESHOLD,
-  AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_KEY_PREFIX,
   AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_TTL,
   AD_DETECT_OPENAI_DECISIONS_PATH_PATTERN,
   AD_DETECT_OPENAI_REQUEST_MAX_RETRIES,
   AD_DETECT_OPENAI_REQUEST_TIMEOUT_MS,
+  AD_DETECT_TRAILING_SLASHES_PATTERN,
 } from "../../../../consts/antiRaid/adDetect/limits";
 import {
   AD_DETECT_DECISION_CATEGORY_INSTRUCTIONS,
@@ -41,7 +39,9 @@ import type {
 } from "../../../../types/antiRaid/adDetect";
 import type { AdDetectAgentConfig } from "../../../../types/config";
 import {
-  formatDecisionReason,
+  buildDecisionVerdict,
+  extractDecisionCategoryChoice,
+  openAiDecisionPromptCacheKey,
   parseAdDetectPackNameList,
   validDecisionProbability,
 } from "./decisionShared";
@@ -70,19 +70,9 @@ interface BuildOpenAiDecisionInputOptions {
  */
 export function resolveOpenAiDecisionBaseUrl(baseUrl: string | undefined): string {
   if (baseUrl === undefined) return OPENAI_API_BASE_URL;
-  const trimmed: string = baseUrl.trim().replace(/\/+$/u, "");
+  const trimmed: string = baseUrl.trim().replace(AD_DETECT_TRAILING_SLASHES_PATTERN, "");
   const match: RegExpExecArray | null = AD_DETECT_OPENAI_DECISIONS_PATH_PATTERN.exec(trimmed);
   return match !== null ? match[1]! : trimmed;
-}
-
-/**
- * 为给定的静态规则与示例前缀生成稳定的 `prompt_cache_key`（固定 61 字符，满足协议 64 字符上限）。
- * @param instructions 放入 `developer` 消息的静态广告判定规则与示例文本。
- * @returns 带固定命名空间前缀的 `prompt_cache_key`。
- */
-export function openAiDecisionPromptCacheKey(instructions: string): string {
-  const digest: string = Bun.SHA256.hash(instructions, "base64url");
-  return `${AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_KEY_PREFIX}:${digest}`;
 }
 
 /**
@@ -231,31 +221,6 @@ function validOpenAiPredicateProbability(answer: OpenAiDecisionAnswer | undefine
 }
 
 /**
- * 从响应回答索引中挑出概率达到 `AD_DETECT_DECISION_PACK_THRESHOLD` 的候选包列表。
- * @param answersByName 按问题名索引的回答映射表。
- * @param prefix 问题键前缀（`sticker_pack_` 或 `emoji_pack_`）。
- * @param candidates 与问题下标一一对应的候选包名列表。
- * @returns 达标包名列表；无达标包时返回 undefined。
- */
-function matchedOpenAiDecisionPacks(
-  answersByName: ReadonlyMap<string, OpenAiDecisionAnswer>,
-  prefix: "sticker_pack_" | "emoji_pack_",
-  candidates: readonly string[]
-): readonly string[] | undefined {
-  if (candidates.length === 0) return undefined;
-  const matched: string[] = [];
-  for (let index: number = 0; index < candidates.length; index++) {
-    const score: number | null = validOpenAiPredicateProbability(
-      answersByName.get(`${prefix}${index}`)
-    );
-    if (score !== null && score >= AD_DETECT_DECISION_PACK_THRESHOLD) {
-      matched.push(candidates[index]!);
-    }
-  }
-  return matched.length > 0 ? matched : undefined;
-}
-
-/**
  * 调用 OpenAI Decisions API 对消息束与附带视觉素材执行单次多问题广告判定。
  * 遇主问题拒答、响应畸形或网络/API 错误时一律按 fail-closed 返回 null。
  * @param params Decisions API 判定请求参数。
@@ -270,6 +235,7 @@ export async function classifyWithOpenAiDecision({
   stickerPackCandidates,
   emojiPackCandidates,
   errorLabel,
+  promptCacheKey,
 }: AdDetectDecisionParams): Promise<AdVerdict | null> {
   const stickerPacks: readonly string[] = parseAdDetectPackNameList(stickerPackCandidates) ?? [];
   const emojiPacks: readonly string[] = parseAdDetectPackNameList(emojiPackCandidates) ?? [];
@@ -288,7 +254,7 @@ export async function classifyWithOpenAiDecision({
       model,
       input,
       questions,
-      prompt_cache_key: openAiDecisionPromptCacheKey(instructions),
+      prompt_cache_key: promptCacheKey ?? openAiDecisionPromptCacheKey(instructions),
       prompt_cache_options: {
         mode: "explicit",
         ttl: AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_TTL,
@@ -344,32 +310,12 @@ export async function classifyWithOpenAiDecision({
     return null;
   }
 
-  const isAd: boolean = adProbability >= AD_DETECT_DECISION_AD_THRESHOLD;
-  const categoryAnswer: OpenAiDecisionAnswer | undefined = answersByName.get("category");
-  const rawCategory: string | undefined =
-    categoryAnswer?.type === "choice" && typeof categoryAnswer.choice === "string"
-      ? categoryAnswer.choice
-      : undefined;
-  const reason: string = formatDecisionReason(adProbability, rawCategory, isAd);
-
-  if (!isAd) {
-    return { isAd: false, reason };
-  }
-
-  const adStickerPacks: readonly string[] | undefined = matchedOpenAiDecisionPacks(
-    answersByName,
-    "sticker_pack_",
-    stickerPacks
-  );
-  const adEmojiPacks: readonly string[] | undefined = matchedOpenAiDecisionPacks(
-    answersByName,
-    "emoji_pack_",
-    emojiPacks
-  );
-  return {
-    isAd: true,
-    reason,
-    ...(adStickerPacks !== undefined ? { adStickerPacks } : {}),
-    ...(adEmojiPacks !== undefined ? { adEmojiPacks } : {}),
-  };
+  return buildDecisionVerdict({
+    adProbability,
+    rawCategory: extractDecisionCategoryChoice(answersByName.get("category")),
+    stickerPacks,
+    emojiPacks,
+    readPackProbability: (questionName: string): number | null =>
+      validOpenAiPredicateProbability(answersByName.get(questionName)),
+  });
 }

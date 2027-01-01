@@ -80,6 +80,8 @@ export interface FlipAnimatableElement extends ViewportRectElement {
   readonly firstElementChild?: FlipAnimatableElement | null;
   /** 读取 HTML 属性（检测外层折叠容器是否处于 `aria-hidden="true"` 收起态）。 */
   readonly getAttribute?: (qualifiedName: string) => string | null;
+  /** 由 `TriggerCollapseGrid` 在提交阶段登记的收起飞行态变更通知回调（供 `flipCollapseTransition.ts` 同步 React 派生状态）。 */
+  onFlipTriggerClosingChange?: (closing: boolean) => void;
 }
 
 /** 浏览器 `globalThis` 上读取设备像素比与节点计算样式的最小宿主接口。 */

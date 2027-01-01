@@ -133,7 +133,8 @@ function followsExpectError(lines: readonly string[], index: number): boolean {
 }
 
 /**
- * 剥离括号与非空断言表达式，取出被属性/下标访问的基础目标表达式。
+ * 剥离括号与非空断言表达式，取出被属性/下标访问的基础目标表达式；
+ * 不剥离 `as`、`satisfies` 或尖括号类型断言，确保断言文件只能针对原常量声明本身触发类型错误。
  *
  * @param expression 原始表达式节点
  * @returns 去掉括号与 `!` 包装后的目标表达式

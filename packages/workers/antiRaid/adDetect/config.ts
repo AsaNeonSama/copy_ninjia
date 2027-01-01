@@ -8,6 +8,8 @@ import {
   adDetectVisionSupport,
   adPackBlacklistCounts,
   queuedAdDetectKeys,
+  recentJoinAdminExemptions,
+  referencedAdWarningStates,
 } from "../../../cache/workers/antiRaid/adDetect";
 import {
   adDetectGoogleClientHolder,
@@ -30,7 +32,7 @@ import { clearPendingAdBundles } from "./queueState";
  * 接管主线程投递的广告检测配置（初始化、Worker 重建与 `config/dynamic/` 热重载共用，本线程不直接读盘）：
  * - 更新 `agent.ad_detect` 快照、重置多模态能力探测缓存（`adDetectVisionSupport`）并清空各家 SDK 客户端缓存（在途判定继续持有旧客户端直至结算）；
  * - `adDetectConfig` 非空时替换广告检测部署配置快照（处罚设置与样本）并清空提示词缓存，为 `null` 时保持原快照不动；
- * - 若热重载使广告检测整体不可用（`adDetect === null` 或 `adDetectConfig === null`），清空 Worker 侧残留待检队列、在队键集合、待检消息束与容量饱和标记（不清除 `recentlyDisposedAdKeys`）。
+ * - 若热重载使广告检测整体不可用（`adDetect === null` 或 `adDetectConfig === null`），清空 Worker 侧残留待检队列、在队键集合、待检消息束、引用警告状态、入群管理员豁免记录与容量饱和标记（不清除 `recentlyDisposedAdKeys`）。
  *
  * @param msg 主线程发来的广告检测与群风格配置消息。
  */
@@ -50,6 +52,8 @@ export function adoptAdDetectConfigMessage(msg: AntiRaidAgentConfigMessage): voi
     adDetectQueue.clear();
     queuedAdDetectKeys.clear();
     clearPendingAdBundles();
+    referencedAdWarningStates.clear();
+    recentJoinAdminExemptions.clear();
     adDetectCapacitySaturated.current = false;
   }
 }

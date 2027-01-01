@@ -158,13 +158,30 @@ describe("join：重复投递（chat_member 与服务消息各到一次）", () 
     expect(result.snapshotChanged).toBeTrue();
   });
 
-  test("KICK_PENDING 上的迟到公告（去重宽限期内）→ 异号顺手删除，同号不重复删", () => {
-    const state = kickPendingState({ requestedAt: 0 });
-    const { next, effects } = step(state, joinEvent({ announcementMessageId: 9, now: 1000 }));
-    expect(next).toBe(state);
-    expect(effects).toEqual([{ kind: "deleteMessage", messageId: 9 }]);
+  test("KICK_PENDING 上的迟到公告（去重宽限期内）→ 未开始执行时回填快照，已开始执行或已有异号时顺手删除，同号不重复删", () => {
+    const fresh = kickPendingState({ requestedAt: 0, effectStarted: false });
+    const backfilled = step(fresh, joinEvent({ announcementMessageId: 9, now: 1000 }));
+    expect(backfilled.next).not.toBe(fresh);
+    expect(backfilled.next?.tokenId).toBe(fresh.tokenId);
+    expect(backfilled.next).toEqual({ ...fresh, announcementMessageId: 9 });
+    expect(backfilled.effects).toEqual([]);
+    expect(backfilled.snapshotChanged).toBeTrue();
+
+    const started = kickPendingState({ requestedAt: 0, effectStarted: true });
+    const startedResult = step(started, joinEvent({ announcementMessageId: 9, now: 1000 }));
+    expect(startedResult.next).toBe(started);
+    expect(startedResult.snapshotChanged).toBeUndefined();
+    expect(startedResult.effects).toEqual([{ kind: "deleteMessage", messageId: 9 }]);
 
     const withAnnouncement = kickPendingState({ requestedAt: 0, announcementMessageId: 9 });
+    const differentId = step(
+      withAnnouncement,
+      joinEvent({ announcementMessageId: 10, now: 1000 })
+    );
+    expect(differentId.next).toBe(withAnnouncement);
+    expect(differentId.snapshotChanged).toBeUndefined();
+    expect(differentId.effects).toEqual([{ kind: "deleteMessage", messageId: 10 }]);
+
     const duplicateSame = step(
       withAnnouncement,
       joinEvent({ announcementMessageId: 9, now: 1000 })
@@ -207,9 +224,8 @@ describe("join：重复投递（chat_member 与服务消息各到一次）", () 
     const state = kickedState({ kickedAt: 0 });
     const event = joinEvent({ now: 10_000, lockdownActive: false });
     expect(joinCreatesNewRecord(state, event)).toBeTrue();
-    // 调用方 recordJoin 后刷新 lockdownActive 再派发（见 workers/antiRaid/verificationEvents.ts）。
-    event.lockdownActive = true;
-    const { next } = step(state, event);
+    // 调用方 recordJoin 后以不可变副本刷新 lockdownActive 再派发（见 workers/antiRaid/verificationEvents.ts）。
+    const { next } = step(state, { ...event, lockdownActive: true });
     expect(next).toMatchObject({ kind: "kickPending", requestedAt: 10_000, countedJoinAt: 10_000 });
   });
 
@@ -932,8 +948,44 @@ describe("trackedMessage", () => {
     ]);
   });
 
-  test("编译期不可变：VerificationState 各变体字段与 trackedMessageTimes 均为只读", () => {
-    const checkImmutability = (state: VerificationState): void => {
+  test("reminderLanded：旧提醒被新消息 ID 替换时仅删除不再被任何槽位引用的旧 ID，同 ID 重复回执不删除", () => {
+    const originalReplaced = step(
+      pendingState({ reminderMessageId: 100 }),
+      { type: "reminderLanded", reminderKind: "original", messageId: 101, now: 5_000 }
+    );
+    expect(originalReplaced.next).toMatchObject({ kind: "pending", reminderMessageId: 101 });
+    expect(originalReplaced.effects).toEqual([{ kind: "deleteMessage", messageId: 100 }]);
+    expect(originalReplaced.snapshotChanged).toBeTrue();
+    expect(originalReplaced.rescheduleTimer).toBeTrue();
+
+    const replyReplaced = step(
+      pendingState({ replyReminderMessageId: 200, welcomeAnchorMessageId: 50 }),
+      { type: "reminderLanded", reminderKind: "reply", messageId: 201, now: 5_000 }
+    );
+    expect(replyReplaced.next).toMatchObject({ kind: "pending", replyReminderMessageId: 201 });
+    expect(replyReplaced.effects).toEqual([{ kind: "deleteMessage", messageId: 200 }]);
+
+    const duplicateSameId = step(
+      pendingState({ reminderMessageId: 101 }),
+      { type: "reminderLanded", reminderKind: "original", messageId: 101, now: 6_000 }
+    );
+    expect(duplicateSameId.next).toMatchObject({ kind: "pending", reminderMessageId: 101 });
+    expect(duplicateSameId.effects).toEqual([]);
+
+    const sharedAcrossSlots = step(
+      pendingState({ reminderMessageId: 300, replyReminderMessageId: 300 }),
+      { type: "reminderLanded", reminderKind: "reply", messageId: 301, now: 6_000 }
+    );
+    expect(sharedAcrossSlots.next).toMatchObject({ kind: "pending", reminderMessageId: 300, replyReminderMessageId: 301 });
+    expect(sharedAcrossSlots.effects).toEqual([]);
+  });
+
+  test("编译期不可变：VerificationState、事件与 VerificationTransition 均为只读", () => {
+    const checkImmutability = (
+      state: VerificationState,
+      event: VerificationEvent,
+      transition: VerificationTransition
+    ): void => {
       // @ts-expect-error tokenId 为只读字段，调用方不得原地改写。
       state.tokenId = 999;
       if (state.kind === "pending") {
@@ -948,6 +1000,14 @@ describe("trackedMessage", () => {
         // @ts-expect-error successNoticeSent 为只读字段。
         state.successNoticeSent = true;
       }
+      if (event.type === "join") {
+        // @ts-expect-error JoinEvent 字段为只读，调用方不得原地改写。
+        event.lockdownActive = true;
+      }
+      // @ts-expect-error VerificationTransition.next 为只读字段。
+      transition.next = undefined;
+      // @ts-expect-error VerificationTransition.snapshotChanged 为只读字段。
+      transition.snapshotChanged = true;
     };
     expect(typeof checkImmutability).toBe("function");
   });

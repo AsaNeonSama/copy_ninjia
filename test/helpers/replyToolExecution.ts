@@ -6,7 +6,7 @@ export async function executeAndSettle(
   name: string,
   argumentsJson: string
 ): Promise<string> {
-  const result: string = toolset.execute(name, argumentsJson);
+  const result: string = toolset.executeOutcome(name, argumentsJson).serialized;
   await toolset.settle();
   return result;
 }

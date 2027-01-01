@@ -258,4 +258,17 @@ describe("workers/aiChat/ai/mood refreshMood", () => {
     refreshMood();
     expect(currentMoodState.current).toBeNull();
   });
+
+  test("mood.json 移除后 refreshMood 清空缓存且不抛错", () => {
+    const original: MoodConfig | null = defaultMoodConfigCache.current;
+    try {
+      seedMood({ name: "平静", weight: 20, instruction: "旧文案。" }, 333);
+      adoptMoodConfig(null);
+
+      expect((): void => refreshMood()).not.toThrow();
+      expect(currentMoodState.current).toBeNull();
+    } finally {
+      defaultMoodConfigCache.current = original;
+    }
+  });
 });

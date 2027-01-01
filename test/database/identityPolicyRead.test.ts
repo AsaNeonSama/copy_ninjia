@@ -149,9 +149,9 @@ describe("database/interact/identityPolicy", () => {
   });
 
   test("readStoredIdentityIdPage 按主键升序游标与页大小分页读取", () => {
-    expect(readStoredIdentityIdPage(database, "whitelist", { afterId: null, limit: 2 })).toEqual([-100, 10]);
-    expect(readStoredIdentityIdPage(database, "whitelist", { afterId: 10, limit: 2 })).toEqual([20]);
-    expect(readStoredIdentityIdPage(database, "whitelist", { afterId: 20, limit: 2 })).toEqual([]);
-    expect(readStoredIdentityIdPage(database, "blocklist", { afterId: null, limit: 5 })).toEqual([30, 40]);
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: null, limit: 2 })).toEqual([-100, 10]);
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: 10, limit: 2 })).toEqual([20]);
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: 20, limit: 2 })).toEqual([]);
+    expect(readStoredIdentityIdPage(reader, "blocklist", { afterId: null, limit: 5 })).toEqual([30, 40]);
   });
 });

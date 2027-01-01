@@ -60,9 +60,11 @@ mock.module("../../../packages/infra/logger", () => ({
 
 const {
   classifyWithOpenAiDecision,
-  openAiDecisionPromptCacheKey,
   resolveOpenAiDecisionBaseUrl,
 } = await import("../../../packages/workers/antiRaid/adDetect/ai/openaiDecision");
+const { openAiDecisionPromptCacheKey } = await import(
+  "../../../packages/workers/antiRaid/adDetect/ai/decisionShared"
+);
 const { adDetectOpenAiDecisionClientHolder } = await import("../../../packages/cache/workers/antiRaid/openai");
 const {
   OPENAI_API_BASE_URL,
@@ -310,6 +312,21 @@ describe("classifyWithOpenAiDecision", () => {
       isAd: false,
       reason: `decision(${(AD_DETECT_DECISION_AD_THRESHOLD - 0.05).toFixed(2)}): not_ad`,
     });
+
+    // 显式透传预计算 promptCacheKey 时直接透传给 SDK，无需按 instructions 现算。
+    decisionsCreate.mockClear();
+    const precomputedKey: string = openAiDecisionPromptCacheKey("cached-decision-rules");
+    await classifyWithOpenAiDecision({
+      model: "gpt-6-luna",
+      instructions: "rules",
+      promptCacheKey: precomputedKey,
+      fact: "fact",
+      userContent: "1b. 复用预计算缓存键",
+      errorLabel: "Test OpenAI decision",
+    });
+    expect((decisionsCreate.mock.calls[0]?.[0] as Record<string, unknown>).prompt_cache_key).toBe(
+      precomputedKey
+    );
 
     // 同配置复用客户端
     await classifyWithOpenAiDecision({

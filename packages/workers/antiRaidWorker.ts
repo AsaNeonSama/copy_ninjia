@@ -4,6 +4,7 @@
 import {
   dispatchVerification,
   adoptVerifications,
+  closeVerificationSession,
   handleVerificationPersisted,
   deactivateVerificationChat,
   disableJoinGuardChat,
@@ -23,6 +24,7 @@ import {
   retryDeniedLockdownRestore,
   stopLockdownRuntime,
 } from "./antiRaid/lockdownRuntime";
+import { sweepLockdownRetriggerCooldowns } from "./antiRaid/lockdownJoinWindow";
 import { applyAdminChange } from "./antiRaid/adminCache";
 import { handleRemoveBlockedMembers } from "./antiRaid/blocklistEffects";
 import {
@@ -34,6 +36,12 @@ import {
   stopAdDetectQueue,
   sweepAdDetect,
 } from "./antiRaid/adDetect/queue";
+import {
+  enqueueAdJoinCandidate,
+  handleAdMemberLeft,
+  markAdJoinAdminExempt,
+} from "./antiRaid/adDetect/joinQueue";
+import { drainReferencedAdCleanupTasks } from "./antiRaid/adDetect/disposal";
 import { releaseAdDetectDedupKey } from "./antiRaid/adDetect/queueState";
 import {
   clearChatFloodWindows,
@@ -86,7 +94,11 @@ import type {
 } from "../types/antiRaid/events";
 import { resetRecentComments, sweepRecentComments } from "./antiRaid/recentComments";
 import { antiRaidCacheSweepTimer } from "../cache/workers/antiRaid/worker";
-import { antiRaidDispatchSignal } from "../cache/workers/antiRaid/tasks";
+import {
+  antiRaidDispatchSignal,
+  antiRaidInFlightTasks,
+} from "../cache/workers/antiRaid/tasks";
+import { inFlightReferencedAdCleanupTasks } from "../cache/workers/antiRaid/adDetect";
 import {
   drainAntiRaidTasks,
   quiesceAntiRaidDispatch,
@@ -144,6 +156,9 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
         dispatchVerification(msg.chatId, msg.userId, { type: "left" });
       }
       break;
+    case "closeVerificationSession":
+      closeVerificationSession(msg.chatId, msg.userId, msg.sessionId);
+      break;
     case "deactivateChat":
       if (msg.cleanupVerificationMessages) disableJoinGuardChat(msg.chatId);
       else deactivateVerificationChat(msg.chatId);
@@ -185,7 +200,7 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
       handleVerificationPersisted(msg);
       break;
     case "adminsChanged":
-      applyAdminChange(msg.chatId, msg.userId, msg.isInviterExempt);
+      applyAdminChange(msg.chatId, msg.userId, msg.role);
       break;
     case "removeBlockedMembers":
       void handleRemoveBlockedMembers({
@@ -195,6 +210,15 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
       break;
     case "adCandidate":
       enqueueAdCandidate(msg);
+      break;
+    case "adJoinCandidate":
+      enqueueAdJoinCandidate(msg);
+      break;
+    case "adJoinAdminExempt":
+      markAdJoinAdminExempt(msg.chatId, msg.senderId);
+      break;
+    case "adMemberLeft":
+      handleAdMemberLeft(msg.chatId, msg.userId);
       break;
     case "clearAdDetect":
       clearChatAdDetect(msg.chatId);
@@ -225,14 +249,27 @@ export function handleAntiRaidWorkerMessage(msg: AntiRaidWorkerMessage): void {
       self.postMessage({ type: "barrierComplete", barrierId: msg.barrierId } satisfies AntiRaidBarrierCompleteEvent);
       break;
     case "drain": {
-      // 停机排空：先停止广告检测调度并取消排队中的尽力而为请求，再等待全部在途任务完成。
+      // 停机排空：先停止广告检测调度并取消排队中的尽力而为请求，再等待常规在途任务与引用广告异步清理全部完成。
       quiesceAdDetectQueue();
       quiesceAntiRaidDispatch();
-      void drainAntiRaidTasks().then((): void => {
+      void drainAllAntiRaidTasks().then((): void => {
         self.postMessage({ type: "drainComplete", drainId: msg.drainId } satisfies AntiRaidDrainCompleteEvent);
       });
       break;
     }
+  }
+}
+
+/**
+ * 停机排空：循环等待 Anti-Raid 常规后台任务与引用广告消息异步清理任务全部结算。
+ */
+async function drainAllAntiRaidTasks(): Promise<void> {
+  while (
+    antiRaidInFlightTasks.size > 0 ||
+    inFlightReferencedAdCleanupTasks.size > 0
+  ) {
+    await drainAntiRaidTasks();
+    await drainReferencedAdCleanupTasks();
   }
 }
 
@@ -244,6 +281,7 @@ export function sweepAntiRaidWorkerCaches(now: number = Date.now()): void {
   sweepAdminCache(now);
   sweepLinkedChannelCache(now);
   sweepVerificationRevisionCache(now);
+  sweepLockdownRetriggerCooldowns(now);
   sweepRecentComments(now);
   sweepAdDetect(now);
   sweepFloodWindows(now);

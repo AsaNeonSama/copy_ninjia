@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { runCapturedCommandWithTimeout } from "../../scripts/fixtures/subprocess";
 import { spawnJsonChild } from "../../scripts/perf/fullSuite/child";
 
 interface Payload {
@@ -75,5 +76,60 @@ describe("基准子进程超时", () => {
       label: "fixture",
       timeoutMs: 250,
     })).rejects.toThrow("fixture: benchmark child exceeded 250 ms and was killed.");
+  });
+
+  test("子进程被外部 SIGTERM 或 SIGKILL 终止时不误报为超时", async () => {
+    const stderrCalls: string[] = [];
+    let sigtermError: Error | undefined;
+    try {
+      await spawnJsonChild<Payload>({
+        args: ["-e", "console.error('term-note'); process.kill(process.pid, 'SIGTERM')"],
+        label: "fixture",
+        timeoutMs: 10_000,
+        onStderr: (stderr: string): void => { stderrCalls.push(stderr); },
+      });
+    } catch (error: unknown) {
+      sigtermError = error as Error;
+    }
+    expect(sigtermError).toBeInstanceOf(Error);
+    expect(sigtermError?.message).toBe("fixture: benchmark child exited 143. term-note");
+    expect(sigtermError?.message).not.toContain("exceeded");
+    expect(stderrCalls).toEqual([]);
+
+    let sigkillError: Error | undefined;
+    try {
+      await spawnJsonChild<Payload>({
+        args: ["-e", "process.kill(process.pid, 'SIGKILL')"],
+        label: "fixture",
+        timeoutMs: 10_000,
+      });
+    } catch (error: unknown) {
+      sigkillError = error as Error;
+    }
+    expect(sigkillError).toBeInstanceOf(Error);
+    expect(sigkillError?.message).toBe("fixture: benchmark child exited 137. ");
+    expect(sigkillError?.message).not.toContain("exceeded");
+  });
+
+  test("runCapturedCommandWithTimeout 对正常退出、外部信号退出与真实超时返回准确 timedOut 标志", async () => {
+    const normal = await runCapturedCommandWithTimeout({
+      cmd: [Bun.argv[0]!, "-e", "console.log('ok')"],
+      timeoutMs: 10_000,
+    });
+    expect(normal).toEqual({ exitCode: 0, stdout: "ok\n", stderr: "", timedOut: false });
+
+    const signaled = await runCapturedCommandWithTimeout({
+      cmd: [Bun.argv[0]!, "-e", "process.kill(process.pid, 'SIGTERM')"],
+      timeoutMs: 10_000,
+    });
+    expect(signaled.timedOut).toBeFalse();
+    expect(signaled.exitCode).toBe(143);
+
+    const timedOut = await runCapturedCommandWithTimeout({
+      cmd: [Bun.argv[0]!, "-e", "setTimeout(() => {}, 60_000)"],
+      timeoutMs: 150,
+    });
+    expect(timedOut.timedOut).toBeTrue();
+    expect(timedOut.exitCode).toBe(143);
   });
 });

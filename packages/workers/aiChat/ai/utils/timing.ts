@@ -1,4 +1,16 @@
 import { TYPING_DELAY_BASE_MS, TYPING_DELAY_JITTER_MS, TYPING_DELAY_MAX_MS, TYPING_DELAY_PER_CHAR_MS } from "../../../../consts/aiChat/tools";
+import { getCurrentTime } from "../../../../libs/time";
+import type { CurrentTimeResult } from "../../../../types/time";
+
+/**
+ * 格式化带标签与配置时区名的当前时间句（提示词稳定前缀与动态内容顺序约束见 docs/cn/04-invariants.md）。
+ * @param label 时间前缀标签。
+ * @returns 包含格式化时间与配置时区名的完整句子。
+ */
+export function currentTimeSentence(label: string): string {
+  const now: CurrentTimeResult = getCurrentTime();
+  return `${label}：${now.formatted}（${now.timezone}）。`;
+}
 
 /**
  * 按消息字符长度、随机抖动与上限常量计算单条消息发送前的输入状态等待时长。

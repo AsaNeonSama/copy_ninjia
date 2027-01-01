@@ -37,7 +37,7 @@ import {
   sendVerificationReminder,
 } from "./verificationReminders";
 import { trackAntiRaidTask } from "./taskTracker";
-import { requestVerificationAttemptPermit } from "./verificationAttemptPermit";
+import { requestVerificationAttemptPermit } from "./mainThreadRequests";
 import type { VerificationAttemptPermitResult } from
   "../../types/antiRaid/protocol";
 import {

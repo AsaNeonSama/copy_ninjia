@@ -13,8 +13,12 @@ import { getAgentDeploymentConfig } from "../../../config/agent";
 import { logger } from "../../../infra/logger";
 import { warnAiUsageUnavailable } from "../../../infra/aiCacheUsage";
 import { runWithTimeoutSignal } from "../../../libs/abortSignal";
-import { readSpeechBody, speechFromDecoded, speechRequestFailed } from "../ai/utils/speechPayload";
-import { composeSpeechStyle } from "../ai/utils/speechStyle";
+import {
+  composeSpeechStyle,
+  readSpeechBody,
+  speechFromDecoded,
+  speechRequestFailed,
+} from "../ai/utils/speechPayload";
 import { getOpenAiClient } from "./client";
 import { synthesizeXAiSpeech } from "./xaiSpeech";
 import type { AiSpeechRequest } from "../../../types/aiChat/provider";

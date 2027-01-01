@@ -55,7 +55,7 @@ import {
   VIEW_STICKER_PACK_TOOL,
   WEB_SEARCH_TOOL,
 } from "../../../packages/consts/tools";
-import type { ReplyPromptSections, ReplyToolset, WebSearchToolOutcome } from "../../../packages/types/aiChat/replies";
+import type { ReplyPromptSections, ReplyToolOutcome, ReplyToolset, WebSearchToolOutcome } from "../../../packages/types/aiChat/replies";
 import type {
   AiFunctionCall,
   AiReplySession,
@@ -115,7 +115,11 @@ mock.module("../../../packages/workers/aiChat/provider", () => ({
 mock.module("../../../packages/workers/aiChat/ai/mood", () => ({ currentMoodInstruction: (): string => "当前心情测试" }));
 mock.module("../../../packages/workers/aiChat/ai/tools", () => ({ callTool: callToolMock }));
 mock.module("../../../packages/infra/logger", () => ({ logger: loggerStub({ error: loggerErrorMock }) }));
-mock.module("../../../packages/workers/aiChat/ai/timeSentence", () => ({ currentTimeSentence: currentTimeSentenceMock }));
+const realTiming = { ...(await import("../../../packages/workers/aiChat/ai/utils/timing")) };
+mock.module("../../../packages/workers/aiChat/ai/utils/timing", () => ({
+  ...realTiming,
+  currentTimeSentence: currentTimeSentenceMock,
+}));
 
 const { generateReply } = await import("../../../packages/workers/aiChat/replyModel");
 
@@ -160,6 +164,14 @@ function declaration(name: string): AiToolDefinition {
   return { name, description: `${name} 工具`, parametersJsonSchema: { type: "object", properties: {} } };
 }
 
+function okOutcome(serialized: string = JSON.stringify({ success: true })): ReplyToolOutcome {
+  return { serialized, actionsUsed: 0, error: null };
+}
+
+function errorOutcome(error: string): ReplyToolOutcome {
+  return { serialized: JSON.stringify({ error }), actionsUsed: 0, error };
+}
+
 function toolset(overrides: Partial<ReplyToolset> = {}): ReplyToolset {
   return {
     functions: [],
@@ -170,7 +182,7 @@ function toolset(overrides: Partial<ReplyToolset> = {}): ReplyToolset {
     has: (): boolean => false,
     beforeModelRequest: (): void => {},
     afterModel: (): void => {},
-    execute: (): string => JSON.stringify({ success: true }),
+    executeOutcome: (): ReplyToolOutcome => okOutcome(),
     actionsUsed: (): number => 0,
     settle: async (): Promise<void> => {},
     actionsCompleted: (): number => 0,
@@ -218,14 +230,14 @@ test("直接触发按序传四个上下文区块，工具结果回喂后续跑",
     okTurn({ calls: [call(SEND_MESSAGE_TOOL, { text: "已核实回复" })] }),
     okTurn({ text: "行动完成" })
   );
-  const execute = mock((..._args: unknown[]): string => JSON.stringify({ success: true }));
+  const executeOutcome = mock((..._args: unknown[]): ReplyToolOutcome => okOutcome());
   const sections: ReplyPromptSections = promptSections("聊天上下文");
 
   await expect(generateReply(-1001, sections, toolset({
     functions: [declaration(SEND_MESSAGE_TOOL)],
     webSearch: true,
     has: (name: string): boolean => name === SEND_MESSAGE_TOOL,
-    execute,
+    executeOutcome,
     actionsUsed: (): number => 1,
   }))).resolves.toBe("行动完成");
 
@@ -274,7 +286,7 @@ test("直接触发按序传四个上下文区块，工具结果回喂后续跑",
   expect(first.systemPrompt).not.toContain(MOOD_STATE_PRECEDENCE_INSTRUCTION);
   expect(first.systemPrompt).not.toContain("当前实际时间：");
 
-  expect(execute).toHaveBeenCalledWith(SEND_MESSAGE_TOOL, JSON.stringify({ text: "已核实回复" }));
+  expect(executeOutcome).toHaveBeenCalledWith(SEND_MESSAGE_TOOL, JSON.stringify({ text: "已核实回复" }));
   expect(appendedOutputs).toHaveLength(1);
   expect(appendedOutputs[0]![0]!.responseJson).toBe(JSON.stringify({ success: true }));
   // 动作与联网规则固定；工具往返复用完全相同的 system prompt。
@@ -293,9 +305,9 @@ test("每次请求模型前先调 beforeModelRequest，再发请求", async () =
     has: (name: string): boolean => name === SEND_MESSAGE_TOOL,
     beforeModelRequest: (): void => { order.push(`before request ${requests.length + 1}`); },
     afterModel: (): void => {},
-    execute: (): string => {
+    executeOutcome: (): ReplyToolOutcome => {
       order.push(`execute after request ${requests.length}`);
-      return JSON.stringify({ success: true });
+      return okOutcome();
     },
     actionsUsed: (): number => 1,
   }));
@@ -333,7 +345,7 @@ test("同一轮回复的多次工具往返复用同一个运行时状态区块�
   await expect(generateReply(-1001, promptSections("上下文"), toolset({
     functions: [declaration(SEND_MESSAGE_TOOL)],
     has: (name: string): boolean => name === SEND_MESSAGE_TOOL,
-    execute: mock((..._args: unknown[]): string => JSON.stringify({ success: true })),
+    executeOutcome: mock((..._args: unknown[]): ReplyToolOutcome => okOutcome()),
     actionsUsed: (): number => 2,
   }))).resolves.toBe("收尾");
   // 区块在会话建立时收取一次，多次工具往返共用同一份，时间在一轮内不会逐轮跳秒。
@@ -467,16 +479,16 @@ test("同一模型响应中的多个行动工具严格按返回顺序逐个接�
   );
 
   const executionOrder: string[] = [];
-  const execute = mock((name: string): string => {
+  const executeOutcome = mock((name: string): ReplyToolOutcome => {
     executionOrder.push(name);
-    return JSON.stringify({ success: true });
+    return okOutcome();
   });
 
   await expect(generateReply(-1001, promptSections("聊天上下文"), toolset({
     functions: [declaration(GENERATE_IMAGE_TOOL), declaration(SEND_MESSAGE_TOOL)],
     webSearch: true,
     has: (): boolean => true,
-    execute,
+    executeOutcome,
     actionsUsed: (): number => 2,
   }))).resolves.toBeNull();
   expect(executionOrder).toEqual([GENERATE_IMAGE_TOOL, SEND_MESSAGE_TOOL]);
@@ -484,14 +496,14 @@ test("同一模型响应中的多个行动工具严格按返回顺序逐个接�
 
 test("模型轮次不可用时零执行、零最终文本并记录诊断", async () => {
   turns.push(failTurn({ finishReason: "PROHIBITED_CONTENT" }));
-  const execute = mock((): string => JSON.stringify({ success: true }));
+  const executeOutcome = mock((): ReplyToolOutcome => okOutcome());
 
   await expect(generateReply(-1001, promptSections("上下文"), toolset({
     functions: [declaration(SEND_MESSAGE_TOOL)],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBeNull();
-  expect(execute).not.toHaveBeenCalled();
+  expect(executeOutcome).not.toHaveBeenCalled();
   expect(loggerErrorMock).toHaveBeenCalledWith(
     "AI reply received an unusable response.",
     expect.objectContaining({
@@ -540,15 +552,15 @@ test("请求在途时被禁用，响应回来后不再执行任何行动", async
 test("会话交不出可续接的模型轮次时，本轮就此收尾", async () => {
   appendSucceeds = false;
   turns.push(okTurn({ calls: [call(SEND_MESSAGE_TOOL, { text: "发一条" })] }), okTurn({ text: "不该跑到这里" }));
-  const execute = mock((): string => JSON.stringify({ success: true }));
+  const executeOutcome = mock((): ReplyToolOutcome => okOutcome());
 
   await expect(generateReply(-1001, promptSections("上下文"), toolset({
     functions: [declaration(SEND_MESSAGE_TOOL)],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBeNull();
   // 工具已经执行过（副作用当场发生），但不再发下一次请求。
-  expect(execute).toHaveBeenCalledTimes(1);
+  expect(executeOutcome).toHaveBeenCalledTimes(1);
   expect(requestMock).toHaveBeenCalledTimes(1);
   // 回复轮对 null 结果不记零动作，原因只由模型侧这一行记录。
   expect(loggerErrorMock).toHaveBeenCalledWith("AI reply session could not continue after tool outputs.", {
@@ -564,14 +576,14 @@ test("不存在通用单工具四次上限，无效调用只受整轮总预算�
     turns.push(okTurn({ calls: [call(VIEW_STICKER_PACK_TOOL)] }));
   }
   turns.push(okTurn({ text: "不再重试" }));
-  const execute = mock((): string => JSON.stringify({ error: "invalid arguments" }));
+  const executeOutcome = mock((): ReplyToolOutcome => errorOutcome("invalid arguments"));
 
   await expect(generateReply(-1001, promptSections("错拼角色名"), toolset({
     functions: [declaration(VIEW_STICKER_PACK_TOOL)],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBe("不再重试");
-  expect(execute).toHaveBeenCalledTimes(5);
+  expect(executeOutcome).toHaveBeenCalledTimes(5);
   expect(requests[5]!.functions.map((definition: AiToolDefinition): string => definition.name))
     .toEqual([VIEW_STICKER_PACK_TOOL]);
 });
@@ -587,9 +599,9 @@ test("四类可见动作共享十一动作硬顶：达到后工具声明一个�
   turns.push(okTurn({ text: "动作完成" }));
 
   let actionsUsed: number = 0;
-  const execute = mock((): string => {
+  const executeOutcome = mock((): ReplyToolOutcome => {
     actionsUsed++;
-    return JSON.stringify({ success: true });
+    return { serialized: JSON.stringify({ success: true }), actionsUsed: 1, error: null };
   });
 
   await expect(generateReply(-1001, promptSections("混合动作"), toolset({
@@ -601,13 +613,13 @@ test("四类可见动作共享十一动作硬顶：达到后工具声明一个�
       declaration(VIEW_STICKER_PACK_TOOL),
     ],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
     actionsUsed: (): number => actionsUsed,
   }))).resolves.toBe("动作完成");
 
-  expect(execute).toHaveBeenCalledTimes(HARD_MAX_ACTIONS_PER_REPLY);
+  expect(executeOutcome).toHaveBeenCalledTimes(HARD_MAX_ACTIONS_PER_REPLY);
   expect(actionsUsed).toBe(HARD_MAX_ACTIONS_PER_REPLY);
-  // 硬顶只由 toolset.execute 兑现（见 replyToolset/orchestrator.ts）；请求里的声明从第一轮到最后一轮是同一份引用。
+  // 硬顶只由 toolset.executeOutcome 兑现（见 replyToolset/orchestrator.ts）；请求里的声明从第一轮到最后一轮是同一份引用。
   for (const request of requests) expect(request.functions).toBe(requests[0]!.functions);
   expect(requests[HARD_MAX_ACTIONS_PER_REPLY]!.functions.map((definition: AiToolDefinition): string => definition.name))
     .toEqual([
@@ -623,14 +635,14 @@ test("同一响应多调用计入总预算，超预算的调用不执行但声�
   const names: string[] = Array.from({ length: MAX_CUSTOM_TOOL_CALLS_PER_REPLY + 2 }, (_, index: number): string => `tool_${index}`);
   turns.push(okTurn({ calls: names.map((name: string): AiFunctionCall => call(name)) }));
   turns.push(okTurn({ text: "预算收敛" }));
-  const execute = mock((): string => JSON.stringify({ error: "failed" }));
+  const executeOutcome = mock((): ReplyToolOutcome => errorOutcome("failed"));
 
   await expect(generateReply(-1001, promptSections("并行调用"), toolset({
     functions: names.map(declaration),
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBe("预算收敛");
-  expect(execute).toHaveBeenCalledTimes(MAX_CUSTOM_TOOL_CALLS_PER_REPLY);
+  expect(executeOutcome).toHaveBeenCalledTimes(MAX_CUSTOM_TOOL_CALLS_PER_REPLY);
   expect(requests[1]!.functions).toBe(requests[0]!.functions);
   // 超预算的调用拿到「停止调用工具」的工具结果，声明本身不清空。
   const overBudget: AiToolOutput[] = appendedOutputs[0]!.slice(MAX_CUSTOM_TOOL_CALLS_PER_REPLY);
@@ -671,18 +683,18 @@ test("撞上工具轮上限时不再执行剩余调用，点名后收尾", async
   for (let round: number = 0; round <= MAX_TOOL_ROUNDS; round++) {
     turns.push(okTurn({ calls: [call(VIEW_STICKER_PACK_TOOL)], text: "最后一轮正文" }));
   }
-  const execute = mock((): string => JSON.stringify({ success: false }));
+  const executeOutcome = mock((): ReplyToolOutcome => okOutcome(JSON.stringify({ success: false })));
 
   await expect(generateReply(-1001, promptSections("死循环"), toolset({
     functions: [declaration(VIEW_STICKER_PACK_TOOL)],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBe("最后一轮正文");
 
   expect(requestMock).toHaveBeenCalledTimes(MAX_TOOL_ROUNDS + 1);
   // 两层预算叠加：整轮自定义调用总预算先于轮数上限耗尽，之后的
   // 调用只拿到「预算耗尽」的工具结果，不再执行。
-  expect(execute).toHaveBeenCalledTimes(MAX_CUSTOM_TOOL_CALLS_PER_REPLY);
+  expect(executeOutcome).toHaveBeenCalledTimes(MAX_CUSTOM_TOOL_CALLS_PER_REPLY);
   expect(loggerErrorMock).toHaveBeenCalledWith(
     "AI reply hit the tool-round limit; ending the round.",
     expect.objectContaining({ chatId: -1001, maxToolRounds: MAX_TOOL_ROUNDS })
@@ -753,7 +765,7 @@ test("工具往返复用本轮系统提示词，前缀恒定", async () => {
   turns.push(okTurn({ calls: [call(SEND_MESSAGE_TOOL)] }), okTurn({ text: "本轮完成" }));
   await expect(generateReply(-1001, promptSections("当前轮"), toolset({
     has: (): boolean => true,
-    execute: (): string => "{}",
+    executeOutcome: (): ReplyToolOutcome => okOutcome("{}"),
   }))).resolves.toBe("本轮完成");
   expect(requests).toHaveLength(2);
   expect(requests[0]!.systemPrompt).toStartWith(DEFAULT_AI_PERSONA);
@@ -767,21 +779,21 @@ test("配置了 web_search：系统提示词换函数工具口径，调用由回
   );
   const searchWeb = mock(async (_argumentsJson: string): Promise<WebSearchToolOutcome> =>
     ({ result: JSON.stringify({ result: "晴" }), searchCalls: 1 }));
-  const execute = mock((..._args: unknown[]): string => JSON.stringify({ success: true }));
+  const executeOutcome = mock((..._args: unknown[]): ReplyToolOutcome => okOutcome());
 
   await expect(generateReply(-1001, promptSections("检索"), toolset({
     functions: [declaration(WEB_SEARCH_TOOL), declaration(SEND_MESSAGE_TOOL)],
     webSearch: false,
     searchWeb,
     has: (name: string): boolean => name === SEND_MESSAGE_TOOL,
-    execute,
+    executeOutcome,
   }))).resolves.toBe("收尾");
 
   expect(requests[0]!.systemPrompt).toContain(WEB_SEARCH_FUNCTION_INSTRUCTION);
   expect(requests[0]!.webSearchEnabled).toBe(false);
   expect(searchWeb).toHaveBeenCalledWith(JSON.stringify({ query: "东京天气" }));
-  // web_search 不经同步的 execute，也不落到静态查询工具。
-  expect(execute).toHaveBeenCalledTimes(1);
+  // web_search 不经同步的 executeOutcome，也不落到静态查询工具。
+  expect(executeOutcome).toHaveBeenCalledTimes(1);
   expect(callToolMock).not.toHaveBeenCalled();
   expect(appendedOutputs[0]!.map((output: AiToolOutput) => output.responseJson)).toEqual([
     JSON.stringify({ result: "晴" }),
@@ -829,16 +841,16 @@ test("abuse_mark 被接纳后立即结束本轮会话，不执行同响应后续
     }),
     okTurn({ text: "不该进入第二轮" })
   );
-  const execute = mock((): string => JSON.stringify({ success: true }));
+  const executeOutcome = mock((): ReplyToolOutcome => okOutcome());
 
   await expect(generateReply(-1001, promptSections("拒答冷却"), toolset({
     functions: [declaration(ABUSE_MARK_TOOL), declaration(SEND_MESSAGE_TOOL)],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBeNull();
 
-  expect(execute).toHaveBeenCalledTimes(1);
-  expect(execute).toHaveBeenCalledWith(ABUSE_MARK_TOOL, JSON.stringify({ user_id: 1001 }));
+  expect(executeOutcome).toHaveBeenCalledTimes(1);
+  expect(executeOutcome).toHaveBeenCalledWith(ABUSE_MARK_TOOL, JSON.stringify({ user_id: 1001 }));
   expect(appendedOutputs).toHaveLength(0);
   expect(requestMock).toHaveBeenCalledTimes(1);
 });
@@ -848,15 +860,15 @@ test("abuse_mark 返回错误时不终止当前轮次，错误结果正常喂回
     okTurn({ calls: [call(ABUSE_MARK_TOOL, { user_id: 9999 })] }),
     okTurn({ text: "改正常回复" })
   );
-  const execute = mock((): string => JSON.stringify({ error: "invalid user_id" }));
+  const executeOutcome = mock((): ReplyToolOutcome => errorOutcome("invalid user_id"));
 
   await expect(generateReply(-1001, promptSections("误用恢复"), toolset({
     functions: [declaration(ABUSE_MARK_TOOL)],
     has: (): boolean => true,
-    execute,
+    executeOutcome,
   }))).resolves.toBe("改正常回复");
 
-  expect(execute).toHaveBeenCalledTimes(1);
+  expect(executeOutcome).toHaveBeenCalledTimes(1);
   expect(appendedOutputs).toHaveLength(1);
   expect(requestMock).toHaveBeenCalledTimes(2);
 });

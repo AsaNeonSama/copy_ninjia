@@ -13,15 +13,23 @@ import {
   AD_PACK_BLACKLIST_READ_CHUNK_MAX_ENTRIES,
   IDENTITY_PREFETCH_CHUNK_MAX_ENTRIES,
 } from "../../packages/consts/identityStorage";
+import { encodeChatQaData } from "../../packages/database/codec/chatQa";
 import { encodeChatStateData } from "../../packages/database/codec/chatState";
 import {
   encodeBlocklistEntryData,
   encodeWhitelistEntryData,
 } from "../../packages/database/codec/identity";
-import { readStoredAdPackBlacklistMatches } from "../../packages/database/interact/adPackBlacklist";
+import {
+  readStoredAdPackBlacklistMatches,
+  readStoredAdPackBlacklistPage,
+} from "../../packages/database/interact/adPackBlacklist";
+import { readStoredChatQaQuestions } from "../../packages/database/interact/chatQa";
 import { readStoredChatStateIds } from "../../packages/database/interact/chatState";
 import { closeStorageDatabase, openStorageDatabase } from "../../packages/database/interact/connection";
-import { readStoredIdentityPolicies } from "../../packages/database/interact/identityPolicy";
+import {
+  readStoredIdentityIdPage,
+  readStoredIdentityPolicies,
+} from "../../packages/database/interact/identityPolicy";
 import { createStorageDatabase } from "../../packages/database/interact/migration";
 import { prepareStorageDatabaseReader } from "../../packages/database/interact/reader";
 import { readStoredTemporaryAdBypassActivities } from "../../packages/database/interact/temporaryAdBypass";
@@ -47,6 +55,7 @@ const CHAT_IDS: readonly number[] = [-1_001, -1_002, -1_003];
 const ABSENT_IDS: readonly number[] = [5, 6, -77, 123_456_789];
 
 let temporaryRoot: string;
+let databasePath: string;
 let database: StorageDatabase;
 
 function bypassActivity(id: number): TemporaryAdBypassGrantedActivity & { readonly id: number } {
@@ -65,9 +74,9 @@ function policyChanges(
 
 beforeEach((): void => {
   temporaryRoot = mkdtempSync(join(tmpdir(), "copy-ninjia-storage-reader-"));
-  const path: string = join(temporaryRoot, "storage.sqlite");
-  createStorageDatabase(path);
-  database = openStorageDatabase({ path });
+  databasePath = join(temporaryRoot, "storage.sqlite");
+  createStorageDatabase(databasePath);
+  database = openStorageDatabase({ path: databasePath });
   commitStorageDatabaseChanges(prepareStorageDatabaseWriter(database), {
     whitelist: policyChanges(WHITELIST_IDS, (id: number): string => encodeWhitelistEntryData({
       permissions: DEFAULT_WHITELIST_PERMISSIONS,
@@ -81,13 +90,25 @@ beforeEach((): void => {
     removals: new Map(),
     chatStates: new Map(CHAT_IDS.map((chatId: number): [number, StorageDatabaseChange] =>
       [chatId, { data: encodeChatStateData(chatStateOf({ isAIChatEnabled: true })) }])),
-    chatQa: new Map(),
+    chatQa: new Map([
+      [-1_001, new Map<string, StorageDatabaseChange>([
+        ["怎么入群？", { data: encodeChatQaData("看置顶", "test:chat_qa") }],
+        ["怎么退群？", { data: encodeChatQaData("点退出", "test:chat_qa") }],
+      ])],
+      [-1_002, new Map<string, StorageDatabaseChange>([
+        ["怎么入群？", { data: encodeChatQaData("另一群答案", "test:chat_qa") }],
+      ])],
+    ]),
     adPackBlacklists: {
       sticker: new Map([
         ["StickerSpam_1", { blacklisted: true }],
         ["StickerSpam_2", { blacklisted: true }],
+        ["StickerSpam_3", { blacklisted: true }],
       ]),
-      emoji: new Map([["EmojiSpam_1", { blacklisted: true }]]),
+      emoji: new Map([
+        ["EmojiSpam_1", { blacklisted: true }],
+        ["EmojiSpam_2", { blacklisted: true }],
+      ]),
     },
     aiContexts: new Map(),
   });
@@ -198,10 +219,88 @@ describe("database/interact/reader 预编译读语句", () => {
         readStoredChatStateIds(first);
         readStoredAdPackBlacklistMatches(first, "sticker", ["StickerSpam_1"]);
         readStoredAdPackBlacklistMatches(first, "sticker", ["StickerSpam_1", "StickerSpam_2"]);
+        readStoredIdentityIdPage(first, "whitelist", { afterId: null, limit: 2 });
+        readStoredIdentityIdPage(first, "whitelist", { afterId: 1, limit: 2 });
+        readStoredIdentityIdPage(first, "blocklist", { afterId: null, limit: 2 });
+        readStoredIdentityIdPage(first, "blocklist", { afterId: 2, limit: 2 });
+        readStoredAdPackBlacklistPage(first, "sticker", { afterPack: null, limit: 2 });
+        readStoredAdPackBlacklistPage(first, "sticker", { afterPack: "StickerSpam_1", limit: 2 });
+        readStoredChatQaQuestions(first, -1_001);
       }
       expect(prepare.mock.calls.length).toBe(preparedCount);
     } finally {
       prepare.mockRestore();
+    }
+  });
+
+  test("分页与群问答预编译语句覆盖游标边界、空页与连接关闭重开", () => {
+    const sortedWhitelist: readonly number[] = [...WHITELIST_IDS].sort((a: number, b: number): number => a - b);
+    const sortedBlocklist: readonly number[] = [...BLOCKLIST_IDS].sort((a: number, b: number): number => a - b);
+    const reader: StorageDatabaseReader = prepareStorageDatabaseReader(database);
+
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: null, limit: 2 }))
+      .toEqual(sortedWhitelist.slice(0, 2));
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: sortedWhitelist[1]!, limit: 3 }))
+      .toEqual(sortedWhitelist.slice(2, 5));
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: sortedWhitelist[sortedWhitelist.length - 1]!, limit: 2 }))
+      .toEqual([]);
+    expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: null, limit: 0 })).toEqual([]);
+    expect(readStoredIdentityIdPage(reader, "blocklist", { afterId: null, limit: 2 }))
+      .toEqual(sortedBlocklist.slice(0, 2));
+    expect(readStoredIdentityIdPage(reader, "blocklist", { afterId: sortedBlocklist[1]!, limit: 10 }))
+      .toEqual(sortedBlocklist.slice(2));
+    expect(readStoredIdentityIdPage(reader, "blocklist", { afterId: sortedBlocklist[sortedBlocklist.length - 1]!, limit: 2 }))
+      .toEqual([]);
+
+    expect(readStoredAdPackBlacklistPage(reader, "sticker", { afterPack: null, limit: 2 }))
+      .toEqual(["StickerSpam_1", "StickerSpam_2"]);
+    expect(readStoredAdPackBlacklistPage(reader, "sticker", { afterPack: "StickerSpam_2", limit: 2 }))
+      .toEqual(["StickerSpam_3"]);
+    expect(readStoredAdPackBlacklistPage(reader, "sticker", { afterPack: "StickerSpam_3", limit: 2 }))
+      .toEqual([]);
+    expect(readStoredAdPackBlacklistPage(reader, "emoji", { afterPack: null, limit: 1 }))
+      .toEqual(["EmojiSpam_1"]);
+    expect(readStoredAdPackBlacklistPage(reader, "emoji", { afterPack: "EmojiSpam_1", limit: 5 }))
+      .toEqual(["EmojiSpam_2"]);
+    expect(readStoredAdPackBlacklistPage(reader, "emoji", { afterPack: null, limit: 0 }))
+      .toEqual([]);
+
+    expect(readStoredChatQaQuestions(reader, -1_001).map((row: { q: string }): string => row.q).sort())
+      .toEqual(["怎么入群？", "怎么退群？"].sort());
+    expect(readStoredChatQaQuestions(reader, -1_002)).toEqual([{ q: "怎么入群？" }]);
+    expect(readStoredChatQaQuestions(reader, -9_999)).toEqual([]);
+
+    // 验证新连接重新 prepare 后同样可用，旧连接上的缓存不串用。
+    storageDatabaseHandle.current = database;
+    const oldWorkerReader: StorageDatabaseReader = requireStorageDatabaseReader();
+    closeStorageDatabase(database);
+    database = openStorageDatabase({ path: databasePath });
+    storageDatabaseHandle.current = database;
+    const newWorkerReader: StorageDatabaseReader = requireStorageDatabaseReader();
+    expect(newWorkerReader).not.toBe(oldWorkerReader);
+    expect(readStoredIdentityIdPage(newWorkerReader, "whitelist", { afterId: null, limit: 10 }))
+      .toEqual(sortedWhitelist);
+    expect(readStoredAdPackBlacklistPage(newWorkerReader, "sticker", { afterPack: "StickerSpam_1", limit: 10 }))
+      .toEqual(["StickerSpam_2", "StickerSpam_3"]);
+    expect(readStoredChatQaQuestions(newWorkerReader, -1_002)).toEqual([{ q: "怎么入群？" }]);
+  });
+
+  test("分页与群问答预编译语句的查询计划走主键索引查找", () => {
+    const plans: readonly string[] = [
+      "SELECT id FROM permission_list WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+      "SELECT id FROM blocklist_entries WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+      "SELECT pack FROM ad_pack_blacklists WHERE kind = ?1 AND pack > ?2 ORDER BY pack ASC LIMIT ?3",
+      "SELECT q FROM chat_qa WHERE chat_id = ?1",
+    ].map((query: string): string =>
+      database.$client
+        .query<{ readonly detail: string }, []>(`EXPLAIN QUERY PLAN ${query}`)
+        .all()
+        .map((row: { readonly detail: string }): string => row.detail)
+        .join(" | ")
+    );
+    for (const detail of plans) {
+      expect(detail).toContain("SEARCH");
+      expect(detail).not.toContain("USE TEMP B-TREE");
     }
   });
 });

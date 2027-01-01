@@ -1,5 +1,5 @@
 /** copy 类命令因全局冷却被拒绝。 */
-export interface RejectedCopyCooldownClaim {
+interface RejectedCopyCooldownClaim {
   rejected: true;
 }
 

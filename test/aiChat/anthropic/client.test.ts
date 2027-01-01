@@ -2,7 +2,7 @@
  * Anthropic Messages（beta 端点）的底层收发：按能力缓存客户端、显式超时与重试、fallback_model 经
  * betaRefusalFallbackMiddleware 挂到客户端、用量映射（输入含缓存
  * 两项、命中取 cache_read，改道后记配置的回退模型）、HTTP 错误归因、拒答归为 refused 与其余不可用收尾（截断、
- * 上下文超长）的分类；pause_turn 按成功交回由调用方续发。
+ * 上下文超长、服务端超时、结构化约束失败）的分类；pause_turn 按成功交回由调用方续发。
  */
 
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
@@ -201,8 +201,13 @@ describe("requestAnthropicMessage", () => {
     expect(await requestAnthropicMessage({ capability: "text", buildBody: body, errorLabel: "test" })).toEqual({ ok: false, failureKind });
   });
 
-  test("截断与上下文超长按产出不可用、拒答按 refused 交回原响应；pause_turn 按成功交回", async () => {
-    for (const stopReason of ["max_tokens", "model_context_window_exceeded"]) {
+  test("截断、上下文超长、服务端超时与结构化约束失败按产出不可用、拒答按 refused 交回原响应；pause_turn 按成功交回", async () => {
+    for (const stopReason of [
+      "max_tokens",
+      "model_context_window_exceeded",
+      "server_timeout",
+      "schema_enforcement_failed",
+    ]) {
       create.mockImplementationOnce(async (): Promise<unknown> => message(stopReason));
       expect(await requestAnthropicMessage({ capability: "text", buildBody: body, errorLabel: "test" }))
         .toMatchObject({ ok: false, failureKind: "response", stopReason });
@@ -212,6 +217,74 @@ describe("requestAnthropicMessage", () => {
       .toMatchObject({ ok: false, failureKind: "refused", stopReason: "refusal" });
     create.mockImplementationOnce(async (): Promise<unknown> => message("pause_turn"));
     expect(await requestAnthropicMessage({ capability: "text", buildBody: body, errorLabel: "test" })).toMatchObject({ ok: true });
+  });
+
+  test("server_timeout 与 schema_enforcement_failed 按不可用响应记录脱敏 stop_details，文本封装层归一为可重采样失败", async () => {
+    const timeoutStopDetails: Anthropic.Beta.BetaServerTimeoutStopDetails = {
+      type: "server_timeout",
+      resumption: { type: "available", token: "secret-server-timeout-resumption-token" },
+    };
+    create.mockImplementationOnce(async (): Promise<unknown> => ({
+      ...(message("server_timeout") as object),
+      stop_details: timeoutStopDetails,
+    }));
+    expect(await requestAnthropicMessage({ capability: "text", buildBody: body, errorLabel: "test" }))
+      .toMatchObject({
+        ok: false,
+        failureKind: "response",
+        stopReason: "server_timeout",
+        stopDetails: JSON.stringify({ type: "server_timeout", resumption: { type: "available" } }),
+      });
+    expect(loggerError).toHaveBeenLastCalledWith("Anthropic API returned an unusable response.", {
+      errorLabel: "test",
+      model: "claude-test",
+      stopReason: "server_timeout",
+      stopDetails: JSON.stringify({ type: "server_timeout", resumption: { type: "available" } }),
+      hasPartialText: true,
+    });
+    expect(JSON.stringify(loggerError.mock.calls.at(-1))).not.toContain("secret-server-timeout-resumption-token");
+    expect(timeoutStopDetails.resumption).toEqual({
+      type: "available",
+      token: "secret-server-timeout-resumption-token",
+    });
+
+    const schemaStopDetails: Anthropic.Beta.BetaSchemaEnforcementFailedStopDetails = {
+      type: "schema_enforcement_failed",
+    };
+    create.mockImplementationOnce(async (): Promise<unknown> => ({
+      ...(message("schema_enforcement_failed") as object),
+      stop_details: schemaStopDetails,
+    }));
+    expect(await requestAnthropicMessage({ capability: "text", buildBody: body, errorLabel: "test" }))
+      .toMatchObject({
+        ok: false,
+        failureKind: "response",
+        stopReason: "schema_enforcement_failed",
+        stopDetails: JSON.stringify(schemaStopDetails),
+      });
+    expect(loggerError).toHaveBeenLastCalledWith("Anthropic API returned an unusable response.", {
+      errorLabel: "test",
+      model: "claude-test",
+      stopReason: "schema_enforcement_failed",
+      stopDetails: JSON.stringify(schemaStopDetails),
+      hasPartialText: true,
+    });
+
+    for (const [stopReason, stopDetails] of [
+      ["server_timeout", timeoutStopDetails],
+      ["schema_enforcement_failed", schemaStopDetails],
+    ] as const) {
+      create.mockImplementationOnce(async (): Promise<unknown> => ({
+        ...(message(stopReason) as object),
+        stop_details: stopDetails,
+      }));
+      expect(await requestAnthropicTextResult({
+        capability: "text",
+        buildBody: body,
+        errorLabel: "t",
+        normalize: (text: string): string => text,
+      })).toEqual({ ok: false, retryable: true });
+    }
   });
 
   test("拒答把 stop_details 整个对象以 details= 记进日志并随失败结果交回；没有详情时省略", async () => {
@@ -236,6 +309,31 @@ describe("requestAnthropicMessage", () => {
       stopReason: "max_tokens",
       hasPartialText: true,
     });
+
+    const maxTokensStopDetails: Anthropic.Beta.BetaMaxTokensStopDetails = {
+      type: "max_tokens",
+      resumption: { type: "available", token: "secret-max-tokens-resumption-token" },
+    };
+    create.mockImplementationOnce(async (): Promise<unknown> => ({
+      ...(message("max_tokens") as object),
+      stop_details: maxTokensStopDetails,
+    }));
+    expect(await requestAnthropicMessage({ capability: "text", buildBody: body, errorLabel: "test" }))
+      .toMatchObject({
+        ok: false,
+        failureKind: "response",
+        stopReason: "max_tokens",
+        stopDetails: JSON.stringify({ type: "max_tokens", resumption: { type: "available" } }),
+      });
+    expect(loggerError).toHaveBeenLastCalledWith("Anthropic API returned an unusable response.", {
+      errorLabel: "test",
+      model: "claude-test",
+      stopReason: "max_tokens",
+      stopDetails: JSON.stringify({ type: "max_tokens", resumption: { type: "available" } }),
+      hasPartialText: true,
+    });
+    expect(JSON.stringify(loggerError.mock.calls.at(-1))).not.toContain("secret-max-tokens-resumption-token");
+    expect(maxTokensStopDetails.resumption).toEqual({ type: "available", token: "secret-max-tokens-resumption-token" });
   });
 
   test("调用方已取消时不发请求，按请求失败结算且不记日志", async () => {

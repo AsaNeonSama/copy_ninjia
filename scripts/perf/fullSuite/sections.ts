@@ -151,7 +151,12 @@ export async function runColdStartSection(
       round.recovered.chatStates !== reference.recovered.chatStates ||
       round.recovered.chatQaEntries !== reference.recovered.chatQaEntries ||
       round.recovered.pendingRemovals !== reference.recovered.pendingRemovals ||
-      round.recovered.aiMemoryChats !== reference.recovered.aiMemoryChats
+      round.recovered.adPackBlacklistEntries !== reference.recovered.adPackBlacklistEntries ||
+      round.recovered.temporaryAdBypassEntries !== reference.recovered.temporaryAdBypassEntries ||
+      round.recovered.aiMemoryChats !== reference.recovered.aiMemoryChats ||
+      round.recovered.wedMemberChats !== reference.recovered.wedMemberChats ||
+      round.recovered.wedMemberEntries !== reference.recovered.wedMemberEntries ||
+      round.recovered.totpEnabled !== reference.recovered.totpEnabled
     ) {
       throw new Error("Cold-start rounds recovered different fixture sizes.");
     }

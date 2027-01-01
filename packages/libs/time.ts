@@ -10,7 +10,7 @@ import {
 } from "../consts/time";
 import { getTimeZone, getTimeZoneState } from "../config/time";
 import { daysInGregorianMonth } from "./gregorianCalendar";
-import type { CurrentTimeResult, LocalDayIndices, LocalDayRelation, TimeZoneState } from "../types/time";
+import type { CurrentTimeResult, LocalDayRelation, TimeZoneState } from "../types/time";
 
 /**
  * 秒数向上取整的中文时长文案；用于倒计时与时限提示。
@@ -213,64 +213,6 @@ export function getDayIndex(timestampMs: number): number {
 }
 
 /**
- * 当 `now` 与 `countedAt` 未同时命中当前偏移区段缓存时的冷路径：分别按各自真实区段计算自然日序号。
- * @param now 当前判定时刻的 Unix 毫秒时间戳（已通过校验）。
- * @param countedAt 基准计数时刻的 Unix 毫秒时间戳（已通过校验）。
- * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。
- * @returns 对应的三个配置时区自然日序号。
- */
-function resolveLocalDayIndicesSlow(
-  now: number,
-  countedAt: number,
-  qualifiedAt: number | null
-): LocalDayIndices {
-  if (qualifiedAt !== null && qualifiedAt !== countedAt) validateDayTimestamp(qualifiedAt);
-  const state: TimeZoneState = getTimeZoneState();
-  const offsetNow: number = localOffsetMsForState(state, now);
-  const currentDay: number = Math.floor((now + offsetNow) / DAY_MS);
-  const countedDay: number = Math.floor((countedAt + localOffsetMsForState(state, countedAt)) / DAY_MS);
-  const qualifiedDay: number | null = qualifiedAt === null
-    ? null
-    : qualifiedAt === countedAt
-      ? countedDay
-      : Math.floor((qualifiedAt + localOffsetMsForState(state, qualifiedAt)) / DAY_MS);
-  return { currentDay, countedDay, qualifiedDay };
-}
-
-/**
- * 一次读取本线程时区状态，校验并计算 `(now, countedAt, qualifiedAt)` 对应的配置时区自然日序号：
- * 同一 UTC 偏移区段内复用区段缓存，且 `qualifiedAt === countedAt` 时直接复用 `countedDay`。
- * @param now 当前判定时刻的 Unix 毫秒时间戳。
- * @param countedAt 基准计数时刻的 Unix 毫秒时间戳。
- * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。
- * @returns 对应的三个配置时区自然日序号。
- */
-export function resolveLocalDayIndices(
-  now: number,
-  countedAt: number,
-  qualifiedAt: number | null
-): LocalDayIndices {
-  validateDayTimestamp(now);
-  validateDayTimestamp(countedAt);
-  const state: TimeZoneState = getTimeZoneState();
-  const start: number = state.offsetStartMs;
-  const end: number = state.offsetEndMs;
-  if (now < start || now >= end || countedAt < start || countedAt >= end) {
-    return resolveLocalDayIndicesSlow(now, countedAt, qualifiedAt);
-  }
-  const offset: number = state.offsetMs;
-  const currentDay: number = Math.floor((now + offset) / DAY_MS);
-  const countedDay: number = Math.floor((countedAt + offset) / DAY_MS);
-  if (qualifiedAt === null) return { currentDay, countedDay, qualifiedDay: null };
-  if (qualifiedAt === countedAt) return { currentDay, countedDay, qualifiedDay: countedDay };
-  validateDayTimestamp(qualifiedAt);
-  const offsetQualified: number = qualifiedAt >= start && qualifiedAt < end
-    ? offset
-    : computeOffsetMsForState(state, qualifiedAt);
-  return { currentDay, countedDay, qualifiedDay: Math.floor((qualifiedAt + offsetQualified) / DAY_MS) };
-}
-
-/**
  * `resolveLocalDayRelation` 跨 UTC 偏移区段时的冷路径：按各自真实区段计算并直接归约为 SMI 自然日关系。
  * @param now 当前判定时刻的 Unix 毫秒时间戳（已通过校验）。
  * @param countedAt 基准计数时刻的 Unix 毫秒时间戳（已通过校验）。
@@ -296,8 +238,8 @@ function resolveLocalDayRelationSlow(
 }
 
 /**
- * 一次读取本线程时区状态，将 `(now, countedAt, qualifiedAt)` 直接归约为零分配 SMI 自然日关系枚举，
- * 避免热路径分配临时 `LocalDayIndices` 对象。语义与 `resolveLocalDayIndices` + 状态机日界判定完全等价。
+ * 一次读取本线程时区状态，校验并将 `(now, countedAt, qualifiedAt)` 归约为零分配 SMI 自然日关系枚举：
+ * 同一 UTC 偏移区段内复用区段缓存，且 `qualifiedAt === countedAt` 时直接复用基准自然日。
  * @param now 当前判定时刻的 Unix 毫秒时间戳。
  * @param countedAt 基准计数时刻的 Unix 毫秒时间戳。
  * @param qualifiedAt 可选达标时刻的 Unix 毫秒时间戳；尚未达标时为 `null`。

@@ -380,9 +380,17 @@ function renderColdStartCaption(
   return `> ${copy.coldStartCaption
     .replace("{whitelist}", formatCount(report.coldStart.recovered.permissionList))
     .replace("{blocklist}", formatCount(report.coldStart.recovered.blocklistEntries))
+    .replace("{adPackBlacklists}", formatCount(report.coldStart.recovered.adPackBlacklistEntries))
+    .replace("{temporaryAdBypass}", formatCount(report.coldStart.recovered.temporaryAdBypassEntries))
     .replace("{chats}", formatCount(report.coldStart.recovered.chatStates))
     .replace("{qa}", formatCount(report.coldStart.recovered.chatQaEntries))
     .replace("{memories}", formatCount(report.coldStart.recovered.aiMemoryChats))
+    .replace("{wedChats}", formatCount(report.coldStart.recovered.wedMemberChats))
+    .replace("{wedMembers}", formatCount(report.coldStart.recovered.wedMemberEntries))
+    .replace(
+      "{totp}",
+      report.coldStart.recovered.totpEnabled ? copy.totpEnabledLabel : copy.totpDisabledLabel
+    )
     .replace("{rss}", formatBytes(report.coldStart.peakRssBytes.mean))}`;
 }
 

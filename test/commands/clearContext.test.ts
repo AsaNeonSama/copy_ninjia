@@ -6,6 +6,7 @@ import type { BotConfig } from "../../packages/types/config";
 import { CLEAR_CONTEXT_USAGE_TEXT } from "../../packages/consts/atmosphere/teasing/commandUsage";
 import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
 const invalidateAiChat = mock(async (_chatId: number): Promise<void> => undefined);
@@ -23,7 +24,7 @@ mock.module("../../packages/config/bot", () => ({
   }),
 }));
 // 超级管理员直授全部权限，普通成员按被授予的独立权限位判定。
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission: (id: number, key: string): boolean =>
     id === 100 || (key === "isCanClearContext" && delegatedPermissions.has(id)) ||
     (key === "isCanControllAIPermission" && id === 201),

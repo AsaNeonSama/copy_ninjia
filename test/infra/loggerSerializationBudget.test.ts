@@ -7,8 +7,10 @@ import {
 import { loggerSecretsMemo } from "../../packages/cache/perThread/logger";
 import { parseAgentDeploymentConfig } from "../../packages/config/agent";
 import { parseAdDetectAgentConfig } from "../../packages/config/agentCapability";
+import { createLogRedactionReplacer, safeStringify } from "../../packages/infra/logger/redaction";
 import { serializeLogArgs, serializeLogArgsWithBytes } from "../../packages/infra/logger/serialization";
 import type { SerializedLogArgsResult } from "../../packages/infra/logger/serialization";
+import { redactSecretsInText } from "../../packages/libs/redaction";
 import {
   LOGGER_CIRCULAR_ERROR_VALUE,
   LOGGER_MAX_ERROR_NODES,
@@ -369,6 +371,216 @@ describe("serializeLogArgs 原语、错误属性、预算与异常 Proxy 分支"
       expect(Buffer.byteLength(JSON.stringify(mixed))).toBeLessThanOrEqual(
         LOGGER_MAX_SERIALIZED_BYTES
       );
+    });
+  });
+
+  test("普通标量对象快路径与完整慢路径在多种凭据与边界输入上逐字节等价且不回显原文凭据", () => {
+    /** 完整慢路径参照实现（按 `safeStringify -> redactSecretsInText -> JSON.parse` 执行）。 */
+    const referenceObject = (value: unknown, secrets: readonly string[]): unknown => {
+      const replacer = createLogRedactionReplacer(secrets);
+      const jsonSecrets: string[] = secrets.map((secret: string): string => JSON.stringify(secret).slice(1, -1));
+      const rawJson: string = safeStringify(value, replacer);
+      const redacted: string = redactSecretsInText(rawJson, jsonSecrets);
+      try {
+        return JSON.parse(redacted);
+      } catch {
+        return redacted;
+      }
+    };
+
+    const baseCapability = (apiKey: string): Readonly<{ provider: string; model: string; api_key: string }> => ({
+      provider: "google",
+      model: "mock",
+      api_key: apiKey,
+    });
+    const botTokenWithColon: string = "123456789:AAH_test_bot_token_sentinel_999";
+    const apiSecret: string = "sk-test-api-secret-value";
+    const urlPathSecret: string = "https://cdn.example/secret-path";
+    const numericSecret: string = "778899";
+
+    const bot: BotConfig = {
+      botToken: botTokenWithColon,
+      superAdminUserId: 1,
+      timeZone: "UTC",
+      logLevel: "info",
+    };
+    const agent: AgentDeploymentConfig = parseAgentDeploymentConfig({
+      text: baseCapability(apiSecret),
+      summary: baseCapability(urlPathSecret),
+      media: baseCapability(numericSecret),
+    });
+    const allSecrets: readonly string[] = [botTokenWithColon, apiSecret, urlPathSecret, numericSecret];
+
+    const nullProto: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, {
+      chatId: -1001,
+      label: "null-proto-图库",
+      ok: true,
+    });
+    const protoOwnKey: Record<string, unknown> = JSON.parse('{"__proto__":"own-value","count":1}');
+    const withToJson: object = { a: 1, toJSON: (): { readonly custom: string } => ({ custom: apiSecret }) };
+    const withGetter: object = {
+      plain: 1,
+      get lazy(): string {
+        return `leaked:${apiSecret}`;
+      },
+    };
+    const throwingGetProxy: object = new Proxy({ a: 1 }, {
+      get(): never {
+        throw new Error("proxy get trap failed");
+      },
+    });
+    const keyCollisionObj: Record<string, unknown> = {
+      [apiSecret]: "first",
+      [REDACTED_SECRET]: "second",
+    };
+    const sampleObjects: readonly unknown[] = [
+      {},
+      {
+        chatId: -100123456,
+        userId: 42,
+        ok: true,
+        flag: false,
+        empty: null,
+        omitted: undefined,
+        sym: Symbol("ignored"),
+        negZero: -0,
+        nanVal: Number.NaN,
+        infVal: Number.POSITIVE_INFINITY,
+        status: "accepted",
+        title: "图库与多字节文本🎉",
+      },
+      {
+        authorization: "Bearer raw-auth",
+        Authorization: undefined,
+        token: Symbol("secret-sym"),
+        x_safe: "line1\nline2\r\t\"quoted\"\\slash\u0000",
+        loneSurrogate: "bad-\ud800-tail",
+        tokenEcho: `https://api.telegram.org/file/bot${botTokenWithColon}/a.jpg`,
+        urlRewrite: "https://user:pass@cdn.example/secret-path?sig=abc#frag",
+        embeddedField: `authorization: "Bearer ${apiSecret}"`,
+        [botTokenWithColon]: "key-with-colon-secret",
+        [apiSecret]: apiSecret,
+      },
+      { numMatch: 778899, keep: "ok" },
+      { nested: { inner: apiSecret }, list: [1, "a", apiSecret] },
+      nullProto,
+      protoOwnKey,
+      withToJson,
+      withGetter,
+      throwingGetProxy,
+      keyCollisionObj,
+      { big: 123n },
+    ];
+
+    withThreadSecretCaches({ bot, adDetect: null, agent }, (): void => {
+      for (const sample of sampleObjects) {
+        const expected: unknown = referenceObject(sample, allSecrets);
+        const { args, argsBytes }: SerializedLogArgsResult = serializeLogArgsWithBytes([sample]);
+        const encoded: string = JSON.stringify(args);
+        expect(args[0]).toEqual(expected);
+        expect(JSON.stringify(args[0])).toBe(JSON.stringify(expected));
+        expect(argsBytes).toBe(Buffer.byteLength(encoded));
+        for (const secret of allSecrets) {
+          expect(encoded).not.toContain(secret);
+        }
+      }
+    });
+
+    // 结构字符、前导冒号、反斜杠与 REDACTED 子串凭据一律安全退回慢路径且与参照实现逐字节一致。
+    for (const trickySecret of [":", ":42", "{a}", "a,b", 'a"b', "a\\nb", "REDACTED"]) {
+      const trickyAgent: AgentDeploymentConfig = parseAgentDeploymentConfig({
+        text: baseCapability(trickySecret),
+        summary: baseCapability("other-secret-a"),
+        media: baseCapability("other-secret-b"),
+      });
+      const trickyList: readonly string[] = [trickySecret, "other-secret-a", "other-secret-b"];
+      withThreadSecretCaches({ bot: null, adDetect: null, agent: trickyAgent }, (): void => {
+        const payloads: readonly Record<string, unknown>[] = [
+          { a: 42, b: "hello", authorization: "hidden" },
+          { k: `prefix-${trickySecret}-suffix`, n: 1 },
+        ];
+        for (const payload of payloads) {
+          const expected: unknown = referenceObject(payload, trickyList);
+          const { args, argsBytes }: SerializedLogArgsResult = serializeLogArgsWithBytes([payload]);
+          const encoded: string = JSON.stringify(args);
+          expect(args[0]).toEqual(expected);
+          expect(argsBytes).toBe(Buffer.byteLength(encoded));
+          if (trickySecret !== "REDACTED") {
+            expect(encoded).not.toContain(trickySecret);
+          }
+        }
+      });
+    }
+
+    // 首趟脱敏产物与另一凭据重新拼合时，快路径必须与慢路径外层二趟脱敏逐字节及 argsBytes 一致。
+    const twoPassSecretCases: readonly {
+      readonly textSecret: string;
+      readonly summarySecret: string;
+      readonly payload: Record<string, unknown>;
+    }[] = [
+      { textSecret: `foo${REDACTED_SECRET}`, summarySecret: "bar", payload: { msg: "foobar" } },
+      { textSecret: "foo[RE", summarySecret: "bar", payload: { msg: "foobar" } },
+      { textSecret: `${REDACTED_SECRET}foo`, summarySecret: "bar", payload: { msg: "barfoo" } },
+    ];
+    for (const twoPassCase of twoPassSecretCases) {
+      const twoPassAgent: AgentDeploymentConfig = parseAgentDeploymentConfig({
+        text: baseCapability(twoPassCase.textSecret),
+        summary: baseCapability(twoPassCase.summarySecret),
+        media: baseCapability("other-secret-two-pass"),
+      });
+      const twoPassSecrets: readonly string[] = [
+        twoPassCase.textSecret,
+        twoPassCase.summarySecret,
+        "other-secret-two-pass",
+      ];
+      withThreadSecretCaches({ bot: null, adDetect: null, agent: twoPassAgent }, (): void => {
+        const expected: unknown = referenceObject(twoPassCase.payload, twoPassSecrets);
+        const { args, argsBytes }: SerializedLogArgsResult = serializeLogArgsWithBytes([
+          twoPassCase.payload,
+        ]);
+        const encoded: string = JSON.stringify(args);
+        expect(args[0]).toEqual(expected);
+        expect(JSON.stringify(args[0])).toBe(JSON.stringify(expected));
+        expect(argsBytes).toBe(Buffer.byteLength(encoded));
+      });
+    }
+
+    // Error 自有标量对象与原语数组属性经浅拷贝隔离，同时保持敏感键、undefined 与异常属性隔离一致。
+    withThreadSecretCaches({ bot, adDetect: null, agent }, (): void => {
+      const circular: Record<string, unknown> = { ok: 1 };
+      circular.self = circular;
+      const err: Error = Object.assign(
+        new Error(`failed ${botTokenWithColon}`),
+        {
+          payload: {
+            chatId: -1001,
+            token: undefined,
+            note: `secret=${apiSecret}`,
+            negZero: -0,
+            nanVal: Number.NaN,
+          },
+          rawHeaders: ["Set-Cookie", "cookie-val", "x-request-id", "req-1"],
+          circularProp: circular,
+          bigProp: 99n,
+        }
+      );
+      err.stack = "Error: stack";
+      const { args, argsBytes }: SerializedLogArgsResult = serializeLogArgsWithBytes([err]);
+      const serialized = args[0] as Record<string, unknown>;
+      expect(serialized.message).toBe(`failed ${REDACTED_SECRET}`);
+      expect(serialized.payload).toEqual({
+        chatId: -1001,
+        token: REDACTED_SECRET,
+        note: `secret=${REDACTED_SECRET}`,
+        negZero: 0,
+        nanVal: null,
+      });
+      expect(serialized.rawHeaders).toEqual(["Set-Cookie", REDACTED_SECRET, "x-request-id", "req-1"]);
+      expect(typeof serialized.circularProp).toBe("string");
+      expect(serialized.bigProp).toBe("99");
+      expect(argsBytes).toBe(Buffer.byteLength(JSON.stringify(args)));
+      expect(JSON.stringify(args)).not.toContain(botTokenWithColon);
+      expect(JSON.stringify(args)).not.toContain(apiSecret);
     });
   });
 });

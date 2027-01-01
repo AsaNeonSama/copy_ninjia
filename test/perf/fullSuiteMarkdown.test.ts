@@ -113,6 +113,11 @@ const REPORT: FullSuiteReport = {
       permissionList: 8_192,
       blocklistEntries: 8_192,
       pendingRemovals: 512,
+      adPackBlacklistEntries: 768,
+      temporaryAdBypassEntries: 8_192,
+      wedMemberChats: 25,
+      wedMemberEntries: 51_200,
+      totpEnabled: true,
     },
     peakRssBytes: stats("peakRss", "bytes", 114_593_792),
   },
@@ -147,6 +152,10 @@ describe("基准区块渲染", () => {
       expect(block).toContain("incoming-message-spine</code>");
       expect(block).toContain("identity-policy-write</code>");
       expect(block).toContain("ready-total</code>");
+      // 冷启动恢复注记覆盖 Schema v14 全部持久化域。
+      expect(block).toContain("768");
+      expect(block).toContain("51,200");
+      expect(block).toContain("TOTP ");
     }
   });
 

@@ -1,147 +1,106 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Message } from "grammy/types";
-import { buildFloodCandidate } from "../../packages/antiRaid/floodControl";
-import type { FloodCandidateMessage } from "../../packages/types/antiRaid/protocol";
-import type { ChatState } from "../../packages/types/chatState";
-import { chatStateCache } from "../../packages/cache/main/chatState";
-import { getChatState } from "../../packages/infra/chatStateStorage";
-
+import { describe, expect, test } from "bun:test";
+import {
+  canBypassFloodControlFromEntry,
+  createFloodCandidate,
+} from "../../packages/antiRaid/floodControl";
+import type { IdentityPolicyCacheEntry } from "../../packages/types/identityStorage";
 import { SUPER_ADMIN_USER_ID } from "../../packages/config/bot";
 import { DEFAULT_WHITELIST_PERMISSIONS } from "../../packages/consts/whitelist";
-import { TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD, TEMPORARY_AD_BYPASS_REQUIRED_DAYS } from "../../packages/consts/temporaryAdBypass";
-import { chatStateOf } from "../helpers/chatState";
-import { identityFieldView } from "../helpers/identityCacheView";
-import type { IdentityFieldView } from "../helpers/identityCacheView";
+import {
+  TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD,
+  TEMPORARY_AD_BYPASS_REQUIRED_DAYS,
+} from "../../packages/consts/temporaryAdBypass";
 
-const whitelistField: IdentityFieldView<"whitelist"> = identityFieldView("whitelist");
-const temporaryAdBypassField: IdentityFieldView<"temporaryAdBypass"> = identityFieldView("temporaryAdBypass");
-
-const BOT_ID: number = 99;
 /** 固定的主线程观测时刻；投递载荷原样带给 Worker 当窗口时刻。 */
 const OBSERVED_AT: number = 1_700_000_000_000;
 
-function groupMessage(overrides: Partial<Message> = {}): Message {
-  return {
-    message_id: 1,
-    date: 0,
-    chat: { id: -1001, type: "supergroup", title: "群" },
-    from: { id: 7, is_bot: false, first_name: "刷屏怪" },
-    text: "spam",
-    ...overrides,
-  } as Message;
-}
+describe("刷屏计数的主线程豁免判定与候选构建", () => {
+  test("canBypassFloodControlFromEntry 按超管直授与合并身份缓存条目判定防刷屏永久豁免", () => {
+    expect(canBypassFloodControlFromEntry(SUPER_ADMIN_USER_ID, undefined)).toBeTrue();
+    expect(canBypassFloodControlFromEntry(7, undefined)).toBeFalse();
 
-/** 收敛一次投递判定；本文件只关心门禁与标签，时刻固定。缺省读本群缓存状态。 */
-function candidate(
-  message: Message = groupMessage(),
-  chatState: Readonly<ChatState> = getChatState(message.chat.id)
-): FloodCandidateMessage | undefined {
-  return buildFloodCandidate({ message, botId: BOT_ID, now: OBSERVED_AT, chatState });
-}
+    const fullWhitelistEntry: IdentityPolicyCacheEntry = {
+      whitelist: {
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: { firstName: "Vip", lastName: "", username: "" },
+      },
+      blocklist: null,
+      temporaryAdBypass: null,
+    };
+    const restrictedWhitelistEntry: IdentityPolicyCacheEntry = {
+      whitelist: {
+        permissions: {
+          ...DEFAULT_WHITELIST_PERMISSIONS,
+          isCanBypassFloodControl: false,
+        },
+        meta: { firstName: "Limited", lastName: "", username: "" },
+      },
+      blocklist: null,
+      temporaryAdBypass: null,
+    };
+    const tempBypassOnlyEntry: IdentityPolicyCacheEntry = {
+      whitelist: null,
+      blocklist: null,
+      temporaryAdBypass: {
+        adBypass: true,
+        adBypassGrantedAt: 1,
+        qualifiedDays: TEMPORARY_AD_BYPASS_REQUIRED_DAYS,
+        sendCount: TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1,
+        countedAt: 1,
+        qualifiedAt: 1,
+      },
+    };
+    const blocklistOnlyEntry: IdentityPolicyCacheEntry = {
+      whitelist: null,
+      blocklist: {
+        blockedAt: "2026/01/01 00:00:00",
+        meta: { firstName: "Blocked", lastName: "", username: "" },
+      },
+      temporaryAdBypass: null,
+    };
 
-beforeEach(() => {
-  chatStateCache.clear();
-  chatStateCache.set(-1001, chatStateOf({ isFloodControlEnabled: true }));
-  whitelistField.clear();
-  temporaryAdBypassField.clear();
-});
-
-afterEach(() => {
-  chatStateCache.clear();
-  whitelistField.clear();
-  temporaryAdBypassField.clear();
-});
-
-describe("刷屏计数的主线程投递门禁", () => {
-  test("按群缺省关闭，只有显式开启后才投递", () => {
-    chatStateCache.clear();
-    expect(candidate(groupMessage())).toBeUndefined();
-
-    chatStateCache.set(-1001, chatStateOf({ isFloodControlEnabled: true }));
-    expect(candidate(groupMessage())?.type).toBe("floodCandidate");
+    expect(canBypassFloodControlFromEntry(7, fullWhitelistEntry)).toBeTrue();
+    expect(canBypassFloodControlFromEntry(7, restrictedWhitelistEntry)).toBeFalse();
+    expect(canBypassFloodControlFromEntry(7, tempBypassOnlyEntry)).toBeFalse();
+    expect(canBypassFloodControlFromEntry(7, blocklistOnlyEntry)).toBeFalse();
   });
 
-  test("调用方预读的群状态直接驱动门禁，省略它时本函数自行查表", () => {
-    const expected: FloodCandidateMessage | undefined = candidate();
-    chatStateCache.clear();
-
-    expect(candidate(groupMessage(), chatStateOf({ isFloodControlEnabled: true }))).toEqual(expected);
-    expect(candidate()).toBeUndefined();
-  });
-
-  test("超级群里的真实用户收敛成投递，标签按可见发送者算好", () => {
-    expect(candidate(groupMessage())).toEqual({
+  test("createFloodCandidate 直接组装投递载荷：有用户名优先用 @username，昵称原样透传不清洗", () => {
+    expect(createFloodCandidate(
+      -1001,
+      { id: 7, is_bot: false, first_name: "刷屏怪", username: "noisy" },
+      OBSERVED_AT
+    )).toEqual({
       type: "floodCandidate",
       chatId: -1001,
       userId: 7,
       observedAt: OBSERVED_AT,
-      name: "刷屏怪",
+      name: "@noisy",
     });
 
-    // 有公开用户名时优先用 @username，与其它播报同源（users/userLabel.ts）。
-    const named: FloodCandidateMessage | undefined = candidate(
-      groupMessage({ from: { id: 7, is_bot: false, first_name: "刷屏怪", username: "noisy" } } as Partial<Message>)
-    );
-    expect(named?.name).toBe("@noisy");
-  });
-
-  test("昵称原样交给 Worker，清洗与兜底称呼只在真的禁言时做", () => {
-    const raw: string = "\u202e刷屏  怪 ";
-    expect(candidate(groupMessage({ from: { id: 7, is_bot: false, first_name: raw } } as Partial<Message>))?.name).toBe(raw);
-    expect(candidate(groupMessage({ from: { id: 7, is_bot: false, first_name: "" } } as Partial<Message>))?.name).toBe("");
-  });
-
-  test("只认超级群：restrictChatMember 在普通群和私聊里根本不适用", () => {
-    expect(candidate(
-      groupMessage({ chat: { id: -1002, type: "group", title: "普通群" } } as Partial<Message>)
-    )).toBeUndefined();
-    expect(candidate(
-      groupMessage({ chat: { id: 7, type: "private", first_name: "私聊" } } as Partial<Message>)
-    )).toBeUndefined();
-  });
-
-  test("频道马甲与匿名管理员没有可禁言的成员身份，一律不投递", () => {
-    expect(candidate(
-      groupMessage({ sender_chat: { id: -1009, type: "channel", title: "马甲" } } as Partial<Message>)
-    )).toBeUndefined();
-    // 拿当前群当皮套的匿名管理员：sender_chat.id === chat.id。
-    expect(candidate(
-      groupMessage({ sender_chat: { id: -1001, type: "supergroup", title: "群" } } as Partial<Message>)
-    )).toBeUndefined();
-  });
-
-  test("机器人自己、没有发送者、超级管理员和获授豁免的白名单身份都不计数", () => {
-    expect(candidate(
-      groupMessage({ from: { id: BOT_ID, is_bot: true, first_name: "本天才" } } as Partial<Message>)
-    )).toBeUndefined();
-    expect(candidate(groupMessage({ from: undefined }))).toBeUndefined();
-    expect(candidate(
-      groupMessage({ from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "超管" } } as Partial<Message>)
-    )).toBeUndefined();
-
-    whitelistField.set(7, {
-      permissions: DEFAULT_WHITELIST_PERMISSIONS,
-      meta: { firstName: "刷屏怪", lastName: "", username: "" },
+    expect(createFloodCandidate(
+      -1001,
+      { id: 8, is_bot: false, first_name: "无用户名" },
+      OBSERVED_AT
+    )).toEqual({
+      type: "floodCandidate",
+      chatId: -1001,
+      userId: 8,
+      observedAt: OBSERVED_AT,
+      name: "无用户名",
     });
-    expect(candidate(groupMessage())).toBeUndefined();
-    whitelistField.set(7, {
-      permissions: {
-        ...DEFAULT_WHITELIST_PERMISSIONS,
-        isCanBypassFloodControl: false,
-      },
-      meta: { firstName: "刷屏怪", lastName: "", username: "" },
-    });
-    expect(candidate(groupMessage())?.userId).toBe(7);
 
-    whitelistField.set(7, null);
-    temporaryAdBypassField.set(7, {
-      adBypass: true,
-      adBypassGrantedAt: 1,
-      qualifiedDays: TEMPORARY_AD_BYPASS_REQUIRED_DAYS,
-      sendCount: TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1,
-      countedAt: 1,
-      qualifiedAt: 1,
-    });
-    expect(candidate(groupMessage())?.userId).toBe(7);
+    const rawName: string = "\u202e刷屏  怪 ";
+    expect(createFloodCandidate(
+      -1001,
+      { id: 9, is_bot: false, first_name: rawName },
+      OBSERVED_AT
+    ).name).toBe(rawName);
+
+    expect(createFloodCandidate(
+      -1001,
+      { id: 10, is_bot: false, first_name: "" },
+      OBSERVED_AT
+    ).name).toBe("");
   });
 });

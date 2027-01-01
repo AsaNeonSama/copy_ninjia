@@ -17,8 +17,14 @@ import {
   storageWriteFlushTimer,
 } from "../../../packages/cache/workers/diskIO/storageDatabase";
 import { flushStorageDatabase } from "../../../packages/workers/diskIO/storageDatabase/flush";
+import { setStorageFlushHold } from "../../../packages/workers/diskIO/storageDatabase/flushHold";
 import { handleIdentityPolicyWrite } from "../../../packages/workers/diskIO/storageDatabase/identityPolicy";
+import { handleBlocklistRemovalWrite } from "../../../packages/workers/diskIO/storageDatabase/pendingRemoval";
 import { closeStorageDatabaseForShutdown } from "../../../packages/workers/diskIO/storageDatabase/shutdown";
+import {
+  encodeBlocklistEntryData,
+  encodePendingBlockedRemovalData,
+} from "../../../packages/database/codec/identity";
 import { clearStorageBusinessTables } from "../../../scripts/fixtures/storageDatabase";
 import { enableStorageDatabaseWal } from "../../helpers/storageDatabase";
 import {
@@ -137,5 +143,53 @@ describe("干净停机关库", (): void => {
     resetStorageDatabaseCache();
     expect((): unknown => closeStorageDatabaseForShutdown(reply)).toThrow("database must be loaded before use");
     expect(storageDatabaseClosed.current).toBeFalse();
+  });
+
+  test("镜像重放暂挂期间停机关库跳过未复核写入，保留上一次合法磁盘状态且冷启动通过", (): void => {
+    handleIdentityPolicyWrite({
+      type: "identityPolicyWrite",
+      table: "blocklist",
+      id: 7,
+      data: encodeBlocklistEntryData({
+        blockedAt: "2026/08/11 00:00:00",
+        meta: { firstName: "Blocked", lastName: "", username: "" },
+      }),
+      revision: 1,
+    }, reply);
+    handleBlocklistRemovalWrite({
+      type: "blocklistRemovalWrite",
+      removalId: 9,
+      data: encodePendingBlockedRemovalData(
+        {
+          params: { chatId: -1001, probeMembership: false, userIds: [7], removalId: 9 },
+          createdAt: 1,
+          attempts: 0,
+          lastFailure: null,
+        },
+        "storageDatabaseShutdown.test"
+      ),
+      revision: 1,
+    }, reply);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    acknowledgements.length = 0;
+
+    setStorageFlushHold(true, reply);
+    handleIdentityPolicyWrite({
+      type: "identityPolicyWrite",
+      table: "blocklist",
+      id: 7,
+      data: null,
+      revision: 2,
+    }, reply);
+
+    expect(closeStorageDatabaseForShutdown(reply)).toEqual({ committed: false, checkpointBusy: false });
+    expect(acknowledgements).toEqual([]);
+    expect(storageWriteFlushTimer.current).toBeNull();
+    expect(storageDatabaseClosed.current).toBeTrue();
+
+    resetStorageDatabaseCache();
+    const restored = hydrateStorageDatabase();
+    expect(restored.blocklistEntryCount).toBe(1);
+    expect(restored.pendingBlockedRemovals.has(9)).toBeTrue();
   });
 });

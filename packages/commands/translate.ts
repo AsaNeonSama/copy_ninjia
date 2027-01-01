@@ -4,7 +4,8 @@ import type { CommandContext, Context } from "grammy";
 import type { CachedUser, ChatState } from "../types/chatState";
 import type { TranslateState } from "../types/translate";
 import { translateConfigReadiness } from "../config/readiness";
-import { TRANSLATE_ARGUMENT_PATTERN, TRANSLATE_STOP_ARGUMENT_PATTERN, TRANSLATE_LANGUAGE_LABELS, TRANSLATE_LIST_JSON_INDENT, TRANSLATE_LIST_JSON_LANGUAGE } from "../consts/translate";
+import { STOP_SUBCOMMAND_ARGUMENT_PATTERN } from "../consts/commands";
+import { TRANSLATE_ARGUMENT_PATTERN, TRANSLATE_LANGUAGE_LABELS, TRANSLATE_LIST_JSON_INDENT, TRANSLATE_LIST_JSON_LANGUAGE } from "../consts/translate";
 
 import { getChatState, persistChatState } from "../infra/chatStateStorage";
 import { replyCommandNotice, sendCommandMessage } from "../infra/telegram";
@@ -72,7 +73,7 @@ export async function handleTranslateCommand(ctx: CommandContext<Context>): Prom
     return;
   }
 
-  const stopMatch: RegExpExecArray | null = TRANSLATE_STOP_ARGUMENT_PATTERN.exec(argument);
+  const stopMatch: RegExpExecArray | null = STOP_SUBCOMMAND_ARGUMENT_PATTERN.exec(argument);
   if (stopMatch !== null) {
     if (stopMatch[1] === undefined && explicitReplyTo(ctx.msg) === undefined && ctx.msg.external_reply === undefined) {
       await stopTranslation(chatId);

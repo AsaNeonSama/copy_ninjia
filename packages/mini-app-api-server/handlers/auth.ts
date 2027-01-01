@@ -216,21 +216,33 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
 
     const totpRecord: Readonly<MiniAppTotpRecord> | null = await loadMiniAppTotpRecord();
     const authNowMs: number = Date.now();
+    const mode: "totp" | "password" = totpRecord !== null ? "totp" : "password";
     // 自此读取锁定状态并消费握手到写回失败计数/签发会话为止不得插入 await；
     // 锁定裁决（含并发窗口内已通过外层锁定检查的在途请求）须先于握手存在性检查，避免锁定清空握手后误报 INVALID_HANDSHAKE。
     const guard: Readonly<MiniAppPasswordGuardState> | null = miniAppPasswordGuardHolder.current;
     const locked: boolean = guard?.userId === SUPER_ADMIN_USER_ID && guard.lockedUntil > authNowMs;
     if (locked) {
       consumeMiniAppAuthHandshake(handshake.handshakeId);
-    } else if (!consumeMiniAppAuthHandshake(handshake.handshakeId)) {
+      logger.operation("[MiniApp] auth.login", {
+        outcome: "rejected",
+        mode,
+        locked: true,
+      });
+      const lockoutResponse: Response = checkSuperAdminPasswordLockout(request, authNowMs)!;
+      const encryptedLockoutResponse: Response = await encryptJsonResponseEnvelope(
+        lockoutResponse,
+        derivedKeys.s2cKey,
+        LOGIN_RESPONSE_AAD_BYTES
+      );
+      return attachClearMiniAppPageGateCookie(encryptedLockoutResponse, request);
+    }
+    if (!consumeMiniAppAuthHandshake(handshake.handshakeId)) {
       return invalidHandshakeResponse("handshakeRevoked");
     }
 
     let totpCounterToConsume: number | null = null;
     let verified: boolean;
-    if (locked) {
-      verified = false;
-    } else if (totpRecord !== null) {
+    if (totpRecord !== null) {
       const inputCode: string =
         typeof credentials.totpCode === "string"
           ? credentials.totpCode.trim()
@@ -257,11 +269,9 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
         verifyMiniAppPassword(inputPassword, activeConfig.password);
     }
 
-    const mode: "totp" | "password" = totpRecord !== null ? "totp" : "password";
-
     if (!verified) {
       const prevAttempts: number =
-        guard?.userId === SUPER_ADMIN_USER_ID && (guard.lockedUntil === 0 || locked)
+        guard?.userId === SUPER_ADMIN_USER_ID && guard.lockedUntil === 0
           ? guard.failedAttempts
           : 0;
       const nextAttempts: number = prevAttempts + 1;
@@ -281,16 +291,14 @@ export async function handlePostAuthLoginRoute(request: Request): Promise<Respon
         logger.warn(
           "[MiniApp] Super-admin login locked out after consecutive failed attempts."
         );
-        if (!locked) {
-          void sendMessage({
-            chatId: SUPER_ADMIN_USER_ID,
-            text: chatAtmosphere().NOTICE_TEXTS.miniAppLoginLocked(
-              nextAttempts,
-              formatLocalTime(lockedUntil),
-              resolveSafeClientIp(request)
-            ),
-          });
-        }
+        void sendMessage({
+          chatId: SUPER_ADMIN_USER_ID,
+          text: chatAtmosphere().NOTICE_TEXTS.miniAppLoginLocked(
+            nextAttempts,
+            formatLocalTime(lockedUntil),
+            resolveSafeClientIp(request)
+          ),
+        });
         const lockoutResponse: Response = checkSuperAdminPasswordLockout(request, authNowMs)!;
         const encryptedLockoutResponse: Response = await encryptJsonResponseEnvelope(
           lockoutResponse,

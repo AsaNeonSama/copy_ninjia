@@ -53,6 +53,11 @@ export interface ColdStartRecovered {
   readonly permissionList: number;
   readonly blocklistEntries: number;
   readonly pendingRemovals: number;
+  readonly adPackBlacklistEntries: number;
+  readonly temporaryAdBypassEntries: number;
+  readonly wedMemberChats: number;
+  readonly wedMemberEntries: number;
+  readonly totpEnabled: boolean;
 }
 
 /** 冷启动子进程一轮的完整回传。 */

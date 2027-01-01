@@ -76,12 +76,15 @@ export interface SweepExpiredAdSampleArchivesParams {
 }
 
 /**
- * 构造样本在顶层 JSON 对象中的键：`<chatId>:<首条消息 messageId>`。
+ * 构造样本在顶层 JSON 对象中的键：有消息 ID 时取 `<chatId>:<首条消息 messageId>`；
+ * 无消息 ID 的纯入群名称样本取 `<chatId>:join:<senderId>:<detectedAt>`，避免同群多次入群样本互相覆盖。
  * @param msg 广告样本落盘消息。
  * @returns 顶层 JSON 对象中的唯一样本键。
  */
 function sampleKey(msg: AdSampleDiskMessage): string {
-  return `${msg.chatId}:${msg.messages[0]?.messageId ?? 0}`;
+  const firstMessageId: number | undefined = msg.messages[0]?.messageId;
+  if (firstMessageId !== undefined) return `${msg.chatId}:${firstMessageId}`;
+  return `${msg.chatId}:join:${msg.senderId}:${msg.detectedAt}`;
 }
 
 /** 清理样本目录中的孤儿临时文件，每个 Worker 生命周期最多执行一次。 */

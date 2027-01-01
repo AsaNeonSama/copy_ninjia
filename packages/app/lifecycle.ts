@@ -1,6 +1,4 @@
 import {
-  EMERGENCY_FLUSH_TIMEOUTS,
-  EMERGENCY_REUSED_DISPOSE_DEADLINE_MS,
   FINAL_OFFSET_CONFIRM_TIMEOUT_MS,
   NORMAL_FLUSH_TIMEOUTS,
   SHUTDOWN_TOTAL_BUDGET_MS,
@@ -34,9 +32,8 @@ import {
   quiesceLifecycleMaintenance,
   waitForLifecycleBackgroundMaintenance,
 } from "./lifecycle/maintenance";
-
-/** 触发应用优雅关停的进程信号名称。 */
-type ShutdownSignal = "SIGINT" | "SIGTERM";
+import { createLifecycleSignalController } from "./lifecycle/signals";
+import type { LifecycleSignalController, ShutdownSignal } from "./lifecycle/signals";
 
 /**
  * 持有应用从取得单实例锁到释放锁的完整生命周期。所有会联网、创建 Worker、
@@ -45,7 +42,17 @@ type ShutdownSignal = "SIGINT" | "SIGTERM";
  * @see ../../docs/cn/04-invariants.md
  */
 export class ApplicationLifecycle {
-  constructor(private readonly dependencies: ApplicationLifecycleDependencies = lifecycleDependencies) {}
+  private readonly signalController: LifecycleSignalController;
+
+  constructor(private readonly dependencies: ApplicationLifecycleDependencies = lifecycleDependencies) {
+    this.signalController = createLifecycleSignalController({
+      logger: this.dependencies.logger,
+      onGracefulSignal: (signal: ShutdownSignal): void => {
+        this.stopOnSignal(signal);
+      },
+      onEmergencyDispose: (timeouts: FlushTimeouts): Promise<void> => this.dispose(timeouts),
+    });
+  }
 
   private lockAcquired: boolean = false;
   // 各 owner 的初始化标志交给停机序列就地读写（见 lifecycle/shutdown.ts）：
@@ -57,14 +64,14 @@ export class ApplicationLifecycle {
     translateInitialized: false,
   };
   private stopRequested: boolean = false;
+  /** 启动期在创建 runner 前因收到停机请求而主动中止，供 `wait()` 区分「已中止启动」与「未调用 init()」。 */
+  private startupAborted: boolean = false;
   private runner: AcknowledgedUpdateRunner | null = null;
   private runnerTaskSettled: boolean = false;
   private handlers: HandlerRegistration | null = null;
   private chatTitleRefreshTask: Promise<void> | null = null;
   private chatTitleRefreshSettled: boolean = true;
   private disposePromise: Promise<void> | null = null;
-  private processHandlersInstalled: boolean = false;
-  private fatalExitStarted: boolean = false;
   private runnerCancellationUnsettled: boolean = false;
   /**
    * 最终 Telegram offset gate 的进程级闩锁。没有待确认 update 时保持 true；
@@ -109,19 +116,6 @@ export class ApplicationLifecycle {
     this.stopForShutdown("Error stopping runner:");
   }
 
-  private readonly stopOnSigint = (): void => { this.stopOnSignal("SIGINT"); };
-  private readonly stopOnSigterm = (): void => { this.stopOnSignal("SIGTERM"); };
-
-  private readonly handleUncaughtException = (error: unknown): void => {
-    this.dependencies.logger.error("Uncaught exception, attempting a best-effort flush before exit:", error);
-    this.exitAfterEmergencyDispose();
-  };
-
-  private readonly handleUnhandledRejection = (reason: unknown): void => {
-    this.dependencies.logger.error("Unhandled rejection, attempting a best-effort flush before exit:", reason);
-    this.exitAfterEmergencyDispose();
-  };
-
   private readonly handleDiskIOFatal = (error: Error): void => {
     this.dependencies.logger.error("Persistence became unavailable at runtime; stopping for a supervised restart:", error);
     process.exitCode = 1;
@@ -137,12 +131,27 @@ export class ApplicationLifecycle {
     this.stopForShutdown("Error stopping runner after business Worker failure:");
   };
 
+  /**
+   * 启动阶段检查点：已收到停机请求时置位 `startupAborted` 并阻止继续启动后续组件。
+   * @returns 已请求停机并中止启动时返回 `true`，可继续启动时返回 `false`。
+   */
+  private abortStartupIfRequested(): boolean {
+    if (!this.stopRequested) return false;
+    this.startupAborted = true;
+    return true;
+  }
+
   /** 初始化各组件并开始长轮询；重复调用会被拒绝。 */
   async init(): Promise<void> {
-    if (this.runner !== null || this.lockAcquired) throw new Error("Application lifecycle is already initialized");
+    if (this.runner !== null || this.lockAcquired || this.startupAborted) {
+      throw new Error("Application lifecycle is already initialized");
+    }
+    if (this.abortStartupIfRequested()) return;
 
     await this.dependencies.acquireSingleInstanceLock(this.dependencies.BOT_TOKEN);
     this.lockAcquired = true;
+    if (this.abortStartupIfRequested()) return;
+
     this.dependencies.setBusinessWorkerFatalHandler(this.handleBusinessWorkerFatal);
     this.dependencies.setStatePersistenceFatalHandler(this.handleDiskIOFatal);
     this.dependencies.initAvatarUpdates();
@@ -155,14 +164,22 @@ export class ApplicationLifecycle {
 
     // 配置文件和持久化状态在启动边界按不可信部署输入严格校验（先持锁并清扫配置残留，再校验目录布局）。
     await this.dependencies.cleanupOrphanedTempFiles();
+    if (this.abortStartupIfRequested()) return;
     await this.dependencies.assertDeploymentConfigLayout();
+    if (this.abortStartupIfRequested()) return;
     await this.dependencies.loadState();
+    if (this.abortStartupIfRequested()) return;
     await this.dependencies.validateExistingDeploymentInputs();
+    if (this.abortStartupIfRequested()) return;
     await this.dependencies.prepareRandomImageDirectory();
+    if (this.abortStartupIfRequested()) return;
+
     this.dependencies.initDiskIO({ onFatal: this.handleDiskIOFatal });
     this.flags.diskIOInitialized = true;
+    if (this.abortStartupIfRequested()) return;
 
     const loaded: LoadedData = await this.dependencies.loadPersistedData();
+    if (this.abortStartupIfRequested()) return;
     this.dependencies.hydrateChatStateCache(loaded.chatStates);
     this.dependencies.hydrateChatQaCache(loaded.chatQa);
     this.dependencies.hydrateAdPackBlacklistCounts(loaded.adPackBlacklistCounts);
@@ -177,6 +194,7 @@ export class ApplicationLifecycle {
     await this.dependencies.assertSuperAdminNotBlocked(
       this.dependencies.SUPER_ADMIN_USER_ID
     );
+    if (this.abortStartupIfRequested()) return;
     // 超管与各群 /delete_message 目标互斥，读的是上面刚载入的群状态热读副本。
     this.dependencies.assertSuperAdminNotDeleteMessageTarget(
       this.dependencies.SUPER_ADMIN_USER_ID
@@ -189,7 +207,9 @@ export class ApplicationLifecycle {
 
     this.handlers = this.dependencies.registerHandlers(this.dependencies.bot);
     await this.dependencies.registerCommandMenu(this.dependencies.bot);
+    if (this.abortStartupIfRequested()) return;
     await this.dependencies.bot.init();
+    if (this.abortStartupIfRequested()) return;
 
     this.dependencies.initAiChat(this.dependencies.bot.botInfo);
     this.flags.aiChatInitialized = true;
@@ -198,6 +218,7 @@ export class ApplicationLifecycle {
     this.dependencies.hydrateBlocklist(loaded.pendingBlockedRemovals);
     this.dependencies.initAntiRaid();
     this.flags.antiRaidInitialized = true;
+    if (this.abortStartupIfRequested()) return;
     // 定时任务调度器须先于热重载启动，后续热重载对账直接作用于该调度器。
     this.dependencies.startCronScheduler();
     // 两条业务 Worker 已持有初始配置快照，此后可接纳 config/dynamic/ 热重载分发。
@@ -206,6 +227,7 @@ export class ApplicationLifecycle {
     this.dependencies.initBlocklistSweepScheduler();
     // 开始拉取新 update 前，对已初始化且确证具备管理员权限的群执行首轮黑名单补扫。
     await this.dependencies.sweepManagedBlocklistChats();
+    if (this.abortStartupIfRequested()) return;
 
     this.dependencies.logger.info("Bot started.", {
       ...(this.dependencies.bot.botInfo.username
@@ -219,8 +241,11 @@ export class ApplicationLifecycle {
       this.dependencies.bot,
       TELEGRAM_ALLOWED_UPDATES
     );
-    // 启动期间已收到退出信号时立即停止轮询器。
-    if (this.stopRequested) this.stopForShutdown("Error stopping runner:");
+    // 若在创建 runner 的同步边界内收到退出信号，立即停止轮询器并跳过后续后台维护启动。
+    if (this.stopRequested) {
+      this.stopForShutdown("Error stopping runner:");
+      return;
+    }
     this.dependencies.enableWedMemberReview();
     this.chatTitleRefreshSettled = false;
     this.chatTitleRefreshTask = this.dependencies.refreshAllChatTitles()
@@ -230,10 +255,13 @@ export class ApplicationLifecycle {
       .finally((): void => { this.chatTitleRefreshSettled = true; });
   }
 
-  /** 等待轮询停止、关闭 Mini App 服务、排空在途 update 与后台维护，并确认最终 update offset；各步受停机总截止约束。 */
+  /** 等待轮询停止、关闭 Mini App 服务、排空在途 update 与后台维护，并确认最终 update offset；启动期已中止时直接返回，各步受停机总截止约束。 */
   async wait(): Promise<void> {
     const runner: AcknowledgedUpdateRunner | null = this.runner;
-    if (runner === null) throw new Error("Application lifecycle has not been initialized");
+    if (runner === null) {
+      if (this.startupAborted) return;
+      throw new Error("Application lifecycle has not been initialized");
+    }
 
     try {
       await runner.task();
@@ -395,7 +423,7 @@ export class ApplicationLifecycle {
    */
   async run(mode: ApplicationRunMode): Promise<void> {
     const managesProcess: boolean = mode === "main";
-    if (managesProcess) this.installProcessHandlers();
+    if (managesProcess) this.signalController.install();
 
     try {
       await this.init();
@@ -407,60 +435,10 @@ export class ApplicationLifecycle {
     } finally {
       await this.dispose();
       if (managesProcess) {
-        this.removeProcessHandlers();
+        this.signalController.remove();
         if (this.runnerCancellationUnsettled) process.exit(1);
       }
     }
-  }
-
-  /** 注册进程信号与未捕获异常/拒绝监听器（幂等）。 */
-  private installProcessHandlers(): void {
-    if (this.processHandlersInstalled) return;
-    // 信号 handler 在第一个 await 之前安装；信号在 runner 创建前到达时，
-    // stopRequested 使 runner 一创建就停止。监听保持到 dispose 摘除，重复信号
-    // 落到幂等的 stopOnSignal。
-    process.on("SIGINT", this.stopOnSigint);
-    process.on("SIGTERM", this.stopOnSigterm);
-    process.on("uncaughtException", this.handleUncaughtException);
-    process.on("unhandledRejection", this.handleUnhandledRejection);
-    this.processHandlersInstalled = true;
-  }
-
-  /** 移除已注册的进程信号与未捕获异常/拒绝监听器（幂等）。 */
-  private removeProcessHandlers(): void {
-    if (!this.processHandlersInstalled) return;
-    process.removeListener("SIGINT", this.stopOnSigint);
-    process.removeListener("SIGTERM", this.stopOnSigterm);
-    process.removeListener("uncaughtException", this.handleUncaughtException);
-    process.removeListener("unhandledRejection", this.handleUnhandledRejection);
-    this.processHandlersInstalled = false;
-  }
-
-  /** 在未捕获异常或未处理拒绝发生时触发紧急落盘，并在完成或硬截止超时后以退出码 1 退出进程。 */
-  private exitAfterEmergencyDispose(): void {
-    if (this.fatalExitStarted) return;
-    this.fatalExitStarted = true;
-    let exitRequested: boolean = false;
-    const exitWithFailure = (): void => {
-      if (exitRequested) return;
-      exitRequested = true;
-      process.exit(1);
-    };
-
-    // 无论独立发起应急停机还是复用已在途普通关停，均安装保持 ref 的绝对硬截止，
-    // 确保 stopMiniAppServer / runner.stop / Worker 终止 / 释锁任一步卡死时仍强制退出。
-    const hardDeadlineTimer: ReturnType<typeof setTimeout> = setTimeout((): void => {
-      this.dependencies.logger.error(
-        "Emergency shutdown exceeded hard deadline; forcing exit.",
-        { deadlineMs: EMERGENCY_REUSED_DISPOSE_DEADLINE_MS }
-      );
-      exitWithFailure();
-    }, EMERGENCY_REUSED_DISPOSE_DEADLINE_MS);
-
-    void this.dispose(EMERGENCY_FLUSH_TIMEOUTS).finally((): void => {
-      clearTimeout(hardDeadlineTimer);
-      exitWithFailure();
-    });
   }
 
   /**

@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { AD_PACK_BLACKLIST_READ_CHUNK_MAX_ENTRIES } from "../../consts/identityStorage";
 import { adPackBlacklists } from "../schema/adPackBlacklist";
 import type {
@@ -72,28 +72,24 @@ export function readStoredAdPackBlacklistMatches(
 }
 
 /**
- * 按 `(kind, pack)` 主键升序游标读取一页广告黑名单包名。
+ * 通过连接级预编译语句按 `(kind, pack)` 主键升序游标读取一页广告黑名单包名（首页与游标续页分用两条预编译语句以保证主键索引查找）。
  *
- * @param database 共享存储数据库连接。
+ * @param reader 共享存储数据库的预编译读取句柄。
  * @param kind 目标黑名单种类（`"sticker"` 或 `"emoji"`）。
  * @param cursor 游标起点（不含）与单页行数上限。
  * @returns 按 ASCII 字典序升序排列的包名列表。
  */
 export function readStoredAdPackBlacklistPage(
-  database: StorageDatabase,
+  reader: StorageDatabaseReader,
   kind: AdPackBlacklistKind,
   { afterPack, limit }: StoredAdPackBlacklistPageCursor
 ): readonly string[] {
-  const rows: readonly Pick<StoredAdPackBlacklistRow, "pack">[] = database
-    .select({ pack: adPackBlacklists.pack })
-    .from(adPackBlacklists)
-    .where(
-      afterPack === null
-        ? eq(adPackBlacklists.kind, kind)
-        : and(eq(adPackBlacklists.kind, kind), gt(adPackBlacklists.pack, afterPack))
-    )
-    .orderBy(asc(adPackBlacklists.pack))
-    .limit(limit)
-    .all();
-  return rows.map((row: Pick<StoredAdPackBlacklistRow, "pack">): string => row.pack);
+  const rows: readonly Pick<StoredAdPackBlacklistRow, "pack">[] = afterPack === null
+    ? reader.adPackBlacklistPageFirst.all({ kind, limit })
+    : reader.adPackBlacklistPageAfter.all({ kind, afterPack, limit });
+  const packs: string[] = new Array<string>(rows.length);
+  for (let index: number = 0; index < rows.length; index += 1) {
+    packs[index] = rows[index]!.pack;
+  }
+  return packs;
 }

@@ -14,7 +14,7 @@ import {
   commitReferencedAdWarning,
   referencedAdWarningWindow,
   sendingReferencedAdWarningState,
-} from "../../../states/adDetect";
+} from "../../../states/adReferenceWarning";
 import type {
   ReferencedAdWarningState,
   ReferencedAdWarningWindow,

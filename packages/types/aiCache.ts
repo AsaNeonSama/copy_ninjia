@@ -41,7 +41,7 @@ export interface AiTokenUsage extends AiUsageBase {
  * 供应商不给 token 数、只给本次请求费用时的计量（xAI 生图的 usage.cost_in_usd_ticks）。
  * 单位沿用 xAI 的 ticks。
  */
-export interface AiCostUsage extends AiUsageBase {
+interface AiCostUsage extends AiUsageBase {
   readonly kind: "cost";
   readonly costInUsdTicks: number;
 }
@@ -50,7 +50,7 @@ export interface AiCostUsage extends AiUsageBase {
  * 一次请求里供应商实际执行的联网检索次数（web_search 执行器，或 text 回复挂的内建检索）。
  * 只在同一次请求没有有效 token 用量时单独记录，不算一次请求；次数为 0 时不记。
  */
-export interface AiSearchUsage extends AiUsageBase {
+interface AiSearchUsage extends AiUsageBase {
   readonly kind: "search";
   readonly searchCalls: number;
 }
@@ -92,13 +92,13 @@ export interface AiCacheSummary extends AiCacheTotals {
 }
 
 /** 文件里一条按 token 计量的用量；时间在键上。 */
-export type AiCacheTokenRow = Omit<AiTokenUsage, "kind" | "timestamp">;
+type AiCacheTokenRow = Omit<AiTokenUsage, "kind" | "timestamp">;
 
 /** 文件里一条按费用计量的用量（供应商只给出费用时）；时间在键上。 */
-export type AiCacheCostRow = Omit<AiCostUsage, "kind" | "timestamp">;
+type AiCacheCostRow = Omit<AiCostUsage, "kind" | "timestamp">;
 
 /** 文件里一条无有效 token 的联网检索次数记录；时间在键上。 */
-export type AiCacheSearchRow = Omit<AiSearchUsage, "kind" | "timestamp">;
+type AiCacheSearchRow = Omit<AiSearchUsage, "kind" | "timestamp">;
 
 /** 文件里的一条用量：token（可带检索次数）、费用或独立检索次数，以字段集合区分。 */
 export type AiCacheRow = AiCacheTokenRow | AiCacheCostRow | AiCacheSearchRow;

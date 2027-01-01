@@ -1,12 +1,14 @@
 import { botInfoState } from "../../cache/workers/aiChat/identity";
+import { defaultMoodConfigCache } from "../../cache/perThread/config";
 import { aiChatWorkerQuiescing } from "../../cache/workers/aiChat/worker";
 import {
   activeReplyCounts,
-  cachedReplyGeneration,
   longTriggerTimes,
   pendingOverflowNotices,
   pendingReplyTriggers,
 } from "../../cache/workers/aiChat/replies";
+import { agentDeploymentConfigSnapshot } from "../../config/agent";
+import { stickerPacksForRecovery } from "../../config/stickers";
 import { RATE_LIMIT_LONG_WINDOW_MS } from "../../consts/aiChat/rateLimit";
 import { logger } from "../../infra/logger";
 import type { TimestampDeque } from "../../libs/timestampDeque";
@@ -30,6 +32,17 @@ import { replyReferenceForBufferedMessage } from "./bufferedMessageIndex";
  */
 
 /**
+ * 判断 AI Worker 当前是否同时具备对话、心情与贴纸三项前提配置；任一缺失时停止启动新的回复轮。
+ *
+ * @returns 三项前提配置均已接管时返回 true，否则返回 false
+ */
+function isAiChatWorkerReady(): boolean {
+  return agentDeploymentConfigSnapshot() !== null &&
+    defaultMoodConfigCache.current !== null &&
+    stickerPacksForRecovery() !== null;
+}
+
+/**
  * 启动一条排队触发，成功启动返回 true，被容量或限频拒绝时返回 false。
  *
  * @param chatId 群聊 ID
@@ -37,7 +50,7 @@ import { replyReferenceForBufferedMessage } from "./bufferedMessageIndex";
  * @returns 成功启动回复轮次时返回 true，否则返回 false
  */
 function startQueuedRound(chatId: number, trigger: QueuedReplyTrigger): boolean {
-  if (aiChatWorkerQuiescing.current) return false;
+  if (aiChatWorkerQuiescing.current || !isAiChatWorkerReady()) return false;
   return startReplyRound(
     {
       chatId,
@@ -140,6 +153,8 @@ export interface GenerateAndSendReplyParams {
   mediaComment?: MediaCommentContext;
   /** 媒体异步解析句柄。 */
   mediaPreparation?: Promise<MediaCommentContext | null>;
+  /** 媒体预处理预先分配的回复代际；普通文字与贴纸目录快路径留空，交由 `startReplyRound` 延迟分配。 */
+  generation?: number;
 }
 
 /**
@@ -160,9 +175,9 @@ export function generateAndSendReply({
   messageThreadId,
   mediaComment,
   mediaPreparation,
+  generation,
 }: GenerateAndSendReplyParams): void {
-  if (aiChatWorkerQuiescing.current) return;
-  const generation: number = cachedReplyGeneration(chatId);
+  if (aiChatWorkerQuiescing.current || !isAiChatWorkerReady()) return;
   if (!botInfoState.current) {
     logger.error("aiChatWorker received trigger before init message; dropping.");
     return;

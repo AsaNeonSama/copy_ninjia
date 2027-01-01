@@ -13,10 +13,10 @@ import {
 } from "./aiChat/ai/stickers/catalog";
 import { installAiCacheUsageSink } from "../infra/aiCacheUsage";
 import type { AiCacheUsage } from "../types/aiCache";
-import { adoptStickerConfig, getStickerConfig } from "../config/stickers";
+import { adoptStickerConfig, stickerPacksForRecovery } from "../config/stickers";
 import { adoptMoodConfig } from "../config/mood";
 import { adoptPersona } from "../config/persona";
-import { adoptAgentDeploymentConfig } from "../config/agent";
+import { adoptAgentDeploymentConfig, agentDeploymentConfigSnapshot } from "../config/agent";
 import { reportUnimplementedAgentCapabilities } from "./aiChat/provider";
 import { startWeatherRefreshLoop, stopWeatherRefreshLoop } from "./aiChat/ai/weather";
 import { AI_SNAPSHOT_INTERVAL_MS } from "../consts/aiChat/memory";
@@ -28,7 +28,7 @@ import { TOKYO_TIME_ZONE } from "../consts/time";
 import { sweepImageGenerationCache } from "../cache/workers/aiChat/imageGeneration";
 import { clearChatMemoryCache } from "../cache/workers/aiChat/memory";
 import { replyAbortControllers, sweepAiChatReplyCache } from "../cache/workers/aiChat/replies";
-import { voiceToolPromptCache } from "../cache/perThread/config";
+import { defaultMoodConfigCache, voiceToolPromptCache } from "../cache/perThread/config";
 import {
   aiChatMaintenanceTimer,
   aiChatWorkerAbortController,
@@ -53,7 +53,11 @@ import {
   drainPendingReplyQueues,
   generateAndSendReply,
 } from "./aiChat/replyPipeline";
-import { invalidateChatReplies, quiesceAiChatReplies } from "./aiChat/replyGeneration";
+import {
+  invalidateChatReplies,
+  pruneIdleReplyGenerations,
+  quiesceAiChatReplies,
+} from "./aiChat/replyGeneration";
 import { currentMood, switchMood } from "./aiChat/ai/mood";
 import type {
   AiCacheUsageEvent,
@@ -156,11 +160,13 @@ export function handleAiChatWorkerMessage(msg: AiChatWorkerMessage): void {
       adoptStickerConfig(msg.stickers);
       adoptPersona(msg.persona);
       voiceToolPromptCache.current = msg.voiceToolPrompt;
-      reportUnimplementedAgentCapabilities();
+      if (msg.agent !== null) reportUnimplementedAgentCapabilities();
       botInfoState.current = msg.botInfo;
       superAdminUserIdState.current = msg.superAdminUserId;
       atmosphereState.current = msg.atmosphere;
-      ensureStickerCatalogs(getStickerConfig().packs);
+      if (msg.agent !== null && msg.mood !== null && msg.stickers !== null) {
+        ensureStickerCatalogs(msg.stickers.packs);
+      }
       break;
     case "configReload":
       applyAiChatConfigReload(msg);
@@ -202,7 +208,7 @@ export function handleAiChatWorkerMessage(msg: AiChatWorkerMessage): void {
       handleInvalidateChat(msg);
       break;
     case "queryMood":
-      if (Date.now() >= msg.deadlineAt) break;
+      if (Date.now() >= msg.deadlineAt || defaultMoodConfigCache.current === null) break;
       self.postMessage({
         type: "moodQueried",
         requestId: msg.requestId,
@@ -210,7 +216,7 @@ export function handleAiChatWorkerMessage(msg: AiChatWorkerMessage): void {
       } satisfies AiMoodQueriedEvent);
       break;
     case "switchMood":
-      if (Date.now() >= msg.deadlineAt) break;
+      if (Date.now() >= msg.deadlineAt || defaultMoodConfigCache.current === null) break;
       self.postMessage({
         type: "moodSwitched",
         requestId: msg.requestId,
@@ -244,9 +250,17 @@ export function runAiChatWorkerMaintenance(now: number = Date.now()): void {
   if (aiChatWorkerQuiescing.current) return;
   sweepAiChatReplyCache(now);
   drainPendingReplyQueues(now);
+  pruneIdleReplyGenerations();
   sweepImageGenerationCache(now);
-  pruneStickerCatalogs(getStickerConfig().packs);
-  retryIncompleteStickerCatalogs(getStickerConfig().packs, now);
+  const activeStickerPacks: readonly string[] | null = stickerPacksForRecovery();
+  pruneStickerCatalogs(activeStickerPacks ?? []);
+  if (
+    activeStickerPacks !== null &&
+    agentDeploymentConfigSnapshot() !== null &&
+    defaultMoodConfigCache.current !== null
+  ) {
+    retryIncompleteStickerCatalogs(activeStickerPacks, now);
+  }
   flushDirtyMemories();
   flushDirtyStickerCatalogs((event: AiStickerCatalogEvent): void => self.postMessage(event));
 }

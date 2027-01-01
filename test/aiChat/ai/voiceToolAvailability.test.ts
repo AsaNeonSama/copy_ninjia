@@ -66,7 +66,7 @@ describe("语音工具的挂载", () => {
       const toolset: ReplyToolset = await createReplyToolset(buildContext());
 
       expect(toolNames(toolset)).not.toContain(SEND_VOICE_TOOL);
-      const result = JSON.parse(toolset.execute(SEND_VOICE_TOOL, JSON.stringify({ text: "バカ" })));
+      const result = JSON.parse(toolset.executeOutcome(SEND_VOICE_TOOL, JSON.stringify({ text: "バカ" })).serialized);
       expect(result.error).toBe(`Unknown tool: ${SEND_VOICE_TOOL}`);
       expect(toolset.actionsUsed()).toBe(0);
     }
@@ -76,7 +76,7 @@ describe("语音工具的挂载", () => {
     synthesizeSpeech.mockImplementationOnce(async (): Promise<SpeechSynthesisAttempt> =>
       ({ ok: true, speech: { bytes: sineWav(24_000, 0.5), mimeType: "audio/wav" } }));
     const toolset: ReplyToolset = await createReplyToolset(buildContext());
-    const result = JSON.parse(toolset.execute(SEND_VOICE_TOOL, JSON.stringify({ text: "バカ" })));
+    const result = JSON.parse(toolset.executeOutcome(SEND_VOICE_TOOL, JSON.stringify({ text: "バカ" })).serialized);
 
     expect(result).toMatchObject({ success: true, queued: true, actions_used: 1 });
     expect(toolset.actionsUsed()).toBe(1);
@@ -86,7 +86,7 @@ describe("语音工具的挂载", () => {
 
   test("合成失败时回执照常接纳并占共享动作预算，链上不发送、不计完成动作", async () => {
     const toolset: ReplyToolset = await createReplyToolset(buildContext());
-    const result = JSON.parse(toolset.execute(SEND_VOICE_TOOL, JSON.stringify({ text: "バカ" })));
+    const result = JSON.parse(toolset.executeOutcome(SEND_VOICE_TOOL, JSON.stringify({ text: "バカ" })).serialized);
 
     expect(result).toMatchObject({ success: true, queued: true, actions_used: 1 });
     expect(toolset.actionsUsed()).toBe(1);

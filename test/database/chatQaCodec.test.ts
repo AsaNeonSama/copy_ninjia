@@ -11,6 +11,7 @@ import {
   encodeChatQaData,
 } from "../../packages/database/codec/chatQa";
 import { decodeStoredChatQa } from "../../packages/database/validation/storageRows";
+import { InputValidationError } from "../../packages/libs/inputValidation";
 import type { StoredChatQaRow } from "../../packages/types/storageDatabase";
 
 const SOURCE: string = "db:chat_qa[-1001]";
@@ -19,30 +20,70 @@ function row(chatId: number, q: string, a: string): StoredChatQaRow {
   return { chatId, q, data: JSON.stringify({ a }) };
 }
 
+function expectValidationError(fn: () => unknown, expectedMessage: string): void {
+  let thrown: unknown;
+  try {
+    fn();
+  } catch (error: unknown) {
+    thrown = error;
+  }
+  expect(thrown).toBeInstanceOf(InputValidationError);
+  expect((thrown as InputValidationError).message).toBe(expectedMessage);
+}
+
 describe("chat_qa codec", () => {
   test("问题必须非空、无首尾空白且不超长", () => {
-    expect(() => assertChatQaQuestion("怎么入群？", SOURCE)).not.toThrow();
-    expect(() => assertChatQaQuestion("", SOURCE)).toThrow();
+    expect(assertChatQaQuestion("怎么入群？", SOURCE)).toBeUndefined();
+    expectValidationError(
+      () => assertChatQaQuestion("", SOURCE),
+      `${SOURCE}: $.q must be a non-empty question without leading or trailing whitespace.`
+    );
     // 带首尾空白的键被拒绝：用户打不出这种串。
-    expect(() => assertChatQaQuestion(" 怎么入群？", SOURCE)).toThrow();
-    expect(() => assertChatQaQuestion("怎么入群？ ", SOURCE)).toThrow();
-    expect(() => assertChatQaQuestion("a".repeat(CHAT_QA_QUESTION_MAX_CHARS + 1), SOURCE))
-      .toThrow();
+    expectValidationError(
+      () => assertChatQaQuestion(" 怎么入群？", SOURCE),
+      `${SOURCE}: $.q must be a non-empty question without leading or trailing whitespace.`
+    );
+    expectValidationError(
+      () => assertChatQaQuestion("怎么入群？ ", SOURCE),
+      `${SOURCE}: $.q must be a non-empty question without leading or trailing whitespace.`
+    );
+    expectValidationError(
+      () => assertChatQaQuestion("a".repeat(CHAT_QA_QUESTION_MAX_CHARS + 1), SOURCE),
+      `${SOURCE}: $.q must be a question of at most ${CHAT_QA_QUESTION_MAX_CHARS} characters.`
+    );
   });
 
   test("编码与解码共用同一组上限：写得进去的一定读得回来", () => {
     const encoded: string = encodeChatQaData("点置顶那条链接", SOURCE);
 
     expect(decodeChatQaData(encoded, SOURCE)).toEqual({ a: "点置顶那条链接" });
-    expect(() => encodeChatQaData("", SOURCE)).toThrow();
-    expect(() => encodeChatQaData("a".repeat(CHAT_QA_ANSWER_MAX_CHARS + 1), SOURCE)).toThrow();
+    expectValidationError(
+      () => encodeChatQaData("", SOURCE),
+      `${SOURCE}: $.a must be a non-empty string.`
+    );
+    expectValidationError(
+      () => encodeChatQaData("a".repeat(CHAT_QA_ANSWER_MAX_CHARS + 1), SOURCE),
+      `${SOURCE}: $.a must be an answer of at most ${CHAT_QA_ANSWER_MAX_CHARS} characters.`
+    );
   });
 
   test("未知字段、缺字段与类型不符一律拒绝", () => {
-    expect(() => decodeChatQaData(JSON.stringify({ a: "x", extra: 1 }), SOURCE)).toThrow();
-    expect(() => decodeChatQaData(JSON.stringify({}), SOURCE)).toThrow();
-    expect(() => decodeChatQaData(JSON.stringify({ a: 1 }), SOURCE)).toThrow();
-    expect(() => decodeChatQaData("not json", SOURCE)).toThrow();
+    expectValidationError(
+      () => decodeChatQaData(JSON.stringify({ a: "x", extra: 1 }), SOURCE),
+      `${SOURCE}: $ must be an object with exactly the answer field.`
+    );
+    expectValidationError(
+      () => decodeChatQaData(JSON.stringify({}), SOURCE),
+      `${SOURCE}: $ must be an object with exactly the answer field.`
+    );
+    expectValidationError(
+      () => decodeChatQaData(JSON.stringify({ a: 1 }), SOURCE),
+      `${SOURCE}: $.a must be a non-empty string.`
+    );
+    expectValidationError(
+      () => decodeChatQaData("not json", SOURCE),
+      `${SOURCE}: $ must be valid JSON.`
+    );
   });
 
   test("整表解码按群归并", () => {
@@ -67,8 +108,14 @@ describe("chat_qa codec", () => {
   });
 
   test("非法群 id 与非法问题在整表解码时就被拦下", () => {
-    expect(() => decodeStoredChatQa([row(0, "a", "1")], SOURCE)).toThrow();
-    expect(() => decodeStoredChatQa([row(-1001, " a", "1")], SOURCE)).toThrow();
+    expectValidationError(
+      () => decodeStoredChatQa([row(0, "a", "1")], SOURCE),
+      `${SOURCE}:chat_qa[0:a].data: $.chatId must be a negative safe integer Telegram group or channel ID.`
+    );
+    expectValidationError(
+      () => decodeStoredChatQa([row(-1001, " a", "1")], SOURCE),
+      `${SOURCE}:chat_qa[-1001: a].data: $.q must be a non-empty question without leading or trailing whitespace.`
+    );
   });
 
   test("总受管群数超过 STATE_MANAGED_CHAT_LIMIT 时在整表解码拒绝，允许恰好达到上限且不强拒无 chat_states 的孤儿群", () => {

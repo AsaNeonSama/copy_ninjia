@@ -46,7 +46,6 @@ import type {
 import type { StorageDatabaseReader } from "../../../types/storageDatabase";
 import {
   assertPositiveRevision,
-  requireStorageDatabase,
   requireStorageDatabaseReader,
   storageSource,
 } from "./context";
@@ -190,7 +189,7 @@ function effectiveAdPackBlacklistPage(
     pageKindLabel: "blacklist",
     pendingWrites,
     readStoredPage: (limit: number): readonly string[] => readStoredAdPackBlacklistPage(
-      requireStorageDatabase(),
+      requireStorageDatabaseReader(),
       kind,
       { afterPack, limit }
     ),

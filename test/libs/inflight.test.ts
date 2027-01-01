@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { assertTimeoutMs, drainTrackedTasks, settleWithinBudget, trackInflight } from "../../packages/libs/inflight";
+import {
+  assertTimeoutMs,
+  drainInFlightSet,
+  drainInFlightSetWithinBudget,
+  drainTrackedTasks,
+  settleWithinBudget,
+  trackInflight,
+} from "../../packages/libs/inflight";
 
 describe("inflight tracker", () => {
   test("按本体登记的旧请求不会被较新请求掩盖，等待登记集合时仍会等它", async () => {
@@ -114,5 +121,67 @@ describe("排空预算与在途任务排空", () => {
     expect(await drainTrackedTasks(new Set([pending.promise]), expired, 1)).toBe("timedOut");
     expect(expired.signal.aborted).toBeTrue();
     pending.resolve();
+  });
+
+  test("drainInFlightSet 循环等待 Set 与 Map 中包含后续派生任务在内的全部在途任务结算", async () => {
+    const tasks = new Set<Promise<unknown>>();
+    const first: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const spawned: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const firstTask: Promise<void> = first.promise.then((): void => {
+      void trackInflight(tasks, spawned.promise);
+    });
+    void trackInflight(tasks, firstTask);
+
+    let drained: boolean = false;
+    const draining: Promise<void> = drainInFlightSet(tasks).then((): void => {
+      drained = true;
+    });
+    first.resolve();
+    await firstTask;
+    await Promise.resolve();
+    expect(drained).toBeFalse();
+    expect(tasks.size).toBe(1);
+
+    spawned.resolve();
+    await draining;
+    expect(drained).toBeTrue();
+    expect(tasks.size).toBe(0);
+
+    // Map 容器同样支持按 values() 排空。
+    const mapTasks = new Map<string, Promise<void>>();
+    const mapDeferred: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const trackedMapPromise: Promise<void> = mapDeferred.promise.finally((): void => {
+      mapTasks.delete("k1");
+    });
+    mapTasks.set("k1", trackedMapPromise);
+    const mapDraining: Promise<void> = drainInFlightSet(mapTasks);
+    mapDeferred.resolve();
+    await mapDraining;
+    expect(mapTasks.size).toBe(0);
+  });
+
+  test("drainInFlightSetWithinBudget 在预算内排空派生任务，零预算或超时返回 timedOut", async () => {
+    const empty = new Set<Promise<unknown>>();
+    expect(await drainInFlightSetWithinBudget(empty, 0)).toBe("flushed");
+
+    const tasks = new Set<Promise<unknown>>();
+    const first: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const second: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    void trackInflight(tasks, first.promise.then((): void => {
+      void trackInflight(tasks, second.promise);
+    }));
+    const waiting: Promise<"flushed" | "timedOut"> = drainInFlightSetWithinBudget(tasks, 1_000);
+    first.resolve();
+    await Promise.resolve();
+    second.resolve();
+    expect(await waiting).toBe("flushed");
+    expect(tasks.size).toBe(0);
+
+    const stuck: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    void trackInflight(tasks, stuck.promise);
+    expect(await drainInFlightSetWithinBudget(tasks, 0)).toBe("timedOut");
+    expect(await drainInFlightSetWithinBudget(tasks, 5)).toBe("timedOut");
+    stuck.resolve();
+    await drainInFlightSet(tasks);
   });
 });

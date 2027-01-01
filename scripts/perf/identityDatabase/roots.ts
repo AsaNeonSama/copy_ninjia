@@ -17,7 +17,11 @@ import { assertStorageDatabaseJsonbStorage } from
 import type { StorageDatabase } from
   "../../../packages/types/storageDatabase";
 import { RUN_ROOT_PREFIX } from "../fullSuite/constants";
-import { PERFORMANCE_MOCK_ROOT, PROJECT_ROOT } from "../fullSuite/mockRoot";
+import {
+  createIsolatedBenchmarkConfigRoot,
+  PERFORMANCE_MOCK_ROOT,
+  PROJECT_ROOT,
+} from "../fullSuite/mockRoot";
 import { perfChildEnvironment } from "../childEnvironment";
 import {
   assertUnlinkedFixtureParent,
@@ -150,15 +154,30 @@ export function assertMainBenchmarkDatabase(temporaryRoot: string): void {
 }
 
 /**
- * 构造指向临时数据根与示例配置根的主线程基准子进程环境变量表。
+ * 在身份基准的临时 mock 根内创建隔离配置副本，替换占位凭据且不直接暴露仓库 `config_example/`。
+ * @param mockRoot 父级临时 mock 根目录路径。
+ * @returns 已通过路径边界校验的隔离配置根目录路径。
+ */
+export function createIdentityBenchmarkConfigRoot(mockRoot: string): Promise<string> {
+  assertMockRoot(mockRoot);
+  const boundary: FixturePathBoundary = boundaryFor(mockRoot);
+  return createIsolatedBenchmarkConfigRoot(mockRoot, (path: string): void => {
+    assertUnlinkedFixturePath(path, boundary);
+  });
+}
+
+/**
+ * 构造指向临时数据根与隔离配置根的主线程基准子进程环境变量表。
  * @param temporaryRoot 主线程写透子进程使用的数据根路径。
+ * @param configRoot `createIdentityBenchmarkConfigRoot` 创建的隔离配置根路径。
  * @returns 子进程环境变量映射。
  */
 export function mainBenchmarkEnvironment(
-  temporaryRoot: string
+  temporaryRoot: string,
+  configRoot: string
 ): Readonly<Record<string, string | undefined>> {
   return perfChildEnvironment({
     [RUNTIME_DATA_ROOT_ENV]: temporaryRoot,
-    [CONFIG_ROOT_ENV]: join(PROJECT_ROOT, "config_example"),
+    [CONFIG_ROOT_ENV]: configRoot,
   });
 }

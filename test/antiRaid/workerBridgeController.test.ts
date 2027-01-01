@@ -22,6 +22,7 @@ const workerPosts: AntiRaidWorkerMessage[] = [];
  */
 const delivery: { accepts: boolean; rejectType: string | null } = { accepts: true, rejectType: null };
 const deletedDeferralChats: number[] = [];
+const deletedDeferralMembers: { chatId: number; userId: number }[] = [];
 const grantedPermits: unknown[] = [];
 const telegramRequests: unknown[] = [];
 const telegramTransfers: unknown[] = [];
@@ -61,6 +62,10 @@ mock.module("../../packages/infra/supervisedDuplexWorker", () => ({
 mock.module("../../packages/infra/logger", () => ({ logger: loggerStub() }));
 mock.module("../../packages/antiRaid/verificationAttempts", () => ({
   advanceDeferredVerificationGeneration: (): void => {},
+  deleteDeferredVerificationForMember: (chatId: number, userId: number): boolean => {
+    deletedDeferralMembers.push({ chatId, userId });
+    return true;
+  },
   deleteDeferredVerificationsForChat: (chatId: number): void => {
     deletedDeferralChats.push(chatId);
   },
@@ -132,6 +137,7 @@ const {
   clearAdDetection,
   clearFloodControl,
   clearIdentityAdDetection,
+  closeVerificationSessionForMember,
   deactivateAntiRaidChat,
   deactivateJoinGuardChat,
   hydratePendingVerifications,
@@ -139,9 +145,10 @@ const {
   postAntiRaid,
   terminateAntiRaid,
 } = await import("../../packages/antiRaid/workerBridge/controller");
-const { adDetectDedupReleaserHolder } = await import(
-  "../../packages/cache/main/antiRaid/adDisposal"
-);
+const {
+  adDetectDedupReleaserHolder,
+  verificationSessionCloserHolder,
+} = await import("../../packages/cache/main/antiRaid/adDisposal");
 const {
   adCandidatePostRejected,
   antiRaidRuntimeState,
@@ -155,9 +162,15 @@ const { VERIFICATION_RECORD_CAPACITY } =
   await import("../../packages/consts/antiRaid/verification");
 const {
   clearActiveVerificationSnapshots,
+  pendingVerificationClosures,
   persistedVerificationRevisions,
   setActiveVerificationSnapshot,
 } = await import("../../packages/cache/main/antiRaid/verificationMirror");
+const {
+  acquireMemberBanIntent,
+  resetMemberModerationCoordinator,
+  shouldSuppressPureKick,
+} = await import("../../packages/infra/telegram/memberModerationCoordinator");
 const { verificationKey } = await import("../../packages/libs/verificationKey");
 
 const CHAT_ID: number = -1001;
@@ -203,6 +216,7 @@ function seedPersistedVerification(snapshot: VerificationSnapshot): string {
 
 beforeEach(() => {
   workerPosts.length = 0;
+  deletedDeferralMembers.length = 0;
   deletedDeferralChats.length = 0;
   grantedPermits.length = 0;
   telegramRequests.length = 0;
@@ -592,5 +606,107 @@ describe("待验证镜像灌入的守卫", () => {
 
     expect(() => hydratePendingVerifications(records))
       .toThrow(`${VERIFICATION_RECORD_CAPACITY}-record capacity`);
+  });
+});
+
+describe("单成员入群守卫会话关闭控制器边界", () => {
+  test("closeVerificationSessionForMember 清理主线程延后记录并向 Worker 投递 closeVerificationSession，同时自动安装 holder", () => {
+    expect(closeVerificationSessionForMember(CHAT_ID, 42)).toBeTrue();
+    expect(deletedDeferralMembers).toEqual([{ chatId: CHAT_ID, userId: 42 }]);
+    expect(workerPosts).toContainEqual({
+      type: "closeVerificationSession",
+      chatId: CHAT_ID,
+      userId: 42,
+    });
+
+    workerPosts.length = 0;
+    deletedDeferralMembers.length = 0;
+    verificationSessionCloserHolder.current?.(CHAT_ID, 43);
+    expect(deletedDeferralMembers).toEqual([{ chatId: CHAT_ID, userId: 43 }]);
+    expect(workerPosts).toContainEqual({
+      type: "closeVerificationSession",
+      chatId: CHAT_ID,
+      userId: 43,
+    });
+    // 无活动快照时绝不写入无界 pendingVerificationClosures。
+    expect(pendingVerificationClosures.size).toBe(0);
+  });
+
+  test("活动快照关闭按 sessionId 登记待关闭表，重生重放附带 pendingClosures 并跳过终态回执与重放写入", async () => {
+    resetMemberModerationCoordinator();
+    clearActiveVerificationSnapshots();
+    pendingVerificationClosures.clear();
+    persistedVerificationRevisions.clear();
+    try {
+      getOrCreateChatState(CHAT_ID).isAntiRaidEnabled = true;
+      initAntiRaid();
+      const key: string = verificationKey(CHAT_ID, 601);
+      setActiveVerificationSnapshot(key, verificationSnapshot(601, "expelling", 3), 27);
+      persistedVerificationRevisions.set(key, {
+        generation: antiRaidRuntimeState.generation,
+        revision: 3,
+      });
+
+      // Worker 拒收 closeVerificationSession 时，主线程已按 sessionId=27 登记待关闭意图且重复调用幂等。
+      delivery.rejectType = "closeVerificationSession";
+      expect(closeVerificationSessionForMember(CHAT_ID, 601)).toBeFalse();
+      expect(closeVerificationSessionForMember(CHAT_ID, 601)).toBeFalse();
+      expect(pendingVerificationClosures.size).toBe(1);
+      expect(pendingVerificationClosures.get(key)).toEqual({
+        chatId: CHAT_ID,
+        userId: 601,
+        sessionId: 27,
+      });
+
+      // 重生重放：adoptVerifications 携带 sessionIds 与 pendingClosures，且跳过已标记待关闭终态的 verificationPersisted 回执。
+      delivery.rejectType = null;
+      const replayed: AntiRaidWorkerMessage[] = [];
+      captured.options?.onRespawn((message: AntiRaidWorkerMessage): boolean => {
+        replayed.push(message);
+        return true;
+      });
+      const adopt = replayed.find(
+        (message: AntiRaidWorkerMessage): boolean => message.type === "adoptVerifications"
+      );
+      if (adopt?.type !== "adoptVerifications") throw new Error("Expected adoptVerifications replay.");
+      expect(adopt.sessionIds).toEqual([27]);
+      expect(adopt.pendingClosures).toEqual([{ chatId: CHAT_ID, userId: 601, sessionId: 27 }]);
+      expect(replayed.some((message: AntiRaidWorkerMessage): boolean =>
+        message.type === "verificationPersisted"
+      )).toBeFalse();
+
+      // deactivateJoinGuardChat / deactivateAntiRaidChat 按群清理待关闭表；terminateAntiRaid 清理全部待关闭表与封禁意图。
+      const otherKey: string = verificationKey(-1002, 602);
+      setActiveVerificationSnapshot(otherKey, {
+        ...verificationSnapshot(602, "pending", 1),
+        chatId: -1002,
+      }, 28);
+      closeVerificationSessionForMember(-1002, 602);
+      expect(pendingVerificationClosures.has(key)).toBeTrue();
+      expect(pendingVerificationClosures.has(otherKey)).toBeTrue();
+
+      deactivateJoinGuardChat(CHAT_ID);
+      expect(pendingVerificationClosures.has(key)).toBeFalse();
+      expect(pendingVerificationClosures.has(otherKey)).toBeTrue();
+
+      closeVerificationSessionForMember(CHAT_ID, 601);
+      expect(pendingVerificationClosures.has(key)).toBeTrue();
+      deactivateAntiRaidChat(CHAT_ID, true, false);
+      expect(pendingVerificationClosures.has(key)).toBeFalse();
+      expect(pendingVerificationClosures.has(otherKey)).toBeTrue();
+
+      acquireMemberBanIntent({ chatId: -1002, userId: 602, removalId: 91 });
+      expect(shouldSuppressPureKick(-1002, 602)).toBeTrue();
+      await terminateAntiRaid();
+      expect(pendingVerificationClosures.size).toBe(0);
+      expect(shouldSuppressPureKick(-1002, 602)).toBeFalse();
+    } finally {
+      disableChatStateSwitch(CHAT_ID, "isAntiRaidEnabled");
+      delivery.rejectType = null;
+      clearActiveVerificationSnapshots();
+      pendingVerificationClosures.clear();
+      persistedVerificationRevisions.clear();
+      resetMemberModerationCoordinator();
+    }
   });
 });

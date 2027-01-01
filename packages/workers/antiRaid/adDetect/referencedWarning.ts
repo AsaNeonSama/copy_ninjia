@@ -46,27 +46,61 @@ import {
 function maxMessageId(entries: readonly AdCandidateEntry[]): number {
   let maxId: number = 0;
   for (const entry of entries) {
-    if (entry.messageId > maxId) maxId = entry.messageId;
+    if (entry.messageId !== undefined && entry.messageId > maxId) maxId = entry.messageId;
   }
   return maxId;
 }
 
+/** `retainPostWarningContent` 裁剪警告前已处置条目并保留警告后内容的参数。 */
+interface RetainPostWarningContentParams {
+  /** 待检消息束。 */
+  readonly bundle: AdMessageBundle;
+  /** 常规消息的裁剪消息 ID 上界（含）。 */
+  readonly messageIdThrough: number;
+  /**
+   * 已交由 `deleteReferencedAdMessages` 清理的消息 ID 上界（含）；
+   * 保留的未检入群名称条目若携带不大于该上界的公告 ID，则清空其 `messageId` 避免下一轮重复删除；
+   * 双工 RPC 抛错未触发删消息时缺省，保留原公告 ID。
+   */
+  readonly deletedThrough?: number;
+  /** 公开警告消息发送时刻；警告未成功发出时缺省，不改写既有窗口标记。 */
+  readonly warningSentAt?: number;
+}
+
 /**
- * 裁剪不晚于 `messageIdThrough` 的已处置条目与待删 ID，并按保留条目的不可变 `senderText`
- * 重新计算引用去重；给出 `warningSentAt` 时同步刷新剩余条目的警告窗口标记（`AD_REFERENCE_WARNING_WINDOW_MS`）。
+ * 裁剪已处置条目与待删 ID，并按保留条目的不可变 `senderText` 重新计算引用去重：
+ * - 入群名称条目仅按 `entry.seq > bundle.checkedSeq` 决定是否保留，永不置位 `withinReferencedWarning`；
+ *   若传入 `deletedThrough` 且其公告 ID 不大于该上界，则清空 `entry.messageId` 防止下一轮重复删除；
+ * - 常规消息按 `messageId <= messageIdThrough` 裁剪，给出 `warningSentAt` 时同步刷新其警告窗口标记。
  *
- * @param bundle 待检消息束。
- * @param messageIdThrough 已触发清理的消息 ID 上界（含）。
- * @param warningSentAt 公开警告消息发送时刻；警告发送失败时缺省，不改写既有窗口标记。
+ * @param params 消息束、消息 ID 裁剪上界、已删除上界与可选公开警告发送时刻。
  */
-function retainPostWarningContent(
-  bundle: AdMessageBundle,
-  messageIdThrough: number,
-  warningSentAt?: number
-): void {
+function retainPostWarningContent({
+  bundle,
+  messageIdThrough,
+  deletedThrough,
+  warningSentAt,
+}: RetainPostWarningContentParams): void {
   const retainedEntries: AdCandidateEntry[] = [];
   for (const entry of bundle.entries) {
-    if (entry.messageId <= messageIdThrough) continue;
+    if (entry.isJoinName) {
+      if (entry.seq <= bundle.checkedSeq) continue;
+      if (
+        deletedThrough !== undefined &&
+        entry.messageId !== undefined &&
+        entry.messageId <= deletedThrough
+      ) {
+        entry.messageId = undefined;
+      }
+      entry.withinReferencedWarning = false;
+      retainedEntries.push(entry);
+      continue;
+    }
+    if (
+      entry.messageId === undefined
+        ? entry.seq <= bundle.checkedSeq
+        : entry.messageId <= messageIdThrough
+    ) continue;
     if (
       entry.text.length > 0 &&
       (entry.quote !== undefined || entry.replyTo !== undefined)
@@ -138,7 +172,10 @@ export async function warnReferencedOnlySender(
         !adDetectStopping.current &&
         pendingAdBundle(bundle.chatId, bundle.senderId) === bundle
       ) {
-        retainPostWarningContent(bundle, maxMessageId(judged));
+        retainPostWarningContent({
+          bundle,
+          messageIdThrough: maxMessageId(judged),
+        });
       }
       return;
     }
@@ -166,7 +203,11 @@ export async function warnReferencedOnlySender(
           judged,
           messageIdThrough,
         });
-        retainPostWarningContent(bundle, messageIdThrough);
+        retainPostWarningContent({
+          bundle,
+          messageIdThrough,
+          deletedThrough: messageIdThrough,
+        });
       }
       return;
     }
@@ -188,7 +229,12 @@ export async function warnReferencedOnlySender(
       judged,
       messageIdThrough: warning.messageId,
     });
-    retainPostWarningContent(bundle, warning.messageId, warning.sentAt);
+    retainPostWarningContent({
+      bundle,
+      messageIdThrough: warning.messageId,
+      deletedThrough: warning.messageId,
+      warningSentAt: warning.sentAt,
+    });
   } finally {
     inFlightAdDetectKeys.delete(key);
     if (!adDetectStopping.current) {

@@ -24,8 +24,7 @@ mock.module("../../../packages/libs/sleep", () => ({
 }));
 
 const {
-  buildSendStickerToolDefinition,
-  buildViewStickerPackToolDefinition,
+  buildStickerToolDefinitions,
   createStickerRoundState,
   readStickerIntent,
   sendStickerTool,
@@ -131,12 +130,11 @@ describe("workers/aiChat/ai/stickers readStickerIntent", () => {
 
 describe("workers/aiChat/ai/stickers 工具定义组装", () => {
   test("菜单为空时两层工具都不提供（返回 null）", () => {
-    expect(buildViewStickerPackToolDefinition([])).toBeNull();
-    expect(buildSendStickerToolDefinition([])).toBeNull();
+    expect(buildStickerToolDefinitions([])).toBeNull();
   });
 
   test("view_sticker_pack 的描述带整包简介的编号清单", () => {
-    const def = buildViewStickerPackToolDefinition(MENU);
+    const def = buildStickerToolDefinitions(MENU)?.view;
     expect(def?.name).toBe(VIEW_STICKER_PACK_TOOL);
     expect(def?.description).toContain("1. 「猫猫包」（2 枚）：一包搞笑猫猫");
     expect(def?.description).toContain("2. 「狗狗包」（1 枚）：一包卖萌狗狗");
@@ -147,7 +145,7 @@ describe("workers/aiChat/ai/stickers 工具定义组装", () => {
   });
 
   test("send_sticker 需要包编号 + 贴纸编号两个参数", () => {
-    const def = buildSendStickerToolDefinition(MENU);
+    const def = buildStickerToolDefinitions(MENU)?.send;
     expect(def?.name).toBe(SEND_STICKER_TOOL);
     const schema = def?.parametersJsonSchema as { required?: string[] } | undefined;
     expect(schema?.required).toEqual(["pack_index", "sticker_index"]);

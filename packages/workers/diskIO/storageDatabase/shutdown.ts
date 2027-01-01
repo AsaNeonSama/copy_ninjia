@@ -27,7 +27,8 @@ interface WalCheckpointRow {
 }
 
 /**
- * 提交残余事务、执行 TRUNCATE checkpoint 并关闭数据库连接。
+ * 提交残余事务（重放暂挂激活时由 `flushStorageDatabase` 跳过未复核写入并返回 `committed: false`）、
+ * 执行 TRUNCATE checkpoint 并关闭数据库连接。
  * @param reply 持久化回执发送回调
  * @returns 残余写提交结果与 WAL checkpoint 是否阻塞
  */

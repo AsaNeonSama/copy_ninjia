@@ -14,14 +14,19 @@ import {
 } from "../../../infra/telegram";
 import { sendTemporaryMessageFromMain } from "../../../infra/telegram/workerClient";
 import { logger } from "../../../infra/logger";
+import { runWithUpdateAbortSignal } from "../../../infra/updateContext";
 import {
   adDetectPublishHolder,
+  adDetectStopping,
   inFlightReferencedAdCleanupTasks,
 } from "../../../cache/workers/antiRaid/adDetect";
+import { antiRaidDispatchSignal } from "../../../cache/workers/antiRaid/tasks";
 import { botCanDeleteIn } from "../botPermissions";
 import {
   AD_DETECT_MAX_IN_FLIGHT,
 } from "../../../consts/antiRaid/adDetect";
+import { isAbortError } from "../../../libs/abortSignal";
+import { drainInFlightSet } from "../../../libs/inflight";
 import { deleteMessageIdBatches } from "../../../libs/messageDeletion";
 import type {
   AdCandidateEntry,
@@ -42,6 +47,8 @@ export interface DisposeAdSenderParams {
   readonly verdict: AdVerdict;
   /** 本次送检时入选的条目快照（见 bundle.ts 的 selectAdBundleEntries）。 */
   readonly judged: readonly AdCandidateEntry[];
+  /** 本次命中是否由入群成员显示名称触发（为 `true` 时主线程将 `mute` 配置降级为本群踢出）。 */
+  readonly triggeredByJoinName?: boolean;
 }
 
 /** `deleteReferencedAdMessages` 清理首次引用广告警告前消息的参数。 */
@@ -102,7 +109,7 @@ export function warnReferencedAdSender(
 }
 
 /**
- * 异步清理首次引用警告覆盖的广告消息（受 AD_DETECT_MAX_IN_FLIGHT 上限约束）。
+ * 异步清理首次引用警告覆盖的广告消息（受 AD_DETECT_MAX_IN_FLIGHT 上限与停机取消信号约束）。
  *
  * @param params 消息束、送检条目与消息 ID 上界参数。
  */
@@ -111,6 +118,8 @@ export function deleteReferencedAdMessages({
   judged,
   messageIdThrough,
 }: DeleteReferencedAdMessagesParams): void {
+  const signal: AbortSignal = antiRaidDispatchSignal();
+  if (signal.aborted || adDetectStopping.current) return;
   const messageIds: number[] = disposalMessageIds({
     judged,
     current: bundle.entries,
@@ -135,18 +144,28 @@ export function deleteReferencedAdMessages({
   }
   const cleanup: Promise<void> = deleteAdMessages(
     bundle.chatId,
-    messageIds
-  ).catch((error: unknown): void => {
-    logger.error(
-      "Unexpected error while deleting referenced ad messages:",
-      { chatId: bundle.chatId, senderId: bundle.senderId },
-      error
-    );
-  });
+    messageIds,
+    signal
+  )
+    .catch((error: unknown): void => {
+      if (isAbortError(error) || signal.aborted) return;
+      logger.error(
+        "Unexpected error while deleting referenced ad messages:",
+        { chatId: bundle.chatId, senderId: bundle.senderId },
+        error
+      );
+    })
+    .finally((): void => {
+      inFlightReferencedAdCleanupTasks.delete(cleanup);
+    });
   inFlightReferencedAdCleanupTasks.add(cleanup);
-  void cleanup.then((): void => {
-    inFlightReferencedAdCleanupTasks.delete(cleanup);
-  });
+}
+
+/**
+ * 停机排空：等待全部在途的引用广告消息异步清理任务结算。
+ */
+export async function drainReferencedAdCleanupTasks(): Promise<void> {
+  await drainInFlightSet(inFlightReferencedAdCleanupTasks);
 }
 
 /** appendDisposalEntryIds 的入参。 */
@@ -173,7 +192,7 @@ function appendDisposalEntryIds({
   messageIdThrough,
 }: AppendDisposalEntryIdsParams): void {
   for (const entry of entries) {
-    if (entry.messageId > messageIdThrough) continue;
+    if (entry.messageId === undefined || entry.messageId > messageIdThrough) continue;
     if (seen.has(entry.messageId)) continue;
     seen.add(entry.messageId);
     ids.push(entry.messageId);
@@ -213,16 +232,28 @@ function disposalMessageIds({
  */
 export function deleteStragglerAdMessage(chatId: number, messageId: number): void {
   if (botCanDeleteIn(chatId) === false) return;
-  void deleteMessage(chatId, messageId, telegramApi);
+  const signal: AbortSignal = antiRaidDispatchSignal();
+  if (signal.aborted || adDetectStopping.current) return;
+  void runWithUpdateAbortSignal(signal, (): Promise<boolean> =>
+    deleteMessage(chatId, messageId, telegramApi)
+  ).catch((error: unknown): void => {
+    if (isAbortError(error) || signal.aborted) return;
+    logger.error(
+      "Unexpected error while deleting straggler ad message:",
+      { chatId, messageId },
+      error
+    );
+  });
 }
 
 /**
- * 判定写入命中样本的单条消息类型：按贴纸、普通图片/图片文件、无正文自定义表情、文本的顺序归类。
+ * 判定写入命中样本的单条消息类型：按入群名称、贴纸、普通图片/图片文件、无正文自定义表情、文本的顺序归类。
  *
  * @param entry 选入本次送检的候选条目。
  * @returns 命中样本消息类型。
  */
 function resolveAdSampleMessageType(entry: AdCandidateEntry): AdSampleMessageType {
+  if (entry.isJoinName) return "join_name";
   if (entry.stickerSetName !== undefined || entry.stickerFileId !== undefined) return "sticker";
   if (entry.imageFileId !== undefined) return "photo";
   if (
@@ -259,7 +290,12 @@ function buildAdSampleMessage(entry: AdCandidateEntry): AdSampleMessage {
  *
  * @param params 待处置消息束、判定结果与送检条目快照。
  */
-export function disposeAdSender({ bundle, verdict, judged }: DisposeAdSenderParams): void {
+export function disposeAdSender({
+  bundle,
+  verdict,
+  judged,
+  triggeredByJoinName,
+}: DisposeAdSenderParams): void {
   const messageIds: number[] = disposalMessageIds({
     judged,
     current: bundle.entries,
@@ -288,6 +324,7 @@ export function disposeAdSender({ bundle, verdict, judged }: DisposeAdSenderPara
     chatId: bundle.chatId,
     senderId: bundle.senderId,
     isChannel: bundle.isChannel,
+    ...(triggeredByJoinName === true ? { triggeredByJoinName: true } : {}),
     label: adSenderLabel(bundle, workerAtmosphere()),
     meta: bundle.meta,
     reason: verdict.reason,
@@ -303,12 +340,18 @@ export function disposeAdSender({ bundle, verdict, judged }: DisposeAdSenderPara
 }
 
 /**
- * 按 TELEGRAM_DELETE_MESSAGES_BATCH_MAX 分批删除消息列表。
+ * 按 TELEGRAM_DELETE_MESSAGES_BATCH_MAX 分批删除消息列表，并在停机取消信号触发后停止派发后续批次。
  *
  * @param chatId 目标群 ID。
  * @param messageIds 待删除的消息 ID 列表。
+ * @param signal Worker 停机排空取消信号。
  */
-async function deleteAdMessages(chatId: number, messageIds: readonly number[]): Promise<void> {
+async function deleteAdMessages(
+  chatId: number,
+  messageIds: readonly number[],
+  signal: AbortSignal
+): Promise<void> {
+  if (signal.aborted) return;
   if (botCanDeleteIn(chatId) === false) {
     logger.error(
       "Ad disposal skipped deleting messages; the bot is known to lack can_delete_messages there.",
@@ -316,11 +359,18 @@ async function deleteAdMessages(chatId: number, messageIds: readonly number[]): 
     );
     return;
   }
-  const failedBatches: number = await deleteMessageIdBatches(
-    messageIds,
-    (batch: readonly number[]): Promise<boolean> => deleteMessages(chatId, batch, telegramApi)
+  const failedBatches: number = await runWithUpdateAbortSignal(
+    signal,
+    (): Promise<number> => deleteMessageIdBatches(
+      messageIds,
+      async (batch: readonly number[]): Promise<boolean> => {
+        if (signal.aborted) return true;
+        const deleted: boolean = await deleteMessages(chatId, batch, telegramApi);
+        return signal.aborted ? true : deleted;
+      }
+    )
   );
-  if (failedBatches === 0) return;
+  if (signal.aborted || failedBatches === 0) return;
   logger.error(
     "Ad disposal could not delete message batches; the bot may lack can_delete_messages, or the messages are older than 48h.",
     { chatId, failedBatchCount: failedBatches, messageCount: messageIds.length }

@@ -4,7 +4,7 @@
  */
 
 import { isAiChatConfigured } from "./availability";
-import { requestAiMemoryDelete } from "./memoryMirror";
+import { requestAiMemoryDelete, scheduleAiMemoryForget } from "./memoryMirror";
 import { postAiChatOrThrow, startAiChatWorker, syncAiChatConfig } from "./workerBridge";
 import { activeStickerCatalogs } from "./stickerMirror";
 import {
@@ -16,11 +16,12 @@ import {
   latestStickerCatalogs,
 } from "../cache/main/aiChat";
 import { logger } from "../infra/logger";
-import { getChatState } from "../infra/chatStateStorage";
+import { getChatState, getChatStateCache } from "../infra/chatStateStorage";
 import type { AiBotInfo } from "../types/aiChat/protocol";
 
 /**
- * 将主线程镜像中的 AI 记忆投递给已启动的 Worker；未开启 AI 闲聊的群安排持久化删除。
+ * 将主线程镜像中的 AI 记忆投递给已启动的 Worker；未开启 AI 闲聊或已移出状态表的群安排持久化删除，
+ * 并在 durable 确认后释放两端 revision 水位线（仍在状态表内的群独立保留首写即时落盘责任）。
  */
 function postMirroredAiMemories(): void {
   const enabledMemories: Map<number, string> = new Map();
@@ -29,7 +30,11 @@ function postMirroredAiMemories(): void {
     if (getChatState(chatId).isAIChatEnabled === true) enabledMemories.set(chatId, snapshot);
     else dropped.push(chatId);
   }
-  for (const chatId of dropped) requestAiMemoryDelete(chatId, false);
+  const managedChats: ReadonlyMap<number, unknown> = getChatStateCache();
+  for (const chatId of dropped) {
+    requestAiMemoryDelete(chatId, false);
+    scheduleAiMemoryForget(chatId, managedChats.has(chatId));
+  }
   if (dropped.length > 0) {
     logger.info("Dropping persisted AI memory for chats with AI chat disabled.", {
       count: dropped.length,
@@ -73,11 +78,14 @@ export function hydrateStickerCatalog(catalogs: Map<string, string>): void {
 }
 
 /**
- * 热重载使 AI 配置从不可用变为可用时恢复 Worker：已在运行时同步配置快照，从未启动时启动 Worker 并灌入记忆与贴纸目录镜像。
+ * 热重载使 AI 配置从不可用变为可用时恢复 Worker：已在运行时同步完整配置快照（投递被拒时抛错阻止发布可用状态），
+ * 从未启动时启动 Worker 并灌入记忆与贴纸目录镜像。
  */
 export function resumeAiChat(): void {
   if (lastInitState.current !== null) {
-    syncAiChatConfig({ aiAgent: true, mood: true, stickers: true });
+    if (!syncAiChatConfig({ aiAgent: true, mood: true, stickers: true })) {
+      throw new Error("AI Worker rejected the deployment config reload while resuming AI chat.");
+    }
     return;
   }
   const botInfo: AiBotInfo | null = aiChatBotInfo.current;

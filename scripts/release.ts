@@ -5,6 +5,8 @@ import type { ReleaseCommand } from "./release/command";
 import { verifyReleaseAssets } from "./release/assets";
 import { isPlainRecord } from "../packages/libs/record";
 import { RELEASE_VERSION_PATTERN } from "../packages/consts/release";
+import { readPackageManifestWithBunVersion } from "./packageManager";
+import type { PackageManifestWithBunVersion } from "./packageManager";
 import type { ReleaseAsset } from "./release/assets";
 import { publishRelease } from "./release/github";
 
@@ -37,14 +39,10 @@ export interface ReleaseCliOptions {
 export async function assertFullSuiteBunVersionMatchesPackageManager(
   projectRoot: string
 ): Promise<void> {
-  const packageJson: unknown = await Bun.file(join(projectRoot, "package.json")).json();
-  const packageManager: unknown = isPlainRecord(packageJson) ? packageJson.packageManager : undefined;
-  const packageManagerMatch: RegExpExecArray | null =
-    typeof packageManager === "string" ? /^bun@(\S+)$/.exec(packageManager) : null;
-  if (packageManagerMatch === null) {
-    throw new Error("package.json packageManager must declare a bun@<version> runtime.");
-  }
-  const expectedBunVersion: string = packageManagerMatch[1]!;
+  const {
+    packageManager,
+    bunVersion: expectedBunVersion,
+  }: PackageManifestWithBunVersion = await readPackageManifestWithBunVersion(projectRoot);
   const perfJson: unknown = await Bun.file(join(projectRoot, "performance-result.json")).json();
   const fullSuite: unknown = isPlainRecord(perfJson) ? perfJson.fullSuite : undefined;
   const lastRun: unknown = isPlainRecord(fullSuite) ? fullSuite.lastRun : undefined;
@@ -59,7 +57,7 @@ export async function assertFullSuiteBunVersionMatchesPackageManager(
   if (recordedBunVersion !== expectedBunVersion) {
     throw new Error(
       `performance-result.json $.fullSuite.lastRun.environment.bunVersion (${recordedBunVersion}) ` +
-      `does not match package.json packageManager (${packageManager as string}); ` +
+      `does not match package.json packageManager (${packageManager}); ` +
       "rerun bun run perf:full -- --write-doc before release."
     );
   }

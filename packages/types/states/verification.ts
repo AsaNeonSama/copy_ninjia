@@ -10,14 +10,14 @@
  * 标识一次验证代际（同代更新保持 `tokenId` 不变，换代分配新 `tokenId`）。值为 undefined 的字段在
  * `JSON.stringify` 时照常省略。
  *
- * 事件与 VerificationTransition 是每次转移现造现用的短命对象，不适用本条。
+ * 事件与 VerificationTransition 同样为只读短命对象，但允许使用可选字段，不要求固定键全集。
  */
 
 /** 分配单调递增入群验证状态执行令牌（`tokenId`）的回调函数；由 Worker 缓存持有计数器，状态机按需调用。 */
 export type VerificationTokenAllocator = () => number;
 
 /** 早于入群更新到达、被暂存下来的评论区留言。 */
-export interface RecentComment {
+interface RecentComment {
   readonly messageId: number;
 }
 
@@ -194,37 +194,37 @@ export interface JoinExemption {
 
 /** 新成员入群（chat_member 权威更新或入群服务消息）触发的验证状态机事件。 */
 export interface JoinEvent {
-  type: "join";
-  memberId: number;
-  label: string;
-  isBot: boolean;
-  announcementMessageId?: number;
+  readonly type: "join";
+  readonly memberId: number;
+  readonly label: string;
+  readonly isBot: boolean;
+  readonly announcementMessageId?: number;
   /** undefined 或 memberId 表示自主入群，否则是拉人者。 */
-  actorId?: number;
-  identityExempt: boolean;
-  actorSyncExempt: boolean;
+  readonly actorId?: number;
+  readonly identityExempt: boolean;
+  readonly actorSyncExempt: boolean;
   /** 管理员缓存是否未过期；决定是否还需异步核查。 */
-  adminCacheFresh: boolean;
+  readonly adminCacheFresh: boolean;
   /** 必须在 recordJoin 可能触发锁定之后读取。 */
-  lockdownActive: boolean;
-  recentComment?: RecentComment;
-  now: number;
+  readonly lockdownActive: boolean;
+  readonly recentComment?: RecentComment;
+  readonly now: number;
 }
 
 /** 待验证成员在群内发出一条被追踪发言时触发的状态机事件。 */
 export interface TrackedMessageEvent {
-  type: "trackedMessage";
-  messageId: number;
-  inCommentThread: boolean;
-  now: number;
+  readonly type: "trackedMessage";
+  readonly messageId: number;
+  readonly inCommentThread: boolean;
+  readonly now: number;
 }
 
 /** 冷缓存 getChat 回来后，对精确状态 token 投递的权威评论区确认。 */
 export interface ConfirmedThreadCommentEvent {
-  type: "confirmedThreadComment";
-  messageId: number;
+  readonly type: "confirmedThreadComment";
+  readonly messageId: number;
   /** 只允许撤回由本 owner 覆盖消息同步触发、且尚未开始执行的 flood 终态。 */
-  allowFloodTerminalExemption: boolean;
+  readonly allowFloodTerminalExemption: boolean;
 }
 
 /**
@@ -235,30 +235,30 @@ export type VerificationAnswerVerdict = "correct" | "wrong" | "missing";
 
 /** 验证按钮点击事件两种按钮共有的字段。 */
 interface VerificationCallbackEventBase {
-  type: "callback";
-  callbackQueryId: string;
+  readonly type: "callback";
+  readonly callbackQueryId: string;
   /** 点击者就是待验证成员本人（由可信的 callback_query.from.id 算出）。 */
-  isSelf: boolean;
+  readonly isSelf: boolean;
   /**
    * 点击者是否为本群非匿名管理员（唯一的代点资格）。
    * `undefined` 表示身份没查出来，状态机只应答「稍后再试」，不改记录。
    */
-  fromCanApprove: boolean | undefined;
-  fromLabel: string;
+  readonly fromCanApprove: boolean | undefined;
+  readonly fromLabel: string;
 }
 
 /** 本人作答按钮（算术题选项）的点击，只认本人。 */
 export interface SelfAnswerCallbackEvent extends VerificationCallbackEventBase {
-  action: "self";
+  readonly action: "self";
   /** 按钮所在消息 ID；只认 pending 当前登记的提醒消息，Telegram 未给出消息时为 undefined。 */
-  messageId: number | undefined;
+  readonly messageId: number | undefined;
   /** 所选数值与 Worker 运行态缓存题目的比对结论。 */
-  answerVerdict: VerificationAnswerVerdict;
+  readonly answerVerdict: VerificationAnswerVerdict;
 }
 
 /** 「通过」按钮的点击，只认代点资格。 */
 export interface ApproveCallbackEvent extends VerificationCallbackEventBase {
-  action: "approve";
+  readonly action: "approve";
 }
 
 /** 验证按钮点击；`action` 区分本人作答与「通过」两类按钮。 */
@@ -266,36 +266,36 @@ export type VerificationCallbackEvent = SelfAnswerCallbackEvent | ApproveCallbac
 
 /** 入群验证倒计时到期事件。 */
 export interface VerifyTimeoutEvent {
-  type: "verifyTimeout";
-  now: number;
+  readonly type: "verifyTimeout";
+  readonly now: number;
 }
 
 /** 超时或刷屏进入 checkingInviter 后，拉人者是否为群管理员的终核结论事件。 */
 export interface TimeoutInviterVerdictEvent {
-  type: "timeoutInviterVerdict";
-  inviterIsAdmin: boolean;
+  readonly type: "timeoutInviterVerdict";
+  readonly inviterIsAdmin: boolean;
 }
 
 /** 私密模式踢人请求即将同步发出（kickRequestSent），或已返回但没有结算（kickRequestFailed）。 */
 export interface KickRequestEvent {
-  type: "kickRequestSent" | "kickRequestFailed";
+  readonly type: "kickRequestSent" | "kickRequestFailed";
   /** 发起这次踢人时捕获的执行令牌（`tokenId`）；条目已换代或不再处于 `kickPending` 时转移不生效。 */
-  attemptTokenId: number;
+  readonly attemptTokenId: number;
 }
 
 /** 本轮终态动作没有结算、解释器即将按退避排一次重试。 */
-export interface TerminalAttemptUnsettledEvent {
-  type: "terminalAttemptUnsettled";
+interface TerminalAttemptUnsettledEvent {
+  readonly type: "terminalAttemptUnsettled";
   /** 发起这一轮尝试时捕获的执行令牌（`tokenId`）；条目已换代或不再处于终态时转移不生效。 */
-  attemptTokenId: number;
+  readonly attemptTokenId: number;
 }
 
 /** 入群验证按钮提示消息（首次提示或回复提示）在 Telegram 成功落地后的回执事件。 */
 export interface ReminderLandedEvent {
-  type: "reminderLanded";
-  reminderKind: "original" | "reply";
-  messageId: number;
-  now: number;
+  readonly type: "reminderLanded";
+  readonly reminderKind: "original" | "reply";
+  readonly messageId: number;
+  readonly now: number;
 }
 
 /** 驱逐播报的三类：成功处置、缺权限踢出失败、成员状态未确认；各对应 ExpellingState 的一个持久标记。 */
@@ -304,34 +304,39 @@ export type ExpelNoticeKind = "success" | "failure" | "unconfirmed";
 /** 驱动入群验证状态机（packages/states/verification.ts）转移的输入事件联合。 */
 export type VerificationEvent =
   | JoinEvent
-  | { type: "left" }
+  | { readonly type: "left" }
   /**
    * 本群的入群守卫被 `/antiraid disable` 关闭（见 commands/antiRaid.ts）。
    *
    * 与 `left` 的区别：`left` 是单个成员离群、其验证作废；本事件是功能关闭，
    * 每一种状态都立即终止并清理运行态（含已落盘待执行的各终态），不再执行踢人。
    */
-  | { type: "guardDisabled" }
+  | { readonly type: "guardDisabled" }
+  /**
+   * 外部处置（如广告检测命中并执行移出/封禁）请求立即关闭该成员在本群的入群守卫会话：
+   * 任意状态均收敛回 ABSENT，删除验证提醒与已记录的入群公告，不再执行入群守卫踢人、播报或撤回入群计数。
+   */
+  | { readonly type: "closeSession" }
   | TrackedMessageEvent
   | ConfirmedThreadCommentEvent
   | VerificationCallbackEvent
-  | { type: "adminCheckResolved" }
+  | { readonly type: "adminCheckResolved" }
   | VerifyTimeoutEvent
-  | { type: "terminalPersisted" }
+  | { readonly type: "terminalPersisted" }
   /** 本进程执行预算耗尽或当前执行许可无法确认；保留磁盘快照并延后至进程重启。 */
-  | { type: "terminalAttemptBudgetExhausted" }
+  | { readonly type: "terminalAttemptBudgetExhausted" }
   | TimeoutInviterVerdictEvent
-  | { type: "expelSettled" }
+  | { readonly type: "expelSettled" }
   /** 驱逐播报已发出：expelling 终态置位 notice 对应的标记并发布快照，其余状态不变。 */
-  | { type: "expelNoticeSent"; notice: ExpelNoticeKind }
+  | { readonly type: "expelNoticeSent"; readonly notice: ExpelNoticeKind }
   /** 踢人已确认成功、成功播报未发出：expelling 终态记下 removalConfirmed 并发布快照，其余状态不变。 */
-  | { type: "removalConfirmed" }
-  | { type: "kickRetry" }
+  | { readonly type: "removalConfirmed" }
+  | { readonly type: "kickRetry" }
   | KickRequestEvent
   | TerminalAttemptUnsettledEvent
-  | { type: "kickSettled"; now: number }
+  | { readonly type: "kickSettled"; readonly now: number }
   | ReminderLandedEvent
-  | { type: "dedupeExpired" };
+  | { readonly type: "dedupeExpired" };
 
 /** 状态机只描述意图；antiRaid Worker 按顺序解释这些副作用。 */
 export type VerificationEffect =
@@ -351,13 +356,15 @@ export type VerificationEffect =
 /** 入群验证状态机单步转移的输出：下一状态、待执行副作用及快照/计时器重排标记。 */
 export interface VerificationTransition {
   /** undefined = 删除；与输入相同 `tokenId` = 同代 CoW 更新或保持不变；新 `tokenId` = 状态换代。 */
-  next: VerificationState | undefined;
+  readonly next: VerificationState | undefined;
   /** 只读：无副作用时是共享的 NO_VERIFICATION_EFFECTS（consts/antiRaid/verification.ts）。 */
-  effects: readonly VerificationEffect[];
-  /** 同 `tokenId` 的 pending 或 expelling 状态字段变化、需要重发持久化快照时置 true。 */
-  snapshotChanged?: boolean;
+  readonly effects: readonly VerificationEffect[];
+  /** 同 `tokenId` 的 pending、kickPending 或 expelling 状态字段变化、需要重发持久化快照时置 true。 */
+  readonly snapshotChanged?: boolean;
   /** 同 `tokenId` 的 pending 状态 `expiresAt` 变化时通知解释器重建验证 timer。 */
-  rescheduleTimer?: boolean;
+  readonly rescheduleTimer?: boolean;
   /** 删除 Worker 运行态但保留最后一份持久化快照，不发布 tombstone。 */
-  retainPersistedSnapshot?: boolean;
+  readonly retainPersistedSnapshot?: boolean;
+  /** 本次转移由新一次物理入群创建了全新验证会话（`joinCreate`）时置 true，供解释器分配新 `sessionId`。 */
+  readonly startedNewSession?: boolean;
 }

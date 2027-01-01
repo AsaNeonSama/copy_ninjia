@@ -7,6 +7,7 @@ import {
   installLifecycleFixtureHooks,
   lifecycleFixture as sharedFixture,
 } from "../helpers/lifecycleFixture";
+import type { LifecycleSignalController } from "../../packages/app/lifecycle/signals";
 import type { FlushResult } from "../helpers/lifecycleFixture";
 import { waitUntil } from "../helpers/waitUntil";
 
@@ -231,8 +232,8 @@ describe("应用启动失败与退出清理", () => {
     }
   });
 
-  test("回归用例：启动期到达的停止信号不能把 quiesce 一次性闩死", async () => {
-    // 取锁期间收到 SIGTERM：此时 init 还没用 initAvatarUpdates 等入口重新武装 owner。
+  test("回归用例：取锁期间收到停止信号时立即中止启动，不启动后续组件且 quiesce 仍可重复执行", async () => {
+    // 取锁期间收到 SIGTERM：记录持锁后立即中止启动，不继续初始化下游组件与标题刷新。
     acquireSingleInstanceLock.mockImplementationOnce(async (): Promise<void> => {
       calls.push("acquireLock");
       process.emit("SIGTERM");
@@ -241,12 +242,16 @@ describe("应用启动失败与退出清理", () => {
 
     await lifecycle.run("main");
 
-    // init 尾部那次重新收口之后，wait()/dispose() 仍会各自再 quiesce 一遍。
+    // 信号到达时与 dispose() 各自 quiesce 一次，不因早停闩死。
     expect(quiesceAvatarUpdates.mock.calls.length).toBeGreaterThan(1);
     expect(quiesceTranslate.mock.calls.length).toBeGreaterThan(1);
-    // 标题刷新只在入口同步查一次 accepting，重新收口排在它启动之前。
-    expect(calls.indexOf("quiesceTitles")).toBeGreaterThan(-1);
-    expect(calls.indexOf("quiesceTitles")).toBeLessThan(calls.indexOf("refreshTitles"));
+    expect(initTranslate).not.toHaveBeenCalled();
+    expect(initDiskIO).not.toHaveBeenCalled();
+    expect(botInit).not.toHaveBeenCalled();
+    expect(testDependencies.runAcknowledgedUpdateBatches).not.toHaveBeenCalled();
+    expect(testDependencies.enableWedMemberReview).not.toHaveBeenCalled();
+    expect(refreshAllChatTitles).not.toHaveBeenCalled();
+    expect(releaseSingleInstanceLock).toHaveBeenCalledTimes(1);
     const signalLogs: unknown[][] = loggerLog.mock.calls.filter(
       (args: unknown[]): boolean => args[0] === "Beginning graceful shutdown."
     );
@@ -533,7 +538,7 @@ describe("应用启动失败与退出清理", () => {
 
     try {
       // 直接触发私有入口，不向测试进程广播 uncaughtException。
-      (lifecycle as unknown as { exitAfterEmergencyDispose(): void }).exitAfterEmergencyDispose();
+      (lifecycle as unknown as { signalController: LifecycleSignalController }).signalController.exitAfterEmergencyDispose();
 
       expect(deadlineDelayMs).toBe(EMERGENCY_REUSED_DISPOSE_DEADLINE_MS);
       expect(drainAntiRaid).toHaveBeenCalledTimes(1);
@@ -568,10 +573,7 @@ describe("应用启动失败与退出清理", () => {
     const exit = spyOn(process, "exit").mockImplementation(
       (_code?: string | number | null): never => undefined as never
     );
-    const handlers = lifecycle as unknown as {
-      handleUncaughtException(error: unknown): void;
-      handleUnhandledRejection(reason: unknown): void;
-    };
+    const handlers: LifecycleSignalController = (lifecycle as unknown as { signalController: LifecycleSignalController }).signalController;
     const failure: Error = new Error("boom");
     try {
       // 直接调用实例上的处理器，不向测试进程广播真实的 uncaughtException。
@@ -956,7 +958,7 @@ describe("应用启动失败与退出清理", () => {
     }) as typeof clearTimeout;
 
     try {
-      (lifecycle as unknown as { exitAfterEmergencyDispose(): void }).exitAfterEmergencyDispose();
+      (lifecycle as unknown as { signalController: LifecycleSignalController }).signalController.exitAfterEmergencyDispose();
 
       expect(deadlineDelayMs).toBe(EMERGENCY_REUSED_DISPOSE_DEADLINE_MS);
       expect(exit).not.toHaveBeenCalled();

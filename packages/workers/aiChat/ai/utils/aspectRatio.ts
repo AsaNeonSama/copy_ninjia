@@ -4,6 +4,7 @@
 
 import {
   DEFAULT_IMAGE_GENERATION_ASPECT_RATIO,
+  IMAGE_ASPECT_RATIO_INPUT_PATTERN,
   IMAGE_GENERATION_ASPECT_RATIOS,
 } from "../../../../consts/aiChat/imageGeneration";
 import type { ImageGenerationAspectRatio } from "../../../../types/aiChat/imageGeneration";
@@ -46,7 +47,7 @@ function closestRatioIndex(target: number, candidates: readonly number[]): numbe
  * @returns 收敛后的官方宽高比；输入格式或数值不合法时返回 null。
  */
 export function normalizeImageAspectRatio(requested: string): ImageGenerationAspectRatio | null {
-  const match: RegExpExecArray | null = /^(\d+(?:\.\d+)?)\s*(?::|\/|x|×)\s*(\d+(?:\.\d+)?)$/i.exec(requested.trim());
+  const match: RegExpExecArray | null = IMAGE_ASPECT_RATIO_INPUT_PATTERN.exec(requested.trim());
   if (!match) return null;
   const width: number = Number(match[1]);
   const height: number = Number(match[2]);

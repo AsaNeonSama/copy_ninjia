@@ -10,6 +10,7 @@ import type { DayFileState, BufferedLogEntry } from "../../types/diskIO/storage"
 import { LOG_LEVELS } from "../../consts/logger";
 import { LOGS_DIR } from "../../consts/paths";
 import {
+  DAY_FILE_ENTRY_INDENT,
   DAY_FILE_PATTERN,
   LOG_REOPEN_RETRY_MS,
   RETENTION_DAYS,
@@ -28,6 +29,9 @@ import {
 } from "./appendOnlyDayFile";
 import type { RepairableAppendOnlyInspection } from "./appendOnlyDayFile";
 
+/** 顶层日志记录对象内各字段的行首缩进（2 × `DAY_FILE_JSON_INDENT`）。 */
+const LOG_RECORD_FIELD_INDENT: string = DAY_FILE_ENTRY_INDENT.repeat(2);
+
 /** 单条持久化日志记录结构。 */
 interface LogRecord {
   /** 日志级别标识（"info" | "operation" | "warn" | "error"）。 */
@@ -39,6 +43,21 @@ interface LogRecord {
    * undefined；undefined 不写入日志文件。
    */
   args: unknown[] | undefined;
+}
+
+/**
+ * 为不含结构化 `args` 的常规日志直出与 `serializeDayFileEntry(key, { level, message, args: undefined })`
+ * 逐字节等价的缩进片段，避免构造临时数组与 pretty-printer 遍历。
+ * @param key 顶层日志对象键（时间戳与唯一序号拼接）。
+ * @param level 日志级别枚举。
+ * @param message 已拼接的日志消息文本。
+ * @returns 缩进对齐后的 `"key": { ... }` 成员片段。
+ */
+function serializeSimpleLogEntry(key: string, level: LogLevel, message: string): string {
+  return `${DAY_FILE_ENTRY_INDENT}${JSON.stringify(key)}: {\n` +
+    `${LOG_RECORD_FIELD_INDENT}"level": ${JSON.stringify(level)},\n` +
+    `${LOG_RECORD_FIELD_INDENT}"message": ${JSON.stringify(message)}\n` +
+    `${DAY_FILE_ENTRY_INDENT}}`;
 }
 
 /**
@@ -245,16 +264,19 @@ export function handleLogMessage(msg: LogEnvelope): void {
       structuredArgs.push(arg);
     }
   }
-  const record: LogRecord = {
-    level: msg.level,
-    message,
-    args: structuredArgs,
-  };
   // key 以配置时区的日期时间为前缀（formatLogTimestamp 强制四位年份，前 10 位即配置时区 YYYY-MM-DD），
   // 主线程入队时生成的 id 区分重复本地时间与同一毫秒内的日志，整批重投时保持不变；由诊断批尾的 flushLogBuffer 落盘。
   const logTimestamp: string = formatLogTimestamp(msg.timestamp);
+  const key: string = `${logTimestamp}_${msg.id}`;
+  const text: string = structuredArgs === undefined
+    ? serializeSimpleLogEntry(key, msg.level, message)
+    : serializeDayFileEntry(key, {
+      level: msg.level,
+      message,
+      args: structuredArgs,
+    } satisfies LogRecord);
   flushBuffer.entries.push({
     day: logTimestamp.slice(0, 10),
-    text: serializeDayFileEntry(`${logTimestamp}_${msg.id}`, record),
+    text,
   });
 }

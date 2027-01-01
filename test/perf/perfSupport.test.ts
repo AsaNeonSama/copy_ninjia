@@ -19,7 +19,10 @@ import {
   createScenario,
   isRegisteredScenarioName,
 } from "../../scripts/perf/hotPaths/scenarioRegistry";
+import { createAdJoinNameDedupScenario } from "../../scripts/perf/hotPaths/adDetectScenarios";
+import { adDetectConfigReadinessCache } from "../../packages/cache/main/configReadiness";
 import { HOT_PATH_PROFILE_SCENARIOS } from "../../packages/consts/performance";
+import type { ConfigReadiness } from "../../packages/types/config";
 import type { Scenario } from "../../scripts/perf/hotPaths/types";
 
 describe("scripts/perf/joinLogSupport", () => {
@@ -110,6 +113,44 @@ describe("scripts/perf/hotPaths/scenarioRegistry 与核心纯场景", () => {
       } finally {
         scenario.reset?.();
       }
+    }
+  });
+
+  test("createAdJoinNameDedupScenario 在 prepare 前调用 reset 不覆写既有 readiness，prepare 后 reset 精确还原", () => {
+    const originalReadiness: ConfigReadiness | null = adDetectConfigReadinessCache.current;
+    const preExisting: ConfigReadiness = {
+      ok: false,
+      failure: {
+        file: "config/dynamic/ad_detect.json",
+        reason: "pre-existing readiness sentinel",
+      },
+    };
+    const externalAfterReset: ConfigReadiness = { ok: true };
+    const readCurrent = (): ConfigReadiness | null => adDetectConfigReadinessCache.current;
+    try {
+      adDetectConfigReadinessCache.current = preExisting;
+      const scenario: Scenario = createAdJoinNameDedupScenario();
+
+      // 先行 reset 不得把既有 readiness 覆写为 null。
+      scenario.reset?.();
+      expect(readCurrent()).toBe(preExisting);
+
+      // prepare 保存首次快照并置位就绪态；重复 prepare 不覆盖已保存的原始快照。
+      scenario.prepare?.();
+      expect(readCurrent()).toEqual({ ok: true });
+      scenario.prepare?.();
+      expect(readCurrent()).toEqual({ ok: true });
+
+      // reset 精确还原原始 readiness，并清除保存标志。
+      scenario.reset?.();
+      expect(readCurrent()).toBe(preExisting);
+
+      // 再次在无 prepare 状态下调用 reset，不得覆写之后写入的缓存值。
+      adDetectConfigReadinessCache.current = externalAfterReset;
+      scenario.reset?.();
+      expect(readCurrent()).toBe(externalAfterReset);
+    } finally {
+      adDetectConfigReadinessCache.current = originalReadiness;
     }
   });
 });

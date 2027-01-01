@@ -6,6 +6,8 @@
 import {
   aiMemoryDeletePersistedNotifier,
   aiMemoryImmediateChats,
+  canAcceptAiMemoryDelete,
+  canAcceptAiMemoryDirty,
   hydrateAiMemoryCache,
   markAiMemoryDeleted,
   markAiMemoryDirty,
@@ -38,8 +40,8 @@ export interface MarkAiMemorySnapshotDirtyParams {
 }
 
 /**
- * 校验并接管快照变更；非法快照原样抛出由 Worker 入口记录领域拒收与重放失败，
- * `persistImmediately` 为真时立即提交事务。
+ * 校验快照与 revision 并在预约 `aiMemory` 写预算后再推进水位线与排入缓冲；
+ * 非法快照或预算超限原样抛出（不推进水位线、不写缓冲），`persistImmediately` 为真时立即提交事务。
  * @param params 快照变更参数。
  */
 export function markAiMemorySnapshotDirty({
@@ -49,8 +51,9 @@ export function markAiMemorySnapshotDirty({
   persistImmediately = false,
 }: MarkAiMemorySnapshotDirtyParams): void {
   assertAiContextSnapshot(chatId, snapshot);
-  if (!markAiMemoryDirty(chatId, revision)) return;
+  if (!canAcceptAiMemoryDirty(chatId, revision)) return;
   queueAiContextWrite(chatId, snapshot, revision);
+  markAiMemoryDirty(chatId, revision);
   if (!persistImmediately) {
     scheduleStorageCommit();
     return;
@@ -60,15 +63,17 @@ export function markAiMemorySnapshotDirty({
 }
 
 /**
- * 接管删除请求并立即提交；已被更新 revision 覆盖时直接发出回执。
+ * 校验 revision 并在预约 `aiMemory` 写预算后接管删除请求并立即提交；
+ * 已被更新 revision 覆盖时直接发出回执，预算超限时抛出且不推进水位线、不发虚假回执。
  * @param chatId 待清空 AI 记忆的群或会话 ID。
  * @param revision 删除请求对应的版本号。
  */
 export function deleteAiMemorySnapshot(chatId: number, revision: number): void {
-  if (!markAiMemoryDeleted(chatId, revision)) {
+  if (!canAcceptAiMemoryDelete(chatId, revision)) {
     aiMemoryDeletePersistedNotifier.current({ type: "aiMemoryDeletedPersisted", chatId, revision });
     return;
   }
   queueAiContextWrite(chatId, null, revision);
+  markAiMemoryDeleted(chatId, revision);
   commitStorageUrgently();
 }

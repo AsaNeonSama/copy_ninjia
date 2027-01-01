@@ -45,7 +45,9 @@ export function currentIdentityPolicyText(
   id: number,
   databaseText: string | undefined
 ): string | null {
-  const pending: UnacknowledgedIdentityWrite | undefined =
-    unacknowledgedIdentityWrites(table).get(id);
+  const pendingWrites: Map<number, UnacknowledgedIdentityWrite> =
+    unacknowledgedIdentityWrites(table);
+  if (pendingWrites.size === 0) return databaseText ?? null;
+  const pending: UnacknowledgedIdentityWrite | undefined = pendingWrites.get(id);
   return pending === undefined ? databaseText ?? null : pending.data;
 }

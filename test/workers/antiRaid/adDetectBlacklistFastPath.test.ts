@@ -49,7 +49,7 @@ mock.module("../../../packages/infra/telegram", () => ({
     getCustomEmojiStickers,
   },
 }));
-mock.module("../../../packages/workers/antiRaid/adDetect/blacklistLookup", () => ({
+mock.module("../../../packages/workers/antiRaid/mainThreadRequests", () => ({
   requestMatchAdPackBlacklist,
 }));
 
@@ -90,6 +90,7 @@ function makeEntry(overrides: Partial<AdCandidateEntry>): AdCandidateEntry {
     senderText: "",
     directText: "",
     isForwarded: false,
+    isJoinName: false,
     receivedAt: 1_000,
     withinReferencedWarning: false,
     stickerSetName: undefined,

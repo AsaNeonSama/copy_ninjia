@@ -33,10 +33,10 @@ export type AnthropicRequestResult =
     /** 原样的收尾原因，如 `max_tokens`、`refusal`。 */
     stopReason: string | undefined;
     /**
-     * `stop_details` 去掉 `fallback_credit_token` 后的诊断串（见 aiProviders/anthropic/response.ts 的
-     * anthropicStopDetailsJson）。拒答时它是 `{ type: "refusal", category, explanation }`，category 与
-     * explanation 可以为 null；请求带 fallback-credit beta 时另有 `fallback_has_prefill_claim`。收尾原因没有
-     * 附加详情（字段为 null）或兼容网关不带该字段时为 undefined。
+     * `stop_details`（`Anthropic.Beta.BetaStopDetails`）剥离 `fallback_credit_token` 与 `resumption.token`
+     * 后的诊断串（见 aiProviders/anthropic/response.ts 的 anthropicStopDetailsJson），保留 `type`、
+     * `resumption.type` 及其他非敏感字段（如拒答时的 `category`、`explanation`、`fallback_has_prefill_claim`、
+     * `recommended_model`）。收尾原因没有附加详情（字段为 null）或兼容网关不带该字段时为 undefined。
      */
     stopDetails: string | undefined;
     /** 仅供检索计数等预算判断；不得解析其中的正文或工具调用。 */

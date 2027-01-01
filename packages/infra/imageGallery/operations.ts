@@ -5,6 +5,7 @@
 import { lstat, rename } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { extname, join } from "node:path";
+import { randomImageFileMutationRunner } from "../../cache/main/hImage";
 import {
   RANDOM_IMAGE_EXTENSIONS,
   RANDOM_IMAGE_MAX_BYTES,
@@ -163,30 +164,36 @@ export async function statRandomImageFile(
 
 /**
  * 安全删除图库目录内指定文件名的普通图片文件（不跟随文件级符号链接），并在删除成功或文件已消失时同步从两边的缓存移除。
+ * 按 `(directory, fileName)` 与同目标 `storeRandomImage` 串行执行，避免并发写入与删除交错导致缓存失真。
  * @param directory 专用图库目录的绝对路径。
  * @param fileName 已通过文件名形态校验的图片文件名。
  * @returns 删除成功时返回 `true`；文件不存在、非普通图片文件或已消失时返回 `false`。
  */
 export async function deleteRandomImageFile(directory: string, fileName: string): Promise<boolean> {
-  const entry: Readonly<RandomImageEntry> | null = await statRandomImageFile(directory, fileName);
-  if (entry === null) return false;
-  try {
-    await Bun.file(entry.filePath).delete();
-    removeCachedRandomImageName(directory, fileName);
-    return true;
-  } catch (error: unknown) {
-    if (isVanishedImageError(error)) {
+  if (fileName.startsWith(".")) return false;
+  if (RANDOM_IMAGE_EXTENSIONS.get(extname(fileName).toLowerCase()) === undefined) return false;
+  const target: string = join(directory, fileName);
+  return randomImageFileMutationRunner.run(target, async (): Promise<boolean> => {
+    const entry: Readonly<RandomImageEntry> | null = await statRandomImageFile(directory, fileName);
+    if (entry === null) return false;
+    try {
+      await Bun.file(entry.filePath).delete();
       removeCachedRandomImageName(directory, fileName);
-      return false;
+      return true;
+    } catch (error: unknown) {
+      if (isVanishedImageError(error)) {
+        removeCachedRandomImageName(directory, fileName);
+        return false;
+      }
+      throw error;
     }
-    throw error;
-  }
+  });
 }
 
 /**
  * 将图片按魔数嗅探格式与内容 SHA-256 命名写入图库并同步维护两边的内存缓存。
- * 目标是已有普通文件时返回 `existing`，目标被非普通文件占用时剔除缓存并报错。
- * 新增时先写同目录隐藏临时文件再原子改名，失败时清理临时文件并上抛。
+ * 同一 `(directory, fileName)` 的并发保存与删除按串行临界区排队执行：目标是已有普通文件时返回 `existing`，
+ * 目标被非普通文件占用时剔除缓存并报错；新增时先写同目录隐藏临时文件再原子改名，失败时清理临时文件并释放队列。
  * @param directory 专用图库目录的绝对路径。
  * @param bytes 待存入的图片原始字节。
  * @returns 存储结果（已新增、已存在同名摘要文件或格式不支持）。
@@ -196,28 +203,30 @@ export async function storeRandomImage(directory: string, bytes: Uint8Array): Pr
   if (extension === undefined) return { status: "unsupportedFormat" };
   const fileName: string = `${Bun.SHA256.hash(bytes, "hex")}${extension}`;
   const target: string = join(directory, fileName);
-  let existingStat: Stats | null = null;
-  try {
-    existingStat = await lstat(target);
-  } catch (error: unknown) {
-    if (!isErrno(error, "ENOENT")) throw error;
-  }
-  if (existingStat !== null) {
-    if (existingStat.isFile()) {
-      await recordCachedRandomImage(directory, fileName);
-      return { status: "existing", fileName };
+  return randomImageFileMutationRunner.run(target, async (): Promise<StoreRandomImageResult> => {
+    let existingStat: Stats | null = null;
+    try {
+      existingStat = await lstat(target);
+    } catch (error: unknown) {
+      if (!isErrno(error, "ENOENT")) throw error;
     }
-    removeCachedRandomImageName(directory, fileName);
-    throw new Error("Gallery image path is occupied by a non-regular file.");
-  }
-  const temporary: string = join(directory, `${RANDOM_IMAGE_TEMP_PREFIX}${Bun.randomUUIDv7()}${extension}`);
-  try {
-    await Bun.write(temporary, bytes);
-    await rename(temporary, target);
-  } catch (error: unknown) {
-    await Bun.file(temporary).delete().catch((): undefined => undefined);
-    throw error;
-  }
-  await recordCachedRandomImage(directory, fileName);
-  return { status: "stored", fileName };
+    if (existingStat !== null) {
+      if (existingStat.isFile()) {
+        await recordCachedRandomImage(directory, fileName);
+        return { status: "existing", fileName };
+      }
+      removeCachedRandomImageName(directory, fileName);
+      throw new Error("Gallery image path is occupied by a non-regular file.");
+    }
+    const temporary: string = join(directory, `${RANDOM_IMAGE_TEMP_PREFIX}${Bun.randomUUIDv7()}${extension}`);
+    try {
+      await Bun.write(temporary, bytes);
+      await rename(temporary, target);
+    } catch (error: unknown) {
+      await Bun.file(temporary).delete().catch((): undefined => undefined);
+      throw error;
+    }
+    await recordCachedRandomImage(directory, fileName);
+    return { status: "stored", fileName };
+  });
 }

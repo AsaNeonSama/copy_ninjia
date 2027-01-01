@@ -13,6 +13,7 @@ import { assertPersistableLockdown } from "../../database/codec/chatState";
 import { recordBlocklistParticipantReadability } from "../../infra/blocklist/participantInvalid";
 import { settleBlockedRemoval } from "../../infra/blocklist/sweep";
 import { logger } from "../../infra/logger";
+import { releaseMemberBanIntentByRemovalId } from "../../infra/telegram/memberModerationCoordinator";
 import { signalBusinessWorkerFatal } from "../../infra/workerSupervisor";
 import { VERIFICATION_REVISION_CAPACITY, VERIFICATION_RUNTIME_CAPACITY } from "../../consts/antiRaid/verification";
 import { relayAiCacheUsage } from "../../infra/aiCacheUsageRelay";
@@ -229,6 +230,7 @@ export function handleAntiRaidWorkerEvent(
       break;
     case "blockedMembersRemoved":
       settleBlockedRemoval(event);
+      releaseMemberBanIntentByRemovalId(event.removalId);
       recordBlocklistParticipantReadability(event);
       break;
     case "adDetected":

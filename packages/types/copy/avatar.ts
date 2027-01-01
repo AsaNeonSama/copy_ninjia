@@ -1,7 +1,7 @@
 import type { CachedUser } from "../chatState";
 
 /** 头像更新目标：用户或频道的公开头像，或机器人的默认头像。 */
-export type AvatarUpdateTarget =
+type AvatarUpdateTarget =
   | { readonly kind: "user"; readonly user: CachedUser }
   | { readonly kind: "default" };
 

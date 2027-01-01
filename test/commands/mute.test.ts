@@ -15,6 +15,7 @@ import {
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "../../packages/consts/time";
 import { TELEGRAM_RESTRICTION_FOREVER_AFTER_MS } from "../../packages/consts/telegram";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 55);
 const muteChatMemberWithOutcome = mock(async (..._args: unknown[]): Promise<string> => "muted");
@@ -32,7 +33,7 @@ const botChatPermissionsIn = mock(
 mock.module("../../packages/config/bot", () => ({
   SUPER_ADMIN_USER_ID: 1,
 }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   isWhitelisted: (id: number): boolean => id === 1 || id === 100,
   hasWhitelistPermission: (id: number, key: string): boolean =>
     id === 1 || (id === 100 && (key === "isCanMute" || key === "isCanUnMute")),

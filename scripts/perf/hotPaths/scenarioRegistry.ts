@@ -4,6 +4,7 @@ import {
   adEmptyMetadataScenario,
   adWireCloneScenario,
   createAdCapacityRejectScenario,
+  createAdJoinNameDedupScenario,
 } from "./adDetectScenarios";
 import { cooldownScenario } from "./cooldownScenarios";
 import { storageFlushScenario } from "./storageFlushScenario";
@@ -98,6 +99,7 @@ const SCENARIO_FACTORIES: Readonly<Record<ScenarioName, () => Scenario>> = {
   "ai-activity-lru-miss": (): Scenario => aiActivityLruMissScenario(),
   "ad-empty-metadata": (): Scenario => adEmptyMetadataScenario(),
   "ad-wire-clone": (): Scenario => adWireCloneScenario(),
+  "ad-join-name-dedup": (): Scenario => createAdJoinNameDedupScenario(),
   "ad-capacity-reject": (): Scenario => createAdCapacityRejectScenario(),
   "identity-permission-read": (): Scenario => createIdentityPermissionReadScenario(),
   "temporary-whitelist-activity": (): Scenario => createTemporaryAdBypassActivityScenario(),

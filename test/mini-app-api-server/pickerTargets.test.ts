@@ -12,6 +12,8 @@ import type {
 import { botPermissions } from "../helpers/botPermissions";
 import {
   installMiniAppTestDiskIOMock,
+  miniAppTestBlocklistRows,
+  miniAppTestWhitelistRows,
   resetMiniAppTestDiskIOState,
 } from "../helpers/miniAppInitData";
 
@@ -19,11 +21,19 @@ installMiniAppTestDiskIOMock();
 
 const { resetChatStateCache } = await import("../../packages/cache/main/chatState");
 const { translateConfigReadinessCache } = await import("../../packages/cache/main/configReadiness");
+const { resetIdentityStorageCache } = await import("../../packages/cache/main/identityStorage");
 const { miniAppAuthSessions } = await import("../../packages/cache/main/miniApp");
+const {
+  identityById,
+  senderUsernameCache,
+  userCache,
+} = await import("../../packages/cache/main/senderIdentity");
 const { BOT_TOKEN, SUPER_ADMIN_USER_ID } = await import("../../packages/config/bot");
 const { getChatState, getOrCreateChatState } = await import(
   "../../packages/infra/chatStateStorage"
 );
+const diskIO = await import("../../packages/infra/diskIO");
+const { logger } = await import("../../packages/infra/logger");
 const { stopMiniAppServer } = await import("../../packages/mini-app-api-server");
 const { issueMiniAppAuthSession } = await import(
   "../../packages/mini-app-api-server/auth/sessionLifecycle"
@@ -34,6 +44,19 @@ const { prepareMiniAppPicker } = await import(
 const { handleMiniAppSharedMessage } = await import(
   "../../packages/mini-app-api-server/picker/sharedMessage"
 );
+const { getManagedChatTargets } = await import(
+  "../../packages/mini-app-api-server/view/chats/targets"
+);
+const { listBlocklistEntries } = await import(
+  "../../packages/mini-app-api-server/view/identities/blocklist"
+);
+const { listWhitelistEntries } = await import(
+  "../../packages/mini-app-api-server/view/identities/whitelist"
+);
+const {
+  resolveIdTarget,
+  updateCachedIdentity,
+} = await import("../../packages/users/senderIdentity");
 const {
   createSuperAdminHeaders,
   dispatchMiniAppTestRequest,
@@ -131,8 +154,12 @@ function chatShared(requestId: number, chatId: number): Message {
 afterEach(async (): Promise<void> => {
   await stopMiniAppServer();
   resetMiniAppTestDiskIOState();
+  resetIdentityStorageCache();
   resetChatStateCache();
   miniAppAuthSessions.clear();
+  userCache.clear();
+  senderUsernameCache.clear();
+  identityById.clear();
   translateConfigReadinessCache.current = { ok: true };
 });
 
@@ -208,7 +235,7 @@ describe("Mini App 选择器写入群目标", () => {
     });
   });
 
-  test("频道会话收到非负会话 ID 时不导入，回 PICKER_IMPORT_EMPTY；无标题频道以占位名写入", async () => {
+  test("频道会话收到非负会话 ID 时不导入，回 PICKER_IMPORT_EMPTY；无标题频道以空姓名写入且展示层按 ID 回退", async () => {
     const emptyId: number = await preparePicker("blocklist", "channel");
     expect(await handleMiniAppSharedMessage(chatShared(emptyId, 12_345))).toMatchObject({
       addedIds: [],
@@ -217,8 +244,234 @@ describe("Mini App 选择器写入群目标", () => {
     });
 
     const channelId: number = await preparePicker("blocklist", "channel");
-    expect((await handleMiniAppSharedMessage(chatShared(channelId, -1_009_500_099)))?.addedIds)
-      .toEqual([-1_009_500_099]);
+    const targetChannelId: number = -1_009_500_099;
+    expect((await handleMiniAppSharedMessage(chatShared(channelId, targetChannelId)))?.addedIds)
+      .toEqual([targetChannelId]);
+    const storedChannel = JSON.parse(miniAppTestBlocklistRows.get(targetChannelId)!) as {
+      readonly meta: { readonly firstName: string; readonly lastName: string; readonly username: string };
+    };
+    expect(storedChannel.meta).toEqual({ firstName: "", lastName: "", username: "" });
+    expect(identityById.has(targetChannelId)).toBeFalse();
+    const blockPage = await listBlocklistEntries();
+    expect(blockPage.items.find((item) => item.id === targetChannelId)?.displayName)
+      .toBe(`频道 ${targetChannelId}`);
+  });
+
+  test("选择器缺名不写入占位名：覆盖仅用户名、保留既有真实姓名、完全无资料与后续补全姓名", async () => {
+    // 1. 仅用户名：存储与缓存均不生成 "用户 <id>" 占位名，展示层回退为 @username。
+    const onlyUsernameId: number = 88_301;
+    const req1: number = await preparePicker("whitelist", "users");
+    const msg1: Message = {
+      message_id: 10,
+      date: 1_700_000_000,
+      chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+      from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+      users_shared: {
+        request_id: req1,
+        users: [{ user_id: onlyUsernameId, username: "only_handle" }],
+      },
+    };
+    expect((await handleMiniAppSharedMessage(msg1))?.addedIds).toEqual([onlyUsernameId]);
+    expect(JSON.parse(miniAppTestWhitelistRows.get(onlyUsernameId)!)).toMatchObject({
+      meta: { firstName: "", lastName: "", username: "only_handle" },
+    });
+    expect(resolveIdTarget(onlyUsernameId)).toEqual({
+      id: onlyUsernameId,
+      username: "only_handle",
+      first_name: undefined,
+      last_name: undefined,
+    });
+    const page1 = await listWhitelistEntries();
+    expect(page1.items.find((item) => item.id === onlyUsernameId)).toMatchObject({
+      displayName: "@only_handle",
+      username: "only_handle",
+    });
+
+    // 2. 已有真实姓名（用户与频道）：选择器仅返回用户名且缺名时保留 Bot 缓存真实姓名，不得冲掉或回退占位名。
+    const knownUserId: number = 88_302;
+    updateCachedIdentity({
+      id: knownUserId,
+      username: "alice_old",
+      first_name: "Alice",
+      last_name: "Wonder",
+    });
+    const req2: number = await preparePicker("whitelist", "users");
+    const msg2: Message = {
+      message_id: 11,
+      date: 1_700_000_000,
+      chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+      from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+      users_shared: {
+        request_id: req2,
+        users: [{ user_id: knownUserId, first_name: "  ", username: "alice_new" }],
+      },
+    };
+    expect((await handleMiniAppSharedMessage(msg2))?.addedIds).toEqual([knownUserId]);
+    expect(resolveIdTarget(knownUserId)).toEqual({
+      id: knownUserId,
+      username: "alice_new",
+      first_name: "Alice",
+      last_name: "Wonder",
+    });
+    expect(JSON.parse(miniAppTestWhitelistRows.get(knownUserId)!)).toMatchObject({
+      meta: { firstName: "Alice", lastName: "Wonder", username: "alice_new" },
+    });
+
+    const knownChannelId: number = -1_009_500_302;
+    updateCachedIdentity({
+      id: knownChannelId,
+      username: "chan_old",
+      title: "Real Channel",
+      isChannel: true,
+    });
+    const req2c: number = await preparePicker("blocklist", "channel");
+    const msg2c: Message = {
+      message_id: 12,
+      date: 1_700_000_000,
+      chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+      from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+      chat_shared: {
+        request_id: req2c,
+        chat_id: knownChannelId,
+        title: "",
+        username: "chan_new",
+      },
+    };
+    expect((await handleMiniAppSharedMessage(msg2c))?.addedIds).toEqual([knownChannelId]);
+    expect(resolveIdTarget(knownChannelId)).toEqual({
+      id: knownChannelId,
+      username: "chan_new",
+      title: "Real Channel",
+      isChannel: true,
+    });
+    expect(JSON.parse(miniAppTestBlocklistRows.get(knownChannelId)!)).toMatchObject({
+      meta: { firstName: "Real Channel", lastName: "", username: "chan_new" },
+    });
+
+    // 3. 完全无资料（用户）：不污染缓存、落库为空串，展示层按 ID 回退。
+    const bareUserId: number = 88_303;
+    const req3: number = await preparePicker("whitelist", "users");
+    expect((await handleMiniAppSharedMessage(usersShared(req3, [bareUserId])))?.addedIds)
+      .toEqual([bareUserId]);
+    expect(JSON.parse(miniAppTestWhitelistRows.get(bareUserId)!)).toMatchObject({
+      meta: { firstName: "", lastName: "", username: "" },
+    });
+    expect(identityById.has(bareUserId)).toBeFalse();
+    const page3 = await listWhitelistEntries();
+    expect(page3.items.find((item) => item.id === bareUserId)?.displayName)
+      .toBe(`用户 ${bareUserId}`);
+
+    // 4. 随后补全真实姓名：展示层立即切换为真实姓名，全过程在名单与缓存中无占位名。
+    const req4: number = await preparePicker("whitelist", "users");
+    const msg4: Message = {
+      message_id: 13,
+      date: 1_700_000_000,
+      chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+      from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+      users_shared: {
+        request_id: req4,
+        users: [{ user_id: onlyUsernameId, first_name: "Real", last_name: "Name", username: "only_handle" }],
+      },
+    };
+    expect((await handleMiniAppSharedMessage(msg4))?.duplicateIds).toEqual([onlyUsernameId]);
+    expect(resolveIdTarget(onlyUsernameId)).toEqual({
+      id: onlyUsernameId,
+      username: "only_handle",
+      first_name: "Real",
+      last_name: "Name",
+    });
+    const page4 = await listWhitelistEntries();
+    expect(page4.items.find((item) => item.id === onlyUsernameId)?.displayName)
+      .toBe("Real Name");
+
+    // 群目标导入同样保留既有真实姓名且不在缓存写入占位名。
+    const chatState = getOrCreateChatState(CHAT_ID);
+    chatState.isInitEnabled = true;
+    chatState.botPermissions = botPermissions({ canDeleteMessages: true });
+    const req5: number = await preparePicker("deleteMessage", "users", { chatId: CHAT_ID });
+    const msg5: Message = {
+      message_id: 14,
+      date: 1_700_000_000,
+      chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+      from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+      users_shared: {
+        request_id: req5,
+        users: [{ user_id: knownUserId, first_name: "", username: "alice_new" }],
+      },
+    };
+    expect((await handleMiniAppSharedMessage(msg5))?.addedIds).toEqual([knownUserId]);
+    const targetsView = getManagedChatTargets(CHAT_ID);
+    expect(targetsView?.deleteMessageTargets.find((item) => item.id === knownUserId)?.displayName)
+      .toBe("Alice Wonder");
+  });
+
+  test("导入单条候选时底层抛错被逐项捕获、记录错误日志并透传对应失败码", async () => {
+    const loggerErrorSpy = spyOn(logger, "error").mockImplementation((): void => {});
+    const flushSpy = spyOn(diskIO, "flushDiskIODomain");
+    const cacheSetSpy = spyOn(userCache, "set");
+    try {
+      // 1. deleteMessage 持久化抛错：该项计入 skippedIds 并回 PICKER_IMPORT_EMPTY，后续项仍继续导入。
+      const state = getOrCreateChatState(CHAT_ID);
+      state.isInitEnabled = true;
+      state.botPermissions = botPermissions({ canDeleteMessages: true });
+      flushSpy.mockRejectedValueOnce(new Error("chat state persist boom"));
+      const deleteReqId: number = await preparePicker("deleteMessage", "users", { chatId: CHAT_ID });
+      const deleteEvent = await handleMiniAppSharedMessage(usersShared(deleteReqId, [88_401]));
+      expect(deleteEvent).toMatchObject({
+        addedIds: [],
+        skippedIds: [88_401],
+        summary: "PICKER_IMPORT_EMPTY",
+      });
+      expect(loggerErrorSpy).toHaveBeenCalled();
+
+      // 2. whitelist 与 blocklist 候选缓存写入抛错：按表透传 WHITELIST_PERSIST_FAILED / BLOCKLIST_PERSIST_FAILED。
+      loggerErrorSpy.mockClear();
+      cacheSetSpy.mockImplementationOnce((): never => {
+        throw new Error("whitelist cache boom");
+      });
+      const wlReqId: number = await preparePicker("whitelist", "users");
+      const wlMsg: Message = {
+        message_id: 21,
+        date: 1_700_000_000,
+        chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+        from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+        users_shared: {
+          request_id: wlReqId,
+          users: [{ user_id: 88_402, username: "wl_boom" }],
+        },
+      };
+      expect(await handleMiniAppSharedMessage(wlMsg)).toMatchObject({
+        addedIds: [],
+        skippedIds: [88_402],
+        summary: "WHITELIST_PERSIST_FAILED",
+      });
+
+      cacheSetSpy.mockImplementationOnce((): never => {
+        throw new Error("blocklist cache boom");
+      });
+      const blReqId: number = await preparePicker("blocklist", "channel");
+      const blMsg: Message = {
+        message_id: 22,
+        date: 1_700_000_000,
+        chat: { id: SUPER_ADMIN_USER_ID, type: "private", first_name: "Admin" },
+        from: { id: SUPER_ADMIN_USER_ID, is_bot: false, first_name: "Admin" },
+        chat_shared: {
+          request_id: blReqId,
+          chat_id: -1_009_500_402,
+          username: "bl_boom",
+        },
+      };
+      expect(await handleMiniAppSharedMessage(blMsg)).toMatchObject({
+        addedIds: [],
+        skippedIds: [-1_009_500_402],
+        summary: "BLOCKLIST_PERSIST_FAILED",
+      });
+      expect(loggerErrorSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      cacheSetSpy.mockRestore();
+      flushSpy.mockRestore();
+      loggerErrorSpy.mockRestore();
+    }
   });
 
   test("未接管群预备追着删与追着翻都返回 CHAT_NOT_INITIALIZED，且不查机器人权限", async () => {

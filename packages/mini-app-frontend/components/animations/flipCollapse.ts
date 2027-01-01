@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
 import type {
   ViewportAnchorScroll,
@@ -74,8 +74,10 @@ export interface SyncFlipCollapseLayoutEffectOptions {
   readonly prevExpandedRef: React.RefObject<boolean>;
   /** 上一次上下文重置键引用。 */
   readonly prevResetKeyRef: React.RefObject<string | null>;
-  /** 收起飞行态激活标志引用。 */
-  readonly closingActiveRef: React.RefObject<boolean>;
+  /** 可选的收起飞行态激活标志引用（外部调用方按需追踪收起过渡期）。 */
+  readonly closingActiveRef?: React.RefObject<boolean>;
+  /** 收起飞行态结束或复位时的通知回调（供 Hook 同步清理派生关闭状态）。 */
+  readonly onClosingCleared?: () => void;
   /** 展开起始时解析同帧视口跟滚目标的回调。 */
   readonly resolveFollowScroll?: FlipFollowScrollResolver;
   /** 收起起始时解析同帧视口滚动目标的回调。 */
@@ -101,6 +103,7 @@ export function syncFlipCollapseLayoutEffect({
   prevExpandedRef,
   prevResetKeyRef,
   closingActiveRef,
+  onClosingCleared,
   resolveFollowScroll,
   resolveCollapseScroll,
   followScrollSlotRef,
@@ -114,48 +117,76 @@ export function syncFlipCollapseLayoutEffect({
   const prevResetKey: string | null = prevResetKeyRef.current;
   prevExpandedRef.current = expanded;
   prevResetKeyRef.current = resetKey;
-  const wasExpanded: boolean =
-    isInitialMount && animateOnInitialExpand && expanded ? false : rawWasExpanded;
+  const isInitialExpand: boolean =
+    isInitialMount && animateOnInitialExpand && expanded;
+  const wasExpanded: boolean = isInitialExpand ? false : rawWasExpanded;
 
   const gridEl: FlipAnimatableElement | null = gridRef.current;
   const innerEl: FlipAnimatableElement | null = innerRef.current;
   if (prevResetKey !== resetKey) {
-    closingActiveRef.current = false;
+    if (closingActiveRef !== undefined) closingActiveRef.current = false;
     gridEl?.classList?.remove("flip-closing");
     if (innerEl?.dataset !== undefined) delete innerEl.dataset.flipInterruptedProgress;
+    onClosingCleared?.();
     return undefined;
   }
   if (wasExpanded === expanded) {
     // 展开态未变的重跑（其余依赖变化）已由上一轮清理清除行内样式，面板落在 CSS 终态，打断进度随之作废。
-    closingActiveRef.current = false;
+    if (closingActiveRef !== undefined) closingActiveRef.current = false;
     if (!expanded) {
       gridEl?.classList?.remove("flip-closing");
     }
     if (innerEl?.dataset !== undefined) delete innerEl.dataset.flipInterruptedProgress;
+    onClosingCleared?.();
     return undefined;
   }
   if (gridEl === null || innerEl === null) {
-    closingActiveRef.current = false;
+    if (closingActiveRef !== undefined) closingActiveRef.current = false;
+    onClosingCleared?.();
     return undefined;
   }
   const wasOneFrInDom: boolean =
     wasExpanded ||
     innerEl.dataset?.flipInFlight === "1" ||
     innerEl.dataset?.flipInterruptedProgress !== undefined;
-  closingActiveRef.current = !expanded;
-  return runFlipCollapseTransition({
+  if (closingActiveRef !== undefined) closingActiveRef.current = !expanded;
+  const cleanup: (() => void) | undefined = runFlipCollapseTransition({
     gridEl,
     innerEl,
     expanded,
     wasOneFrInDom,
     fadeInner,
     onClosingCleared: (): void => {
-      closingActiveRef.current = false;
+      if (closingActiveRef !== undefined) closingActiveRef.current = false;
+      onClosingCleared?.();
     },
     resolveFollowScroll,
     resolveCollapseScroll,
     followScrollSlotRef,
   });
+  if (!isInitialExpand || initialMountRef === undefined || cleanup === undefined) {
+    return cleanup;
+  }
+  return (): void => {
+    const wasInterrupted: boolean =
+      innerEl.dataset !== undefined
+        ? innerEl.dataset.flipInFlight === "1"
+        : gridEl.style?.height !== "";
+    cleanup();
+    if (wasInterrupted) {
+      initialMountRef.current = true;
+    }
+  };
+}
+
+/** 渲染期用于按 `expanded` 与 `resetKey` 派生 `.flip-closing` 类名的不可变状态快照。 */
+interface FlipCollapseRenderState {
+  /** 上一次渲染记录的展开态。 */
+  readonly prevExpanded: boolean;
+  /** 上一次渲染记录的上下文重置键。 */
+  readonly prevResetKey: string | null;
+  /** 当前是否处于收起过渡飞行期。 */
+  readonly closing: boolean;
 }
 
 /**
@@ -180,7 +211,42 @@ export function useFlipCollapseLayoutEffect({
   const initialMountRef: React.RefObject<boolean> = useRef<boolean>(true);
   const prevExpandedRef: React.RefObject<boolean> = useRef<boolean>(expanded);
   const prevResetKeyRef: React.RefObject<string | null> = useRef<string | null>(resetKey);
-  const closingActiveRef: React.RefObject<boolean> = useRef<boolean>(false);
+  const [renderState, setRenderState]: [
+    FlipCollapseRenderState,
+    React.Dispatch<React.SetStateAction<FlipCollapseRenderState>>
+  ] = useState<FlipCollapseRenderState>(
+    (): FlipCollapseRenderState => ({
+      prevExpanded: expanded,
+      prevResetKey: resetKey,
+      closing: false,
+    })
+  );
+
+  let isClosing: boolean = renderState.closing && !expanded;
+  if (renderState.prevResetKey !== resetKey) {
+    isClosing = false;
+    setRenderState({
+      prevExpanded: expanded,
+      prevResetKey: resetKey,
+      closing: false,
+    });
+  } else if (renderState.prevExpanded !== expanded) {
+    const nextClosing: boolean = renderState.prevExpanded && !expanded;
+    isClosing = nextClosing;
+    setRenderState({
+      prevExpanded: expanded,
+      prevResetKey: resetKey,
+      closing: nextClosing,
+    });
+  }
+
+  const clearClosingState: () => void = useCallback((): void => {
+    setRenderState(
+      (prev: FlipCollapseRenderState): FlipCollapseRenderState =>
+        prev.closing ? { ...prev, closing: false } : prev
+    );
+  }, []);
+
   const resolveExpandScrollEvent: FlipFollowScrollResolver = useEffectEvent(
     (gridElement: FlipAnimatableElement, heightPx: number): ViewportAnchorScrollTarget | null =>
       resolveFollowScroll?.(gridElement, heightPx) ?? null
@@ -189,15 +255,6 @@ export function useFlipCollapseLayoutEffect({
     (gridElement: FlipAnimatableElement, heightPx: number): ViewportAnchorScrollTarget | null =>
       resolveCollapseScroll?.(gridElement, heightPx) ?? null
   );
-
-  if (prevResetKeyRef.current !== resetKey) {
-    closingActiveRef.current = false;
-  } else if (prevExpandedRef.current && !expanded) {
-    closingActiveRef.current = true;
-  } else if (expanded) {
-    closingActiveRef.current = false;
-  }
-  const isClosing: boolean = closingActiveRef.current && !expanded;
 
   const hasDomDocument: boolean = (globalThis as { readonly document?: unknown }).document !== undefined;
   const useIsoLayoutEffect: typeof useEffect = hasDomDocument ? useLayoutEffect : useEffect;
@@ -214,12 +271,20 @@ export function useFlipCollapseLayoutEffect({
         innerRef,
         prevExpandedRef,
         prevResetKeyRef,
-        closingActiveRef,
+        onClosingCleared: clearClosingState,
         resolveFollowScroll: resolveExpandScrollEvent,
         resolveCollapseScroll: resolveCollapseScrollEvent,
         followScrollSlotRef,
       }),
-    [animateOnInitialExpand, expanded, fadeInner, followScrollSlotRef, gridRef, resetKey]
+    [
+      animateOnInitialExpand,
+      clearClosingState,
+      expanded,
+      fadeInner,
+      followScrollSlotRef,
+      gridRef,
+      resetKey,
+    ]
   );
 
   return { gridRef, innerRef, isClosing };

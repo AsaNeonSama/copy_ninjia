@@ -238,8 +238,10 @@ export interface KickChatMemberParams {
 
 /**
  * 原子地将成员移出群聊但不加入封禁名单，并保留失败类别。
+ * 主线程出站闸门对未发出的纯踢人实施同成员封禁协调：若同 `(chatId, userId)` 存在活跃封禁意图或在途封禁，
+ * 出站闸门以 `TelegramRetryPreconditionChangedError` 立即取消本次踢人，本函数将其归一化为 `"absent"`。
  * @param params 移出群成员参数。
- * @returns 踢出成功返回 "kicked"，目标已不在群返回 "absent"，权限拒绝返回 "forbidden"，其余失败返回 "failed"。
+ * @returns 踢出成功返回 "kicked"，目标已不在群或被封禁意图取代返回 "absent"，权限拒绝返回 "forbidden"，其余失败返回 "failed"。
  */
 export async function kickChatMemberWithOutcome({
   chatId,
@@ -283,7 +285,8 @@ export type BanChatMemberOutcome =
   | "failed";
 
 /**
- * 封禁一名成员，并撤销被移除成员对既有群消息的访问。
+ * 封禁一名成员，并撤销被移除成员对既有群消息的访问（`revoke_messages: true` 同步作为主线程出站闸门识别封禁语义的判据，
+ * 与普通群纯踢人区分，并在同 `(chatId, userId)` 上与纯踢人、显式解封协调顺序及不确定结局复查补偿）。
  * @param chatId 目标群聊 ID。
  * @param userId 待封禁的目标用户 ID。
  * @param api 执行成员封禁的 Telegram API 接口。
@@ -327,8 +330,8 @@ export async function banChatMember(
 }
 
 /**
- * 解除某人在这个群的封禁。请求带 `only_if_banned`，目标当前仍是群成员时不会被
- * 移出群聊。
+ * 解除某人在这个群的封禁。请求带 `only_if_banned: true`，目标当前仍是群成员时不会被
+ * 移出群聊；主线程出站闸门识别该标志为显式解封，先取代同 `(chatId, userId)` 的封禁意图并排在在途封禁之后执行。
  * @param chatId 目标群聊 ID。
  * @param userId 待解除封禁的目标用户 ID。
  * @param api 执行解除封禁的 Telegram API 接口。

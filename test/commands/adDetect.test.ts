@@ -18,9 +18,6 @@ const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined
 const persistChatState = mock(async (..._args: unknown[]): Promise<void> => {});
 const clearAdDetection = mock((..._args: unknown[]): void => {});
 const loggerOperation = mock((..._args: unknown[]): void => {});
-const loggerError = mock((..._args: unknown[]): void => {});
-const getCustomEmojiStickers = mock(async (..._args: unknown[]): Promise<unknown[]> => []);
-const logApiError = mock((..._args: unknown[]): void => {});
 
 const delegatedPermissions = new Map<number, Set<string>>();
 const blacklistStore: Record<AdPackBlacklistKind, Set<string>> = {
@@ -48,12 +45,8 @@ mock.module("../../packages/infra/telegram", () => ({
   sendCommandMessage: sendMessage,
   replyCommandNotice: replyCommandNoticeVia(sendMessage),
 }));
-mock.module("../../packages/infra/telegram/client", () => ({
-  telegramApi: { getCustomEmojiStickers },
-  logApiError,
-}));
 mock.module("../../packages/infra/logger", () => ({
-  logger: loggerStub({ operation: loggerOperation, error: loggerError }),
+  logger: loggerStub({ operation: loggerOperation }),
 }));
 mock.module("../../packages/antiRaid", () => ({
   clearAdDetection,
@@ -123,9 +116,6 @@ beforeEach(() => {
   persistChatState.mockClear();
   clearAdDetection.mockReset();
   loggerOperation.mockClear();
-  loggerError.mockClear();
-  getCustomEmojiStickers.mockClear();
-  logApiError.mockClear();
 });
 
 describe("/ad_detect 入口分发与开关回归", () => {

@@ -19,7 +19,7 @@ afterAll((): void => {
 mock.module("../../../packages/infra/logger", () => ({
   logger: loggerStub(),
 }));
-mock.module("../../../packages/workers/antiRaid/verificationAttemptPermit", () => ({
+mock.module("../../../packages/workers/antiRaid/mainThreadRequests", () => ({
   requestVerificationAttemptPermit: async () => ({ status: "granted", attempt: 1 }),
 }));
 mock.module("../../../packages/infra/telegram", () => ({

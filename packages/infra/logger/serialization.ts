@@ -7,25 +7,26 @@ import {
 } from "../../cache/perThread/config";
 import { loggerSecretsMemo } from "../../cache/perThread/logger";
 import {
-  LOGGER_CIRCULAR_ERROR_VALUE,
   LOGGER_MAX_ERROR_NODES,
   LOGGER_MAX_REDACTED_SECRETS,
   LOGGER_MAX_SERIALIZED_BYTES,
   LOGGER_MAX_SERIALIZED_ITEMS,
-  LOGGER_NESTED_ERROR_DEPTH_EXCEEDED_VALUE,
-  LOGGER_NESTED_ERROR_MAX_DEPTH,
   LOGGER_SERIALIZATION_LIMIT_VALUE,
   LOGGER_UNSERIALIZABLE_VALUE,
 } from "../../consts/logger";
+import { REDACTED_SECRET } from "../../consts/redaction";
+import { jsonSerializedBytes, jsonTextSerializedBytes } from "../../libs/jsonBytes";
+import { redactSecretsInText } from "../../libs/redaction";
+import type { AdDetectAgentConfig, AgentDeploymentConfig, BotConfig } from "../../types/config";
+import type { LogRedactionSecrets, LoggerSecretsSnapshot } from "../../types/logger";
+import { asError, serializeError } from "./errorSerialization";
+import type { ErrorSerializationBudget } from "./errorSerialization";
 import {
   createLogRedactionReplacer,
+  isSensitiveLogField,
   redactSensitiveFieldsInText,
   safeStringify,
 } from "./redaction";
-import { redactSecretsInText } from "../../libs/redaction";
-import { jsonSerializedBytes, jsonTextSerializedBytes } from "../../libs/jsonBytes";
-import type { AdDetectAgentConfig, AgentDeploymentConfig, BotConfig } from "../../types/config";
-import type { LogRedactionSecrets, LoggerSecretsSnapshot } from "../../types/logger";
 
 /** 单条日志已脱敏参数列表及其精确 JSON 序列化 UTF-8 字节数（含外层 `[]` 与逗号）。 */
 export interface SerializedLogArgsResult {
@@ -40,21 +41,77 @@ const LOGGER_SERIALIZATION_LIMIT_BYTES: number = jsonSerializedBytes(
   LOGGER_SERIALIZATION_LIMIT_VALUE
 );
 
-/** 一次 emit 内共享的展开预算，调用结束即丢弃，不保存到线程缓存。 */
-interface SerializationBudget {
-  errors: number;
-  items: number;
-  /** 最近一次 `serializeArg` / `serializeArgSafely` 已知的精确 UTF-8 JSON 字节数；未知时为 `-1`。 */
-  lastArgBytes: number;
-  readonly secrets: LogRedactionSecrets;
-}
-
 /** 单条日志扣除数组括号、最后一个逗号与截断占位符后的初始剩余字节预算（模块加载时算一次）。 */
 const LOGGER_SERIALIZED_INITIAL_REMAINING_BYTES: number =
   LOGGER_MAX_SERIALIZED_BYTES - LOGGER_SERIALIZATION_LIMIT_BYTES - 3;
 
 /** `LOGGER_UNSERIALIZABLE_VALUE` 的 JSON 序列化 UTF-8 字节数（模块加载时算一次）。 */
 const LOGGER_UNSERIALIZABLE_BYTES: number = jsonSerializedBytes(LOGGER_UNSERIALIZABLE_VALUE);
+
+/** `REDACTED_SECRET` 的 JSON 序列化 UTF-8 字节数（模块加载时算一次）。 */
+const REDACTED_SECRET_JSON_BYTES: number = jsonSerializedBytes(REDACTED_SECRET);
+
+/** 一次 emit 内共享的展开预算，调用结束即丢弃，不保存到线程缓存。 */
+interface SerializationBudget extends ErrorSerializationBudget {
+  /** 最近一次 `serializeArg` / `serializeArgSafely` 已知的精确 UTF-8 JSON 字节数；未知时为 `-1`。 */
+  lastArgBytes: number;
+}
+
+/**
+ * 字符串的 JSON 编码形态分类：
+ * - `0`：纯可打印 ASCII 且不含 `"` 与 `\`（`JSON.stringify` 恒不转义，UTF-8 字节数恒为 `length + 2`）；
+ * - `1`：含非 ASCII 字符但无控制字符、`"`、`\` 或孤立代理项（`JSON.stringify` 不引入转义序列）；
+ * - `2`：含控制字符（`< 0x20`）、`"`、`\` 或代理项（存在转义或需按通用 JSON 文本路径处理）。
+ */
+type JsonStringClass = 0 | 1 | 2;
+
+/**
+ * 分类字符串的 JSON 转义与 ASCII 形态，供普通标量对象快路径复用以保证精确字节数与脱敏等价。
+ *
+ * @param text 待分类的字符串。
+ * @returns 字符串的 JSON 编码形态分类（`0`、`1` 或 `2`）。
+ */
+function classifyJsonString(text: string): JsonStringClass {
+  let hasNonAscii: boolean = false;
+  for (let index: number = 0; index < text.length; index++) {
+    const code: number = text.charCodeAt(index);
+    if (code < 0x20 || code === 0x22 || code === 0x5c) return 2;
+    if (code > 0x7f) {
+      // 孤立或普通 UTF-16 代理项统一归 2，规避孤立代理项的 `\uXXXX` JSON 转义边界。
+      if (code >= 0xd800 && code <= 0xdfff) return 2;
+      hasNonAscii = true;
+    }
+  }
+  return hasNonAscii ? 1 : 0;
+}
+
+/**
+ * 判断单条 JSON 转义后的凭据是否可能跨 JSON 对象结构边界、转义边界或命中 `REDACTED_SECRET` 子串：
+ * - 含 `{`、`}`、`"`、`,`、`\` 或以 `:` 开头时可能跨 JSON 边界或转义序列匹配，快路径必须退回慢路径；
+ * - 凭据内部（非首字符）出现 `:` 且不含 `"`（如 Telegram Bot Token `<id>:<hash>`）时，由于对象结构冒号
+ *   左侧恒为 `"`，数学上不可能跨结构边界匹配，快路径仍保持安全；
+ * - 为 `REDACTED_SECRET` 子串时（如 `"REDACTED"`）整串脱敏会二次改写占位符，同样退回慢路径。
+ *
+ * @param escaped `JSON.stringify(secret).slice(1, -1)` 得到的转义凭据片段。
+ * @returns 存在快路径不可等价处理的凭据特征时返回 `true`。
+ */
+function isFastPathUnsafeJsonSecret(escaped: string): boolean {
+  if (escaped.length === 0 || escaped.charCodeAt(0) === 0x3a) return true;
+  if (REDACTED_SECRET.includes(escaped)) return true;
+  for (let index: number = 0; index < escaped.length; index++) {
+    const code: number = escaped.charCodeAt(index);
+    if (
+      code === 0x7b ||
+      code === 0x7d ||
+      code === 0x22 ||
+      code === 0x2c ||
+      code === 0x5c
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * 本次调用要脱敏的敏感值，每条日志取一次。Telegram 与 agent loader 把成功结果
@@ -97,18 +154,28 @@ function currentSecrets(): LogRedactionSecrets {
     }
   }
   const jsonSecrets: string[] = [];
+  let minTextSecretLength: number = Number.POSITIVE_INFINITY;
   let minJsonSecretLength: number = Number.POSITIVE_INFINITY;
+  let hasFastPathUnsafeSecret: boolean = false;
   for (const secret of secrets) {
+    if (secret.length > 0 && secret.length < minTextSecretLength) {
+      minTextSecretLength = secret.length;
+    }
     const escaped: string = JSON.stringify(secret).slice(1, -1);
     jsonSecrets.push(escaped);
     if (escaped.length < minJsonSecretLength) {
       minJsonSecretLength = escaped.length;
     }
+    if (!hasFastPathUnsafeSecret && isFastPathUnsafeJsonSecret(escaped)) {
+      hasFastPathUnsafeSecret = true;
+    }
   }
   const snapshot: LoggerSecretsSnapshot = {
     text: secrets,
     json: jsonSecrets,
+    minTextSecretLength,
     minJsonSecretLength,
+    hasFastPathUnsafeSecret,
     replacer: createLogRedactionReplacer(secrets),
     telegram,
     adDetect,
@@ -160,9 +227,156 @@ function serializePrimitiveLiteral(
 }
 
 /**
- * 把任意日志参数转成可 JSON 序列化的值。Error（含 GrammyError 等子类）
- * 由 serializeError 展开。字段名与字符串值由 JSON 序列化回调脱敏，
- * 已登记凭据同时在整份 JSON 文本内替换，覆盖对象键与跨 JSON 边界的匹配。
+ * 普通标量对象单趟脱敏与精确 UTF-8 字节核算快路径：
+ * - 仅接受原型为 `Object.prototype` 或 `null`、不含 `toJSON`（含原型链）、全部自有可枚举属性均为数据描述符
+ *   且字段值均为标量的对象；遇到任意嵌套对象、数组、函数、BigInt、访问器、`__proto__` 键或 Proxy 异常均返回
+ *   `undefined` 交回慢路径；
+ * - 凭据表存在结构/转义风险凭据，或任一原语字面量命中 `secrets.json`，或存在凭据时字符串含转义/代理项，
+ *   均返回 `undefined` 交回慢路径保证逐字节与脱敏等价；
+ * - 正常命中时就地累加精确 `budget.lastArgBytes`（键脱敏碰撞时置 `-1` 由调用方按结果重算）。
+ *
+ * @param arg 待检查并序列化的候选对象参数。
+ * @param budget 本次日志调用共享的展开预算与脱敏凭据。
+ * @returns 命中快路径时返回已脱敏且断开引用的新对象；不满足快路径条件时返回 `undefined`。
+ */
+function trySerializePlainScalarObject(
+  arg: object,
+  budget: SerializationBudget
+): Record<string, unknown> | undefined {
+  const secrets: LogRedactionSecrets = budget.secrets;
+  if (secrets.hasFastPathUnsafeSecret) return undefined;
+
+  let keys: string[];
+  try {
+    const proto: unknown = Object.getPrototypeOf(arg);
+    if (proto !== Object.prototype && proto !== null) return undefined;
+    if ((arg as { readonly toJSON?: unknown }).toJSON !== undefined) return undefined;
+    keys = Object.keys(arg);
+  } catch {
+    return undefined;
+  }
+
+  const out: Record<string, unknown> = {};
+  const hasSecrets: boolean = secrets.text.length > 0;
+  const minTextSecretLength: number = secrets.minTextSecretLength;
+  const minJsonSecretLength: number = secrets.minJsonSecretLength;
+  let totalBytes: number = 2;
+  let emittedCount: number = 0;
+  let anyKeyRedacted: boolean = false;
+  let hasKeyCollision: boolean = false;
+
+  for (const key of keys) {
+    if (key === "__proto__") return undefined;
+    let descriptor: PropertyDescriptor | undefined;
+    let rawValue: unknown;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(arg, key);
+      if (descriptor === undefined || !("value" in descriptor)) return undefined;
+      rawValue = descriptor.value;
+    } catch {
+      return undefined;
+    }
+    if (
+      (typeof rawValue === "object" && rawValue !== null) ||
+      typeof rawValue === "bigint" ||
+      typeof rawValue === "function"
+    ) {
+      return undefined;
+    }
+
+    const sensitiveKey: boolean = isSensitiveLogField(key);
+    if (!sensitiveKey && (rawValue === undefined || typeof rawValue === "symbol")) {
+      continue;
+    }
+
+    const rawKeyClass: JsonStringClass = classifyJsonString(key);
+    if (hasSecrets && rawKeyClass === 2) return undefined;
+    const redactedKey: string =
+      key.length >= minTextSecretLength ? redactSecretsInText(key, secrets.text) : key;
+    if (redactedKey !== key) {
+      if (redactedKey === "__proto__") return undefined;
+      anyKeyRedacted = true;
+    }
+    if (anyKeyRedacted && Object.hasOwn(out, redactedKey)) {
+      hasKeyCollision = true;
+    }
+    let keyBytes: number;
+    if (redactedKey === key) {
+      keyBytes = rawKeyClass === 0 ? key.length + 2 : jsonSerializedBytes(key);
+    } else {
+      const redactedKeyClass: JsonStringClass = classifyJsonString(redactedKey);
+      keyBytes = redactedKeyClass === 0 ? redactedKey.length + 2 : jsonSerializedBytes(redactedKey);
+    }
+
+    let outValue: unknown;
+    let valBytes: number;
+    if (sensitiveKey) {
+      outValue = REDACTED_SECRET;
+      valBytes = REDACTED_SECRET_JSON_BYTES;
+    } else if (typeof rawValue === "string") {
+      const afterSecrets: string =
+        rawValue.length >= minTextSecretLength
+          ? redactSecretsInText(rawValue, secrets.text)
+          : rawValue;
+      let finalStr: string = redactSensitiveFieldsInText(afterSecrets);
+      if (finalStr !== rawValue && finalStr.length >= minTextSecretLength) {
+        finalStr = redactSecretsInText(finalStr, secrets.text);
+      }
+      const valClass: JsonStringClass = classifyJsonString(finalStr);
+      if (hasSecrets && valClass === 2) return undefined;
+      outValue = finalStr;
+      valBytes = valClass === 0 ? finalStr.length + 2 : jsonSerializedBytes(finalStr);
+    } else if (rawValue === null) {
+      if (minJsonSecretLength <= 4 && redactSecretsInText("null", secrets.json) !== "null") {
+        return undefined;
+      }
+      outValue = null;
+      valBytes = 4;
+    } else if (typeof rawValue === "boolean") {
+      const literal: string = rawValue ? "true" : "false";
+      if (
+        minJsonSecretLength <= literal.length &&
+        redactSecretsInText(literal, secrets.json) !== literal
+      ) {
+        return undefined;
+      }
+      outValue = rawValue;
+      valBytes = literal.length;
+    } else {
+      const numericValue: number = rawValue as number;
+      if (!Number.isFinite(numericValue)) {
+        if (minJsonSecretLength <= 4 && redactSecretsInText("null", secrets.json) !== "null") {
+          return undefined;
+        }
+        outValue = null;
+        valBytes = 4;
+      } else {
+        const normalized: number = numericValue === 0 ? 0 : numericValue;
+        const literal: string = String(normalized);
+        if (
+          minJsonSecretLength <= literal.length &&
+          redactSecretsInText(literal, secrets.json) !== literal
+        ) {
+          return undefined;
+        }
+        outValue = normalized;
+        valBytes = literal.length;
+      }
+    }
+
+    out[redactedKey] = outValue;
+    totalBytes += (emittedCount === 0 ? 0 : 1) + keyBytes + 1 + valBytes;
+    emittedCount++;
+  }
+
+  budget.lastArgBytes = hasKeyCollision ? -1 : totalBytes;
+  return out;
+}
+
+/**
+ * 把任意日志参数转成可 JSON 序列化的值。普通标量对象优先走单趟快路径；Error（含 GrammyError 等子类）
+ * 由 `errorSerialization.ts` 的 `serializeError` 展开。其余对象与复杂结构经 `safeStringify` +
+ * 整份 JSON 文本脱敏兜底，覆盖跨 JSON 边界与特殊转义匹配。
  *
  * @param arg 单个待序列化并脱敏的原始日志参数。
  * @param budget 本次日志调用共享的节点/条目展开预算与脱敏凭据。
@@ -171,7 +385,9 @@ function serializePrimitiveLiteral(
 function serializeArg(arg: unknown, budget: SerializationBudget): unknown {
   const secrets: LogRedactionSecrets = budget.secrets;
   if (typeof arg === "string") {
-    return redactSensitiveFieldsInText(redactSecretsInText(arg, secrets.text));
+    const afterSecrets: string =
+      arg.length >= secrets.minTextSecretLength ? redactSecretsInText(arg, secrets.text) : arg;
+    return redactSensitiveFieldsInText(afterSecrets);
   }
   if (
     arg === null ||
@@ -193,6 +409,12 @@ function serializeArg(arg: unknown, budget: SerializationBudget): unknown {
   }
 
   const error: Error | null = asError(arg);
+  if (error === null && typeof arg === "object" && !Array.isArray(arg)) {
+    const fastPlain: Record<string, unknown> | undefined =
+      trySerializePlainScalarObject(arg, budget);
+    if (fastPlain !== undefined) return fastPlain;
+  }
+
   const serializable: unknown = error !== null
     ? serializeError(error, null, budget)
     : arg;
@@ -208,219 +430,6 @@ function serializeArg(arg: unknown, budget: SerializationBudget): unknown {
     return parsed;
   } catch {
     return redacted;
-  }
-}
-
-/**
- * `instanceof` 也可能触发 Proxy trap；失败时交给普通不可序列化对象路径。
- *
- * @param value 待判断是否为 `Error` 实例的任意值。
- * @returns 为 `Error` 实例且未抛出异常时返回该 `Error`，否则返回 `null`。
- */
-function asError(value: unknown): Error | null {
-  try {
-    return value instanceof Error ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Error 的核心字段也允许被子类或 Proxy 改成访问器；读取失败只降级该字段。
- *
- * @param error 待读取属性的 `Error` 实例。
- * @param key 待读取的核心字符串字段名（`"name"`、`"message"` 或 `"stack"`）。
- * @param fallback 属性非字符串或读取抛出异常时的回退值。
- * @returns 读取到的字符串字段值或 `fallback`。
- */
-function readErrorString(
-  error: Error,
-  key: "name" | "message" | "stack",
-  fallback: string | undefined
-): string | undefined {
-  try {
-    const value: unknown = error[key];
-    return typeof value === "string" ? value : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-/**
- * `instanceof AggregateError` 同样可能触发 Proxy trap；失败时按普通 Error 处理。
- *
- * @param error 待检查的 `Error` 实例。
- * @returns 确认为 `AggregateError` 实例时返回 `true`，否则返回 `false`。
- */
-function isAggregateError(error: Error): boolean {
-  try {
-    return error instanceof AggregateError;
-  } catch {
-    return false;
-  }
-}
-
-/** 正在展开的 `Error` 祖先链节点，用于深度上限判定与循环引用识别。 */
-interface ErrorExpansionFrame {
-  readonly error: Error;
-  readonly parent: ErrorExpansionFrame | null;
-  readonly depth: number;
-}
-
-/**
- * 把一个 Error 展开为 name/message/stack 加 ownErrorProperties 的结果。
- * `parent` 是它的展开链父节点，顶层 Error 传 null。
- *
- * @param error 待展开的 `Error` 实例。
- * @param parent 外层 `Error` 展开栈帧；顶层 `Error` 为 `null`。
- * @param budget 本次日志调用共享的展开预算与脱敏凭据。
- * @returns 展开后的普通对象字典；预算耗尽时返回截断占位字符串。
- */
-function serializeError(
-  error: Error,
-  parent: ErrorExpansionFrame | null,
-  budget: SerializationBudget
-): Record<string, unknown> | string {
-  if (budget.errors === 0) return LOGGER_SERIALIZATION_LIMIT_VALUE;
-  budget.errors--;
-  return {
-    name: readErrorString(error, "name", "Error"),
-    message: readErrorString(error, "message", LOGGER_UNSERIALIZABLE_VALUE),
-    stack: readErrorString(error, "stack", undefined),
-    ...ownErrorProperties(error, parent, budget),
-  };
-}
-
-/**
- * Error 自有的可枚举属性（GrammyError.payload、Bun fetch 的 code/path 等），外加
- * 不可枚举的 `cause` 与 AggregateError 的 `errors`。只读取数据描述符，不执行 getter。
- * 值为 Error 的字段、`cause` 与 `errors` 数组中的 Error 元素经 serializeNestedError
- * 递归展开；其余值逐个属性独立降级，某个值不可序列化（循环引用、BigInt）时只让它
- * 自己退化成字符串，不连累整条记录；降级结果作为该属性的值保存，不展开进对象。
- *
- * 累加对象用 `Object.create(null)`（无原型），键名 `__proto__` 作为普通字段保留。
- *
- * @param error 待提取自有属性的 `Error` 实例。
- * @param parent 外层 `Error` 展开栈帧；顶层 `Error` 为 `null`。
- * @param budget 本次日志调用共享的展开预算与脱敏凭据。
- * @returns 包含已序列化自有属性的无原型字典对象。
- */
-function ownErrorProperties(
-  error: Error,
-  parent: ErrorExpansionFrame | null,
-  budget: SerializationBudget
-): Record<string, unknown> {
-  const own: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  let descriptors: PropertyDescriptorMap;
-  try {
-    descriptors = Object.getOwnPropertyDescriptors(error);
-  } catch {
-    return own;
-  }
-  const aggregate: boolean = isAggregateError(error);
-  let frame: ErrorExpansionFrame | null = null;
-  for (const [key, descriptor] of Object.entries(descriptors)) {
-    const aggregateErrors: boolean = aggregate && key === "errors";
-    if (!descriptor.enumerable && key !== "cause" && !aggregateErrors) continue;
-    if (budget.items === 0) {
-      own[key] = LOGGER_SERIALIZATION_LIMIT_VALUE;
-      break;
-    }
-    budget.items--;
-    if (!("value" in descriptor)) {
-      own[key] = LOGGER_UNSERIALIZABLE_VALUE;
-      continue;
-    }
-    const value: unknown = descriptor.value;
-    if (value === undefined) continue;
-    if (value === null || typeof value === "boolean" || typeof value === "string") {
-      own[key] = value;
-      continue;
-    }
-    if (typeof value === "number") {
-      own[key] = Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
-      continue;
-    }
-    const nested: Error | null = asError(value);
-    if (nested === null && !aggregateErrors) {
-      own[key] = JSON.parse(safeStringify(value, budget.secrets.replacer));
-      continue;
-    }
-    frame ??= {
-      error,
-      parent,
-      depth: parent === null ? 0 : parent.depth + 1,
-    };
-    own[key] = nested !== null
-      ? serializeNestedError(nested, frame, budget)
-      : serializeAggregateErrors(value, frame, budget);
-  }
-  return own;
-}
-
-/**
- * 展开 `owner` 的一个嵌套 Error。超过 LOGGER_NESTED_ERROR_MAX_DEPTH，或它已经在
- * 展开链上（循环引用）时返回静态占位符。
- *
- * @param nested 待展开的嵌套 `Error` 实例。
- * @param owner 持有该嵌套 `Error` 的外层展开栈帧。
- * @param budget 本次日志调用共享的展开预算与脱敏凭据。
- * @returns 展开后的嵌套错误对象，或深度越界/循环引用静态占位符。
- */
-function serializeNestedError(nested: Error, owner: ErrorExpansionFrame, budget: SerializationBudget): unknown {
-  if (owner.depth >= LOGGER_NESTED_ERROR_MAX_DEPTH) {
-    return LOGGER_NESTED_ERROR_DEPTH_EXCEEDED_VALUE;
-  }
-  for (
-    let ancestor: ErrorExpansionFrame | null = owner;
-    ancestor !== null;
-    ancestor = ancestor.parent
-  ) {
-    if (ancestor.error === nested) return LOGGER_CIRCULAR_ERROR_VALUE;
-  }
-  return serializeError(nested, owner, budget);
-}
-
-/**
- * AggregateError 的 `errors`：数组按下标逐个读取数据描述符，Error 元素递归展开，
- * 其余元素按 JSON 语义降级（空洞与 undefined 为 null，访问器为占位符）；
- * 非数组值按普通字段处理。读取失败只降级这一个字段。
- *
- * @param value `AggregateError.errors` 字段的原始值。
- * @param owner 当前 `AggregateError` 的展开栈帧。
- * @param budget 本次日志调用共享的展开预算与脱敏凭据。
- * @returns 逐元素安全展开后的数组或降级值。
- */
-function serializeAggregateErrors(value: unknown, owner: ErrorExpansionFrame, budget: SerializationBudget): unknown {
-  try {
-    if (!Array.isArray(value)) return JSON.parse(safeStringify(value, budget.secrets.replacer));
-    const length: number = value.length;
-    const serialized: unknown[] = [];
-    for (let index: number = 0; index < length; index++) {
-      if (budget.items === 0) {
-        serialized.push(LOGGER_SERIALIZATION_LIMIT_VALUE);
-        break;
-      }
-      budget.items--;
-      const descriptor: PropertyDescriptor | undefined =
-        Object.getOwnPropertyDescriptor(value, index);
-      if (descriptor === undefined) {
-        serialized[index] = null;
-        continue;
-      }
-      if (!("value" in descriptor)) {
-        serialized[index] = LOGGER_UNSERIALIZABLE_VALUE;
-        continue;
-      }
-      const element: unknown = descriptor.value;
-      const nested: Error | null = asError(element);
-      serialized[index] = nested !== null
-        ? serializeNestedError(nested, owner, budget)
-        : JSON.parse(safeStringify(element, budget.secrets.replacer));
-    }
-    return serialized;
-  } catch {
-    return LOGGER_UNSERIALIZABLE_VALUE;
   }
 }
 
@@ -445,7 +454,7 @@ function serializeArgSafely(
 
 /**
  * 每次 emit 共用配置快照与展开预算，同时返回已脱敏参数列表及其精确 JSON UTF-8 字节数，
- * 供主线程诊断通道与 Worker 日志转发直接复用字节统计而免除二次 `JSON.stringify`。
+ * 供主线程诊断通道与 Worker 日志转发直接消费字节统计。
  *
  * @param args 传给日志接口的原始参数列表。
  * @returns 已脱敏参数数组及对应的 `JSON.stringify(args)` 精确 UTF-8 字节数。

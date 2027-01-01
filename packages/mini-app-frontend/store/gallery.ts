@@ -20,6 +20,8 @@ import {
   truncateDisplayText,
 } from "../libs/formatters";
 import { waitMinimumLoadingDuration } from "../libs/loading";
+import { createSequencedLoader } from "../libs/storeRequestHelpers";
+import type { SequencedLoader } from "../libs/storeRequestHelpers";
 import type {
   MiniAppGalleryDeleteResult,
   MiniAppGalleryItem,
@@ -75,7 +77,7 @@ export interface MiniAppGalleryStoreState {
   readonly changePageSize: (pageSize: number) => void;
   /** 下载指定图片到系统默认下载目录，确认后以 Toast 回报。 */
   readonly downloadImage: (fileName: string) => Promise<void>;
-  /** 卸载组件时作废在途加载与批次动画序号。 */
+  /** 卸载组件时作废在途加载、中止在途批量上传并推进批次动画序号。 */
   readonly dispose: () => void;
   /** 确认后删除指定图片并重载当前页；仅在重载成功且鉴权门禁未关闭时提示删除结果。 */
   readonly deleteImage: (fileName: string) => Promise<void>;
@@ -97,7 +99,9 @@ export function createGalleryStore(): MiniAppGalleryStore {
       set: (partial: Partial<MiniAppGalleryStoreState>) => void,
       get: () => MiniAppGalleryStoreState
     ): MiniAppGalleryStoreState => {
-      let requestSeq: number = 0;
+      const galleryLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
       let currentBatchEpoch: number = 0;
       const seenThumbFiles: Set<string> = new Set<string>();
       const queuedThumbFiles: Set<string> = new Set<string>();
@@ -106,6 +110,13 @@ export function createGalleryStore(): MiniAppGalleryStore {
       let settledPreviewEpoch: number = -1;
       let pageRenderAt: number = Date.now();
       let previewRenderAt: number = Date.now();
+      let uploadEpoch: number = 0;
+      let uploadAbortController: AbortController | null = null;
+
+      const isUploadActive = (
+        batchEpochId: number,
+        controller: AbortController
+      ): boolean => batchEpochId === uploadEpoch && !controller.signal.aborted;
 
       return {
         galleryPage: null,
@@ -124,43 +135,33 @@ export function createGalleryStore(): MiniAppGalleryStore {
         loadGallery: async (targetPage?: number, targetPageSize?: number): Promise<boolean> => {
           const reqPage: number = targetPage ?? get().page;
           const reqSize: number = targetPageSize ?? get().pageSize;
-          const reqId: number = ++requestSeq;
-          const startedAt: number = Date.now();
-          set({ loading: true });
-          try {
-            const result: MiniAppGalleryPage = await fetchMiniAppGallery(
-              reqPage,
-              reqSize
-            );
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== requestSeq) {
-              return false;
-            }
-            const nextEpoch: number = currentBatchEpoch + 1;
-            currentBatchEpoch = nextEpoch;
-            seenThumbFiles.clear();
-            queuedThumbFiles.clear();
-            thumbFlushEpoch = -1;
-            pageRenderAt = Date.now();
-            set({
-              batchEpoch: nextEpoch,
-              loadedImages: {},
-              galleryPage: result,
-              page: result.page,
-              loading: false,
-            });
-            return true;
-          } catch (error: unknown) {
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== requestSeq) {
-              notifyMiniAppIfAuthError(error);
-              return false;
-            }
-            set({ loading: false });
-            const message: string = errorMessage(error);
-            useMiniAppStore.getState().notify(message, "info", error);
-            return false;
-          }
+          return await galleryLoader.run<MiniAppGalleryPage>({
+            onStart: (): void => {
+              set({ loading: true });
+            },
+            fetcher: (): Promise<MiniAppGalleryPage> =>
+              fetchMiniAppGallery(reqPage, reqSize),
+            onSuccess: (result: MiniAppGalleryPage): void => {
+              const nextEpoch: number = currentBatchEpoch + 1;
+              currentBatchEpoch = nextEpoch;
+              seenThumbFiles.clear();
+              queuedThumbFiles.clear();
+              thumbFlushEpoch = -1;
+              pageRenderAt = Date.now();
+              set({
+                batchEpoch: nextEpoch,
+                loadedImages: {},
+                galleryPage: result,
+                page: result.page,
+                loading: false,
+              });
+            },
+            onError: (error: unknown): void => {
+              set({ loading: false });
+              const message: string = errorMessage(error);
+              useMiniAppStore.getState().notify(message, "info", error);
+            },
+          });
         },
 
         markThumbLoaded: (fileName: string, epoch: number): void => {
@@ -296,6 +297,9 @@ export function createGalleryStore(): MiniAppGalleryStore {
           if (files.length === 0 || get().uploading) {
             return;
           }
+          const batchEpochId: number = ++uploadEpoch;
+          const controller: AbortController = new AbortController();
+          uploadAbortController = controller;
           set({ uploading: true });
           let added: number = 0;
           let existing: number = 0;
@@ -307,6 +311,9 @@ export function createGalleryStore(): MiniAppGalleryStore {
 
           try {
             for (let i: number = 0; i < files.length; i++) {
+              if (!isUploadActive(batchEpochId, controller)) {
+                return;
+              }
               const file: File | undefined = files[i];
               if (file === undefined) continue;
               set({
@@ -329,8 +336,17 @@ export function createGalleryStore(): MiniAppGalleryStore {
                   };
                 } else {
                   const buffer: ArrayBuffer = await file.arrayBuffer();
+                  if (!isUploadActive(batchEpochId, controller)) {
+                    return;
+                  }
                   const bytes: Uint8Array = new Uint8Array(buffer);
-                  result = await uploadMiniAppGalleryImageBytes(bytes);
+                  result = await uploadMiniAppGalleryImageBytes(
+                    bytes,
+                    controller.signal
+                  );
+                  if (!isUploadActive(batchEpochId, controller)) {
+                    return;
+                  }
                 }
                 lastResult = result;
                 if (result.outcome === "added") {
@@ -348,6 +364,10 @@ export function createGalleryStore(): MiniAppGalleryStore {
                   }
                 }
               } catch (error: unknown) {
+                if (!isUploadActive(batchEpochId, controller)) {
+                  notifyMiniAppIfAuthError(error);
+                  return;
+                }
                 const errText: string = errorMessage(error);
                 if (classifyMiniAppAuthError(errText, error) !== null) {
                   throw error;
@@ -360,10 +380,17 @@ export function createGalleryStore(): MiniAppGalleryStore {
               }
             }
 
+            if (!isUploadActive(batchEpochId, controller)) {
+              return;
+            }
+
             let reloaded: boolean = true;
             if (added > 0 || sawMissingDirectory) {
               set({ uploadStatusText: null });
               reloaded = await get().loadGallery(1, get().pageSize);
+              if (!isUploadActive(batchEpochId, controller)) {
+                return;
+              }
               if (reloaded) {
                 await waitMinimumLoadingDuration(pageRenderAt);
               }
@@ -371,6 +398,9 @@ export function createGalleryStore(): MiniAppGalleryStore {
               set({ uploadStatusText: null });
             }
 
+            if (!isUploadActive(batchEpochId, controller)) {
+              return;
+            }
             if (!reloaded) {
               return;
             }
@@ -406,20 +436,35 @@ export function createGalleryStore(): MiniAppGalleryStore {
               }
             }
           } catch (error: unknown) {
+            if (!isUploadActive(batchEpochId, controller)) {
+              notifyMiniAppIfAuthError(error);
+              return;
+            }
             useMiniAppStore.getState().notify(errorMessage(error), "warning", error);
           } finally {
-            set({ uploading: false, uploadStatusText: null });
+            if (uploadAbortController === controller) {
+              uploadAbortController = null;
+            }
+            if (batchEpochId === uploadEpoch) {
+              set({ uploading: false, uploadStatusText: null });
+            }
           }
         },
 
         dispose: (): void => {
-          requestSeq += 1;
+          galleryLoader.invalidate();
           currentBatchEpoch += 1;
           previewEpoch += 1;
           settledPreviewEpoch = previewEpoch;
+          uploadEpoch += 1;
+          uploadAbortController?.abort();
+          uploadAbortController = null;
           seenThumbFiles.clear();
           queuedThumbFiles.clear();
           thumbFlushEpoch = -1;
+          if (get().uploading || get().uploadStatusText !== null) {
+            set({ uploading: false, uploadStatusText: null });
+          }
         },
       };
     }

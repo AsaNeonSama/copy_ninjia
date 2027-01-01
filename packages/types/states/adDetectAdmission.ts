@@ -1,21 +1,7 @@
 /**
- * 广告检测准入判定的输入与决策类型（判定本身见 packages/states/adDetect.ts，
- * 容器与执行留在 packages/workers/antiRaid/adDetect/queue.ts）。
+ * 广告检测准入判定的决策类型（判定本身见 packages/states/adDetect.ts，
+ * 容器与执行留在 packages/workers/antiRaid/adDetect/queue.ts 与 joinQueue.ts）。
  */
-
-/** 广告检测候选消息的投递准入判定输入。 */
-export interface AdCandidateAdmissionInput {
-  /** 清洗、截断并接上隐藏 URL 之后的正文长度；0 表示这条消息没有可判定文本内容。 */
-  readonly textLength: number;
-  /** 消息是否携带待核对黑名单或视觉检测的贴纸、普通图片/图片文件或自定义表情候选。 */
-  readonly hasMediaCandidate: boolean;
-  /** 发送者是否为频道或匿名管理员身份（无群成员身份，处置走 banChatSenderChat）。 */
-  readonly isChannel: boolean;
-  /** 去重 TTL 窗口内该发送者键是否已被判为广告并发出处置。 */
-  readonly recentlyDisposed: boolean;
-  /** 主线程投递时该发送者是否已在永久黑名单中。 */
-  readonly blocked: boolean;
-}
 
 /** 广告检测候选消息的投递准入决策。 */
 export type AdCandidateDecision =

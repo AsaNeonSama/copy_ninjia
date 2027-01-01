@@ -31,7 +31,7 @@ const {
 
 const {
   sweepRetryDelayMs,
-} = await import("../../packages/infra/blocklist/sweepRetryState");
+} = await import("../../packages/states/blocklistSweep");
 
 const {
   initBlocklistSweepScheduler,

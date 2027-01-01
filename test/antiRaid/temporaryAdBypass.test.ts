@@ -1,9 +1,16 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { loggerStub } from "../helpers/loggerMock";
 import type { Message } from "grammy/types";
+import type { IdentityPolicyCacheEntry } from "../../packages/types/identityStorage";
+import type { TemporaryAdBypassActivity } from "../../packages/types/states/temporaryAdBypass";
 import { TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD, TEMPORARY_AD_BYPASS_REQUIRED_DAYS } from "../../packages/consts/temporaryAdBypass";
 
 const recorded: { readonly id: number; readonly now: number }[] = [];
+const recordedForEntry: {
+  readonly id: number;
+  readonly entry: Readonly<IdentityPolicyCacheEntry> | undefined;
+  readonly now: number;
+}[] = [];
 const permanentIds: Set<number> = new Set<number>();
 const temporaryIds: Set<number> = new Set<number>();
 const clearedIdentityIds: number[] = [];
@@ -14,6 +21,7 @@ const promotions: {
 let readinessOk: boolean = true;
 let grantOnRecord: boolean = false;
 let promoteOnRecord: boolean = false;
+let skipRecord: boolean = false;
 let throwOnPromote: boolean = false;
 /** 永久晋升写入与临时累计删除各自是否被持久化 Worker 收下；false 模拟入队被拒。 */
 const persistence: { promotionQueued: boolean; temporaryCleared: boolean } = {
@@ -22,21 +30,51 @@ const persistence: { promotionQueued: boolean; temporaryCleared: boolean } = {
 };
 const loggerError = mock((..._args: unknown[]): void => {});
 
+function buildRecordedActivity(now: number): Readonly<TemporaryAdBypassActivity> {
+  return grantOnRecord
+    ? {
+      adBypass: true,
+      adBypassGrantedAt: now,
+      qualifiedDays: promoteOnRecord ? TEMPORARY_AD_BYPASS_REQUIRED_DAYS : 1,
+      sendCount: TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1,
+      countedAt: now,
+      qualifiedAt: now,
+    }
+    : {
+      adBypass: false,
+      adBypassGrantedAt: null,
+      qualifiedDays: 0,
+      sendCount: TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1,
+      countedAt: now,
+      qualifiedAt: null,
+    };
+}
+
 mock.module("../../packages/config/readiness", () => ({
   adDetectConfigReadiness: (): { readonly ok: boolean } => ({ ok: readinessOk }),
 }));
 mock.module("../../packages/infra/identityPolicy/temporaryAdBypass", () => ({
-  recordTemporaryAdBypassActivity: (id: number, now: number): object => {
+  recordTemporaryAdBypassActivity: (
+    id: number,
+    now: number
+  ): Readonly<TemporaryAdBypassActivity> | undefined => {
     recorded.push({ id, now });
+    if (skipRecord) return undefined;
     if (grantOnRecord) temporaryIds.add(id);
-    return {
-      adBypass: grantOnRecord,
-      adBypassGrantedAt: grantOnRecord ? now : null,
-      qualifiedDays: promoteOnRecord ? TEMPORARY_AD_BYPASS_REQUIRED_DAYS : grantOnRecord ? 1 : 0,
-      sendCount: TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1,
-      countedAt: now,
-      qualifiedAt: grantOnRecord ? now : null,
-    };
+    return buildRecordedActivity(now);
+  },
+  recordTemporaryAdBypassActivityForEntry: (
+    id: number,
+    entry: Readonly<IdentityPolicyCacheEntry> | undefined,
+    now: number
+  ): { readonly activity: Readonly<TemporaryAdBypassActivity>; readonly wasActive: boolean } | undefined => {
+    recordedForEntry.push({ id, entry, now });
+    if (skipRecord || entry?.blocklist !== null || entry?.temporaryAdBypass === undefined) {
+      return undefined;
+    }
+    const wasActive: boolean = temporaryIds.has(id);
+    if (grantOnRecord) temporaryIds.add(id);
+    return { activity: buildRecordedActivity(now), wasActive };
   },
   hasActiveTemporaryAdBypassAt: (id: number): boolean => temporaryIds.has(id),
   clearTemporaryAdBypassActivity: (id: number): boolean => {
@@ -97,6 +135,7 @@ function message(overrides: Partial<Message> = {}): Message {
 
 beforeEach((): void => {
   recorded.length = 0;
+  recordedForEntry.length = 0;
   permanentIds.clear();
   temporaryIds.clear();
   clearedIdentityIds.length = 0;
@@ -104,6 +143,7 @@ beforeEach((): void => {
   readinessOk = true;
   grantOnRecord = false;
   promoteOnRecord = false;
+  skipRecord = false;
   throwOnPromote = false;
   persistence.promotionQueued = true;
   persistence.temporaryCleared = true;
@@ -195,6 +235,109 @@ describe("临时广告免检发言入口", () => {
   test("永久白名单身份不累计", () => {
     permanentIds.add(7);
     expect(record(message(), 1_000)).toBeFalse();
+    expect(recorded).toEqual([]);
+  });
+
+  test("未传 policyEntry 且底层拒绝累计（冷缺失或黑名单）时返回 false", () => {
+    skipRecord = true;
+    const context = {
+      message: message(),
+      botId: 999,
+      now: 1_000,
+      senderId: 7,
+      senderChat: undefined,
+      resolvedSenderStatus: undefined as "allowed" | "blocked" | "none" | undefined,
+    };
+    expect(recordEligibleTemporaryAdBypassActivity(context)).toBeFalse();
+    expect(context.resolvedSenderStatus).toBeUndefined();
+    expect(clearedIdentityIds).toEqual([]);
+    expect(promotions).toEqual([]);
+  });
+
+  test("透传 policyEntry 快路径：null 冷缺失与不可计入条目返回 false，命中条目推进累计、首次免检清理并写入 resolvedSenderStatus", () => {
+    // 1. policyEntry 为 null（调用方已查 LRU 且冷缺失）：直接返回 false，不触发任何二次查找。
+    const coldContext = {
+      message: message(),
+      botId: 999,
+      now: 1_000,
+      senderId: 7,
+      senderChat: undefined,
+      policyEntry: null as IdentityPolicyCacheEntry | null,
+      resolvedSenderStatus: undefined as "allowed" | "blocked" | "none" | undefined,
+    };
+    expect(recordEligibleTemporaryAdBypassActivity(coldContext)).toBeFalse();
+    expect(recordedForEntry).toEqual([]);
+    expect(recorded).toEqual([]);
+    expect(coldContext.resolvedSenderStatus).toBeUndefined();
+
+    // 2. policyEntry 命中但记录不可计入（例如黑名单条目）：返回 false，不写 resolvedSenderStatus。
+    const blockedEntry: IdentityPolicyCacheEntry = {
+      whitelist: null,
+      blocklist: { blockedAt: "2026/04/01 00:00:00", meta: { firstName: "Bad", lastName: "", username: "" } },
+      temporaryAdBypass: null,
+    };
+    const blockedContext = {
+      message: message(),
+      botId: 999,
+      now: 1_500,
+      senderId: 7,
+      senderChat: undefined,
+      policyEntry: blockedEntry,
+      resolvedSenderStatus: undefined as "allowed" | "blocked" | "none" | undefined,
+    };
+    expect(recordEligibleTemporaryAdBypassActivity(blockedContext)).toBeFalse();
+    expect(recordedForEntry).toHaveLength(1);
+    expect(blockedContext.resolvedSenderStatus).toBeUndefined();
+
+    // 3. 正常预热条目推进累计（未达免检阈值）-> resolvedSenderStatus = "none"。
+    const cleanEntry: IdentityPolicyCacheEntry = {
+      whitelist: null,
+      blocklist: null,
+      temporaryAdBypass: null,
+    };
+    const normalContext = {
+      message: message(),
+      botId: 999,
+      now: 2_000,
+      senderId: 7,
+      senderChat: undefined,
+      policyEntry: cleanEntry,
+      resolvedSenderStatus: undefined as "allowed" | "blocked" | "none" | undefined,
+    };
+    expect(recordEligibleTemporaryAdBypassActivity(normalContext)).toBeTrue();
+    expect(normalContext.resolvedSenderStatus).toBe("none");
+    expect(clearedIdentityIds).toEqual([]);
+
+    // 4. 首次达标授予临时免检 -> 仅首次调用 clearIdentityAdDetection，并回填 resolvedSenderStatus = "allowed"。
+    grantOnRecord = true;
+    const firstGrantContext = {
+      message: message(),
+      botId: 999,
+      now: 3_000,
+      senderId: 7,
+      senderChat: undefined,
+      policyEntry: cleanEntry,
+      resolvedSenderStatus: undefined as "allowed" | "blocked" | "none" | undefined,
+    };
+    expect(recordEligibleTemporaryAdBypassActivity(firstGrantContext)).toBeTrue();
+    expect(firstGrantContext.resolvedSenderStatus).toBe("allowed");
+    expect(clearedIdentityIds).toEqual([7]);
+
+    // 5. 已在免检态的同身份后续发言不重复清理 Worker，达晋升阈值时晋升永久白名单。
+    promoteOnRecord = true;
+    const promoteContext = {
+      message: message(),
+      botId: 999,
+      now: 4_000,
+      senderId: 7,
+      senderChat: undefined,
+      policyEntry: cleanEntry,
+      resolvedSenderStatus: undefined as "allowed" | "blocked" | "none" | undefined,
+    };
+    expect(recordEligibleTemporaryAdBypassActivity(promoteContext)).toBeTrue();
+    expect(promoteContext.resolvedSenderStatus).toBe("allowed");
+    expect(clearedIdentityIds).toEqual([7]);
+    expect(promotions).toHaveLength(1);
     expect(recorded).toEqual([]);
   });
 });

@@ -1,8 +1,8 @@
 /**
  * 入群守卫主线程侧共用的成员事实：广告检测与防刷屏的白名单豁免读取
  * （isProtectedFromAdDisposal、canBypassFloodControl），
- * 以及从 grammY 的 User/ChatMember 提取投递给 Worker 的身份字段与邀请者豁免资格
- * （pickMember、isInviterExemptAdmin）。
+ * 以及从 grammY 的 User/ChatMember 提取投递给 Worker 的身份字段与管理员三态角色
+ * （pickMember、chatAdminRoleOf、isInviterExemptAdmin）。
  */
 import {
   getEffectiveWhitelistPermissions,
@@ -10,7 +10,7 @@ import {
 } from "../infra/identityPolicy/whitelist";
 import { isAdminStatus } from "../libs/chatMember";
 import type { ChatMember } from "grammy/types";
-import type { AntiRaidMember } from "../types/antiRaid/protocol";
+import type { AntiRaidMember, ChatAdminRole } from "../types/antiRaid/protocol";
 
 /**
  * 广告检测与处置阶段判定发送者是否受保护（超级管理员、永久白名单成员或当前有效的临时广告免检）；
@@ -63,13 +63,28 @@ export function pickMember(user: PickMemberParams): AntiRaidMember {
 }
 
 /**
+ * 将 Telegram 群成员状态映射为 Anti-Raid 管理员缓存的三态角色：
+ * 机器人与非管理员返回 `"none"`，匿名真人管理员返回 `"anonymousHumanAdmin"`，
+ * 非匿名真人管理员/群主返回 `"inviterExemptAdmin"`（与 workers/antiRaid/adminCache.ts 的口径一致）。
+ *
+ * @param member Telegram 群成员状态对象
+ * @returns 该成员对应的三态管理员角色
+ */
+export function chatAdminRoleOf(member: ChatMember): ChatAdminRole {
+  if (!isAdminStatus(member.status) || member.user.is_bot === true) {
+    return "none";
+  }
+  return "is_anonymous" in member && member.is_anonymous === true
+    ? "anonymousHumanAdmin"
+    : "inviterExemptAdmin";
+}
+
+/**
  * 判定成员是否为具有邀请免验证资格的非匿名真人管理员（与 workers/antiRaid/adminCache.ts 的 fetchAdminIds 口径一致）。
  *
  * @param member Telegram 群成员状态对象
  * @returns 属于非匿名真人管理员时返回 true，否则返回 false
  */
 export function isInviterExemptAdmin(member: ChatMember): boolean {
-  return isAdminStatus(member.status) &&
-    member.user.is_bot !== true &&
-    (!("is_anonymous" in member) || member.is_anonymous !== true);
+  return chatAdminRoleOf(member) === "inviterExemptAdmin";
 }

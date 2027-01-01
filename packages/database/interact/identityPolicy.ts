@@ -1,4 +1,4 @@
-import { asc, eq, gt, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { IDENTITY_PREFETCH_CHUNK_MAX_ENTRIES } from "../../consts/identityStorage";
 import { blocklistEntries, permissionList } from "../schema/identityPolicy";
 import { temporaryAdBypassEntries } from "../schema/temporaryAdBypass";
@@ -39,27 +39,27 @@ export interface StoredIdentityIdPageCursor {
 }
 
 /**
- * 按主键升序游标读取一页黑名单或白名单 ID。
- * @param database 共享存储数据库连接。
+ * 通过连接级预编译语句按主键升序游标读取一页黑名单或白名单 ID（首页与游标续页分用两条预编译语句以保证主键索引查找）。
+ * @param reader 共享存储数据库的预编译读取句柄。
  * @param table 读取的名单（白名单读 permission_list，黑名单读 blocklist_entries）。
  * @param cursor 游标起点（不含）与单页行数上限。
  * @returns 按升序排列的身份 ID 列表。
  */
 export function readStoredIdentityIdPage(
-  database: StorageDatabase,
+  reader: StorageDatabaseReader,
   table: IdentityPolicyTable,
   { afterId, limit }: StoredIdentityIdPageCursor
 ): readonly number[] {
-  const source: typeof permissionList | typeof blocklistEntries =
-    table === "whitelist" ? permissionList : blocklistEntries;
-  const rows: StoredIdentityIdRow[] = database
-    .select({ id: source.id })
-    .from(source)
-    .where(afterId === null ? undefined : gt(source.id, afterId))
-    .orderBy(asc(source.id))
-    .limit(limit)
-    .all();
-  return rows.map((row: StoredIdentityIdRow): number => row.id);
+  const rows: readonly StoredIdentityIdRow[] = afterId === null
+    ? (table === "whitelist" ? reader.whitelistIdPageFirst : reader.blocklistIdPageFirst)
+      .all({ limit })
+    : (table === "whitelist" ? reader.whitelistIdPageAfter : reader.blocklistIdPageAfter)
+      .all({ afterId, limit });
+  const ids: number[] = new Array<number>(rows.length);
+  for (let index: number = 0; index < rows.length; index += 1) {
+    ids[index] = rows[index]!.id;
+  }
+  return ids;
 }
 
 /**

@@ -96,6 +96,50 @@ export function allocateVerificationTokenId(): number {
 }
 
 /**
+ * `chatId:userId` -> 当前持久化验证阶段所属的进程内单调会话序号（`sessionId`，不落盘）。
+ * 填充：新一次物理入群（`startedNewSession`）时分配新序号写入；`adoptVerifications` 接管快照时写入对应序号。
+ * 清理：退出持久化阶段（进入 ABSENT/exempt/kicked 或延后卸载）、`deactivateVerificationChat`、换代际 `adoptVerifications`
+ * 或 `stopVerificationRuntime` 时删除或清空。
+ * 重建：Worker 崩溃重启后随主线程 `adoptVerifications.sessionIds` 重放恢复，并抬高 `lastVerificationSessionId`。
+ * 容量：与 `verificationEntries` 中的持久化阶段条目一一对应，上限为 VERIFICATION_RECORD_CAPACITY。
+ */
+export const verificationSessionIds: Map<string, number> = new Map();
+
+/**
+ * 本 Worker 最近分配或从接管快照见到的入群验证会话序号（`sessionId`，进程内单调递增正整数，不落盘）。
+ * 填充：新一次物理入群经 `allocateVerificationSessionId` 递增写入；Worker 重建收到 `adoptVerifications` 时
+ * 经 `raiseVerificationSessionId` 抬高至已接管会话序号的最大值，防止新入群与旧会话碰撞。
+ * 清理与重建：`stopVerificationRuntime` 时经 `resetVerificationSessionId` 归零；容量固定为单个数值 holder。
+ */
+const lastVerificationSessionId: { current: number } = { current: 0 };
+
+/**
+ * 分配下一个进程内单调递增的入群验证会话序号（`sessionId`，不落盘）。
+ *
+ * @returns 严格递增的正整数会话序号
+ */
+export function allocateVerificationSessionId(): number {
+  lastVerificationSessionId.current += 1;
+  return lastVerificationSessionId.current;
+}
+
+/**
+ * 将本地会话序号发号器至少抬高到给定已接管会话序号，避免 Worker 重建后新入群与旧会话碰撞。
+ *
+ * @param sessionId 已接管快照或待关闭意图携带的会话序号
+ */
+export function raiseVerificationSessionId(sessionId: number): void {
+  if (sessionId > lastVerificationSessionId.current) {
+    lastVerificationSessionId.current = sessionId;
+  }
+}
+
+/** Worker 停止时重置本地验证会话序号发号器。 */
+export function resetVerificationSessionId(): void {
+  lastVerificationSessionId.current = 0;
+}
+
+/**
  * 清理已超过 VERIFICATION_REVISION_RETENTION_MS 保留期的终结修订号墓碑（墙钟回拨按保留期已结束处理）。
  *
  * @param now 当前毫秒时间戳

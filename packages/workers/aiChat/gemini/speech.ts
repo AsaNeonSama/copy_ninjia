@@ -13,8 +13,12 @@ import { getAgentDeploymentConfig } from "../../../config/agent";
 import { logger } from "../../../infra/logger";
 import { reportGeminiInteractionUsage } from "../../../infra/aiCacheUsage";
 import { runWithTimeoutSignal } from "../../../libs/abortSignal";
-import { decodeSynthesizedSpeech, speechFromDecoded, speechRequestFailed } from "../ai/utils/speechPayload";
-import { composeSpeechStyle } from "../ai/utils/speechStyle";
+import {
+  composeSpeechStyle,
+  decodeSynthesizedSpeech,
+  speechFromDecoded,
+  speechRequestFailed,
+} from "../ai/utils/speechPayload";
 import { getGeminiClient } from "./client";
 import type { AiSpeechRequest } from "../../../types/aiChat/provider";
 import type { SynthesizedSpeech } from "../../../types/aiChat/voiceMessage";

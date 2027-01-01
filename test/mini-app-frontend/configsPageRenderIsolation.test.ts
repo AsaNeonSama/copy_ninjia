@@ -5,8 +5,6 @@
 
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
-import type { Root } from "react-dom/client";
 import { MessagesView } from "../../packages/mini-app-frontend/components/MessagesView";
 import { VERBATIM_CONTEXT_MAX } from "../../packages/mini-app-frontend/consts/memory";
 import {
@@ -18,9 +16,7 @@ import {
   MINI_APP_STATIC_CONFIG_FILES,
 } from "../../packages/mini-app-frontend/consts/miniAppConfig";
 import { getMiniAppTranslations } from "../../packages/mini-app-frontend/i18n";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import { ConfigsPage } from "../../packages/mini-app-frontend/pages/ConfigsPage";
-import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
 import { createConfigsStore } from "../../packages/mini-app-frontend/store/configs";
 import type { MiniAppConfigsStore } from "../../packages/mini-app-frontend/store/configs";
 import type { MiniAppConfigFileItem } from "../../packages/mini-app-frontend/types/miniApp";
@@ -29,52 +25,33 @@ import {
   collectNodeText,
   findElements,
   hasClass,
-  installMiniDom,
 } from "../helpers/miniAppDom";
-import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
-import {
-  jsonRes,
-  seedTestMiniAppSession,
-  TEST_SESSION_KEY,
-  wrapEncryptedTestFetch,
-} from "./helpers/encryptedFetchMock";
+import type { MiniDomNode } from "../helpers/miniAppDom";
+import { jsonRes } from "./helpers/encryptedFetchMock";
 import {
   drainImmediate,
   flushActFakeTimersUntil,
   flushFakeTimersUntil,
   yieldImmediate,
 } from "./helpers/fakeTimerFlush";
+import {
+  createEncryptedRouteFixture,
+  withMountedMiniDom,
+} from "./helpers/mountAndRouteFixtures";
+import type { EncryptedRouteFixture } from "./helpers/mountAndRouteFixtures";
 
-type RouteHandler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
-
-const routes: Map<string, RouteHandler> = new Map<string, RouteHandler>();
-const originalFetch: typeof fetch = globalThis.fetch;
+const routeFixture: Readonly<EncryptedRouteFixture> =
+  createEncryptedRouteFixture();
+const routes = routeFixture.routes;
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
 beforeEach((): void => {
-  routes.clear();
-  (globalThis as { Telegram?: unknown }).Telegram = {
-    WebApp: { initData: "signed-superadmin-initdata" },
-  };
-  seedTestMiniAppSession("a".repeat(64), Date.now() + 600_000, TEST_SESSION_KEY);
-  globalThis.fetch = wrapEncryptedTestFetch(
-    (url: URL, _decryptedInit: RequestInit | undefined, rawInit: RequestInit | undefined): Response | Promise<Response> => {
-      const key: string = `${(rawInit?.method ?? "GET").toUpperCase()} ${url.pathname}`;
-      const handler: RouteHandler | undefined = routes.get(key);
-      if (handler === undefined) return jsonRes({ error: `Unhandled ${key}` }, 404);
-      return handler(url, rawInit);
-    }
-  );
-  resetMiniAppStoreForTest();
-  useMiniAppStore.getState().setLanguage("zh");
+  routeFixture.install();
 });
 
 afterEach((): void => {
   jest.useRealTimers();
-  globalThis.fetch = originalFetch;
-  Reflect.deleteProperty(globalThis, "Telegram");
-  resetMiniAppStoreForTest();
-  clearMiniAppSessionToken();
+  routeFixture.restore();
 });
 
 describe("ConfigsPage 细粒度订阅隔离与 MessagesView 头像首字符提取", () => {
@@ -120,11 +97,8 @@ describe("ConfigsPage 细粒度订阅隔离与 MessagesView 头像首字符提�
     );
 
     jest.useFakeTimers();
-    const environment: MiniDomEnvironment = installMiniDom();
     try {
-      const container: MiniDomNode = environment.document.createElement("div");
-      const root: Root = createRoot(container as unknown as Element);
-      try {
+      await withMountedMiniDom(async ({ container, root }): Promise<void> => {
         await act(async (): Promise<void> => {
           root.render(
             createElement(ConfigsPage, {
@@ -179,15 +153,10 @@ describe("ConfigsPage 细粒度订阅隔离与 MessagesView 头像首字符提�
         });
         expect(editorRenderCount).toBe(rendersAfterLoad + 1);
         expect(factoryCalls).toBe(1);
-      } finally {
-        await act(async (): Promise<void> => {
-          root.unmount();
-        });
-      }
+      });
     } finally {
       lineStatsSpy.mockRestore();
       jest.useRealTimers();
-      environment.restore();
     }
   });
 
@@ -212,11 +181,8 @@ describe("ConfigsPage 细粒度订阅隔离与 MessagesView 头像首字符提�
     );
 
     jest.useFakeTimers();
-    const environment: MiniDomEnvironment = installMiniDom();
     try {
-      const container: MiniDomNode = environment.document.createElement("div");
-      const root: Root = createRoot(container as unknown as Element);
-      try {
+      await withMountedMiniDom(async ({ container, root }): Promise<void> => {
         await act(async (): Promise<void> => {
           root.render(createElement(MessagesView, { chatId: -1001, onBack: (): void => undefined }));
         });
@@ -234,14 +200,9 @@ describe("ConfigsPage 细粒度订阅隔离与 MessagesView 头像首字符提�
           (node: MiniDomNode): boolean => hasClass(node, "msg-avatar")
         ).map((node: MiniDomNode): string => collectNodeText(node));
         expect(avatars).toEqual(["D", "#", "😀", "𐐏", "\ud800"]);
-      } finally {
-        await act(async (): Promise<void> => {
-          root.unmount();
-        });
-      }
+      });
     } finally {
       jest.useRealTimers();
-      environment.restore();
     }
   });
 });

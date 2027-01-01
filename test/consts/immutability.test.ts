@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { AGENT_AI_CHAT_REQUIRED_CAPABILITIES, AGENT_API_KEY_PLACEHOLDERS, AGENT_CAPABILITY_NAMES } from "../../packages/consts/agent";
+import { IMAGE_ASPECT_RATIO_INPUT_PATTERN } from "../../packages/consts/aiChat/imageGeneration";
 import { GEMINI_SAFETY_SETTINGS, GEMINI_SERVER_TOOL_CONFIG } from "../../packages/consts/aiChat/gemini";
 import * as Media from "../../packages/consts/aiChat/media";
 import { EMPTY_OUTPUT_ITEMS, OPENAI_FLEXIBLE_IMAGE_SIZE_BY_ASPECT_RATIO, OPENAI_STANDARD_IMAGE_SIZE_BY_ASPECT_RATIO, OPENAI_WEB_SEARCH_TOOL } from "../../packages/consts/aiChat/openai";
@@ -7,6 +8,13 @@ import { REPLY_CONTEXT_SECTION_TEXT } from "../../packages/consts/aiChat/prompts
 import { VOICE_LANGUAGE_PROMPTS } from "../../packages/consts/aiChat/prompts/tools";
 import { SELF_ACTION_TAG_PATTERNS } from "../../packages/consts/aiChat/prompts/transcript";
 import { WEB_DIGEST_LANGUAGE_NAMES } from "../../packages/consts/aiChat/prompts/webDigest";
+import {
+  QUEUE_REJECTED_REPLY_TURN,
+  QUEUE_REJECTED_SPEECH_ATTEMPT,
+  QUEUE_REJECTED_TEXT_RESULT,
+  QUEUE_REJECTED_WEB_SEARCH_RESULT,
+} from "../../packages/consts/aiChat/provider";
+import { REPLY_CODE_FENCE_PATTERN } from "../../packages/consts/aiChat/replyText";
 import { EMPTY_STICKER_MENU } from "../../packages/consts/aiChat/stickers";
 import { EMPTY_FUNCTION_CALLS, SEND_MESSAGE_PARAMETERS_SCHEMA } from "../../packages/consts/aiChat/tools";
 import { TTS_BOT_LANGUAGES } from "../../packages/consts/aiChat/voiceMessage";
@@ -198,6 +206,20 @@ function assertAiPromptAndToolConstantsReadonly(): void {
   OPENAI_WEB_SEARCH_TOOL.type = "function";
   // @ts-expect-error send_message 静态参数 schema 禁止调用方改写。
   SEND_MESSAGE_PARAMETERS_SCHEMA.type = "array";
+  // @ts-expect-error 围栏正则的游标禁止调用方改写。
+  REPLY_CODE_FENCE_PATTERN.lastIndex = 1;
+  // @ts-expect-error 生图宽高比正则的游标禁止调用方改写。
+  IMAGE_ASPECT_RATIO_INPUT_PATTERN.lastIndex = 1;
+  // @ts-expect-error 配额拒绝回复轮次结果禁止调用方改写。
+  QUEUE_REJECTED_REPLY_TURN.ok = true;
+  // @ts-expect-error 配额拒绝回复轮次的空函数调用列表禁止调用方追加。
+  QUEUE_REJECTED_REPLY_TURN.functionCalls.push({ name: "x", argumentsJson: "{}" });
+  // @ts-expect-error 配额拒绝文本生成结果禁止调用方改写。
+  QUEUE_REJECTED_TEXT_RESULT.ok = true;
+  // @ts-expect-error 配额拒绝语音合成结果禁止调用方改写。
+  QUEUE_REJECTED_SPEECH_ATTEMPT.ok = true;
+  // @ts-expect-error 配额拒绝联网检索结果禁止调用方改写。
+  QUEUE_REJECTED_WEB_SEARCH_RESULT.ok = true;
 }
 void assertAiPromptAndToolConstantsReadonly;
 
@@ -240,7 +262,9 @@ function assertReplyToolHandlesReadonly(
   // @ts-expect-error 工具声明在整轮内不可替换。
   toolset.functions = [];
   // @ts-expect-error 接纳边界由工具集构造时固定。
-  toolset.execute = (): string => "";
+  toolset.executeOutcome = (): never => {
+    throw new Error("immutable");
+  };
   // @ts-expect-error 排空入口不可替换。
   toolset.settle = async (): Promise<void> => {};
   // @ts-expect-error 乐观回执在接纳后不可改写。

@@ -6,7 +6,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { act, createElement } from "react";
 import type React from "react";
-import { createRoot } from "react-dom/client";
 import { MINI_APP_GALLERY_BLOB_CACHE_MAX_BYTES } from "../../packages/mini-app-frontend/consts/miniApp/gallery";
 import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import {
@@ -17,12 +16,11 @@ import {
 import { useGalleryImageUrls } from "../../packages/mini-app-frontend/libs/useGalleryImageUrls";
 import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
 import type { MiniAppGalleryItem } from "../../packages/mini-app-frontend/types/miniApp";
-import { installMiniDom } from "../helpers/miniAppDom";
-import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
 import {
   seedTestMiniAppSession,
   wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
+import { withMountedMiniDom } from "./helpers/mountAndRouteFixtures";
 
 describe("Mini App 图库对象 URL 生命周期", () => {
   test("useGalleryImageUrls 覆盖删除完成后立即释放并移除对象 URL、并发加载微任务合批提交及取消/卸载失效保护", async () => {
@@ -112,7 +110,7 @@ describe("Mini App 图库对象 URL 生命周期", () => {
         return createElement("div", null, String(Object.keys(urls).length));
       };
 
-      await withMountedMiniDom(async (_container: MiniDomNode, root: ReturnType<typeof createRoot>): Promise<void> => {
+      await withMountedMiniDom(async ({ root }): Promise<void> => {
         // 1. items 为 null 时不发起请求。
         await act(async (): Promise<void> => {
           root.render(createElement(HookProbe, { items: null, deletingFileName: null }));
@@ -278,26 +276,3 @@ describe("Mini App 图库对象 URL 生命周期", () => {
     }
   });
 });
-
-/**
- * 在最小 DOM 中挂载一个 React 根节点运行用例，结束时卸载并还原全局 DOM 环境。
- * @param run 接收挂载容器与根节点的用例体。
- */
-async function withMountedMiniDom(
-  run: (container: MiniDomNode, root: ReturnType<typeof createRoot>) => Promise<void>
-): Promise<void> {
-  const environment: MiniDomEnvironment = installMiniDom();
-  try {
-    const container: MiniDomNode = environment.document.createElement("div");
-    const root: ReturnType<typeof createRoot> = createRoot(container as unknown as Element);
-    try {
-      await run(container, root);
-    } finally {
-      await act(async (): Promise<void> => {
-        root.unmount();
-      });
-    }
-  } finally {
-    environment.restore();
-  }
-}

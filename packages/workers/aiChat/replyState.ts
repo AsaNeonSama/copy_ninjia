@@ -39,7 +39,7 @@ export interface NotifyRateLimitedParams {
 export function notifyRateLimited({
   chatId,
   now,
-  generation = cachedReplyGeneration(chatId),
+  generation,
   messageThreadId,
 }: NotifyRateLimitedParams): void {
   const lastNoticeTime: number | undefined = rateLimitNoticeTimes.get(chatId);
@@ -47,8 +47,10 @@ export function notifyRateLimited({
     lastNoticeTime !== undefined &&
     isRecordedWithinExclusive(lastNoticeTime, now, RATE_LIMIT_NOTICE_COOLDOWN_MS)
   ) return;
+  const targetGeneration: number = generation ?? cachedReplyGeneration(chatId);
+  if (generation !== undefined && !isCachedReplyGenerationCurrent(chatId, targetGeneration)) return;
   rateLimitNoticeTimes.set(chatId, now);
-  const signal: AbortSignal = replyGenerationSignal(generation);
+  const signal: AbortSignal = replyGenerationSignal(targetGeneration);
   const text: string = aiChatAtmosphere().RATE_LIMIT_NOTICE_TEXT;
   const task: Promise<void> = sendTemporaryMessageFromMain({
     purpose: "notice",
@@ -59,7 +61,7 @@ export function notifyRateLimited({
   }).then((result: TelegramWorkerTemporaryMessageResult | undefined): void => {
     if (result === undefined || !("messageId" in result)) return;
     const sentMessageId: number = result.messageId;
-    if (botInfoState.current && isCachedReplyGenerationCurrent(chatId, generation)) {
+    if (botInfoState.current && isCachedReplyGenerationCurrent(chatId, targetGeneration)) {
       recordChatMessage(buildSelfRecordMessage({
         chatId,
         self: botInfoState.current,
@@ -70,5 +72,5 @@ export function notifyRateLimited({
   }).catch((error: unknown): void => {
     logger.error("Failed to send or record rate-limit notice:", { chatId }, error);
   });
-  trackReplyGenerationTask(chatId, generation, task);
+  trackReplyGenerationTask(chatId, targetGeneration, task);
 }

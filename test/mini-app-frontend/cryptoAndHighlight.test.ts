@@ -34,6 +34,7 @@ import {
   readMiniAppSessionToken,
   setMiniAppSessionToken,
 } from "../../packages/mini-app-frontend/libs/credentials";
+import { loadPersistedMiniAppSessionKey } from "../../packages/mini-app-frontend/libs/sessionKeyStorage";
 import {
   decryptMiniAppBinary as decryptServerBinary,
   decryptMiniAppText as decryptServerText,
@@ -590,7 +591,7 @@ describe("Web Crypto 256-bit 会话加解密与密钥生命周期", () => {
       }
     }
 
-    // 图库二进制上传请求体保持原始字节不加密，响应经轮换后的新会话密钥解密。
+    // 图库二进制上传请求体经轮换后的新会话密钥按 [12B IV || 密文+16B 标签] 加密，响应同样经新会话密钥解密。
     const uploadRes = await uploadMiniAppGalleryImageBytes(
       new Uint8Array([0x89, 0x50, 0x4e, 0x47])
     );
@@ -603,15 +604,17 @@ describe("Web Crypto 256-bit 会话加解密与密钥生命周期", () => {
     expect(readMiniAppSessionToken()).toBe(issuedToken);
     expectedAuthMode = "password";
 
-    // 等待异步 IDB 落盘后验证页面刷新恢复流程（sessionStorage 元数据 + IndexedDB 不可导出 CryptoKey）。
-    await Bun.sleep(10);
+    // 通过 sessionKeyStorage 串行 FIFO 栅栏等待异步 IDB 落盘完成，验证页面刷新恢复流程（sessionStorage 元数据 + IndexedDB 不可导出 CryptoKey）。
+    const persistedAfterLogin = await loadPersistedMiniAppSessionKey();
+    expect(persistedAfterLogin?.token).toBe(issuedToken);
+    expect(persistedAfterLogin?.cryptoKey.extractable).toBeFalse();
     const savedSessionJson: string = sessionStoreMap.get(MINI_APP_SESSION_STORAGE_KEY)!;
     // 仅重置内存闭包而不销毁已持久化的 sessionStorage 与 IndexedDB 夹具。
     const savedSessionStorage = (globalThis as { sessionStorage?: unknown }).sessionStorage;
     (globalThis as { sessionStorage?: unknown }).sessionStorage = undefined;
     (globalThis as { indexedDB?: unknown }).indexedDB = undefined;
     clearMiniAppSessionToken();
-    await Bun.sleep(10);
+    expect(await loadPersistedMiniAppSessionKey()).toBeNull();
     expect(readMiniAppSessionToken()).toBe("");
     (globalThis as { sessionStorage?: unknown }).sessionStorage = savedSessionStorage;
     (globalThis as { indexedDB?: unknown }).indexedDB = idbFactory;
@@ -625,7 +628,7 @@ describe("Web Crypto 256-bit 会话加解密与密钥生命周期", () => {
     (globalThis as { sessionStorage?: unknown }).sessionStorage = undefined;
     (globalThis as { indexedDB?: unknown }).indexedDB = undefined;
     clearMiniAppSessionToken();
-    await Bun.sleep(10);
+    expect(await loadPersistedMiniAppSessionKey()).toBeNull();
     (globalThis as { sessionStorage?: unknown }).sessionStorage = savedSessionStorage;
     (globalThis as { indexedDB?: unknown }).indexedDB = createInMemoryIdbFactory();
     sessionStoreMap.set(MINI_APP_SESSION_STORAGE_KEY, savedSessionJson);

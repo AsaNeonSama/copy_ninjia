@@ -904,15 +904,33 @@ describe("折叠动画引擎与同帧跟滚", () => {
       frames.flush(1_000 + MINI_APP_FLIP_COLLAPSE_DURATION_MS);
       expect(gridEl.style?.height).toBe("");
 
-      // 2. animateOnInitialExpand：默认初始展开不播动画；开启时首次挂载从 0px 展开，后续重跑不重复触发。
+      // 2. animateOnInitialExpand：默认初始展开不播动画；开启时首次挂载从 0px 展开，未完成即中断时恢复首次挂载标记供重挂载续播，完成后重跑不再重复触发。
       host.devicePixelRatio = 1;
       subpixelH = 160;
       const initialMountRef = { current: true };
       const prevExpandedRef = { current: true };
       const prevResetKeyRef = { current: null as string | null };
-      const closingActiveRef = { current: false };
-      const syncBase = { gridRef: { current: gridEl }, innerRef: { current: innerEl }, prevExpandedRef, prevResetKeyRef, closingActiveRef };
+      let initClearedCount: number = 0;
+      const syncBase = {
+        gridRef: { current: gridEl },
+        innerRef: { current: innerEl },
+        prevExpandedRef,
+        prevResetKeyRef,
+        onClosingCleared: (): void => {
+          initClearedCount += 1;
+        },
+      };
       expect(syncFlipCollapseLayoutEffect({ expanded: true, resetKey: null, ...syncBase })).toBeUndefined();
+      expect(initClearedCount).toBe(1);
+
+      const cancelStrictPass1 = syncFlipCollapseLayoutEffect({
+        expanded: true, resetKey: null, animateOnInitialExpand: true, initialMountRef, ...syncBase,
+      });
+      expect(initialMountRef.current).toBeFalse();
+      expect(gridEl.style?.height).toBe("0px");
+      cancelStrictPass1?.();
+      expect(initialMountRef.current).toBeTrue();
+
       const cancelInitExpand = syncFlipCollapseLayoutEffect({
         expanded: true, resetKey: null, animateOnInitialExpand: true, initialMountRef, ...syncBase,
       });
@@ -922,6 +940,7 @@ describe("折叠动画引擎与同帧跟滚", () => {
       frames.advanceTo(2_000 + MINI_APP_FLIP_COLLAPSE_DURATION_MS);
       expect(gridEl.style?.height).toBe("");
       cancelInitExpand?.();
+      expect(initialMountRef.current).toBeFalse();
       expect(
         syncFlipCollapseLayoutEffect({ expanded: true, resetKey: null, animateOnInitialExpand: true, initialMountRef, ...syncBase })
       ).toBeUndefined();

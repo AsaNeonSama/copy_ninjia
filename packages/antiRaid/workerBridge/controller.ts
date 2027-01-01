@@ -2,7 +2,10 @@
  * Anti-Raid 主线程控制器：只负责 Worker 生命周期、代际切换和公开控制命令。
  * 事件归并、重放数据构建及外部观察者注册分别位于同目录的叶子模块。
  */
-import { adDetectDedupReleaserHolder } from "../../cache/main/antiRaid/adDisposal";
+import {
+  adDetectDedupReleaserHolder,
+  verificationSessionCloserHolder,
+} from "../../cache/main/antiRaid/adDisposal";
 import { emergencyLockdownRecoveryRuntime } from "../../cache/main/antiRaid/lockdownMirror";
 import {
   adCandidatePostRejected,
@@ -10,9 +13,15 @@ import {
   antiRaidRuntimeState,
 } from "../../cache/main/antiRaid/proxy";
 import {
+  activeVerificationSessionIds,
   activeVerificationSnapshots,
+  deletePendingVerificationClosuresForChat,
+  hasPendingVerificationClosureForActive,
+  pendingVerificationClosures,
   persistedVerificationRevisions,
+  recordPendingVerificationClosure,
 } from "../../cache/main/antiRaid/verificationMirror";
+import { verificationKey } from "../../libs/verificationKey";
 import { VERIFICATION_RECORD_CAPACITY } from "../../consts/antiRaid/verification";
 import { ANTI_RAID_WORKER_URL } from "../../consts/paths";
 import { findFirstBlacklistedAdPack } from "../../infra/adPackBlacklistStorage";
@@ -29,6 +38,7 @@ import {
   handleAntiRaidWorkerTelegramRequest,
   telegramWorkerResponseTransfer,
 } from "../../infra/telegram/workerRequests";
+import { clearAllMemberBanIntents } from "../../infra/telegram/memberModerationCoordinator";
 import { WorkerUndeliveredError } from "../../libs/workerDelivery";
 import type {
   AdoptableLockdown,
@@ -48,6 +58,7 @@ import {
 } from "../lockdownMirror";
 import {
   advanceDeferredVerificationGeneration,
+  deleteDeferredVerificationForMember,
   deleteDeferredVerificationsForChat,
   grantVerificationAttempt,
   resetVerificationAttemptRuntime,
@@ -161,6 +172,9 @@ const {
 
       for (const [key, record] of activeVerificationSnapshots) {
         if (!isTerminalVerificationPhase(record.phase)) continue;
+        // 已登记待关闭意图的旧会话由新 Worker 在 adopt 阶段先走关闭并生成删除 revision，
+        // 不再补投落盘回执或重放终态写入，防止与恢复前关闭竞态。
+        if (hasPendingVerificationClosureForActive(key)) continue;
         const persisted: { generation: number; revision: number } | undefined =
           persistedVerificationRevisions.get(key);
         if (
@@ -202,9 +216,39 @@ registerAntiRaidBridgeObservers({
 adDetectDedupReleaserHolder.current = (chatId: number, senderId: number): void => {
   postAntiRaid({ type: "releaseAdDetectDedup", chatId, senderId });
 };
+verificationSessionCloserHolder.current = (chatId: number, userId: number): void => {
+  closeVerificationSessionForMember(chatId, userId);
+};
 
 /** 尽力把一条消息投给当前代际的 Anti-Raid Worker；返回是否已投出。 */
 export { postAntiRaid };
+
+/**
+ * 广告检测确认命中并执行移出/封禁处罚时，同步清理主线程中该成员的延后终态记录，
+ * 若主线程镜像仍存在该成员的活动会话则按其 `sessionId` 登记有界待关闭意图，
+ * 再尽力通知 Anti-Raid Worker 关闭其在本群的入群守卫验证会话。
+ *
+ * @param chatId 目标群聊 ID
+ * @param userId 目标成员用户 ID
+ * @returns 已提交给当前代际 Worker 时返回 true，否则返回 false
+ */
+export function closeVerificationSessionForMember(chatId: number, userId: number): boolean {
+  deleteDeferredVerificationForMember(chatId, userId);
+  const key: string = verificationKey(chatId, userId);
+  const activeSessionId: number | undefined = activeVerificationSnapshots.has(key)
+    ? activeVerificationSessionIds.get(key)
+    : undefined;
+  if (activeSessionId !== undefined) {
+    recordPendingVerificationClosure(chatId, userId, activeSessionId);
+    return postAntiRaid({
+      type: "closeVerificationSession",
+      chatId,
+      userId,
+      sessionId: activeSessionId,
+    });
+  }
+  return postAntiRaid({ type: "closeVerificationSession", chatId, userId });
+}
 
 /**
  * 某身份进入永久白名单或获得临时广告免检时，尽力通知 Anti-Raid Worker 清除其在各群
@@ -309,6 +353,7 @@ export function deactivateAntiRaidChat(
   cleanupVerificationMessages: boolean,
   abandonLockdown: boolean
 ): void {
+  deletePendingVerificationClosuresForChat(chatId);
   deleteDeferredVerificationsForChat(chatId);
   postAntiRaidOrThrow({
     type: "deactivateChat",
@@ -324,6 +369,7 @@ export function deactivateAntiRaidChat(
  * @param chatId 群聊 ID
  */
 export function deactivateJoinGuardChat(chatId: number): void {
+  deletePendingVerificationClosuresForChat(chatId);
   deleteDeferredVerificationsForChat(chatId);
   postAntiRaidOrThrow({ type: "deactivateJoinGuard", chatId });
 }
@@ -351,6 +397,8 @@ export async function terminateAntiRaid(): Promise<void> {
   antiRaidBarrier.settleAll("failed");
   antiRaidRuntimeState.initialized = false;
   stopEmergencyLockdownRecoveries();
+  clearAllMemberBanIntents();
+  pendingVerificationClosures.clear();
   await terminateAntiRaidWorker();
   resetVerificationAttemptRuntime();
 }

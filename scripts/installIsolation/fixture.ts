@@ -11,17 +11,12 @@ import { copyFixtureTree } from "../fixtures/copyTree";
 import { runCapturedTerminalCommand } from "../fixtures/subprocess";
 import type { CapturedCommandResult } from "../fixtures/subprocess";
 import { readInstallScripts } from "../installSources";
+import { readPackageManagerBunVersion } from "../packageManager";
 import { installFixtureGuards } from "./fixtureGuards";
 
-/** 读取 `package.json` 中 `packageManager` 锁定版本所需的最小结构。 */
-interface PackageManifest {
-  readonly packageManager: string;
-}
-
 const PROJECT_ROOT: string = join(import.meta.dir, "..", "..");
-const MANIFEST: PackageManifest = await Bun.file(join(PROJECT_ROOT, "package.json")).json() as PackageManifest;
 /** package.json 的 packageManager 锁定的 Bun 版本；替身 bun 的 `--version` 缺省报告它。 */
-export const REQUIRED_BUN_VERSION: string = MANIFEST.packageManager.slice("bun@".length);
+export const REQUIRED_BUN_VERSION: string = await readPackageManagerBunVersion(PROJECT_ROOT);
 const CONFIG_EXAMPLE_ROOT: string = join(PROJECT_ROOT, "config_example");
 const REAL_BUN_PATH: string = Bun.argv[0]!;
 /** 替身 bun 解析数据根时直接加载的生产路径模块。 */

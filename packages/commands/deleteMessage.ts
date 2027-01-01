@@ -8,10 +8,8 @@
 import type { CommandContext, Context } from "grammy";
 import type { Message } from "grammy/types";
 import { SUPER_ADMIN_USER_ID } from "../config/bot";
-import {
-  DELETE_MESSAGE_CHAT_TARGET_MAX,
-  DELETE_MESSAGE_STOP_ARGUMENT_PATTERN,
-} from "../consts/deleteMessage";
+import { STOP_SUBCOMMAND_ARGUMENT_PATTERN } from "../consts/commands";
+import { DELETE_MESSAGE_CHAT_TARGET_MAX } from "../consts/deleteMessage";
 import { IDENTITY_DATABASE_PATH } from "../consts/paths";
 import { storageRowSource } from "../database/validation/storageRows";
 import { chatAtmosphere } from "../infra/atmosphere";
@@ -41,13 +39,13 @@ import type {
 import { resolveCommandTarget } from "./targetResolution";
 
 /**
- * 拆出 `/delete_message` 的动作与目标参数（见 DELETE_MESSAGE_STOP_ARGUMENT_PATTERN）。
+ * 拆出 `/delete_message` 的动作与目标参数（见 STOP_SUBCOMMAND_ARGUMENT_PATTERN）。
  * @param match 命令参数原文（`ctx.match`）。
  * @returns 解析出的动作（`"start"` 或 `"stop"`）与目标参数文本。
  */
 export function parseDeleteMessageCommand(match: string): ParsedDeleteMessageCommand {
   const argument: string = match.trim();
-  const stop: RegExpExecArray | null = DELETE_MESSAGE_STOP_ARGUMENT_PATTERN.exec(argument);
+  const stop: RegExpExecArray | null = STOP_SUBCOMMAND_ARGUMENT_PATTERN.exec(argument);
   return stop === null
     ? { action: "start", rawTarget: argument }
     : { action: "stop", rawTarget: stop[1] ?? "" };

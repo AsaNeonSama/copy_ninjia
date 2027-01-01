@@ -57,7 +57,6 @@ import type {
 import {
   assertPositiveRevision,
   perConnection,
-  requireStorageDatabase,
   requireStorageDatabaseReader,
   storageSource,
 } from "./context";
@@ -117,7 +116,7 @@ function effectiveIdentityIdPage(table: IdentityPolicyTable, afterId: number | n
     pageKindLabel: "sweep",
     pendingWrites,
     readStoredPage: (limit: number): readonly number[] => readStoredIdentityIdPage(
-      requireStorageDatabase(),
+      requireStorageDatabaseReader(),
       table,
       { afterId, limit }
     ),
@@ -161,7 +160,7 @@ function hasEffectiveBlocklistIdentityExcept(excludeId: number | null): boolean 
     }
   }
   const storedIds: readonly number[] = readStoredIdentityIdPage(
-    requireStorageDatabase(),
+    requireStorageDatabaseReader(),
     "blocklist",
     { afterId: null, limit: pendingDeletes + 2 }
   );

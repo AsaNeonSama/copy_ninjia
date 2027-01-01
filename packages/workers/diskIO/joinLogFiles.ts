@@ -99,9 +99,13 @@ function publishJoinLogPersisted(): void {
  * 按 `chatId:day` 分组刷出缓冲中的入群事实；日期晚于当前自然日（`today`）的条目与写失败分组留回缓冲重排，
  * 并发送 `joinLogPersisted` 回执。
  * @param today 本次刷盘判定超前条目的配置时区 `YYYY-MM-DD` 日期键，缺省为当前时刻。
+ * @param force 为 true 时跳过单文件进程内退避窗口强制重试写盘（用于显式或停机刷盘）。
  * @returns 本次写盘失败的 `chatId:day` 键集合。
  */
-async function flushJoinLogEntries(today: string = getDateKey()): Promise<ReadonlySet<string>> {
+async function flushJoinLogEntries(
+  today: string = getDateKey(),
+  force: boolean = false
+): Promise<ReadonlySet<string>> {
   cancelDiskIOFlushTimer(joinLogBuffer);
   if (joinLogBuffer.entries.length === 0) {
     publishJoinLogPersisted();
@@ -141,7 +145,12 @@ async function flushJoinLogEntries(today: string = getDateKey()): Promise<Readon
   const failedEntries: BufferedJoinLogEntry[] = [];
   const failedKeys: Set<string> = new Set<string>();
   for (const [key, group] of groups) {
-    if (!await writeFileEntries(group.chatId, group.day, group.entries)) {
+    if (!await writeFileEntries({
+      chatId: group.chatId,
+      day: group.day,
+      entries: group.entries,
+      force,
+    })) {
       failedEntries.push(...group.entries);
       failedKeys.add(key);
     }
@@ -153,7 +162,7 @@ async function flushJoinLogEntries(today: string = getDateKey()): Promise<Readon
     armDiskIOFlushTimer(
       joinLogBuffer,
       aheadEntries === null ? JOIN_LOG_REOPEN_RETRY_MS : FLUSH_INTERVAL_MS,
-      flushJoinLogBuffer
+      flushJoinLogBufferOnSchedule
     );
   }
   publishJoinLogPersisted();
@@ -161,11 +170,22 @@ async function flushJoinLogEntries(today: string = getDateKey()): Promise<Readon
 }
 
 /**
- * 刷出缓冲并返回是否已清空全部待写与超前日期条目。
+ * 定时刷盘或批满自动触发的常规入群日志刷盘（遵守单文件进程内退避窗口）。
  * @returns 缓冲已全部落盘清空时返回 true，仍有失败或超前日期条目滞留时返回 false。
  */
-export async function flushJoinLogBuffer(): Promise<boolean> {
-  await flushJoinLogEntries();
+async function flushJoinLogBufferOnSchedule(): Promise<boolean> {
+  await flushJoinLogEntries(getDateKey(), false);
+  return joinLogBuffer.entries.length === 0;
+}
+
+/**
+ * 刷出缓冲并返回是否已清空全部待写与超前日期条目；默认 `force = true` 跳过进程内退避窗口，
+ * 供显式领域 flush 与停机落盘使用。
+ * @param force 为 true 时跳过单文件进程内退避窗口强制重试，默认 true。
+ * @returns 缓冲已全部落盘清空时返回 true，仍有失败或超前日期条目滞留时返回 false。
+ */
+export async function flushJoinLogBuffer(force: boolean = true): Promise<boolean> {
+  await flushJoinLogEntries(getDateKey(), force);
   return joinLogBuffer.entries.length === 0;
 }
 
@@ -235,10 +255,10 @@ export async function handleJoinLogMessage(
   });
   joinLogBuffer.receivedThrough = msg.sequence;
   if (length >= FLUSH_MAX_ENTRIES) {
-    await flushJoinLogBuffer();
+    await flushJoinLogBufferOnSchedule();
     return;
   }
-  armDiskIOFlushTimer(joinLogBuffer, FLUSH_INTERVAL_MS, flushJoinLogBuffer);
+  armDiskIOFlushTimer(joinLogBuffer, FLUSH_INTERVAL_MS, flushJoinLogBufferOnSchedule);
 }
 
 /**

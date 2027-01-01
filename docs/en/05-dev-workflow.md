@@ -129,7 +129,7 @@ All dependency installations enforce the release cooling period configured by `i
 
 ### Measurements for This Documentation Version
 
-`bun run test:coverage`: **8011 tests / 697 files / 654774 `expect()` calls**; full-source **function coverage 97.09% / line coverage 96.67%**. The Coverage badge in each project README displays line coverage.
+`bun run test:coverage`: **8279 tests / 723 files / 690654 `expect()` calls**; full-source **function coverage 97.35% / line coverage 96.92%**. The Coverage badge in each project README displays line coverage.
 
 ---
 
@@ -157,9 +157,9 @@ All tests run via `bun run test` (`bun test --isolate`), providing automatic mul
 
 ## Fault-Injection Suite
 
-`bun run test:fault-injection` verifies recovery and state invariants across crashes, abrupt shutdowns, and edge failures (the full manifest lives in `FAULT_INJECTION_TESTS` in [`scripts/conventions/faultInjectionSuite.ts`](../../scripts/conventions/faultInjectionSuite.ts), one path per line in lexical order):
-- **Lifecycle and recovery limits**: Application and Worker lifecycles (including per-stage shutdown budgets and the overall deadline), group lockdown recovery, AI reply concurrency caps and cancellation, credential snapshots, Telegram outbound and auto-delete shutdown drains, and chat teardown cleanup.
-- **Data durability and consistency**: Unacknowledged join-log mirrors and moderation receipts, Anti-Raid task draining and verification recovery, duplex Worker respawn cancellation, SQLite startup validation and shutdown close (pending write commit and WAL checkpoint), cold migrations, Mini App TOTP and config atomic persistence and service restart boundaries (`test/mini-app-api-server/persistenceAndRestartFaults.test.ts`, `test/mini-app-api-server/totpStorageConcurrency.test.ts`), and Disk I/O Worker atomic-write failure recovery.
+`bun run test:fault-injection` verifies recovery and state invariants across crashes, abrupt shutdowns, and edge failures (the full manifest and governed persistence/shutdown/Worker-lifecycle boundaries are declared in `FAULT_INJECTION_TESTS`—one path per line in lexical order—and `FAULT_INJECTION_BOUNDARIES` in [`scripts/conventions/faultInjectionRegistry.ts`](../../scripts/conventions/faultInjectionRegistry.ts), re-exported and enforced by [`scripts/conventions/faultInjectionSuite.ts`](../../scripts/conventions/faultInjectionSuite.ts)):
+- **Lifecycle and recovery limits**: Application and Worker lifecycles (including per-stage shutdown budgets and the overall deadline), runtime config hot reload (`app/configReload.ts`, `config/reload.ts`), group lockdown recovery, AI reply concurrency caps and cancellation, credential snapshots, Telegram outbound and 429 retry-lane (`infra/telegram/outboundRetryLane.ts`) plus auto-delete shutdown drains, and chat teardown cleanup.
+- **Data durability and consistency**: Unacknowledged join-log mirrors and moderation receipts, Anti-Raid task draining and verification adoption/recovery (including `workers/antiRaid/verificationAdopt.ts`), duplex Worker respawn cancellation, SQLite fault injection and startup/shutdown boundaries (`test/database/sqliteFaultInjection.test.ts`, covering transaction rollback, schema/migration lineage inspection, cold migrations, startup validation, pending-write commit, and WAL checkpoint), Mini App TOTP, atomic config persistence, server startup rollback / ECDH handshake / two-phase session commit and restart boundaries (`test/mini-app-api-server/persistenceAndRestartFaults.test.ts`, `test/mini-app-api-server/totpStorageConcurrency.test.ts`, `test/mini-app-api-server/pageMaterializeAndHandshake.test.ts`, `test/mini-app-api-server/sessionHardening.test.ts`, `test/mini-app-api-server/sessionIvRotation.test.ts`, `test/mini-app-api-server/sessionLineageAndOrigin.test.ts`), and Disk I/O Worker atomic-write failure recovery.
 - **Interactive state machines**: `test/workers/antiRaid/verificationWelcome.test.ts` (duplex protocol and temporary notice auto-deletion) and `/wed` interactive workflows (managed-chat cap `STATE_MANAGED_CHAT_LIMIT`, queued cancellation, avatar fetches, and shutdown drain).
 
 ---
@@ -194,7 +194,7 @@ All performance child processes (`perf:hot-path-gate`, `perf:full`, `perf:review
 
 ## Identity-Database Performance Benchmark
 
-`bun run perf:identity-database` measures end-to-end storage operations inside an isolated temp root and SQLite database: main-thread LRU reads, main-thread write-through (Worker IPC, JSONB transactions, and ACKs), hot-connection reads/writes, and cold-connection reads/writes. Fixture cardinalities follow `IDENTITY_READ_CACHE_MAX_ENTRIES` and `IDENTITY_WRITE_BATCH_MAX_ENTRIES`, with each case sampled in its own process and GC plus integrity checks kept outside timed windows.
+`bun run perf:identity-database` measures end-to-end storage operations inside an isolated temp root, an isolated config copy created by `createIdentityBenchmarkConfigRoot` (`scripts/perf/identityDatabase/roots.ts`, replacing placeholder credentials without exposing repository `config_example/` directly), and a temp SQLite database: main-thread LRU reads, main-thread write-through (Worker IPC, JSONB transactions, and ACKs), hot-connection reads/writes, and cold-connection reads/writes. Fixture cardinalities follow `IDENTITY_READ_CACHE_MAX_ENTRIES` and `IDENTITY_WRITE_BATCH_MAX_ENTRIES`, with each case sampled in its own process and GC plus integrity checks kept outside timed windows.
 
 ---
 
@@ -213,7 +213,7 @@ All performance child processes (`perf:hot-path-gate`, `perf:full`, `perf:review
 ## Full Performance Benchmark
 
 `bun run perf:full` runs only for releases or explicit benchmark requests and enforces no pass/fail threshold. It executes six sections across `FULL_SUITE_ROUNDS` isolated child-process rounds and reports mean, min, max, and coefficient of variation:
-1. **Cold start**: Service startup and state hydration latency on fully populated fixtures.
+1. **Cold start**: Service startup and state hydration latency on a realistic 11-domain populated fixture (allowlist, blocklist, pending removals, `ad_pack_blacklists`, `temporary_ad_bypass_entries`, `chat_states`, `chat_qa`, AI memory snapshots, join log, `/wed` member rosters, and Mini App TOTP).
 2. **Production hot paths**: Per-message ingress-to-dispatch latency on core pipelines.
 3. **End-to-end persistence**: Main-thread mutation to Worker disk flush and ACK latency, plus full command chains.
 4. **SQLite and main-thread caches**: Coordination throughput between SQLite and main-thread hot LRU caches.

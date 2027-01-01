@@ -63,6 +63,7 @@ const {
 );
 const {
   clearTemporaryAdBypassActivity,
+  currentTemporaryAdBypassActivity,
   hasActiveTemporaryAdBypassAt,
   recordTemporaryAdBypassActivity,
 } = await import("../../packages/infra/identityPolicy/temporaryAdBypass");
@@ -76,6 +77,8 @@ const {
   isIdentityPolicyCached,
   prefetchIdentityPolicies,
   queueIdentityPolicyWrite,
+  readIdentityPolicyEntries,
+  readIdentityPolicyVerdicts,
 } = await import("../../packages/infra/identityStorage");
 
 /** 一个东京日内让当天成为合格日所需的发言条数。 */
@@ -572,5 +575,57 @@ describe("合并身份缓存的条目语义", () => {
     expect(identityPolicyCache.size).toBe(IDENTITY_READ_CACHE_MAX_ENTRIES);
     expect(identityPolicyCache.has(1)).toBeFalse();
     expect(identityPolicyCache.has(2)).toBeTrue();
+  });
+
+  test("数据库零命中快路径仍叠加未 ACK 写入与删除、保留互斥校验并填充 verdicts/entries", async () => {
+    seedMissing(11);
+    seedMissing(12);
+    seedMissing(13);
+    queueIdentityPolicyWrite("whitelist", 11, {
+      permissions: DEFAULT_WHITELIST_PERMISSIONS,
+      meta: { firstName: "W", lastName: "", username: "w11" },
+    });
+    queueIdentityPolicyWrite("blocklist", 12, blockValue());
+    // 13 写入后立即删除，确保墓碑在空读下维持阴性结论。
+    queueIdentityPolicyWrite("blocklist", 13, blockValue());
+    queueIdentityPolicyWrite("blocklist", 13, null);
+
+    // 省略 stored 参数的临时免检查询同样叠加未 ACK 最终值。
+    expect(currentTemporaryAdBypassActivity(999)).toBeNull();
+    seedMissing(14);
+    const now: number = Date.now();
+    const recorded = recordTemporaryAdBypassActivity(14, now);
+    expect(recorded).toBeDefined();
+    expect(currentTemporaryAdBypassActivity(14)).toEqual(recorded!);
+
+    // 清空 LRU 仅保留未 ACK 映射，验证空数据库回执下的 verdicts 与 entries 读取。
+    identityPolicyCache.clear();
+    const verdicts = await readIdentityPolicyVerdicts([11, 12, 13, 14, 15]);
+    expect(verdicts).not.toBeNull();
+    expect([...verdicts!.whitelisted]).toEqual([11]);
+    expect([...verdicts!.blocked]).toEqual([12]);
+    expect(cachedWhitelistEntry(11)?.meta.username).toBe("w11");
+    expect(cachedBlocklistEntry(12)?.meta.username).toBe("alice");
+    expect(cachedBlocklistEntry(13)).toBeUndefined();
+    expect(temporaryAdBypassField.peek(14)).toEqual(recorded!);
+    expect(isIdentityPolicyCached(15)).toBeTrue();
+
+    // readIdentityPolicyEntries 在空数据库回执下叠加未 ACK 写入且不污染 LRU。
+    identityPolicyCache.clear();
+    const entries = await readIdentityPolicyEntries([11, 12, 13, 15]);
+    expect(entries.whitelist.get(11)?.meta.username).toBe("w11");
+    expect(entries.blocklist.get(12)?.meta.username).toBe("alice");
+    expect(entries.blocklist.has(13)).toBeFalse();
+    expect(identityPolicyCache.size).toBe(0);
+
+    // 同一 ID 同时存在未 ACK 白名单与黑名单时，空数据库快路径同样触发互斥错误。
+    unacknowledgedWhitelistWrites.set(12, {
+      data: JSON.stringify({
+        permissions: DEFAULT_WHITELIST_PERMISSIONS,
+        meta: { firstName: "Conflict", lastName: "", username: "conflict" },
+      }),
+      revision: 999,
+    });
+    expect(await readIdentityPolicyVerdicts([12])).toBeNull();
   });
 });

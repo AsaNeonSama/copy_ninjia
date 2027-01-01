@@ -7,6 +7,8 @@ import {
 } from "../consts/miniApp/chats";
 import { errorMessage } from "../libs/errorMessage";
 import { waitMinimumLoadingDuration } from "../libs/loading";
+import { createSequencedLoader } from "../libs/storeRequestHelpers";
+import type { SequencedLoader } from "../libs/storeRequestHelpers";
 import type {
   MiniAppChatDetail,
   MiniAppChatSummary,
@@ -196,8 +198,12 @@ export function createChatsStore(): MiniAppChatsStore {
       set: (partial: Partial<MiniAppChatsStoreState>) => void,
       get: () => MiniAppChatsStoreState
     ): MiniAppChatsStoreState => {
-      let listReqSeq: number = 0;
-      let detailReqSeq: number = 0;
+      const listLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
+      const detailLoader: Readonly<SequencedLoader> = createSequencedLoader(
+        notifyMiniAppIfAuthError
+      );
       let targetsReqSeq: number = 0;
       const pickerController: MiniAppNativePickerController =
         createMiniAppNativePickerController();
@@ -237,12 +243,12 @@ export function createChatsStore(): MiniAppChatsStore {
         partial: Pick<MiniAppChatsStoreState, "chatPage"> &
           Partial<Pick<MiniAppChatsStoreState, "chatPageSize">>
       ): void => {
-        const reqId: number = ++listReqSeq;
+        const reqId: number = listLoader.next();
         const startedAt: number = Date.now();
         set({ ...partial, loadingList: true });
         void (async (): Promise<void> => {
           await waitMinimumLoadingDuration(startedAt);
-          if (reqId === listReqSeq) {
+          if (listLoader.isCurrent(reqId)) {
             set({ loadingList: false });
           }
         })();
@@ -255,14 +261,14 @@ export function createChatsStore(): MiniAppChatsStore {
        * @param detail 变更接口回传的群详情。
        */
       const applyMutationDetail = (detail: MiniAppChatDetail): void => {
-        detailReqSeq += 1;
+        detailLoader.invalidate();
         set({ chatDetail: detail, loadingDetail: false });
       };
 
       const resetRemovedChat = (
         extra: Partial<MiniAppChatsStoreState> = {}
       ): void => {
-        detailReqSeq += 1;
+        detailLoader.invalidate();
         targetsReqSeq += 1;
         cancelPreparingPickerIfActive();
         set({
@@ -282,7 +288,7 @@ export function createChatsStore(): MiniAppChatsStore {
           set,
           get,
           applyMutationDetail,
-          currentDetailReqSeq: (): number => detailReqSeq,
+          currentDetailReqSeq: detailLoader.current,
           resetRemovedChat,
         });
 
@@ -309,56 +315,42 @@ export function createChatsStore(): MiniAppChatsStore {
         chatPage: 1,
         chatPageSize: MINI_APP_CHATS_DEFAULT_PAGE_SIZE,
 
-        loadChatList: async (): Promise<boolean> => {
-          const reqId: number = ++listReqSeq;
-          const startedAt: number = Date.now();
-          set({ loadingList: true });
-          try {
-            const items: readonly Readonly<MiniAppChatSummary>[] = await fetchMiniAppChats();
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== listReqSeq) {
-              return false;
-            }
-            set({ chats: items, loadingList: false });
-            return true;
-          } catch (error: unknown) {
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== listReqSeq) {
-              notifyMiniAppIfAuthError(error);
-              return false;
-            }
-            set({ loadingList: false });
-            const message: string = errorMessage(error);
-            useMiniAppStore.getState().notify(message, "info", error);
-            return false;
-          }
-        },
+        loadChatList: async (): Promise<boolean> =>
+          await listLoader.run<readonly Readonly<MiniAppChatSummary>[]>({
+            onStart: (): void => {
+              set({ loadingList: true });
+            },
+            fetcher: fetchMiniAppChats,
+            onSuccess: (items: readonly Readonly<MiniAppChatSummary>[]): void => {
+              set({ chats: items, loadingList: false });
+            },
+            onError: (error: unknown): void => {
+              set({ loadingList: false });
+              const message: string = errorMessage(error);
+              useMiniAppStore.getState().notify(message, "info", error);
+            },
+          }),
 
         loadDetail: async (chatId: number): Promise<void> => {
           mutationBundle.cancelWindowJoinedRefresh();
-          const reqId: number = ++detailReqSeq;
-          const startedAt: number = Date.now();
-          set({ loadingDetail: true, loadingWindowJoined: false });
-          try {
-            const detail: MiniAppChatDetail = await fetchMiniAppChatDetail(chatId);
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== detailReqSeq || get().selectedChatId !== chatId) {
-              return;
-            }
-            set({ chatDetail: detail });
-          } catch (error: unknown) {
-            await waitMinimumLoadingDuration(startedAt);
-            if (reqId !== detailReqSeq || get().selectedChatId !== chatId) {
-              notifyMiniAppIfAuthError(error);
-              return;
-            }
-            const message: string = errorMessage(error);
-            useMiniAppStore.getState().notify(message, "info", error);
-          } finally {
-            if (reqId === detailReqSeq) {
+          await detailLoader.run<MiniAppChatDetail>({
+            onStart: (): void => {
+              set({ loadingDetail: true, loadingWindowJoined: false });
+            },
+            fetcher: (): Promise<MiniAppChatDetail> =>
+              fetchMiniAppChatDetail(chatId),
+            isStillValid: (): boolean => get().selectedChatId === chatId,
+            onSuccess: (detail: MiniAppChatDetail): void => {
+              set({ chatDetail: detail });
+            },
+            onError: (error: unknown): void => {
+              const message: string = errorMessage(error);
+              useMiniAppStore.getState().notify(message, "info", error);
+            },
+            onFinallyCurrent: (): void => {
               set({ loadingDetail: false });
-            }
-          }
+            },
+          });
         },
 
         selectChat: (chatId: number): void => {
@@ -384,7 +376,7 @@ export function createChatsStore(): MiniAppChatsStore {
 
         closeDetail: (): void => {
           mutationBundle.cancelWindowJoinedRefresh();
-          detailReqSeq += 1;
+          detailLoader.invalidate();
           targetsReqSeq += 1;
           cancelPreparingPickerIfActive();
           set({
@@ -455,8 +447,8 @@ export function createChatsStore(): MiniAppChatsStore {
         },
 
         dispose: (): void => {
-          listReqSeq += 1;
-          detailReqSeq += 1;
+          listLoader.invalidate();
+          detailLoader.invalidate();
           targetsReqSeq += 1;
           mutationBundle.cancelWindowJoinedRefresh();
           pickerController.cancel();

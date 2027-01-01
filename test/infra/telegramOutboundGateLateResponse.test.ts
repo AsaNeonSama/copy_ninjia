@@ -9,6 +9,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { RawApi, Transformer } from "grammy";
 import {
+  memberModerationStates,
   telegramOutboundAbortController,
   telegramOutboundGateState,
 } from "../../packages/cache/main/telegram";
@@ -374,4 +375,62 @@ test("生命周期 signal 已中止后 retry timer 到点：lane 复位，不再
   expect(await outcome).toMatchObject({ name: "AbortError" });
   expect(telegramOutboundGateState.retryPendingCount).toBe(0);
   expect(queryLane.head).toBeNull();
+});
+
+test("成员协调封禁复查与补偿期间 drainTelegramOutbound 不提前 flushed，零预算排空同步归零 activeCount", async () => {
+  const transform: Transformer<RawApi> = telegramOutboundGate();
+  const kickWire: PromiseWithResolvers<unknown> = Promise.withResolvers<unknown>();
+  const wireOrder: string[] = [];
+  const previous: PreviousCall = ((method: string): Promise<unknown> => {
+    wireOrder.push(method);
+    if (method === "unbanChatMember") return kickWire.promise;
+    if (method === "getChatMember") return Promise.resolve({ ok: true, result: { status: "left" } });
+    return Promise.resolve({ ok: true, result: true });
+  }) as PreviousCall;
+
+  const kickPromise: Promise<unknown> = (transform(previous, "unbanChatMember", {
+    chat_id: -1001,
+    user_id: 42,
+  }) as Promise<unknown>).catch((error: unknown): unknown => error);
+  const banPromise: Promise<unknown> = transform(previous, "banChatMember", {
+    chat_id: -1001,
+    user_id: 42,
+    revoke_messages: true,
+  }) as Promise<unknown>;
+  const drainPromise: Promise<string> = drainTelegramOutbound(1_000, { quiesce: false });
+  await Promise.resolve();
+
+  // 超级群纯踢人以网络异常结束 -> 封禁执行 -> getChatMember 返回 left -> 补发补偿封禁；排空等到补偿完成后才 flushed。
+  kickWire.reject(new Error("socket hang up"));
+  await expect(kickPromise).resolves.toBeInstanceOf(Error);
+  await expect(banPromise).resolves.toEqual({ ok: true, result: true });
+  await expect(drainPromise).resolves.toBe("flushed");
+  expect(wireOrder).toEqual(["unbanChatMember", "banChatMember", "getChatMember", "banChatMember"]);
+  expect(memberModerationStates.size).toBe(0);
+  expect(telegramOutboundGateState.activeCount).toBe(0);
+
+  // 零预算 drainTelegramOutbound(0) 中止等待在途纯踢人的封禁时，activeCount 同步归零。
+  const kickWire2: PromiseWithResolvers<unknown> = Promise.withResolvers<unknown>();
+  const previous2: PreviousCall = ((method: string): Promise<unknown> => {
+    if (method === "unbanChatMember") return kickWire2.promise;
+    return Promise.resolve({ ok: true, result: true });
+  }) as PreviousCall;
+  const kick2: Promise<unknown> = (transform(previous2, "unbanChatMember", {
+    chat_id: -1001,
+    user_id: 43,
+  }) as Promise<unknown>).catch((error: unknown): unknown => error);
+  const ban2: Promise<unknown> = (transform(previous2, "banChatMember", {
+    chat_id: -1001,
+    user_id: 43,
+    revoke_messages: true,
+  }) as Promise<unknown>).catch((error: unknown): unknown => error);
+  expect(telegramOutboundGateState.activeCount).toBe(2);
+
+  await expect(drainTelegramOutbound(0)).resolves.toBe("timedOut");
+  expect(telegramOutboundGateState.activeCount).toBe(0);
+  expect(await kick2).toMatchObject({ name: "AbortError" });
+  expect(await ban2).toMatchObject({ name: "AbortError" });
+  kickWire2.resolve({ ok: true, result: true });
+  await Promise.resolve();
+  expect(memberModerationStates.size).toBe(0);
 });

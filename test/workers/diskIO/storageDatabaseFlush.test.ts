@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
+import { EMPTY_STORAGE_PERSISTED_WRITES } from "../../../packages/consts/diskIO/business";
 import {
   BLOCKLIST_SWEEP_PENDING_DELTA_MAX_ENTRIES,
   IDENTITY_WRITE_FLUSH_INTERVAL_MS,
@@ -29,6 +30,7 @@ import {
   flushStorageDatabase,
   collectStorageDatabaseFailures,
 } from "../../../packages/workers/diskIO/storageDatabase/flush";
+import { setStorageFlushHold } from "../../../packages/workers/diskIO/storageDatabase/flushHold";
 import {
   hydrateStorageDatabase,
   resetDatabaseFixture,
@@ -301,5 +303,70 @@ describe("DiskIO Worker SQLite 定时提交与失败重试", (): void => {
     handleBlocklistRemovalWrite({ type: "blocklistRemovalWrite", removalId: 10, data: null, revision: 2 }, reply);
     handleIdentityPolicyWrite(blocklistWrite(count + 1, 2, true), reply);
     expect(hasAnyEffectiveBlocklistIdentity()).toBeFalse();
+  });
+
+  test("镜像重放暂挂激活期间定时提交与直接 flushStorageDatabase 均拒绝提交未复核写入，不发回执也不破坏磁盘状态", async (): Promise<void> => {
+    jest.useFakeTimers();
+    storagePersistenceReplyHolder.current = reply;
+    handleIdentityPolicyWrite(blocklistWrite(7, 1), reply);
+    handleBlocklistRemovalWrite({
+      type: "blocklistRemovalWrite",
+      removalId: 9,
+      data: encodePendingBlockedRemovalData(
+        {
+          params: { chatId: -1001, probeMembership: false, userIds: [7], removalId: 9 },
+          createdAt: 1,
+          attempts: 0,
+          lastFailure: null,
+        },
+        "storageDatabaseFlush.test"
+      ),
+      revision: 1,
+    }, reply);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    acknowledgements.length = 0;
+
+    setStorageFlushHold(true, reply);
+    handleIdentityPolicyWrite(blocklistWrite(7, 2, true), reply);
+
+    expect(flushStorageDatabase(reply)).toBeFalse();
+    jest.advanceTimersByTime(IDENTITY_WRITE_FLUSH_INTERVAL_MS);
+    await diskIOOperationTail.current;
+    expect(pendingBlocklistWrites.has(7)).toBeTrue();
+    expect(acknowledgements).toHaveLength(0);
+
+    // 解除暂挂复核失败后同时清除悬空定时器，定时推进也不会写入断裂引用。
+    const errorSpy = spyOn(console, "error").mockImplementation((): void => {});
+    try {
+      expect(setStorageFlushHold(false, reply)).toEqual({
+        type: "recoveryReplayFailed",
+        domain: "blocklistRemovalOutbox",
+        error: expect.stringContaining("absent from the effective blocklist"),
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(storageWriteFlushTimer.current).toBeNull();
+    jest.advanceTimersByTime(IDENTITY_WRITE_FLUSH_INTERVAL_MS);
+    await diskIOOperationTail.current;
+    expect(acknowledgements).toHaveLength(0);
+
+    resetStorageDatabaseCache();
+    const restored = hydrateStorageDatabase();
+    expect(restored.blocklistEntryCount).toBe(1);
+    expect(restored.pendingBlockedRemovals.has(9)).toBeTrue();
+  });
+
+  test("单领域提交复用共享空只读回执数组，未改动领域不额外分配数组", (): void => {
+    handleIdentityPolicyWrite(whitelistWrite(7, 1), reply);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    expect(acknowledgements).toHaveLength(1);
+    const persisted: IdentityStoragePersistedReply = acknowledgements[0]!;
+    expect(persisted.writes).toEqual([{ table: "whitelist", id: 7, revision: 1 }]);
+    expect(persisted.temporaryAdBypassWrites).toBe(EMPTY_STORAGE_PERSISTED_WRITES);
+    expect(persisted.chatStateWrites).toBe(EMPTY_STORAGE_PERSISTED_WRITES);
+    expect(persisted.chatQaWrites).toBe(EMPTY_STORAGE_PERSISTED_WRITES);
+    expect(persisted.adPackBlacklistWrites).toBe(EMPTY_STORAGE_PERSISTED_WRITES);
+    expect(persisted.removalWrites).toBe(EMPTY_STORAGE_PERSISTED_WRITES);
   });
 });

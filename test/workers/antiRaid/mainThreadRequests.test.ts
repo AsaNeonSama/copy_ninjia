@@ -1,32 +1,45 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Mock } from "bun:test";
-import type { AntiRaidWorkerRequest } from "../../../packages/types/antiRaid/protocol";
+import type {
+  AntiRaidWorkerRequest,
+  VerificationAttemptPermitResult,
+} from "../../../packages/types/antiRaid/protocol";
 
-const defaultRequestMainThread = async (
-  _request: AntiRaidWorkerRequest
-): Promise<string | null> => null;
-
+const granted: VerificationAttemptPermitResult = { status: "granted", attempt: 3 };
+const defaultRequestMainThread = async (_request: AntiRaidWorkerRequest): Promise<unknown> => null;
 const requestMainThread: Mock<typeof defaultRequestMainThread> = mock(defaultRequestMainThread);
 
-mock.module("../../../packages/libs/workerDuplex", (): object => ({ requestMainThread }));
+mock.module("../../../packages/libs/workerDuplex", () => ({ requestMainThread }));
 
-const { requestMatchAdPackBlacklist } = await import(
-  "../../../packages/workers/antiRaid/adDetect/blacklistLookup"
-);
+const {
+  requestMatchAdPackBlacklist,
+  requestVerificationAttemptPermit,
+} = await import("../../../packages/workers/antiRaid/mainThreadRequests");
 
 beforeEach((): void => {
   requestMainThread.mockReset();
   requestMainThread.mockImplementation(defaultRequestMainThread);
 });
 
-describe("广告包黑名单查询桥", (): void => {
-  test("空数组快路径直接返回 null，不触发双工请求", async (): Promise<void> => {
+describe("Anti-Raid Worker 向主线程反向双工请求边界", (): void => {
+  test("验证终态许可把 key、Worker 代际与 revision 原样封进双工请求", async (): Promise<void> => {
+    requestMainThread.mockResolvedValueOnce(granted);
+    await expect(requestVerificationAttemptPermit("-1001:7", 4, 9)).resolves.toBe(granted);
+    expect(requestMainThread).toHaveBeenCalledWith({
+      operation: "verificationAttemptPermit",
+      key: "-1001:7",
+      generation: 4,
+      revision: 9,
+    });
+  });
+
+  test("广告包黑名单查询空数组快路径直接返回 null，不触发双工请求", async (): Promise<void> => {
     await expect(requestMatchAdPackBlacklist("sticker", [])).resolves.toBeNull();
     await expect(requestMatchAdPackBlacklist("emoji", [])).resolves.toBeNull();
     expect(requestMainThread).not.toHaveBeenCalled();
   });
 
-  test("非空候选包名透传双工请求载荷并返回命中包名或 null", async (): Promise<void> => {
+  test("广告包黑名单查询透传双工请求载荷并返回命中包名或 null", async (): Promise<void> => {
     const stickerPacks: readonly string[] = ["clean_pack", "ad_sticker_pack"];
     requestMainThread.mockResolvedValueOnce("ad_sticker_pack");
 
@@ -50,7 +63,7 @@ describe("广告包黑名单查询桥", (): void => {
     });
   });
 
-  test("主线程双工查询抛错时原样透传失败", async (): Promise<void> => {
+  test("广告包黑名单主线程双工查询抛错时原样透传失败", async (): Promise<void> => {
     const failure: Error = new Error("main thread blacklist lookup failed");
     const packs: readonly string[] = ["ad_emoji_pack"];
     requestMainThread.mockRejectedValueOnce(failure);

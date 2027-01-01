@@ -7,7 +7,6 @@ import type { JoinLogFileCache } from "../../../packages/types/diskIO/storage";
 import { DAY_FILE_JSON_INDENT, FLUSH_MAX_ENTRIES } from "../../../packages/consts/diskIO/appendOnly";
 import { DAY_MS } from "../../../packages/consts/time";
 import { JOIN_LOG_REOPEN_RETRY_MS } from "../../../packages/consts/diskIO/joinLog";
-import { writeFileEntries } from "../../../packages/workers/diskIO/joinLogWrites";
 import { adoptTimeZone, getTimeZone } from "../../../packages/config/time";
 import {
   joinLogDir,
@@ -444,31 +443,6 @@ describe("diskIO/joinLogFiles", () => {
     }
   });
 
-  test("系统时钟回拨超过退避窗口时视为窗口已结束，同一文件立即重试", async () => {
-    const now: number = todayAt();
-    const day: string = getDateKey();
-    const path: string = currentFile(-1001);
-    mkdirSync(path, { recursive: true });
-    const error = spyOn(console, "error").mockImplementation((): void => {});
-    const clock = spyOn(Date, "now").mockReturnValue(now);
-    try {
-      const entry = { sequence: 1, chatId: -1001, day, record: { userId: 42, joinedAt: now } };
-      expect(await writeFileEntries(-1001, day, [entry])).toBeFalse();
-      expect(joinLogRetryAt.get(`-1001:${day}`)).toBe(now + JOIN_LOG_REOPEN_RETRY_MS);
-
-      rmSync(path, { recursive: true, force: true });
-      clock.mockReturnValue(now - 1);
-      expect(await writeFileEntries(-1001, day, [entry])).toBeTrue();
-      expect(joinLogRetryAt.get(`-1001:${day}`)).toBeUndefined();
-      expect(JSON.parse(await Bun.file(path).text())).toEqual({
-        [`${now}:42`]: { userId: 42, joinedAt: now },
-      });
-    } finally {
-      clock.mockRestore();
-      error.mockRestore();
-    }
-  });
-
   test("入群日志目录建不出来时整批留在缓冲里退避，不抛出也不算已处置", async () => {
     rmSync(joinLogDir, { recursive: true, force: true });
     await Bun.write(joinLogDir, "not a directory");
@@ -792,7 +766,7 @@ describe("diskIO/joinLogFiles", () => {
       capacityWarningEmitted: false,
     };
     joinLogFileCaches.set(key, cache);
-    joinLogRetryAt.set(key, Date.now() + 60_000);
+    joinLogRetryAt.set(key, performance.now() + JOIN_LOG_REOPEN_RETRY_MS);
 
     const error = spyOn(console, "error").mockImplementation(() => {});
     try {

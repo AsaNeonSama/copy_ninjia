@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
 import {
   MINI_APP_INLINE_NOTICE_GRID_CLASS_NAME,
@@ -144,6 +144,16 @@ export interface TriggerCollapseGridProps {
   readonly children: React.ReactNode;
 }
 
+/** `TriggerCollapseGrid` 渲染期按 `collapsed` 与 `resetKey` 派生 `.flip-closing` 类名的不可变状态快照。 */
+interface TriggerCollapseRenderState {
+  /** 上一次渲染记录的收起状态。 */
+  readonly prevCollapsed: boolean;
+  /** 上一次渲染记录的上下文重置键。 */
+  readonly prevResetKey: string | null;
+  /** 当前是否处于收起过渡飞行期。 */
+  readonly closing: boolean;
+}
+
 /**
  * 触发按钮逆向折叠容器组件：与下方编辑表单互换时，由配对的 `CollapseGrid` 统一协同驱动交叉滑动与高度过渡。
  *
@@ -159,21 +169,77 @@ export function TriggerCollapseGrid({
 }: TriggerCollapseGridProps): React.JSX.Element {
   const triggerRef: React.RefObject<FlipAnimatableElement | null> =
     useRef<FlipAnimatableElement | null>(null);
-  const prevCollapsedRef: React.RefObject<boolean> = useRef<boolean>(collapsed);
-  const prevResetKeyRef: React.RefObject<string | null> =
-    useRef<string | null>(resetKey);
-  const isSameResetKey: boolean = prevResetKeyRef.current === resetKey;
-  const isEnteringCollapse: boolean =
-    isSameResetKey &&
-    !prevCollapsedRef.current &&
-    collapsed;
-  prevCollapsedRef.current = collapsed;
-  prevResetKeyRef.current = resetKey;
-  const isClosing: boolean =
-    isSameResetKey &&
-    collapsed &&
-    (isEnteringCollapse ||
-      triggerRef.current?.dataset?.flipTriggerClosing === "1");
+  const transitionOwnedClosingRef: React.RefObject<boolean> =
+    useRef<boolean>(false);
+  const [renderState, setRenderState]: [
+    TriggerCollapseRenderState,
+    React.Dispatch<React.SetStateAction<TriggerCollapseRenderState>>
+  ] = useState<TriggerCollapseRenderState>(
+    (): TriggerCollapseRenderState => ({
+      prevCollapsed: collapsed,
+      prevResetKey: resetKey,
+      closing: false,
+    })
+  );
+
+  let isClosing: boolean = renderState.closing && collapsed;
+  if (renderState.prevResetKey !== resetKey) {
+    isClosing = false;
+    setRenderState({
+      prevCollapsed: collapsed,
+      prevResetKey: resetKey,
+      closing: false,
+    });
+  } else if (renderState.prevCollapsed !== collapsed) {
+    const nextClosing: boolean = !renderState.prevCollapsed && collapsed;
+    isClosing = nextClosing;
+    setRenderState({
+      prevCollapsed: collapsed,
+      prevResetKey: resetKey,
+      closing: nextClosing,
+    });
+  }
+
+  const hasDomDocument: boolean =
+    (globalThis as { readonly document?: unknown }).document !== undefined;
+  const useIsoLayoutEffect: typeof useEffect = hasDomDocument
+    ? useLayoutEffect
+    : useEffect;
+
+  useIsoLayoutEffect((): (() => void) | undefined => {
+    const triggerEl: FlipAnimatableElement | null = triggerRef.current;
+    if (triggerEl === null) {
+      return undefined;
+    }
+    const handleClosingChange = (nextClosing: boolean): void => {
+      transitionOwnedClosingRef.current = nextClosing;
+      setRenderState(
+        (prev: TriggerCollapseRenderState): TriggerCollapseRenderState =>
+          prev.closing === nextClosing ? prev : { ...prev, closing: nextClosing }
+      );
+    };
+    triggerEl.onFlipTriggerClosingChange = handleClosingChange;
+    return (): void => {
+      transitionOwnedClosingRef.current = false;
+      if (triggerEl.onFlipTriggerClosingChange === handleClosingChange) {
+        delete triggerEl.onFlipTriggerClosingChange;
+      }
+    };
+  }, []);
+
+  useEffect((): void => {
+    if (!isClosing) {
+      transitionOwnedClosingRef.current = false;
+      return;
+    }
+    if (!transitionOwnedClosingRef.current) {
+      setRenderState(
+        (prev: TriggerCollapseRenderState): TriggerCollapseRenderState =>
+          prev.closing ? { ...prev, closing: false } : prev
+      );
+    }
+  }, [collapsed, isClosing, resetKey]);
+
   return (
     <div
       ref={triggerRef}

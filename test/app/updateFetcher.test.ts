@@ -151,3 +151,31 @@ test("断网恢复后最多再等一个封顶退避就重新取数", async (): P
   expect(outputs).toEqual([[{ update_id: 10 }]]);
   expect(recoveredAt - (1_000_000 + outageMs)).toBeLessThanOrEqual(UPDATE_POLL_MAX_RETRY_MS);
 });
+
+test("空响应复用只读载荷且 offset 推进时分配新对象，不原地篡改调用方保留的历史载荷引用", async (): Promise<void> => {
+  const capturedPayloads: { offset?: number }[] = [];
+  let call: number = 0;
+  const api = {
+    getUpdates: async (args: { offset?: number }): Promise<{ update_id: number }[]> => {
+      capturedPayloads.push(args);
+      call++;
+      if (call === 1 || call === 2) return [];
+      if (call === 3) return [{ update_id: 40 }];
+      return [];
+    },
+  };
+  const controller: AbortController = new AbortController();
+  const fetchUpdates = createAcknowledgedUpdateFetcher(api as never, ["message"]);
+
+  await fetchUpdates(controller.signal);
+  await fetchUpdates(controller.signal);
+  await fetchUpdates(controller.signal);
+  await fetchUpdates(controller.signal);
+
+  expect(capturedPayloads).toHaveLength(4);
+  // 同 offset 的空响应共享同一载荷对象；offset 推进后创建新对象，旧引用保持原值 0。
+  expect(capturedPayloads[0]).toBe(capturedPayloads[1]);
+  expect(capturedPayloads[1]).toBe(capturedPayloads[2]);
+  expect(capturedPayloads[3]).not.toBe(capturedPayloads[2]);
+  expect(capturedPayloads.map((p: { offset?: number }): number | undefined => p.offset)).toEqual([0, 0, 0, 41]);
+});

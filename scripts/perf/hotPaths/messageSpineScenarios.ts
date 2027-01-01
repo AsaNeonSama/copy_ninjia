@@ -36,6 +36,7 @@ import {
   resetSelfSentTracker,
   sentMessages,
 } from "../../../packages/cache/perThread/selfSentTracker";
+import type { SelfSentExpiryNode } from "../../../packages/cache/perThread/selfSentTracker";
 import { isSelfSent } from "../../../packages/infra/selfSentTracker";
 import { getChatState, getOrCreateChatState } from "../../../packages/infra/chatStateStorage";
 import { cacheSender } from "../../../packages/users/senderIdentity";
@@ -74,8 +75,8 @@ const ACTIVE_SELF_SENT_PER_CHAT: number = 4;
  * 与 self-sent-empty 成对；每条群消息上的判定调用点见 infra/selfSentTracker.ts 头注。
  * 每轮迭代对应一条群消息的全部回环查询，其中一次落在已登记的编号上，其余未命中。
  *
- * 表由 reset 直接填充，不经 markSelfSent（它挂 `SELF_SENT_MESSAGE_TTL_MS` 的真 timer）。
- * 占位值是一个已 clearTimeout 的 Timeout；被测的 isSelfSent 只做 has()，不读它。
+ * 表由 reset 直接填充，不经 markSelfSent（避免挂 `SELF_SENT_MESSAGE_TTL_MS` 定时器）。
+ * 占位值为静态 `SelfSentExpiryNode`；被测的 isSelfSent 只做 has()，不读它。
  *
  * @returns 活跃自发消息表下的回环判定场景定义
  */
@@ -99,13 +100,17 @@ export function selfSentActiveScenario(): Scenario {
     },
     reset: (): void => {
       resetSelfSentTracker();
-      const placeholder: ReturnType<typeof setTimeout> = setTimeout((): void => undefined, 0);
-      clearTimeout(placeholder);
       for (const chatId of chatIds) {
-        const byMessage: Map<number, ReturnType<typeof setTimeout>> =
-          new Map<number, ReturnType<typeof setTimeout>>();
+        const byMessage: Map<number, SelfSentExpiryNode> =
+          new Map<number, SelfSentExpiryNode>();
         for (let message: number = 0; message < ACTIVE_SELF_SENT_PER_CHAT; message += 1) {
-          byMessage.set(message, placeholder);
+          byMessage.set(message, {
+            chatId,
+            messageId: message,
+            expiresAt: Number.POSITIVE_INFINITY,
+            older: null,
+            newer: null,
+          });
         }
         sentMessages.set(chatId, byMessage);
       }

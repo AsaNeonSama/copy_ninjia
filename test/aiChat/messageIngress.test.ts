@@ -27,7 +27,9 @@ const {
 } = await import("../../packages/aiChat/messageIngress");
 const {
   aiMemoryRevisionCounters,
+  immediateFirstWriteAiMemoryChats,
   latestAiMemories,
+  pendingAiMemoryForgets,
   postPurgeAiMemoryPersistRevisions,
   purgedAiMemoryChats,
 } = await import("../../packages/cache/main/aiChat");
@@ -45,7 +47,9 @@ beforeEach((): void => {
     workerPosts.push(message);
   });
   aiMemoryRevisionCounters.clear();
+  immediateFirstWriteAiMemoryChats.clear();
   latestAiMemories.clear();
+  pendingAiMemoryForgets.clear();
   postPurgeAiMemoryPersistRevisions.clear();
   purgedAiMemoryChats.clear();
 });
@@ -98,6 +102,28 @@ describe("AI 主线程消息入口", () => {
 
     expect(message.persistImmediately).toBeTrue();
     expect(workerPosts).toEqual([message]);
+  });
+
+  test("水位线已释放但仍保留受管群首写责任时，首条记录照常武装即时持久化且投递失败保留重试责任", () => {
+    immediateFirstWriteAiMemoryChats.add(-1001);
+    pendingAiMemoryForgets.add(-1001);
+    const failedMessage = aiRecordMessageFixture({ chatId: -1001, messageId: 1 });
+    postAiChatOrThrow.mockImplementationOnce((): never => {
+      throw new Error("AI Worker is unavailable");
+    });
+
+    expect(() => recordChatMessage(failedMessage)).toThrow("AI Worker is unavailable");
+    expect(failedMessage.persistImmediately).toBeTrue();
+    expect(postPurgeAiMemoryPersistRevisions.has(-1001)).toBeFalse();
+    expect(immediateFirstWriteAiMemoryChats.has(-1001)).toBeTrue();
+    expect(pendingAiMemoryForgets.has(-1001)).toBeTrue();
+
+    const retryMessage = aiRecordMessageFixture({ chatId: -1001, messageId: 2 });
+    recordChatMessage(retryMessage);
+    expect(retryMessage.persistImmediately).toBeTrue();
+    expect(postPurgeAiMemoryPersistRevisions.get(-1001)).toBeNull();
+    expect(immediateFirstWriteAiMemoryChats.has(-1001)).toBeFalse();
+    expect(pendingAiMemoryForgets.has(-1001)).toBeFalse();
   });
 
   test("触发载荷冻结发送背压快照，并显式写出所有缺省字段", () => {

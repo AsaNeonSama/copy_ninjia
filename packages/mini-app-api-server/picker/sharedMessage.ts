@@ -47,7 +47,7 @@ function candidateFromSharedUser(user: SharedUser): SharedIdentityCandidate {
   return {
     id: user.user_id,
     meta: {
-      firstName: firstName.length > 0 ? firstName : `用户 ${user.user_id}`,
+      firstName,
       lastName,
       username,
     },
@@ -81,7 +81,7 @@ function collectSharedCandidates(
     return [{
       id: chatId,
       meta: {
-        firstName: title.length > 0 ? title : `频道 ${chatId}`,
+        firstName: title,
         lastName: "",
         username,
       },
@@ -258,29 +258,7 @@ export async function handleMiniAppSharedMessage(
   if (candidates === null) return null;
   miniAppPendingPickers.delete(requestId);
 
-  let tally: PickerImportTally;
-  try {
-    tally = await importSharedCandidates(session, candidates);
-  } catch (error: unknown) {
-    logger.error(
-      "[MiniApp] Unexpected error while importing shared picker candidates:",
-      { requestId, targetList: session.targetList },
-      error
-    );
-    tally = {
-      addedIds: [],
-      skippedIds: candidates.map(
-        (candidate: SharedIdentityCandidate): number => candidate.id
-      ),
-      duplicateIds: [],
-      firstFailureMessage:
-        session.targetList === "whitelist"
-          ? "WHITELIST_PERSIST_FAILED"
-          : session.targetList === "blocklist"
-            ? "BLOCKLIST_PERSIST_FAILED"
-            : "PICKER_IMPORT_EMPTY",
-    };
-  }
+  const tally: PickerImportTally = await importSharedCandidates(session, candidates);
   const resultEvent: Readonly<MiniAppPickerResultEvent> = {
     requestId,
     targetList: session.targetList,

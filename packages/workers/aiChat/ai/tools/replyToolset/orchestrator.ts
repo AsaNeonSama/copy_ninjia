@@ -30,13 +30,13 @@ import type {
 } from "../../../../../types/aiChat/replies";
 import type { StickerPackCandidate, StickerRoundState } from "../../../../../types/stickers/tools";
 import {
-  buildSendStickerToolDefinition,
   buildStickerPackMenu,
-  buildViewStickerPackToolDefinition,
+  buildStickerToolDefinitions,
   createStickerRoundState,
   sendStickerTool,
   viewStickerPackTool,
 } from "../stickers";
+import type { CachedStickerMenuToolDefinitions } from "../../../../../cache/workers/aiChat/stickers/menu";
 import { createAbuseMarkExecutor } from "./abuseMark";
 import { GENERATE_IMAGE_TOOL_DEFINITION, createGenerateImageExecutor } from "./imageGeneration";
 import { buildToolStatusBlock } from "./toolStatus";
@@ -83,8 +83,9 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
   const chains: ReplyActionChains = createReplyActionChains(ctx, deliveryReady, directPacing);
   let choosingSticker: boolean = false;
 
-  const viewDefinition: AiToolDefinition | null = buildViewStickerPackToolDefinition(menu);
-  const sendStickerDefinition: AiToolDefinition | null = buildSendStickerToolDefinition(menu);
+  const stickerDefinitions: CachedStickerMenuToolDefinitions | null = buildStickerToolDefinitions(menu);
+  const viewDefinition: AiToolDefinition | null = stickerDefinitions?.view ?? null;
+  const sendStickerDefinition: AiToolDefinition | null = stickerDefinitions?.send ?? null;
   const imageEnabled: boolean = imageAiProvider() !== null;
   const voiceEnabled: boolean = isSendVoiceAvailable();
   const webSearchProvider: AiWebSearchFacade | null = webSearchAiProvider();
@@ -197,7 +198,7 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
     }
   }
 
-  /** 执行工具并返回结构化回执，供 `execute` 与模型/兜底调用方共用。 */
+  /** 执行工具并返回结构化回执，供模型往返与兜底发送调用方共用。 */
   function executeOutcome(name: string, argumentsJson: string): ReplyToolOutcome {
     if (!ctx.isActive()) {
       return {
@@ -234,8 +235,6 @@ export async function createReplyToolset(ctx: ReplyToolContext, deliveryReady?: 
     afterModel: (): void => {
       directPacing?.endModel();
     },
-    execute: (name: string, argumentsJson: string): string =>
-      executeOutcome(name, argumentsJson).serialized,
     executeOutcome,
     actionsUsed: (): number => actionsUsed,
     settle: (): Promise<void> => chains.settle(),

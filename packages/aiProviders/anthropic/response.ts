@@ -100,13 +100,40 @@ export function anthropicFallbackDetails(message: Anthropic.Beta.BetaMessage): A
   return undefined;
 }
 
+type AnthropicStopDetailsResumption =
+  | Anthropic.Beta.BetaStopDetailsResumption
+  | Anthropic.Beta.BetaRefusalStopDetailsResumption;
+
 /**
- * 剥离 `fallback_credit_token` 后将 `stop_details` 序列化为 JSON 字符串。
+ * 提取并脱敏 `stop_details.resumption`：当 `resumption` 为包含 `token` 的对象时返回剥离 `token` 的浅拷贝，
+ * 保留 `type` 与其他非敏感诊断字段且不修改原对象；其余情况返回 `undefined`。
+ * @param details Anthropic 收尾详情对象。
+ * @returns 脱敏后的 `resumption` 浅拷贝；无需脱敏时返回 `undefined`。
+ */
+function redactStopDetailsResumption(
+  details: Anthropic.Beta.BetaStopDetails
+): Readonly<Record<string, unknown>> | undefined {
+  if (!("resumption" in details)) return undefined;
+  const resumption: AnthropicStopDetailsResumption | null | undefined = details.resumption;
+  if (resumption === null || typeof resumption !== "object" || !("token" in resumption)) return undefined;
+  return { ...resumption, token: undefined };
+}
+
+/**
+ * 剥离 `fallback_credit_token` 与 `resumption.token` 后将 `stop_details` 序列化为 JSON 字符串，
+ * 保留 `resumption.type` 及其他非敏感诊断字段，且不修改原响应对象。
  * @param message Anthropic Beta Messages 响应对象。
  * @returns 脱敏后的 `stop_details` JSON 字符串；无详情或序列化为空时返回 `undefined`。
  */
 export function anthropicStopDetailsJson(message: Anthropic.Beta.BetaMessage): string | undefined {
-  const details: Anthropic.Beta.BetaRefusalStopDetails | null | undefined = message.stop_details;
+  const details: Anthropic.Beta.BetaStopDetails | null | undefined = message.stop_details;
   if (details === null || details === undefined) return undefined;
-  return finishDetailsJson("fallback_credit_token" in details ? { ...details, fallback_credit_token: undefined } : details);
+  const hasCreditToken: boolean = "fallback_credit_token" in details;
+  const redactedResumption: Readonly<Record<string, unknown>> | undefined = redactStopDetailsResumption(details);
+  if (!hasCreditToken && redactedResumption === undefined) return finishDetailsJson(details);
+  return finishDetailsJson({
+    ...details,
+    ...(hasCreditToken ? { fallback_credit_token: undefined } : undefined),
+    ...(redactedResumption !== undefined ? { resumption: redactedResumption } : undefined),
+  });
 }

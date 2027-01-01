@@ -62,13 +62,13 @@ interface AnthropicAdDetectAttempt {
   readonly body: string;
   /** 拒答收尾（配置了 fallback_model 时回退模型也拒答）。 */
   readonly refused: boolean;
-  /** 额度用尽或上下文超长收尾，正文不可用。 */
+  /** 输出上限截断、上下文超长、服务端超时或 Schema 约束失败收尾，正文不可用。 */
   readonly unusable: boolean;
   /** 实际服务本次响应的模型 ID。 */
   readonly model: string;
   /** 响应结束原因（`stop_reason`）；缺失时为 null。 */
   readonly stopReason: string | null;
-  /** `stop_details` 去掉回退额度令牌后的诊断串（见 aiProviders/anthropic/response.ts 的 anthropicStopDetailsJson）；没有详情时为 null。 */
+  /** `stop_details` 剥离敏感令牌后的诊断串（见 aiProviders/anthropic/response.ts 的 anthropicStopDetailsJson）；没有详情时为 null。 */
   readonly stopDetails: string | null;
 }
 
@@ -146,7 +146,11 @@ async function attemptAnthropicAdDetectJson({
     return {
       body: messageText(message),
       refused: message.stop_reason === "refusal",
-      unusable: message.stop_reason === "max_tokens" || message.stop_reason === "model_context_window_exceeded",
+      unusable:
+        message.stop_reason === "max_tokens" ||
+        message.stop_reason === "model_context_window_exceeded" ||
+        message.stop_reason === "server_timeout" ||
+        message.stop_reason === "schema_enforcement_failed",
       model: message.model,
       stopReason: message.stop_reason ?? null,
       stopDetails: anthropicStopDetailsJson(message) ?? null,
@@ -174,8 +178,9 @@ async function attemptAnthropicAdDetectJson({
 }
 
 /**
- * 发一次要求 JSON 输出的 Messages 请求。拒答立即放弃，不重采样；成功响应正文为空、被截断或上下文超长时按
- * AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS 有界重采样；请求异常已经由 SDK 重试过，不在业务层叠加。
+ * 发一次要求 JSON 输出的 Messages 请求。拒答立即放弃，不重采样；成功响应正文为空或以不可用原因
+ * （`max_tokens`、`model_context_window_exceeded`、`server_timeout`、`schema_enforcement_failed`）收尾时
+ * 按 AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS 有界重采样；请求异常已经由 SDK 重试过，不在业务层叠加。
  * @param params 结构化广告判定请求参数。
  * @returns 传输层统一结果（成功正文、明确不支持视觉输入或失败）。
  */

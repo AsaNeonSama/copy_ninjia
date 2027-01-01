@@ -1,6 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { drainWithWaiter, settleFlushWaiters, waitForFlush } from "../../packages/libs/drainWaiter";
 import type { FlushResult, FlushWaiter } from "../../packages/types/lifecycle";
+
+afterEach((): void => {
+  jest.useRealTimers();
+});
 
 /**
  * 停机 drain 骨架的两条语义（见 libs/drainWaiter.ts 的模块头注）：
@@ -89,8 +93,10 @@ describe("drainWithWaiter 停机排空骨架", () => {
   });
 
   test("预算耗尽时先 abort 再结算 timedOut，随后迟到的空闲回调不改写结果", async () => {
+    jest.useFakeTimers();
     const owner = harness(false);
     const pending: Promise<FlushResult> = owner.drain(5);
+    jest.advanceTimersByTime(5);
     await expect(pending).resolves.toBe("timedOut");
     expect(owner.abortCalls()).toBe(1);
     expect(owner.waiters.size).toBe(0);
@@ -104,6 +110,7 @@ describe("drainWithWaiter 停机排空骨架", () => {
 
 describe("waitForFlush 与 settleFlushWaiters", () => {
   test("owner 结算时各等待者拿到同一结论，各自的预算 timer 一并取消", async () => {
+    jest.useFakeTimers();
     const waiters = new Set<FlushWaiter>();
     let timeouts: number = 0;
     const first: Promise<FlushResult> = waitForFlush({ waiters, timeoutMs: 20, onTimeout: (): void => { timeouts++; } });
@@ -114,11 +121,12 @@ describe("waitForFlush 与 settleFlushWaiters", () => {
     await expect(first).resolves.toBe("failed");
     await expect(second).resolves.toBe("failed");
     expect(waiters.size).toBe(0);
-    await Bun.sleep(40);
+    jest.advanceTimersByTime(40);
     expect(timeouts).toBe(0);
   });
 
   test("预算先耗尽时先调用 onTimeout，没被它结算的等待者按 timedOut 出队，其余等待者不受影响", async () => {
+    jest.useFakeTimers();
     const waiters = new Set<FlushWaiter>();
     const sizes: number[] = [];
     const expiring: Promise<FlushResult> = waitForFlush({
@@ -128,6 +136,7 @@ describe("waitForFlush 与 settleFlushWaiters", () => {
     });
     const waiting: Promise<FlushResult> = waitForFlush({ waiters, timeoutMs: 60_000 });
 
+    jest.advanceTimersByTime(5);
     await expect(expiring).resolves.toBe("timedOut");
     // onTimeout 运行时本等待者还在集合里。
     expect(sizes).toEqual([2]);
@@ -137,6 +146,7 @@ describe("waitForFlush 与 settleFlushWaiters", () => {
   });
 
   test("onTimeout 同步结算的结论对到期的等待者同样生效", async () => {
+    jest.useFakeTimers();
     const waiters = new Set<FlushWaiter>();
     const expiring: Promise<FlushResult> = waitForFlush({
       waiters,
@@ -144,6 +154,7 @@ describe("waitForFlush 与 settleFlushWaiters", () => {
       onTimeout: (): void => settleFlushWaiters(waiters, "flushed"),
     });
 
+    jest.advanceTimersByTime(5);
     await expect(expiring).resolves.toBe("flushed");
     expect(waiters.size).toBe(0);
   });

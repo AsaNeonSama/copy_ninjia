@@ -10,7 +10,7 @@ import {
 } from "../../cache/workers/aiChat/worker";
 import { AI_WORKER_JOB_UNAVAILABLE } from "../../consts/aiChat/workerJob";
 import { logger } from "../../infra/logger";
-import { trackInflight } from "../../libs/inflight";
+import { drainInFlightSet, trackInflight } from "../../libs/inflight";
 import type { AiWorkerJobFailure } from "../../types/aiChat/workerJob";
 
 /** runAiWorkerJob 的入参。 */
@@ -59,7 +59,5 @@ export function runAiWorkerJob<T>({ jobs, requestId, run, publish }: RunAiWorker
  * 等待所有已在途的 AI Worker 后台任务全部结算后再推进停机记忆与用量刷盘。
  */
 export async function drainAiWorkerJobs(): Promise<void> {
-  while (inFlightAiWorkerJobs.size > 0) {
-    await Promise.allSettled(inFlightAiWorkerJobs);
-  }
+  await drainInFlightSet(inFlightAiWorkerJobs);
 }

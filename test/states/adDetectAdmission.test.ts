@@ -5,77 +5,27 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  admitAdCandidate,
   admitAdRequeue,
-  isAdDispatchSaturated,
-  isKnownAdminCandidate,
-  isNewAdBundleAtCapacity,
+  admitNonEmptyAdCandidate,
 } from "../../packages/states/adDetect";
-import {
-  AD_DETECT_MAX_IN_FLIGHT,
-  AD_DETECT_MAX_PENDING_SENDERS,
-} from "../../packages/consts/antiRaid/adDetect";
-import type { AdCandidateAdmissionInput } from "../../packages/types/states/adDetectAdmission";
 
-const CANDIDATE: AdCandidateAdmissionInput = {
-  textLength: 10,
-  hasMediaCandidate: false,
-  isChannel: false,
-  recentlyDisposed: false,
-  blocked: false,
-};
-
-describe("管理员闸 isKnownAdminCandidate", () => {
-  test("缓存明确认得的管理员挡在额度之外；缓存冷时照常送检", () => {
-    expect(isKnownAdminCandidate(false, true)).toBe(true);
-    expect(isKnownAdminCandidate(false, false)).toBe(false);
-  });
-
-  test("频道马甲不走这道闸：它没有「群成员」身份", () => {
-    expect(isKnownAdminCandidate(true, true)).toBe(false);
-  });
-});
-
-describe("投递闸 admitAdCandidate", () => {
-  test("正常消息接纳", () => {
-    expect(admitAdCandidate(CANDIDATE)).toBe("accept");
-  });
-
-  test("没有可判定正文的一律忽略", () => {
-    expect(admitAdCandidate({ ...CANDIDATE, textLength: 0 })).toBe("ignore");
-  });
-
-  test("无正文但带贴纸、图片或自定义表情候选时接纳，交给黑名单与视觉检测", () => {
-    expect(admitAdCandidate({ ...CANDIDATE, textLength: 0, hasMediaCandidate: true })).toBe("accept");
+describe("投递闸 admitNonEmptyAdCandidate", () => {
+  test("正常消息与入群名称候选接纳", () => {
+    expect(admitNonEmptyAdCandidate(false, false, false)).toBe("accept");
+    expect(admitNonEmptyAdCandidate(true, false, false)).toBe("accept");
   });
 
   test("自身 TTL 内刚处置过：普通账号与频道马甲都顺手删这一条", () => {
     // 禁言、只踢不封与 banChatSenderChat 都不撤回消息：跨线程空档里新发的广告不会被那次处罚带走，也没有第二次判定来删它。
-    expect(admitAdCandidate({ ...CANDIDATE, recentlyDisposed: true })).toBe("deleteStraggler");
-    expect(admitAdCandidate({ ...CANDIDATE, recentlyDisposed: true, isChannel: true }))
-      .toBe("deleteStraggler");
+    expect(admitNonEmptyAdCandidate(false, false, true)).toBe("deleteStraggler");
+    expect(admitNonEmptyAdCandidate(true, false, true)).toBe("deleteStraggler");
   });
 
   test("已在永久黑名单：普通账号忽略（封禁撤回消息），频道马甲删这一条", () => {
-    expect(admitAdCandidate({ ...CANDIDATE, blocked: true })).toBe("ignore");
-    expect(admitAdCandidate({ ...CANDIDATE, blocked: true, recentlyDisposed: true })).toBe("ignore");
-    expect(admitAdCandidate({ ...CANDIDATE, blocked: true, isChannel: true })).toBe("deleteStraggler");
-  });
-
-  test("空正文优先于其余判据：连删都不必删", () => {
-    expect(admitAdCandidate({
-      textLength: 0,
-      hasMediaCandidate: false,
-      isChannel: true,
-      recentlyDisposed: true,
-      blocked: false,
-    })).toBe("ignore");
-  });
-
-  test("无正文的媒体候选同样走黑名单与处置抑制：普通账号忽略，频道马甲删这一条", () => {
-    const media: AdCandidateAdmissionInput = { ...CANDIDATE, textLength: 0, hasMediaCandidate: true };
-    expect(admitAdCandidate({ ...media, blocked: true })).toBe("ignore");
-    expect(admitAdCandidate({ ...media, blocked: true, isChannel: true })).toBe("deleteStraggler");
+    expect(admitNonEmptyAdCandidate(false, true, false)).toBe("ignore");
+    expect(admitNonEmptyAdCandidate(false, true, true)).toBe("ignore");
+    expect(admitNonEmptyAdCandidate(true, true, false)).toBe("deleteStraggler");
+    expect(admitNonEmptyAdCandidate(true, true, true)).toBe("deleteStraggler");
   });
 });
 
@@ -96,26 +46,5 @@ describe("排队闸 admitAdRequeue", () => {
   test("排队闸没有容量判据：队列每键最多一个位置，长度天然被待检硬顶兜住", () => {
     // 走到这一步的键已在 pendingAdMessages 里，容量已由待检硬顶判完。
     expect(admitAdRequeue(true, false, false)).toBe("enqueue");
-  });
-});
-
-describe("容量闸 isNewAdBundleAtCapacity", () => {
-  test("待检表撞顶时拒绝新的不同键，而不是淘汰队首", () => {
-    // 已有键的后续消息由调用方按 existing !== undefined 直接跳过本闸，不占新名额。
-    expect(isNewAdBundleAtCapacity(AD_DETECT_MAX_PENDING_SENDERS)).toBe(true);
-    expect(isNewAdBundleAtCapacity(AD_DETECT_MAX_PENDING_SENDERS - 1)).toBe(false);
-  });
-
-  test("待检表是唯一一张会撞上接纳硬顶的表", () => {
-    expect(isNewAdBundleAtCapacity(AD_DETECT_MAX_PENDING_SENDERS)).toBe(true);
-    expect(isNewAdBundleAtCapacity(AD_DETECT_MAX_PENDING_SENDERS - 1)).toBe(false);
-  });
-});
-
-describe("在途闸 isAdDispatchSaturated", () => {
-  test("按全局在途数判定，不按群分配", () => {
-    expect(isAdDispatchSaturated(0)).toBe(false);
-    expect(isAdDispatchSaturated(AD_DETECT_MAX_IN_FLIGHT - 1)).toBe(false);
-    expect(isAdDispatchSaturated(AD_DETECT_MAX_IN_FLIGHT)).toBe(true);
   });
 });

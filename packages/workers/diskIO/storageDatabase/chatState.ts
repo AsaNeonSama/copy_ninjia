@@ -29,6 +29,8 @@ import type { PendingChatStateWrite } from "../../../types/identityStorage";
 import type { StoredChatStateRow } from "../../../types/storageDatabase";
 import {
   assertPositiveRevision,
+  countEffectiveKeysAfterUpsert,
+  overlayEffectiveKeys,
   requireStorageDatabase,
   requireStorageDatabaseReader,
   storageSource,
@@ -49,42 +51,6 @@ function committedChatStateIds(): Set<number> {
     knownChatStateIds.current = committed;
   }
   return committed;
-}
-
-/**
- * 读取已提交群主键（复用 commit-only 缓存）并叠加待提交变更（含新增与 `data === null` 墓碑），返回有效群 ID 集合。
- * @returns 叠加未提交事务缓冲后的有效受管群 ID 集合。
- */
-function effectiveChatStateIds(): Set<number> {
-  const chatIds: Set<number> = new Set<number>(committedChatStateIds());
-  for (const [chatId, pending] of pendingChatStateWrites) {
-    if (pending.data === null) chatIds.delete(chatId);
-    else chatIds.add(chatId);
-  }
-  return chatIds;
-}
-
-/**
- * 结合 commit-only 缓存与待提交缓冲（含 `data === null` 墓碑）以 O(1)+O(pending) 计算写入 `chatId` 后的有效受管群数，
- * 避免对每次非删除写入重建完整 `Set`。
- * @param incomingChatId 本次待写入（`data !== null`）的目标群 ID。
- * @returns 写入后的有效受管群总数。
- */
-function effectiveManagedChatCountAfterUpsert(incomingChatId: number): number {
-  const committed: Set<number> = committedChatStateIds();
-  let count: number = committed.size;
-  let incomingAlreadyEffective: boolean = committed.has(incomingChatId);
-  for (const [chatId, pending] of pendingChatStateWrites) {
-    const inCommitted: boolean = committed.has(chatId);
-    if (pending.data === null) {
-      if (inCommitted) count -= 1;
-      if (chatId === incomingChatId) incomingAlreadyEffective = false;
-    } else {
-      if (!inCommitted) count += 1;
-      if (chatId === incomingChatId) incomingAlreadyEffective = true;
-    }
-  }
-  return incomingAlreadyEffective ? count : count + 1;
 }
 
 /**
@@ -118,7 +84,9 @@ function assertManagedChatLimitCount(effectiveCount: number): void {
 /** 镜像重放结束时统一复核待提交群状态的群数上限与唯一代理目标约束。 */
 export function assertPendingChatStateInvariants(): void {
   if (pendingChatStateWrites.size === 0) return;
-  assertManagedChatLimitCount(effectiveChatStateIds().size);
+  assertManagedChatLimitCount(
+    overlayEffectiveKeys(committedChatStateIds(), pendingChatStateWrites).size
+  );
   let hasProxySend: boolean = false;
   for (const data of effectiveChatStateData().values()) {
     if (data.isProxySendEnabled !== true) continue;
@@ -153,7 +121,9 @@ export function handleChatStateWrite(
 
   if (!storageFlushHold.current) {
     if (message.data !== null) {
-      assertManagedChatLimitCount(effectiveManagedChatCountAfterUpsert(message.chatId));
+      assertManagedChatLimitCount(
+        countEffectiveKeysAfterUpsert(committedChatStateIds(), pendingChatStateWrites, message.chatId)
+      );
     }
     if (incoming?.isProxySendEnabled === true) {
       for (const [chatId, data] of effectiveChatStateData()) {

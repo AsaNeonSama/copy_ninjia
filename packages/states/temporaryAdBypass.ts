@@ -7,7 +7,7 @@ import {
   LOCAL_DAY_RELATION_NEXT_QUALIFIED,
   LOCAL_DAY_RELATION_SAME,
 } from "../consts/time";
-import type { LocalDayIndices, LocalDayRelation } from "../types/time";
+import type { LocalDayRelation } from "../types/time";
 import type { TemporaryAdBypassActivity } from "../types/states/temporaryAdBypass";
 
 /**
@@ -21,55 +21,34 @@ function assertLocalDayRelation(relation: LocalDayRelation): void {
 }
 
 /**
- * 校验由调用方预先算好的配置时区自然日序号均为 32 位有符号整数（Temporal 全域日序号均落在 `[-1, 100_000_000]` 内）。
- * @param days 调用方经 `libs/time.ts` 的 `resolveLocalDayIndices` 注入的自然日序号快照。
- */
-function assertLocalDayIndices(days: Readonly<LocalDayIndices>): void {
-  if (
-    (days.currentDay | 0) !== days.currentDay ||
-    (days.countedDay | 0) !== days.countedDay ||
-    (days.qualifiedDay !== null && (days.qualifiedDay | 0) !== days.qualifiedDay)
-  ) {
-    throw new RangeError("Temporary ad bypass day indices must be 32-bit integers.");
-  }
-}
-
-/**
  * 记录是否尚未越过保留边界；未来时间轴留给下一条发言显式收敛。
  *
- * 自然日序号或自然日关系由调用方经 `libs/time.ts` 的 `resolveLocalDayIndices` / `resolveLocalDayRelation` 预先算好注入，
+ * 自然日关系由调用方经 `libs/time.ts` 的 `resolveLocalDayRelation` 预先算好注入，
  * 本模块不读时钟也不依赖线程时区状态，保持纯状态机语义。
- * @param activity 当前成员的临时广告检测豁免活动记录。
- * @param days 由调用方算好的 `(now, activity.countedAt, activity.qualifiedAt)` 配置时区自然日序号或 SMI 自然日关系枚举。
+ * @param _activity 当前成员的临时广告检测豁免活动记录。
+ * @param dayRelation 由调用方算好的 `(now, activity.countedAt, activity.qualifiedAt)` SMI 自然日关系枚举。
  * @returns 记录仍在保留窗口内时返回 true，否则返回 false。
  */
 export function isTemporaryAdBypassActivityRetained(
-  activity: Readonly<TemporaryAdBypassActivity>,
-  days: Readonly<LocalDayIndices> | LocalDayRelation
+  _activity: Readonly<TemporaryAdBypassActivity>,
+  dayRelation: LocalDayRelation
 ): boolean {
-  if (typeof days === "number") {
-    assertLocalDayRelation(days);
-    return days !== LOCAL_DAY_RELATION_EXPIRED;
-  }
-  assertLocalDayIndices(days);
-  if (days.currentDay <= days.countedDay) return true;
-  return days.currentDay === days.countedDay + 1 &&
-    activity.qualifiedAt !== null &&
-    days.qualifiedDay === days.countedDay;
+  assertLocalDayRelation(dayRelation);
+  return dayRelation !== LOCAL_DAY_RELATION_EXPIRED;
 }
 
 /**
- * 判断当前记录在给定自然日序号或自然日关系枚举下是否仍持有临时广告检测豁免。
+ * 判断当前记录在给定自然日关系枚举下是否仍持有临时广告检测豁免。
  * @param activity 当前成员的临时广告检测豁免活动记录。
- * @param days 由调用方算好的自然日序号快照或 SMI 自然日关系枚举。
+ * @param dayRelation 由调用方算好的 SMI 自然日关系枚举。
  * @returns 已授予临时免检且记录未越过保留边界时返回 true，否则返回 false。
  */
 export function isTemporaryAdBypassActive(
   activity: Readonly<TemporaryAdBypassActivity>,
-  days: Readonly<LocalDayIndices> | LocalDayRelation
+  dayRelation: LocalDayRelation
 ): boolean {
   return activity.adBypass &&
-    isTemporaryAdBypassActivityRetained(activity, days);
+    isTemporaryAdBypassActivityRetained(activity, dayRelation);
 }
 
 /**
@@ -132,13 +111,13 @@ function restartActivityAfterClockRollback(
  * @see ../../docs/cn/04-invariants.md
  * @param current 当前已有的活动记录，无记录时为 null。
  * @param now 本次发言的时间戳（毫秒，非负安全整数）。
- * @param days 当 `current !== null` 且未发生墙钟回拨（`now >= current.countedAt`）时必需的配置时区自然日序号快照或 SMI 自然日关系枚举。
+ * @param dayRelation 当 `current !== null` 且未发生墙钟回拨（`now >= current.countedAt`）时必需的 SMI 自然日关系枚举。
  * @returns 推进后的活动记录；当天已达标且无需变更时原样返回 current。
  */
 export function advanceTemporaryAdBypassActivity(
   current: Readonly<TemporaryAdBypassActivity> | null,
   now: number,
-  days?: Readonly<LocalDayIndices> | LocalDayRelation
+  dayRelation?: LocalDayRelation
 ): Readonly<TemporaryAdBypassActivity> {
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new RangeError("Temporary ad bypass activity time must be a non-negative safe integer.");
@@ -149,24 +128,11 @@ export function advanceTemporaryAdBypassActivity(
   if (now < current.countedAt) {
     return restartActivityAfterClockRollback(current, now);
   }
-  if (days === undefined) {
-    throw new RangeError("Temporary ad bypass day indices are required when advancing an existing activity.");
+  if (dayRelation === undefined) {
+    throw new RangeError("Temporary ad bypass day relation is required when advancing an existing activity.");
   }
-  let isSameDay: boolean;
-  let isNextQualifiedDay: boolean;
-  if (typeof days === "number") {
-    assertLocalDayRelation(days);
-    isSameDay = days === LOCAL_DAY_RELATION_SAME;
-    isNextQualifiedDay = days === LOCAL_DAY_RELATION_NEXT_QUALIFIED;
-  } else {
-    assertLocalDayIndices(days);
-    isSameDay = days.currentDay === days.countedDay;
-    isNextQualifiedDay =
-      days.currentDay === days.countedDay + 1 &&
-      current.qualifiedAt !== null &&
-      days.qualifiedDay === days.countedDay;
-  }
-  if (isSameDay) {
+  assertLocalDayRelation(dayRelation);
+  if (dayRelation === LOCAL_DAY_RELATION_SAME) {
     if (current.qualifiedAt !== null) return current;
 
     const sendCount: number = current.sendCount + 1;
@@ -204,7 +170,7 @@ export function advanceTemporaryAdBypassActivity(
       qualifiedAt: now,
     };
   }
-  if (isNextQualifiedDay && current.adBypass) {
+  if (dayRelation === LOCAL_DAY_RELATION_NEXT_QUALIFIED && current.adBypass) {
     return {
       adBypass: true,
       adBypassGrantedAt: current.adBypassGrantedAt,

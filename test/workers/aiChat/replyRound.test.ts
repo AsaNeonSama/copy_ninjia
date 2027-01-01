@@ -10,6 +10,7 @@ import type {
   QueuedReplyTrigger,
   ReplyPromptSections,
   ReplyToolContext,
+  ReplyToolOutcome,
   ReplyToolset,
 } from "../../../packages/types/aiChat/replies";
 import type { BufferedMessage } from "../../../packages/types/aiChat/memory";
@@ -24,7 +25,11 @@ const startChatActionHeartbeat = mock((_chatId: number) => ({
   settle: async (): Promise<void> => {},
   stop: heartbeatStop,
 }));
-const execute = mock((..._args: unknown[]): string => JSON.stringify({ success: true }));
+const executeOutcome = mock((..._args: unknown[]): ReplyToolOutcome => ({
+  serialized: JSON.stringify({ success: true }),
+  actionsUsed: 0,
+  error: null,
+}));
 const settleActions = mock(async (): Promise<void> => {});
 const afterModel = mock((): void => {});
 let actionsUsed: number = 1;
@@ -40,7 +45,7 @@ const createReplyToolset = mock(async (ctx: ReplyToolContext): Promise<ReplyTool
     has: (): boolean => true,
     beforeModelRequest: (): void => {},
     afterModel,
-    execute,
+    executeOutcome,
     actionsUsed: (): number => actionsUsed,
     settle: settleActions,
     actionsCompleted: (): number => actionsUsed,
@@ -78,6 +83,7 @@ const {
   longTriggerTimes,
   pendingReplyTriggers,
   rateLimitNoticeTimes,
+  replyAbortControllers,
   replyGenerations,
   replyGenerationTasks,
   resetAiChatReplyCache,
@@ -86,7 +92,10 @@ const { invalidateChatReplyCache } = await import("../../../packages/cache/worke
 const { repliedBotImageBackfills } = await import("../../../packages/cache/workers/aiChat/botImages");
 const { LinkedQueue } = await import("../../../packages/libs/linkedQueue");
 const { TimestampDeque } = await import("../../../packages/libs/timestampDeque");
-const { RATE_LIMIT_LONG_MAX_TRIGGERS } = await import("../../../packages/consts/aiChat/rateLimit");
+const {
+  RATE_LIMIT_LONG_MAX_TRIGGERS,
+  RATE_LIMIT_LONG_WINDOW_MS,
+} = await import("../../../packages/consts/aiChat/rateLimit");
 const { SEND_MESSAGE_TOOL } = await import("../../../packages/consts/tools");
 
 async function runRound(overrides: Partial<Parameters<typeof startReplyRound>[0]> = {}): Promise<number> {
@@ -112,10 +121,10 @@ async function runRound(overrides: Partial<Parameters<typeof startReplyRound>[0]
 async function runRoundRecordingOrder(): Promise<string[]> {
   const order: string[] = [];
   const active = (): number => activeReplyCounts.get(-1001) ?? 0;
-  execute.mockImplementation((name: unknown): string => {
+  executeOutcome.mockImplementation((name: unknown): ReplyToolOutcome => {
     order.push(`${String(name)} active=${active()}`);
     actionsUsed = 1;
-    return JSON.stringify({ success: true });
+    return { serialized: JSON.stringify({ success: true }), actionsUsed: 1, error: null };
   });
   afterModel.mockImplementation((): void => {
     order.push(`afterModel active=${active()}`);
@@ -156,10 +165,14 @@ beforeEach(() => {
   heartbeatStop.mockResolvedValue(undefined);
   startChatActionHeartbeat.mockClear();
   createReplyToolset.mockClear();
-  execute.mockReset();
+  executeOutcome.mockReset();
   settleActions.mockReset().mockResolvedValue();
   afterModel.mockReset();
-  execute.mockImplementation((): string => JSON.stringify({ success: true }));
+  executeOutcome.mockImplementation((): ReplyToolOutcome => ({
+    serialized: JSON.stringify({ success: true }),
+    actionsUsed: 0,
+    error: null,
+  }));
   generateReply.mockReset();
   generateReply.mockImplementation(async (): Promise<string | null> => "最终正文");
   buildReplyPromptSections.mockClear();
@@ -256,13 +269,13 @@ describe("AI 单轮回复生命周期", () => {
 
   test("模型只返回最终正文时统一走 send_message 兜底，并成对释放资源", async () => {
     actionsUsed = 0;
-    execute.mockImplementationOnce((): string => {
+    executeOutcome.mockImplementationOnce((): ReplyToolOutcome => {
       actionsUsed = 1;
-      return JSON.stringify({ success: true });
+      return { serialized: JSON.stringify({ success: true }), actionsUsed: 1, error: null };
     });
     await expect(runRound()).resolves.toBe(-1001);
 
-    expect(execute).toHaveBeenCalledWith(
+    expect(executeOutcome).toHaveBeenCalledWith(
       SEND_MESSAGE_TOOL,
       JSON.stringify({ text: "最终正文", reply_to_trigger: true })
     );
@@ -276,7 +289,7 @@ describe("AI 单轮回复生命周期", () => {
 
     await runRound();
 
-    expect(execute).not.toHaveBeenCalled();
+    expect(executeOutcome).not.toHaveBeenCalled();
   });
 
   test("直接轮只拿到最终正文时，先在模型阶段内兜底 send_message，再收回模型期状态、结束模型阶段，最后等发送链收尾", async () => {
@@ -294,8 +307,8 @@ describe("AI 单轮回复生命周期", () => {
       "heartbeatStop",
       "finished",
     ]);
-    expect(execute).toHaveBeenCalledTimes(1);
-    expect(execute).toHaveBeenCalledWith(
+    expect(executeOutcome).toHaveBeenCalledTimes(1);
+    expect(executeOutcome).toHaveBeenCalledWith(
       SEND_MESSAGE_TOOL,
       JSON.stringify({ text: "最终正文", reply_to_trigger: true })
     );
@@ -306,7 +319,7 @@ describe("AI 单轮回复生命周期", () => {
 
     const order: string[] = await runRoundRecordingOrder();
 
-    expect(execute).not.toHaveBeenCalled();
+    expect(executeOutcome).not.toHaveBeenCalled();
     expect(order).toEqual([
       "afterModel active=1",
       "modelFinished active=0",
@@ -324,7 +337,11 @@ describe("AI 单轮回复生命周期", () => {
     await runRound();
     expect(zeroActionLogs()).toEqual([]);
 
-    execute.mockImplementationOnce((): string => JSON.stringify({ error: "send failed" }));
+    executeOutcome.mockImplementationOnce((): ReplyToolOutcome => ({
+      serialized: JSON.stringify({ error: "send failed" }),
+      actionsUsed: 0,
+      error: "send failed",
+    }));
     await runRound();
     expect(zeroActionLogs()).toEqual([[
       "AI reply round ended with zero actions.",
@@ -602,6 +619,85 @@ describe("AI 单轮回复生命周期", () => {
 
     expect(finished).not.toHaveBeenCalled();
     expect(activeReplyCounts.size).toBe(0);
+    expect(replyGenerations.size).toBe(0);
+    expect(longTriggerTimes.size).toBe(0);
+    expect(replyAbortControllers.size).toBe(0);
+  });
+
+  test("无记忆群的随机限频拒绝与发送容量已满拒绝都不残留 replyGenerations 或空的 longTriggerTimes", async () => {
+    // 1. 发送容量已满：不分配 replyGenerations，也不插入空 longTriggerTimes。
+    const turns = Array.from({ length: REPLY_DELIVERY_MAX_PER_CHAT }, () => reserveReplyDelivery(-1050)!);
+    const finished = mock((_chatId: number): void => {});
+    try {
+      expect(startReplyRound({
+        chatId: -1050,
+        triggerSenderId: 7,
+        replyToMessageId: 10,
+        messageThreadId: undefined,
+        imageGenerationRequested: false,
+        isRandomTrigger: false,
+      }, finished)).toBeFalse();
+      expect(replyGenerations.has(-1050)).toBeFalse();
+      expect(longTriggerTimes.has(-1050)).toBeFalse();
+
+      // 1b. 发送容量已满且原有 longTriggerTimes 裁剪后已空时，立即删除该空键（未过期条目则保留）。
+      const expiredTimes = new TimestampDeque(RATE_LIMIT_LONG_MAX_TRIGGERS);
+      expiredTimes.push(Date.now() - RATE_LIMIT_LONG_WINDOW_MS - 1_000);
+      longTriggerTimes.set(-1050, expiredTimes);
+      expect(startReplyRound({
+        chatId: -1050,
+        triggerSenderId: 7,
+        replyToMessageId: 10,
+        messageThreadId: undefined,
+        imageGenerationRequested: false,
+        isRandomTrigger: false,
+      }, finished)).toBeFalse();
+      expect(longTriggerTimes.has(-1050)).toBeFalse();
+
+      const freshTimes = new TimestampDeque(RATE_LIMIT_LONG_MAX_TRIGGERS);
+      freshTimes.push(Date.now());
+      longTriggerTimes.set(-1050, freshTimes);
+      expect(startReplyRound({
+        chatId: -1050,
+        triggerSenderId: 7,
+        replyToMessageId: 10,
+        messageThreadId: undefined,
+        imageGenerationRequested: false,
+        isRandomTrigger: false,
+      }, finished)).toBeFalse();
+      expect(longTriggerTimes.get(-1050)?.size).toBe(1);
+    } finally {
+      for (const turn of turns) {
+        turn.commit();
+        await turn.finish();
+      }
+    }
+
+    // 2. 随机触发命中长窗口限频：不发送提示、不分配 replyGenerations，且不清空已有限频计数。
+    const now: number = Date.now();
+    const times = new TimestampDeque(RATE_LIMIT_LONG_MAX_TRIGGERS);
+    for (let index: number = 0; index < RATE_LIMIT_LONG_MAX_TRIGGERS; index++) times.push(now);
+    longTriggerTimes.set(-1051, times);
+    expect(startReplyRound({
+      chatId: -1051,
+      triggerSenderId: 7,
+      replyToMessageId: 11,
+      messageThreadId: undefined,
+      imageGenerationRequested: false,
+      isRandomTrigger: true,
+    }, finished)).toBeFalse();
+    expect(replyGenerations.has(-1051)).toBeFalse();
+    expect(longTriggerTimes.get(-1051)?.size).toBe(RATE_LIMIT_LONG_MAX_TRIGGERS);
+
+    // 3. 媒体准备取消（resolvedMedia === null）退还唯一时间戳并回收无记忆群的空闲代际与控制器。
+    await runRound({
+      chatId: -1052,
+      mediaPreparation: Promise.resolve(null),
+    });
+    await Bun.sleep(0);
+    expect(longTriggerTimes.has(-1052)).toBeFalse();
+    expect(replyGenerations.has(-1052)).toBeFalse();
+    expect(replyAbortControllers.size).toBe(0);
   });
 
   test("滑动窗口达到上限时拒绝新轮，通知冷却避免重复发送", () => {

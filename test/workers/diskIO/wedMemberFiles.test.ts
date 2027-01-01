@@ -274,8 +274,11 @@ test("统一 flush 把仍未删净的群算进 wed 失败领域", async () => {
   }
 });
 
-test("删除边界本身幂等：删掉之后再删一次不抛错", () => {
+test("删除边界本身幂等：删掉之后再删一次不抛错", async () => {
   writeWedMemberFile(-1001, [1, 0]);
+  expect(await Bun.file(path).exists()).toBeTrue();
   deleteWedMemberFile(-1001);
-  expect(() => deleteWedMemberFile(-1001)).not.toThrow();
+  expect(await Bun.file(path).exists()).toBeFalse();
+  expect(deleteWedMemberFile(-1001)).toBeUndefined();
+  expect(await Bun.file(path).exists()).toBeFalse();
 });

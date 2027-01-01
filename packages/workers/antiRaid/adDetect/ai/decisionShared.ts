@@ -2,10 +2,42 @@
  * Google 与 OpenAI Decisions API 广告检测传输共用的纯解析、判定路由与理由格式化辅助函数（不接触缓存与 SDK）。
  */
 
-import { AD_DETECT_REASON_MAX_CHARS } from "../../../../consts/antiRaid/adDetect/limits";
+import {
+  AD_DETECT_DECISION_AD_THRESHOLD,
+  AD_DETECT_DECISION_PACK_THRESHOLD,
+  AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_KEY_PREFIX,
+  AD_DETECT_REASON_MAX_CHARS,
+} from "../../../../consts/antiRaid/adDetect/limits";
 import { collectValidStickerPackNames } from "../../../../libs/stickerPackNames";
 import { sanitizeInline, truncateInline } from "../../../../libs/text";
+import type { AdVerdict } from "../../../../types/antiRaid/adDetect";
 import type { AdDetectAgentConfig } from "../../../../types/config";
+
+/** 从 Decisions API 响应组装 `AdVerdict` 的共用参数（Google 与 OpenAI 传输共用）。 */
+export interface BuildDecisionVerdictParams {
+  /** 已通过范围校验的整体广告概率。 */
+  readonly adProbability: number;
+  /** 模型返回的原始类别标签；缺省、拒答或类型不符时传 `undefined`。 */
+  readonly rawCategory: string | undefined;
+  /** 去重后的候选贴纸包列表。 */
+  readonly stickerPacks: readonly string[];
+  /** 去重后的候选自定义表情包列表。 */
+  readonly emojiPacks: readonly string[];
+  /** 按问题名（`sticker_pack_<index>` 或 `emoji_pack_<index>`）读取单包合法概率；不可信或拒答时返回 `null`。 */
+  readonly readPackProbability: (questionName: string) => number | null;
+}
+
+/**
+ * 为给定的静态规则与示例前缀生成稳定的 OpenAI Decisions API `prompt_cache_key`
+ * （固定 61 字符，满足协议 64 字符上限）。
+ *
+ * @param instructions 放入 `developer` 消息的静态广告判定规则与示例文本。
+ * @returns 带固定命名空间前缀的 `prompt_cache_key`。
+ */
+export function openAiDecisionPromptCacheKey(instructions: string): string {
+  const digest: string = Bun.SHA256.hash(instructions, "base64url");
+  return `${AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_KEY_PREFIX}:${digest}`;
+}
 
 /**
  * 将模型返回的广告包归因列表与本轮候选集合求交集，并按 `STICKER_PACK_NAME_PATTERN` 校验后去重。
@@ -90,4 +122,80 @@ export function formatDecisionReason(
     `decision(${adProbability.toFixed(2)}): ${category}`,
     AD_DETECT_REASON_MAX_CHARS
   );
+}
+
+/**
+ * 从 Decisions API 的 `category` 回答中提取合法字符串选项；缺省、拒答或非字符串时返回 `undefined`。
+ *
+ * @param answer 响应中 `category` 对应的回答对象。
+ * @returns 字符串形式的类别选项，或 `undefined`。
+ */
+export function extractDecisionCategoryChoice(
+  answer: { readonly type?: string; readonly choice?: unknown } | undefined
+): string | undefined {
+  return answer?.type === "choice" && typeof answer.choice === "string"
+    ? answer.choice
+    : undefined;
+}
+
+/**
+ * 按问题键前缀与候选包列表筛选概率达到 `AD_DETECT_DECISION_PACK_THRESHOLD` 的归因包名列表。
+ *
+ * @param prefix 问题键前缀（`sticker_pack_` 或 `emoji_pack_`）。
+ * @param candidates 与问题下标一一对应的候选包名列表。
+ * @param readPackProbability 按完整问题名读取合法概率的回调。
+ * @returns 达标包名列表；无达标包时返回 `undefined`。
+ */
+function selectMatchedDecisionPacks(
+  prefix: "sticker_pack_" | "emoji_pack_",
+  candidates: readonly string[],
+  readPackProbability: (questionName: string) => number | null
+): readonly string[] | undefined {
+  if (candidates.length === 0) return undefined;
+  const matched: string[] = [];
+  for (let index: number = 0; index < candidates.length; index++) {
+    const score: number | null = readPackProbability(`${prefix}${index}`);
+    if (score !== null && score >= AD_DETECT_DECISION_PACK_THRESHOLD) {
+      matched.push(candidates[index]!);
+    }
+  }
+  return matched.length > 0 ? matched : undefined;
+}
+
+/**
+ * 按统一阈值与理由格式组装 Google / OpenAI Decisions API 的最终 `AdVerdict`：
+ * 整体概率未达 `AD_DETECT_DECISION_AD_THRESHOLD` 时返回非广告结论并剥离所有包归因；
+ * 达到阈值时按 `AD_DETECT_DECISION_PACK_THRESHOLD` 收集贴纸包与自定义表情包归因。
+ *
+ * @param params 整体广告概率、原始类别、候选包列表与单包概率读取回调。
+ * @returns 组装完成的广告判定结果。
+ */
+export function buildDecisionVerdict({
+  adProbability,
+  rawCategory,
+  stickerPacks,
+  emojiPacks,
+  readPackProbability,
+}: BuildDecisionVerdictParams): AdVerdict {
+  const isAd: boolean = adProbability >= AD_DETECT_DECISION_AD_THRESHOLD;
+  const reason: string = formatDecisionReason(adProbability, rawCategory, isAd);
+  if (!isAd) {
+    return { isAd: false, reason };
+  }
+  const adStickerPacks: readonly string[] | undefined = selectMatchedDecisionPacks(
+    "sticker_pack_",
+    stickerPacks,
+    readPackProbability
+  );
+  const adEmojiPacks: readonly string[] | undefined = selectMatchedDecisionPacks(
+    "emoji_pack_",
+    emojiPacks,
+    readPackProbability
+  );
+  return {
+    isAd: true,
+    reason,
+    ...(adStickerPacks !== undefined ? { adStickerPacks } : {}),
+    ...(adEmojiPacks !== undefined ? { adEmojiPacks } : {}),
+  };
 }

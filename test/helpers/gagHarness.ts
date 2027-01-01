@@ -17,6 +17,7 @@ import type { GagSession } from "../../packages/types/gag";
 import type { BotChatPermissions } from "../../packages/types/telegram";
 import { botPermissions } from "./botPermissions";
 import { replyCommandNoticeVia, settleTestBatch } from "./common";
+import { whitelistPolicyStub } from "./whitelistPolicyMock";
 // 这三个模块不在被替身覆盖的范围内（只依赖 consts/types/libs），静态导入即可；
 // 被测的 packages/commands/gag 由各用例文件在本模块的 mock.module 生效之后自行 await import。
 import * as identity from "../../packages/commands/gag/identity";
@@ -148,7 +149,7 @@ mock.module("../../packages/infra/telegram", () => ({
   sendEphemeralMessage,
   sendMessage,
 }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission: (id: number, key: string): boolean =>
     id === 100 && key === "isCanGag" && gagTestSwitches.permissionAllowed,
 }));

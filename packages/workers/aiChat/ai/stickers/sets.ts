@@ -9,7 +9,7 @@ import { failedPacks, inflightStickerSets, stickerSetCache } from "../../../../c
 import { STICKER_SET_FAILURE_RETRY_MS } from "../../../../consts/aiChat/stickers";
 import { invalidateStickerMenu } from "../../../../cache/workers/aiChat/stickers/menu";
 import { aiChatWorkerAbortController } from "../../../../cache/workers/aiChat/worker";
-import { getStickerConfig } from "../../../../config/stickers";
+import { stickerPacksForRecovery } from "../../../../config/stickers";
 import { isPendingWithin } from "../../../../libs/clockWindow";
 
 /**
@@ -56,7 +56,7 @@ export async function getStickerSet(
     try {
       const set: StickerSet = await api.getStickerSet(packName, telegramSignal(workerSignal));
       if (workerSignal.aborted) return null;
-      if (getStickerConfig().packs.includes(packName)) {
+      if (stickerPacksForRecovery()?.includes(packName) === true) {
         stickerSetCache.set(packName, set);
         invalidateStickerMenu();
         failedPacks.delete(packName);
@@ -65,7 +65,7 @@ export async function getStickerSet(
     } catch (error: unknown) {
       if (workerSignal.aborted) return null;
       logger.error("Failed to fetch sticker set:", { pack: packName }, error);
-      if (getStickerConfig().packs.includes(packName)) {
+      if (stickerPacksForRecovery()?.includes(packName) === true) {
         failedPacks.set(packName, Date.now() + STICKER_SET_FAILURE_RETRY_MS);
       }
       return null;

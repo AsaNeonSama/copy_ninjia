@@ -1,4 +1,5 @@
 import { BOUNDED_RESPONSE_CHUNK_THRESHOLD, BOUNDED_RESPONSE_COALESCE_BYTES } from "../consts/streams";
+import { ASCII_DIGITS_PATTERN } from "../consts/text";
 
 /** 全模块共用一个非 fatal 解码器：宽松解码，非法字节替换成 U+FFFD。 */
 const UTF8_DECODER: TextDecoder = new TextDecoder();
@@ -47,7 +48,7 @@ export async function readBoundedResponseBytes(
   }
 
   const declaredLength: string | null = response.headers.get("content-length");
-  if (declaredLength && /^\d+$/.test(declaredLength)) {
+  if (declaredLength && ASCII_DIGITS_PATTERN.test(declaredLength)) {
     const parsedLength: number = Number(declaredLength);
     if (Number.isSafeInteger(parsedLength) && parsedLength > maxBytes) {
       await discardResponseBody(response);

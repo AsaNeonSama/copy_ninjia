@@ -35,7 +35,7 @@ export interface AdMutePunishment {
 }
 
 /** 移出处罚（部署字段 `punishment.kick`）：把发送者移出触发群。 */
-export interface AdKickPunishment {
+interface AdKickPunishment {
   readonly kind: "kick";
   /** 移出后的封禁范围；null 表示只踢不封，可再次入群。 */
   readonly blockScope: AdBlockScope | null;
@@ -96,7 +96,7 @@ export interface GoogleServiceAccountKey {
 }
 
 /** Google GenAI SDK 承载的广告检测能力配置；可选启用 Google Decisions API。 */
-export interface GoogleAdDetectAgentConfig extends GoogleAgentCapabilityConfig {
+interface GoogleAdDetectAgentConfig extends GoogleAgentCapabilityConfig {
   /**
    * 部署字段 `use_decision`：为 `true` 时广告检测走 Google Decisions API（`decisions.create`），
    * 缺省或为 `false` 时走普通 `generateContent` 文本/多模态模型。
@@ -105,7 +105,7 @@ export interface GoogleAdDetectAgentConfig extends GoogleAgentCapabilityConfig {
 }
 
 /** OpenAI SDK（含兼容端点）承载的广告检测能力配置；可选启用 OpenAI Decisions API。 */
-export interface OpenAiAdDetectAgentConfig extends OpenAiAgentCapabilityConfig {
+interface OpenAiAdDetectAgentConfig extends OpenAiAgentCapabilityConfig {
   /**
    * 部署字段 `use_decision`：为 `true` 时广告检测走 OpenAI Decisions API（`decisions.create`，如 `gpt-6-luna`），
    * 缺省或为 `false` 时走普通 Chat Completions JSON 模式。
@@ -199,7 +199,7 @@ export type AgentWebSearchCapabilityConfig = AgentCapabilityConfig & {
 };
 
 /** Google 生图配置；Google SDK 自己定义请求体，imageProtocol 恒为 undefined。 */
-export interface GoogleAgentImageCapabilityConfig extends GoogleAgentCapabilityConfig {
+interface GoogleAgentImageCapabilityConfig extends GoogleAgentCapabilityConfig {
   readonly imageProtocol: undefined;
   /**
    * 部署字段 `max_reference_images`：一次生图最多交给模型的参考图张数，为不超过
@@ -253,7 +253,7 @@ interface AgentTtsVoiceQuota {
 }
 
 /** Google 语音合成配置（Interactions API）；不接受 speech_protocol 与 language。 */
-export interface GoogleAgentTtsCapabilityConfig extends GoogleAgentCapabilityConfig, AgentTtsVoiceQuota {
+interface GoogleAgentTtsCapabilityConfig extends GoogleAgentCapabilityConfig, AgentTtsVoiceQuota {
   readonly speechProtocol: undefined;
   /** 基础朗读风格；部署字段 style 缺省时使用 TTS_DEFAULT_STYLE。 */
   readonly style: string;
@@ -410,7 +410,7 @@ export interface HotDeploymentConfigChanges {
 }
 
 /** 一份坏掉的部署文件：文件名给人看，诊断给日志看。 */
-export interface ConfigFailure {
+interface ConfigFailure {
   /** 相对项目根的路径，如 `config/dynamic/stickers.json`；直接出现在命令的拒绝文案里。 */
   readonly file: string;
   /** 解析器/文件系统给出的英文诊断，只进日志。 */
@@ -428,7 +428,7 @@ export interface ConfigReadinessCache {
 }
 
 /** 部署配置 URL 校验允许的协议。 */
-export type ConfigUrlProtocol = "http:" | "https:";
+type ConfigUrlProtocol = "http:" | "https:";
 
 /** `config/dynamic/*.json` 单例配置快照的可变容器（见 config/snapshotHolder.ts 的 ensureConfigSnapshot）。 */
 export interface ConfigSnapshotHolder<T> {

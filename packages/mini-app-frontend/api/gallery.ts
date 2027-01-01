@@ -90,21 +90,26 @@ export async function deleteMiniAppGalleryImageByName(
 
 /**
  * 调用 `POST ./api/gallery/upload`，按现有 `/h_image add` 协议上传单张图片（使用当前会话 256-bit AES-GCM 密钥将原始图片字节加密为 `[12B IV || 密文+16B 标签]` 并绑定 `POST /api/gallery/upload:req` AAD；本地缺少会话密钥时拦截请求并触发重新认证；JSON 响应信封经会话密钥解密校验后再同步滑动续期）。
- * 响应体解密/轮换密钥解封失败或非 2xx 且未携带业务 `outcome` 时抛出 `Error`：命中会话失效、加密载荷失效、HTTP `401` 或访问拒绝状态码时先清除本地会话凭据并附加 `[代号] ` 前缀。
+ * 响应体解密/轮换密钥解封失败或非 2xx 且未携带业务 `outcome` 时抛出 `Error`：命中会话失效、加密载荷失效、HTTP `401` 或访问拒绝状态码时先清除本地会话凭据并附加 `[代号] ` 前缀；若 `signal` 在加密、发包或解包期间中止则抛出 `AbortError`。
  *
  * @param bytes 待上传的图片原始字节
+ * @param signal 可选 `AbortSignal`，用于切页或组件卸载时中止在途上传
  * @returns 结构化的上传入库结果
  */
 export async function uploadMiniAppGalleryImageBytes(
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  signal?: AbortSignal
 ): Promise<MiniAppGalleryUploadResult> {
+  throwIfAborted(signal);
   const { sentSessionToken, cryptoKeyAtSend }: MiniAppSessionCryptoSnapshot =
     await resolveMiniAppSessionCryptoSnapshot();
+  throwIfAborted(signal);
   const encryptedBody: Uint8Array<ArrayBuffer> = await encryptMiniAppBinary(
     cryptoKeyAtSend,
     bytes,
     buildMiniAppEnvelopeAad("POST", "/api/gallery/upload", "req")
   );
+  throwIfAborted(signal);
   const response: Response = await fetch("./api/gallery/upload", {
     method: "POST",
     headers: buildMiniAppAuthHeaders(
@@ -113,13 +118,16 @@ export async function uploadMiniAppGalleryImageBytes(
       sentSessionToken
     ),
     body: encryptedBody,
+    ...(signal !== undefined ? { signal } : {}),
   });
+  throwIfAborted(signal);
   const payload: unknown = await decodeAndSyncEncryptedMiniAppResponse({
     response,
     cryptoKeyAtSend,
     sentSessionToken,
     additionalData: buildMiniAppEnvelopeAad("POST", "/api/gallery/upload", "res"),
   });
+  throwIfAborted(signal);
   const record: Record<string, unknown> = asPayloadRecord(payload);
   if (typeof record.outcome === "string" && typeof record.message === "string") {
     return payload as MiniAppGalleryUploadResult;
@@ -317,8 +325,9 @@ export async function downloadMiniAppGalleryImageByName(
     anchor.click();
     anchor.remove();
   }
-  setTimeout((): void => {
+  const revokeTimer: ReturnType<typeof setTimeout> = setTimeout((): void => {
     URL.revokeObjectURL(objectUrl);
   }, MINI_APP_DOWNLOAD_OBJECT_URL_REVOKE_DELAY_MS);
+  revokeTimer?.unref?.();
   return true;
 }

@@ -3,6 +3,7 @@ import { LOGGER_HTTP_URL_PATTERN, LOGGER_SENSITIVE_FIELD_NAMES } from "../../pac
 import { REDACTED_SECRET } from "../../packages/consts/redaction";
 import {
   createLogRedactionReplacer,
+  isSensitiveLogField,
   redactSensitiveFieldsInText,
 } from "../../packages/infra/logger/redaction";
 import { redactUrlForLog } from "../../packages/libs/redaction";
@@ -269,5 +270,28 @@ describe("文本内嵌凭据字段的值边界", () => {
     });
     expect(redactSensitiveFieldsInText("X-Mini-App-Session-Key: raw-secret\nx-request-id: keep-id"))
       .toBe(`X-Mini-App-Session-Key: ${REDACTED_SECRET}\nx-request-id: keep-id`);
+  });
+
+  test("isSensitiveLogField 对纯小写 ASCII、大小写混合与非 ASCII 键均与 toLowerCase 口径一致", () => {
+    const sensitiveSet: ReadonlySet<string> = new Set<string>(LOGGER_SENSITIVE_FIELD_NAMES);
+    const probes: readonly string[] = [
+      ...LOGGER_SENSITIVE_FIELD_NAMES,
+      ...LOGGER_SENSITIVE_FIELD_NAMES.map((name: string): string => name.toUpperCase()),
+      "chatId",
+      "chat_id",
+      "user_id",
+      "x-request-id",
+      "a",
+      "very-long-non-sensitive-field-name-exceeding-limit",
+      "t\u0130ken",
+      "ap\u0130_key",
+      "\u00dfecret",
+      "密码",
+      "token\u200b",
+      "Authorization",
+    ];
+    for (const key of probes) {
+      expect(isSensitiveLogField(key)).toBe(sensitiveSet.has(key.toLowerCase()));
+    }
   });
 });

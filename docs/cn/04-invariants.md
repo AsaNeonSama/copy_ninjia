@@ -56,7 +56,10 @@
   3. 挂载中间件与注册命令菜单（配置 `mini_app` 时同步为超级管理员私聊挂载 `MenuButtonWebApp` 入口按钮）并完成 `bot.init()` 握手。
   4. 启动并填充 AI Worker 与 Anti-Raid Worker 的运行时数据，拉起定时任务调度器、配置热重载监听、可选的 Mini App HTTP 服务（`startMiniAppServer()`）、黑名单补扫调度并执行首轮受管群补扫（`sweepManagedBlocklistChats`）。
   5. 启动确认式 Runner 开始长轮询拉取并消费 updates，随后启用 `/wed` 成员复核与低优先级群标题刷新。
-- **统一生命周期收口**：初始化失败与正常退出均由 `ApplicationLifecycle` 统一收口，严格按照依赖反序清理与释放已成功取得的资源。
+- **统一生命周期收口与启动中断**：
+  - `packages/app/lifecycle/signals.ts` 的 `createLifecycleSignalController` 在首个 `await` 之前幂等安装（并在退出时移除）`SIGINT`、`SIGTERM`、`uncaughtException` 与 `unhandledRejection` 处理器；当致命错误复用已在途的优雅停机时，仍挂载 `ref` 紧急兜底定时（`EMERGENCY_REUSED_DISPOSE_DEADLINE_MS`）。
+  - `ApplicationLifecycle.init()` 在每个异步初始化步骤后调用 `abortStartupIfRequested()` 检查停机请求；若在启动途中收到停止信号，立即按依赖反序释放已取得资源并置位 `startupAborted = true`，使 `wait()` 干净退出而不抛未初始化错误。
+  - 初始化失败与正常退出均由 `ApplicationLifecycle` 统一收口，严格按照依赖反序清理与释放已成功取得的资源；单调停机总截止（`SHUTDOWN_TOTAL_BUDGET_MS`）经 `startShutdownDeadline()` 在首次收到信号或致命错误时一次性锚定（无信号直接收尾时于 `wait()` / `dispose()` 入口锚定）。
 
 ### 可选凭据与严格配置预检
 
@@ -73,14 +76,14 @@
   - 主线程维护一张容量为 `IDENTITY_READ_CACHE_MAX_ENTRIES` 的 LRU 缓存（`packages/cache/main/identityStorage.ts` 的 `identityPolicyCache`）：每个身份一个条目，固定持有永久白名单、黑名单与临时广告免检三项，三项随条目一起淘汰。某一项为 `undefined` 表示尚未加载，为 `null` 表示明确不在名单中（负缓存）；三项都已加载才算该身份已缓存。
   - **按需批量预热**：
     - 每条消息在进入具体业务逻辑前，前置中间件会收集本条消息涉及的所有用户和频道身份，单次向 Disk I/O Worker 批量预取策略状态（单次最多 `IDENTITY_PREFETCH_CHUNK_MAX_ENTRIES` 个），同一身份的三项一次写入同一条目。后续的命令执行与权限判定直接同步读取主线程内存缓存，无需反复进行跨线程往返请求。
-    - Disk I/O 侧的白名单、黑名单、临时免检读取与群状态 id 读取均使用连接级预编译语句（单 id 读取直接绑定 `WHERE id = ?`，多 id 批量读取经 `json_each` 占位传入），不在每次读取时重新拼装查询。
+    - Disk I/O 侧的 `prepareStorageDatabaseReader`（`packages/database/interact/reader.ts`）为白名单、黑名单、临时免检、群状态单/多 ID 读取（单 id 直接绑定 `WHERE id = ?`，多 id 经 `json_each` 占位传入）、三表游标分页（`whitelistIdPageFirst`/`whitelistIdPageAfter`、`blocklistIdPageFirst`/`blocklistIdPageAfter`、`adPackBlacklistPageFirst`/`adPackBlacklistPageAfter`）及按群问答题目枚举（`chatQaQuestionsByChat`）统一使用连接级预编译语句，不在每次读取时重新拼装查询。
   - **冷读失败安全处理**：若跨线程预热读取失败，普通业务将安全降级（按未授权处理）；对于踢人、拉黑等破坏性批量操作，则直接取消执行，绝不把未知状态当成无保护状态。
   - **批量踢人例外（`/batch_kick`）**：批量踢人不依赖缓存是否常驻，而是在每个批次开始前直接冷读本批全部身份的永久策略并在局部持有。
   - **Mini App 名单页例外**：
     - **按块冷读与缓存隔离**：Mini App 的白名单、黑名单列表与搜索经 `readIdentityPolicyEntries` 按同一分块上限直接冷读当页或全部条目，游标页与条目内容均以本地未 ACK 最终值覆盖数据库结果，展示元数据与主线程 `senderIdentity` 发送者缓存双向对齐（优先采用发送者缓存中的最新资料，并在用户名未被其他身份接管时按需回填）。结果只在本次请求内局部持有，不读写 `identityPolicyCache` 策略 LRU，因此不会刷新或挤出 Bot 处理消息所需的热条目；冷读失败时请求直接返回错误。
     - **写路径与边界拦截一致**：增删名单与修改权限仍与 `/white`、`/block`、`/permission` 走同一预热与写入路径，并执行一致的目标互斥与边界拦截（拒绝超级管理员、机器人自身及任何已 `/init` 的受管群身份；白名单与黑名单严格互斥）；其中 Mini App `POST /api/identities/permission` 仅修改已有永久白名单成员，不在白名单中时返回 `WHITELIST_NOT_FOUND`，不自动建条目。
     - **重复添加确认与跨群扇出**：重复加入白名单时仍经 `confirmIdentityPolicyPersisted(..., retryUnacknowledged=true)` 确认落盘并返回 `{ ok: true, changed: false, duplicate: true }`；重复加入黑名单时仍经 `confirmBlocklistPersisted(..., retryUnacknowledged=true)` 确认落盘并按与 `/block enable` 相同口径重新派发全受管管理员群跨群封禁，返回 `{ ok: true, changed: false, duplicate: true, persisted, affectedChats, totalChats }`，前端重复提示的 Toast 同时展示重新封禁的群数与落盘确认状态。
-    - **原生选择器错误透传**：原生选择器 `users_shared` / `chat_shared` 导入未新增条目时，优先透传首个边界拒绝码。
+    - **原生选择器错误透传、空名保留与写后时间戳**：原生选择器 `users_shared` / `chat_shared` 导入未新增条目时优先透传首个边界拒绝码；`picker/sharedMessage.ts` 保留空的 `first_name` / `title` 为 `""` 而不合成占位名，避免覆盖主线程 `senderIdentity` 中已有的真实名称（`cacheIdentityMetadataInBot`），并使 `resolveIdentityMetadataForMiniApp`（`view/identities/metadata.ts`）在无本地真实名称时回退至 `probeTelegramChatInfoSilent`（`getChat`）。`prepareMiniAppPicker`（`picker/prepare.ts`）在 `await saveMiniAppPreparedKeyboardButton` 结算之后才写入 `createdAt = Date.now()` 并清理过期选择器。
 
 - **临时广告免检的跨群累计机制**：
   - 仅当广告检测功能可用且当前群已显式开启广告检测时，普通用户或频道马甲的正常发言才会参与免检累计；机器人自身、自动转发、匿名管理员与永久白名单成员均不参与累计。
@@ -89,7 +92,7 @@
   - 累计严格按配置时区的自然日计算，不使用滚动时间窗口：若某一天未达标，次日零点维护时将删除该条临时累计记录；若用户被检测出广告违规或被管理员手动拉黑，其临时累计记录将被立即清除。
 
 - **写入采用容量准入、写透（write-through）与精确版本号确认（revision ACK）**：
-  - 身份策略变更时，主线程先核查未确认的条目数与载荷预算，随后更新本地 LRU 缓存、记录 revision 版本号并投递给 Disk I/O Worker。
+  - 身份策略变更时，主线程先核查未确认的条目数与载荷预算，随后更新本地 LRU 缓存、记录 revision 版本号并投递给 Disk I/O Worker。`BudgetedStorageDomain` 同时涵盖 `aiMemory`（`storagePendingBudgets.aiMemory`）：`packages/workers/diskIO/aiMemoryStorage.ts` 在推进水位（`markAiMemoryDirty` / `markAiMemoryDeleted`）或回传删除 ACK 之前，先执行只读版本号预检（`canAcceptAiMemoryDirty` / `canAcceptAiMemoryDelete`）并经 `queueAiContextWrite` 预占 `storagePendingBudgets.aiMemory`。
   - 只有收到 Disk I/O Worker 对该 revision 的成功确认回执（ACK）后，主线程才释放对应的待办预算。
   - Disk I/O Worker 在待写条目累积达到批次上限（身份策略与 outbox 为 `IDENTITY_WRITE_BATCH_MAX_ENTRIES`、群状态为 `STATE_MANAGED_CHAT_LIMIT`、群问答为 `CHAT_QA_WRITE_BATCH_MAX_ENTRIES`、广告包黑名单为 `AD_PACK_BLACKLIST_WRITE_BATCH_MAX_ENTRIES`）、或等待超过刷新间隔（`IDENTITY_WRITE_FLUSH_INTERVAL_MS`）时，通过单一数据库事务统一提交所有变更。
   - 事务成功后向主线程发送精确 ACK；若事务失败则保留待写数据并进行退避重试，连续重试失败达到上限时将通知主线程暂停接收新业务。
@@ -125,12 +128,12 @@
   - **目录白名单与严格校验**：热重载先由 `packages/config/reload.ts` 调用 `packages/config/layout.ts` 的 `readDynamicConfigLayoutRejections` 核对 `config/dynamic/` 目录白名单，再采用与启动时相同的严格校验器；目录内存在任何非白名单条目，或新文件存在格式与语法错误时，该轮改动整批拒绝并保留当前有效快照、记录错误日志；若配置文件内容与当前快照一致，则跳过冗余更新。
   - **跨文件依赖核对**：若 `cron.json` 中的任务用到了语音合成或摘要生成，但 `agent.json` 中缺少相应能力，系统会阻止配置更新并报错，保证配置在任何时刻都完整有效。
   - **会话级快照隔离**：AI Worker 接管新的 `agent.json` 快照后丢弃旧的能力门面与 SDK 客户端，下一次取用按新快照重建。一轮 AI 回复在创建会话时固定 `text` 能力的模型与客户端，整轮工具往返（含 Anthropic `pause_turn` 续发）均沿用它们，热重载只影响之后新开始的回复。
-  - **功能就绪状态重算**：每次配置更新生效后，`packages/app/configReload.ts` 会重新计算 AI 闲聊与广告检测的功能就绪状态（readiness）。若功能转为可用，将按需唤醒或恢复对应 Worker；若转为不可用，则停止新任务投递并关闭对应的开启命令，但已持久化的群开关和对话记忆依然安全保留。
+  - **功能就绪状态重算与降级热重载同步**：每次配置更新生效后，`packages/app/configReload.ts` 会重新计算 AI 闲聊与广告检测的功能就绪状态（readiness）。若功能转为可用，将按需唤醒或恢复对应 Worker；若转为不可用，则停止新任务投递并关闭对应的开启命令，已持久化的群开关和对话记忆依然安全保留。在 AI Worker 运行期间，`syncAiChatConfig`（`packages/aiChat/workerBridge.ts`）会对被移除的配置域（`agent`、`mood`、`stickers`）显式传递 `null` 以保持运行中 Worker 与有效 `agent`（支撑 `synthesizeVoice` / `composeWebDigest`）同步，`applyAiChatConfigReload`（`packages/workers/aiChat/configReload.ts`）随即中止对应已撤销能力的在途任务（`voiceSynthesisRequests`、`webDigestRequests` 及主线程 `moodRequests`）并调用 `abortActiveAiChatReplies()`；`resumeAiChat()`（`packages/aiChat/hydration.ts`）在 `syncAiChatConfig` 返回 `false` 时 fail-closed 抛错，防止 `reconcileAiChatAvailability` 发布失步的 `ok` 就绪态。
   - **日志凭据脱敏**：所有凭据（Token、API Key 等）及敏感字段名（`LOGGER_SENSITIVE_FIELD_NAMES`，含 `x-goog-api-key`、`x-mini-app-session`、`x-mini-app-session-key`、`x-telegram-init-data`、`session_key`、`session_token`、`init_data`、`totp_code`、`private_key` 等，按统一清单匹配）在日志记录时均受脱敏系统保护，确保任何日志与错误报告中都不会泄露敏感密钥。
 - **Mini App 会话临时密钥、AES-256-GCM 传输加密与在线配置保存边界**：
-  - **每次启动内存 Ed25519、临时 X25519 登录协商、5 会话上限与 2 小时总寿命**：`startMiniAppServer` 每次启动在主线程生成一对私钥不可导出的 Web Crypto `Ed25519` 签名密钥对（`ensureMiniAppRuntimeSigningKeyPair`，停机时随 `clearMiniAppRuntimeSigningKeyPair` 清空），`handlers/page.ts` 物化前端打包 JS 时注入其 32 字节原始公钥 Base64（`MINI_APP_SERVER_SIGNING_PUBLIC_KEY_PLACEHOLDER`）并重算 `ETag`。未解锁请求访问 `GET /api/auth/precheck`（`handlers/authPrecheck.ts`）时，若为独立拒绝页 `reject.html` 的 `?probe=1` 探测（`MINI_APP_PRECHECK_PROBE_QUERY_PARAM`），仅校验 `initData` 与锁定期并刷新门禁 Cookie 而不生成/存储一次性 X25519 握手；非探测请求则调用 `issueMiniAppAuthHandshake` 签发由本次启动 Ed25519 私钥签名（域分离 prefix `MINI_APP_HANDSHAKE_SIGNATURE_DOMAIN`）的临时 `X25519` 公钥（`handshakeId` + `serverPublicKey` + `expiresAt`，容量 `MINI_APP_HANDSHAKE_MAX`，TTL `MINI_APP_HANDSHAKE_TTL_MS`），且每次 `await` 后均复核握手吊销代际 `miniAppHandshakeRevocationGeneration` 与 `miniAppRuntimeSigningKeyHolder.current` 同一性（异步窗口内被吊销/停机/轮换则丢弃不写回，由 `handlers/authPrecheck.ts` 复核锁定后返回 `403 PASSWORD_LOCKED` 并清除门禁 Cookie，或返回 `503 INVALID_HANDSHAKE`）；已解锁请求仅只读核验而不轮换令牌或签发密钥。客户端验签通过后（验签不匹配在存在 `sessionStorage` 时带 10 秒防环窗触发单次 `location.reload()`，`crypto.subtle` 缺失映射为不重载的 `WEBCRYPTO_UNSUPPORTED`）生成临时 `X25519` 密钥对并经 ECDH + HKDF-SHA256 派生方向隔离的 `c2sKey` / `s2cKey` 提交 `POST /api/auth/login`（`c2sKey` + `MINI_APP_LOGIN_REQUEST_AAD`，内层 `{ handshakeId, password }` 与 `{ handshakeId, totpCode }` 严格互斥）；`miniAppInFlightHandshakeIds` 拦截并发重放且 `handshakeId` 无论成败用完即焚；`200`/`403` 响应均以 `s2cKey` + `MINI_APP_LOGIN_RESPONSE_AAD` 封装为 `MiniAppEncryptedEnvelope`（拒绝明文降级响应），序列化后立即清除 `pendingSessionKey`，单步 TOTP 校验通过且会话签发成功后才更新 `miniAppLastConsumedTotpStepHolder` 防同时间步重放。主线程最多保留 `MINI_APP_SESSION_MAX`（`5`）个未过期 45 分钟会话与 256-bit 临时密钥（`MINI_APP_SESSION_KEY_BITS`）；满额时新登录照常签发并淘汰签发或最近一次轮换距今最久的会话（同步吊销其下载票据）。每代密钥在 `[MINI_APP_SESSION_REFRESH_MIN_MS, MINI_APP_SESSION_REFRESH_MAX_MS]`（5 秒～5 分钟）均匀随机抽取下一次触发滑动续期与轮换的冷却时间点，同时当本代 `seenRequestIvs.size` 先达到 `MINI_APP_SESSION_ROTATE_AT_SEEN_IVS`（3,072）水位时也会提前触发滑动轮换并重置新纪元 IV 集合与随机冷却时间，均独立于上一轮旧凭据的最长 5 分钟并发宽限期（`MINI_APP_SESSION_PREVIOUS_GRACE_MS`）；单次登录会话滑动续期绝对总寿命封顶为 `MINI_APP_SESSION_MAX_LIFETIME_MS`（2 小时，活跃会话期间 `initData.auth_date` 放行上限 `2 小时 + 45 分钟`）；`sessionKey` 仅在 `POST /api/auth/login` 与加密响应路由滑动续期（`X-Mini-App-Session-Key`，`additionalData = UTF8(newToken)`）下发，服务端轮换提交时同步启动共享封装句柄 `sealedSessionKeyPromise`（仅解析为密文，不写入 `pendingSessionKey`），封装落定后记入 `sealedSessionKey` 并保留至新令牌确认或宽限期到期（期间携带 `previousToken` 的加密响应路由请求等待同一 `sealedSessionKeyPromise` 或直接取回已落定的 `sealedSessionKey`，原样重新附带同一新令牌与密文，不再轮换），前端在 IndexedDB 保存同代 `{ token, cryptoKey }` 配对（水合以其为准）、在 `sessionStorage` 保存令牌元数据（`credentials.ts` 与 `reject.html` 读取到含旧版明文 `sessionKey` 的对象时一律拒绝并立即清除），绝不在 HTTP 请求或 `globalThis` 中暴露明文密钥。
+  - **每次启动内存 Ed25519、临时 X25519 登录协商、5 会话上限与 2 小时总寿命**：`startMiniAppServer` 每次启动在主线程生成一对私钥不可导出的 Web Crypto `Ed25519` 签名密钥对（`ensureMiniAppRuntimeSigningKeyPair`，停机时随 `clearMiniAppRuntimeSigningKeyPair` 清空），`handlers/page.ts` 物化前端打包 JS 时注入其 32 字节原始公钥 Base64（`MINI_APP_SERVER_SIGNING_PUBLIC_KEY_PLACEHOLDER`）并重算 `ETag`。未解锁请求访问 `GET /api/auth/precheck`（`handlers/authPrecheck.ts`）时，若为独立拒绝页 `reject.html` 的 `?probe=1` 探测（`MINI_APP_PRECHECK_PROBE_QUERY_PARAM`），仅校验 `initData` 与锁定期并刷新门禁 Cookie 而不生成/存储一次性 X25519 握手；非探测请求则调用 `issueMiniAppAuthHandshake` 签发由本次启动 Ed25519 私钥签名（域分离 prefix `MINI_APP_HANDSHAKE_SIGNATURE_DOMAIN`）的临时 `X25519` 公钥（`handshakeId` + `serverPublicKey` + `expiresAt`，容量 `MINI_APP_HANDSHAKE_MAX`，TTL `MINI_APP_HANDSHAKE_TTL_MS`），且每次 `await` 后均复核握手吊销代际 `miniAppHandshakeRevocationGeneration` 与 `miniAppRuntimeSigningKeyHolder.current` 同一性（异步窗口内被吊销/停机/轮换则丢弃不写回，由 `handlers/authPrecheck.ts` 复核锁定后返回 `403 PASSWORD_LOCKED` 并清除门禁 Cookie，或返回 `503 INVALID_HANDSHAKE`）；已解锁请求仅只读核验而不轮换令牌或签发密钥。客户端验签通过后（验签不匹配在存在 `sessionStorage` 时带 10 秒防环窗触发单次 `location.reload()`，`crypto.subtle` 缺失映射为不重载的 `WEBCRYPTO_UNSUPPORTED`）生成临时 `X25519` 密钥对并经 ECDH + HKDF-SHA256 派生方向隔离的 `c2sKey` / `s2cKey` 提交 `POST /api/auth/login`（`c2sKey` + `MINI_APP_LOGIN_REQUEST_AAD`，内层 `{ handshakeId, password }` 与 `{ handshakeId, totpCode }` 严格互斥）；`miniAppInFlightHandshakeIds` 拦截并发重放且 `handshakeId` 无论成败用完即焚；并发在途登录请求若在通过握手后遭遇已生效的爆破锁定期（`handlers/auth.ts`），直接短路跳过凭据校验、消费其 `handshakeId`，返回 `s2cKey` 加密的 `403 PASSWORD_LOCKED` 并清除门禁 Cookie（`Max-Age=0`），不递增 `failedAttempts`、不延长 `lockedUntil`、不重复清空会话也不重发锁定告警；`200`/`403` 响应均以 `s2cKey` + `MINI_APP_LOGIN_RESPONSE_AAD` 封装为 `MiniAppEncryptedEnvelope`（拒绝明文降级响应），序列化后立即清除 `pendingSessionKey`，单步 TOTP 校验通过且会话签发成功后才更新 `miniAppLastConsumedTotpStepHolder` 防同时间步重放。主线程最多保留 `MINI_APP_SESSION_MAX`（`5`）个未过期 45 分钟会话与 256-bit 临时密钥（`MINI_APP_SESSION_KEY_BITS`）；满额时新登录照常签发并淘汰签发或最近一次轮换距今最久的会话（同步吊销其下载票据）。每代密钥在 `[MINI_APP_SESSION_REFRESH_MIN_MS, MINI_APP_SESSION_REFRESH_MAX_MS]`（5 秒～5 分钟）均匀随机抽取下一次触发滑动续期与轮换的冷却时间点，同时当本代 `seenRequestIvs.size` 先达到 `MINI_APP_SESSION_ROTATE_AT_SEEN_IVS`（3,072）水位时也会提前触发滑动轮换并重置新纪元 IV 集合与随机冷却时间，均独立于上一轮旧凭据的最长 5 分钟并发宽限期（`MINI_APP_SESSION_PREVIOUS_GRACE_MS`）；单次登录会话滑动续期绝对总寿命封顶为 `MINI_APP_SESSION_MAX_LIFETIME_MS`（2 小时，活跃会话期间 `initData.auth_date` 放行上限 `2 小时 + 45 分钟`）；`sessionKey` 仅在 `POST /api/auth/login` 与加密响应路由滑动续期（`X-Mini-App-Session-Key`，`additionalData = UTF8(newToken)`）下发，服务端轮换提交时同步启动共享封装句柄 `sealedSessionKeyPromise`（仅解析为密文，不写入 `pendingSessionKey`），封装落定后记入 `sealedSessionKey` 并保留至新令牌确认或宽限期到期（期间携带 `previousToken` 的加密响应路由请求等待同一 `sealedSessionKeyPromise` 或直接取回已落定的 `sealedSessionKey`，原样重新附带同一新令牌与密文，不再轮换），前端在 IndexedDB 保存同代 `{ token, cryptoKey }` 配对（水合以其为准）、在 `sessionStorage` 保存令牌元数据（`credentials.ts` 与 `reject.html` 读取到含旧版明文 `sessionKey` 的对象时一律拒绝并立即清除），绝不在 HTTP 请求或 `globalThis` 中暴露明文密钥。
   - **业务 JSON 信封、二进制加密上传、URL `?e=` 查询加密与两阶段原子提交**：受会话保护的业务 JSON 路由均以 Web Crypto `AES-GCM`（`MINI_APP_AES_GCM_IV_BYTES` 随机 IV、`MINI_APP_AES_GCM_TAG_BITS` 标签）封装请求与响应体（`MiniAppEncryptedEnvelope`，方向 AAD 经 `buildMiniAppEnvelopeAad` 绑定 `"${method} ${routePath}:req"` / `":res"`），`POST /api/gallery/upload` 强制使用 `[12B IV || 密文+16B 标签]` 原始二进制加密帧；非 `GET`/`HEAD` 加密路由一律拒绝 `0` 字节空请求体（无载荷写请求发送加密 `"{}"`）。全部 `encryptRequest: true` 路由通过 `?e=<ivBase64>.<cipherBase64>`（`MINI_APP_ENCRYPTED_QUERY_PARAM`，密文上限 `MINI_APP_MAX_ENCRYPTED_QUERY_LENGTH`）传递加密查询参数，严格仅允许单一 `e` 参数且 AEAD `additionalData` 绑定 `"${method} ${routePath}"`（拒绝裸 `?`、明文或多余查询参数、空串或 `?` 开头的解密结果及重放 IV——含单次请求在 `?e=` 与加密请求体间复用同一 IV，在解密前即返回 `400` 且不记录 IV、不清除 `previousToken`、不轮换；同一密钥纪元 `seenRequestIvs` 硬上限 `MINI_APP_SESSION_MAX_SEEN_REQUEST_IVS` = 4,096，达到 `MINI_APP_SESSION_ROTATE_AT_SEEN_IVS` = 3,072 水位时由加密响应路由主动轮换密钥并重置 IV 集合与轮换冷却，超硬上限吊销会话并回 `401`）。`runMiniAppAuthorized` 采用「只读 `authorizeMiniAppRequest` -> 异步解密与初筛（`unwrapEncryptedMiniAppRequest` 直接复用原 `ctx.request` 而不克隆 `Request`，将明文载荷经 `MiniAppRouteContext` 的 `decryptedBodyText`/`decryptedBodyBytes` 传给下游处理器） -> `commitMiniAppSessionAccess` 原子复核活跃状态、提交同纪元 IV 防重放并推进轮换」两阶段提交，彻底消除异步解密窗口内的 TOCTOU 竞态（并发同 IV 重放返 `400`，窗口期内被吊销会话返 `401 SESSION_EXPIRED`，令牌在窗口期内被并发轮换并确认时按会话谱系 `lineageId` 定位存活会话、在查找时的密钥纪元 IV 集合上提交且不轮换，失败解密 `400` 绝不抹除 `previousToken` 或触发轮换）。客户端在加密响应路由上先解密校验响应体再同步轮换响应头，并经 `packages/mini-app-frontend/api/authError.ts` 为传输层异常绑定私有发包会话令牌上下文，统一归类重认证（`MINI_APP_SESSION_REAUTH_ERROR_CODES`、解密/解封失败与裸 `401` -> 按发包令牌一致性清会话并跳转 `AuthGatePage`）与一层门禁拒绝（`MINI_APP_ACCESS_DENIED_ERROR_CODES` 中非会话依赖项无条件清会话、依赖会话延展窗口的 `MINI_APP_EXPIRED_AUTH_DATE_CODE` 按发包令牌一致性防误清，均转 `checking` 重预检进入 `AccessDeniedPage`，且不因过时请求序号守卫吞掉当前会话重定向、不被滞后 `401` 退回 `password`、也不因已被新世代取代的旧令牌滞后响应误清或锁定新会话；登录成功即作废登录在途期间因一层拒绝发起的重预检，该重预检携带的登录前会话状态不得覆盖新会话）。
-  - **二进制下载双轨与免加密边界**：在受会话保护的 `/api/*` 路由中，`encryptResponse: false`（响应体不加密且不触发会话密钥轮换）严格仅限 `GET|HEAD /api/gallery/file`（`MINI_APP_GALLERY_FILE_AUTH_POLICY`：请求头鉴权 + `?e=`，下发 7 天 `MINI_APP_GALLERY_FILE_CACHE_CONTROL` 即 `private, no-cache, max-age=604800, must-revalidate`、`CDN-Cache-Control: no-store`、`Vary: MINI_APP_GALLERY_FILE_VARY_HEADER_VALUE` 与 `ETag` `304`）和 `GET|HEAD /api/gallery/download`（`MINI_APP_GALLERY_DOWNLOAD_AUTH_POLICY`：浏览器降级路径走请求头鉴权 + `?e=`；Telegram 原生 `WebApp.downloadFile` 路径先经加密 `POST /api/gallery/download-ticket` 换取 60 秒单次一次性 64-hex `?ticket=` 票据，`HEAD` 不消费、`GET` 消费即焚、上限 `MINI_APP_DOWNLOAD_TICKET_MAX` = 64，按登录内不变的会话谱系 `sessionLineageId` 绑定，会话轮换期间自然保持有效，登出/锁定/过期/淘汰/IV 超限/验证器变更/删图按谱系即时吊销）。`/api/auth/precheck`、`/api/auth/logout`、单页/打包资源、`/healthz` 与公开静态 `/favicon.ico`（7 天 `MINI_APP_ASSET_CACHE_CONTROL`）全链免加密，`POST /api/auth/login` 使用临时 ECDH（`c2sKey`/`s2cKey`），`POST /api/gallery/upload`（`MINI_APP_GALLERY_UPLOAD_AUTH_POLICY`）请求与响应均加密交互。未命中原生路由表的非 `/api/` 路径（`packages/mini-app-api-server/server/register.ts`）按三类兜底分发：匹配 `MINI_APP_BUNDLE_ASSET_ROUTE_PATTERN` 的 `GET`/`HEAD` 前端打包静态资源路径进入页面门禁（未认证返回 `401`，跨站或直接导航返回 `403`）；命中 `MINI_APP_PROTECTED_ASSET_EXT_PATTERN` 的受保护图片/矢量图后缀路径（所有 HTTP 方法）经 `MINI_APP_PROTECTED_ASSET_AUTH_POLICY` 核验（未认证返回 `401`，已认证返回 `404 {"error":"Resource not found"}`）；其余未知非 `/api/` 路径直接返回无指纹 `404 {"error":"Not found"}`。
+  - **二进制下载双轨与免加密边界**：在受会话保护的 `/api/*` 路由中，`encryptResponse: false`（响应体不加密且不触发会话密钥轮换）严格仅限 `GET|HEAD /api/gallery/file`（`MINI_APP_GALLERY_FILE_AUTH_POLICY`：请求头鉴权 + `?e=`，下发 7 天 `MINI_APP_GALLERY_FILE_CACHE_CONTROL` 即 `private, no-cache, max-age=604800, must-revalidate`、`CDN-Cache-Control: no-store`、`Vary: MINI_APP_GALLERY_FILE_VARY_HEADER_VALUE` 与 `ETag` `304`）和 `GET|HEAD /api/gallery/download`（`MINI_APP_GALLERY_DOWNLOAD_AUTH_POLICY`：浏览器降级路径走请求头鉴权 + `?e=`；Telegram 原生 `WebApp.downloadFile` 路径先经加密 `POST /api/gallery/download-ticket` 换取 60 秒单次一次性 64-hex `?ticket=` 票据，`HEAD` 不消费、`GET` 消费即焚、上限 `MINI_APP_DOWNLOAD_TICKET_MAX` = 64，按登录内不变的会话谱系 `sessionLineageId` 绑定，会话轮换期间自然保持有效，登出/锁定/过期/淘汰/IV 超限/验证器变更/删图按谱系即时吊销）。`/api/auth/precheck`、`/api/auth/logout`、单页/打包资源、`/healthz` 与公开静态 `/favicon.ico`（7 天 `MINI_APP_ASSET_CACHE_CONTROL`）全链免加密，`POST /api/auth/login` 使用临时 ECDH（`c2sKey`/`s2cKey`），`POST /api/gallery/upload`（`MINI_APP_GALLERY_UPLOAD_AUTH_POLICY`）请求与响应均加密交互。未命中原生路由表的非 `/api/` 路径（`packages/mini-app-api-server/server/register.ts`）按三类兜底分发：匹配 `MINI_APP_BUNDLE_ASSET_ROUTE_PATTERN` 的 `GET`/`HEAD` 前端打包静态资源路径进入页面门禁（`authorizeMiniAppBundleAssetRequest` 按固定顺序校验 `Sec-Fetch-Site`〔不匹配时清除门禁 Cookie〕→ `Sec-Fetch-Mode`/`Sec-Fetch-Dest`〔`hasDisallowedSubresourceFetchMetadata`〕→ `verifyAllowedOriginAndRefererHeaders`〔不匹配时清除门禁 Cookie〕→ 门禁凭据；未认证返回 `401`，跨站、非法来源或直接导航返回 `403`）；命中 `MINI_APP_PROTECTED_ASSET_EXT_PATTERN` 的受保护图片/矢量图后缀路径（所有 HTTP 方法）经 `MINI_APP_PROTECTED_ASSET_AUTH_POLICY` 核验（未认证返回 `401`，已认证返回 `404 {"error":"Resource not found"}`）；其余未知非 `/api/` 路径直接返回无指纹 `404 {"error":"Not found"}`。
   - **会话加密直存、内容黑名单管理与配置保存前置校验**：`POST /api/configs/save`（`MINI_APP_CONFIG_SAVE_AUTH_POLICY`，外层请求体上限 `MINI_APP_MAX_CONFIG_BODY_BYTES`）直接在当前会话 256-bit 临时密钥加密信封下提交 `{ scope, fileName, content }`；`saveMiniAppConfigFile` 通过 `runSerialChain`（`packages/libs/serialChain.ts`，主线程共享句柄 `deploymentConfigWriteChainHolder`，定义于 `packages/cache/main/configWrite.ts`）将校验与原子落盘串行化，消除并发保存 `agent.json` 与 `cron.json` 等配置文件时的跨文件校验与写覆盖竞态。写入前依次执行白名单映射（`MINI_APP_DYNAMIC_CONFIG_FILES` / `MINI_APP_STATIC_CONFIG_FILES`）、严格领域解析器（`g-auth.json` 与启动阶段共用 `parseGoogleServiceAccountKey`）、`database/storage.sqlite` 已存在时的 `bot.json` `time_zone` 不可变核验、`agent.json` ↔ `cron.json` 双向跨文件能力核对（优先读取磁盘对端文件）及非符号链接校验（`inspectOptionalFile`）。内容黑名单标签页（`adBlacklists`）的 `GET|POST /api/ad-blacklists` 与 `GET /api/ad-blacklists/preview`（均使用 `MINI_APP_API_AUTH_POLICY`）走同一会话加密边界：`GET /api/ad-blacklists` 经 `listAdPackBlacklistPage` 按 SQLite 游标冷读（叠加未 ACK 写入、不污染主线程 768 LRU 热查询缓存）；`POST /api/ad-blacklists` 复用 `packages/infra/adPackBlacklistStorage.ts` 与 `/ad_detect sticker|emoji` 共享的包名校验、自用贴纸包保护、768 LRU 写透与 Anti-Raid 计数同步路径（不设条数硬上限）；`GET /api/ad-blacklists/preview`（`packages/mini-app-api-server/view/adBlacklistsPreview.ts`）通过主线程 `telegramApi.getStickerSet`（经容量 `MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_MAX` = 16、TTL `MINI_APP_AD_BLACKLIST_PREVIEW_CACHE_TTL_MS` = 30 秒且防时钟回拨的 `miniAppAdBlacklistPreviewSetCache` 复用元数据，停机清空）获取包元数据并按 `MINI_APP_AD_BLACKLIST_PREVIEW_PAGE_SIZE`（16）分页切片，`metaOnly=1` 时仅返回元数据与 `hasImage` 标志，`metaOnly=0` 时经 `runBoundedSettledBatch`（并发上限 `MINI_APP_AD_BLACKLIST_PREVIEW_DOWNLOAD_CONCURRENCY` = 4、单枚上限 `MINI_APP_AD_BLACKLIST_PREVIEW_ITEM_MAX_BYTES` = 512 KiB、总超时 `MINI_APP_AD_BLACKLIST_PREVIEW_BATCH_TIMEOUT_MS` = 15 秒）调用 `downloadTelegramFileBytes` 与魔数嗅探内联返回 `data:image/...;base64,...`（客户端 `request.signal` 取消固定 fail-closed 返回 `503`；批量总超时但已有部分缩略图成功时单枚降级为 `null` 返回 `200`，零缩略图成功时返回 `503`）。
 
 ### 数据根与后台任务
@@ -170,7 +173,7 @@
     - 文件下载（`infra/telegram/fileDownload.ts`）将 `getFile` 与实际下载两段各自的超时分别报告为 `metadataTimeout` 与 `downloadTimeout`，调用方取消或其自身预算耗尽则照常上抛。
 
 - **防止机器人消息自发自收与死循环回环**：
-  - 机器人自身发出的消息在出站代理边界会自动打上标识并登记。
+  - 机器人自身发出的消息在出站代理边界会自动打上标识并登记；`packages/infra/selfSentTracker.ts` 与 `packages/cache/perThread/selfSentTracker.ts` 以单个共享 `unref()` 清扫计时器驱动基于单调时钟（`performance.now()`）的侵入式双向链表（`selfSentExpiryQueue`），带重置 `generation` 护栏，对重复 `(chatId, messageId)` 登记执行 O(1) 原位尾移续期。
   - 对于容易收到频道自动转发的群组，在处理可能引发自动回复的消息前，系统会等待在途的自发请求结算，彻底避免因处理自身历史消息而引发死循环复读或误触发。
 
 - **富文本格式安全（防解析失败与注入）**：
@@ -254,10 +257,9 @@
 
 - **Disk I/O 运行时恢复握手**：
   - **恢复握手顺序**：底层数据 `load` 成功后，各领域必须仅使用本代际的 scoped transport 按预定顺序重放状态，并等待全部异步逻辑完成；随后按 FIFO 顺序排空恢复窗口内的有界业务缓冲，最后才将实例标记为可写（`writable`）。
-  - **`storageFlushHold` 镜像重放屏障**：
-    - 在镜像重放开始前与结束后，分别发送一对 `storageFlushHold` 开合标记。标记开启期间，Worker 的满批与定时自动提交仅排入计时器，群状态（托管群上限与代发目标唯一性）和群问答（每群容量上限）的跨行聚合校验延后执行。
-    - 标记关闭时先统一复核聚合约束：复核失败的领域丢弃区间内写入（非法聚合状态不落盘）并回报 `recoveryReplayFailed`，主线程据此触发 fatal 停机；其余领域再按系统汇总阈值一次性提交共享事务。
-    - 显式调用的 flush 不受该标记限制；AI 记忆上下文的删除与 purge 后的首次快照在标记期间仅排队，待标记关闭时立即提交。
+  - **`storageFlushHold` 镜像重放屏障**（`packages/workers/diskIO/storageDatabase/flushHold.ts`、`flush.ts`、`shutdown.ts`）：
+    - 在镜像重放开始前与结束后，分别发送一对 `storageFlushHold` 开合标记。标记开启期间，`flushStorageDatabase` 一律返回 `false` 并阻塞**全部**提交——包括满批、定时、紧急、显式 flush 以及 `closeStorageDatabaseForShutdown`（返回 `{ committed: false, ... }`）；AI 记忆上下文删除与 purge 后首次快照仅排队暂留，群状态（`assertPendingChatStateInvariants`）、群问答（`assertPendingChatQaCapacity`）以及插入侧与删除侧双向黑名单 ↔ `pending_blocked_removals` 引用完整性（`assertPendingBlocklistRemovalReferences`）均延后至标记关闭时统一复核。
+    - 标记关闭（`setStorageFlushHold(false, reply)`）时先统一复核上述全部约束：复核失败的领域丢弃区间内待提交写入、归还对应预算并回报 `recoveryReplayFailed`（主线程据此触发 fatal 停机）；其中黑名单与待踢 outbox 引用复核失败时，`discardPendingBlocklistAndRemovalWrites()` 清空 `pendingBlocklistWrites` 与 `pendingRemovalWrites`、重置双方预算、经 `rebuildRemovalRowTargetsFromDatabase()` 从 SQLite 重建 `removalRowTargets`，若被回滚的黑名单墓碑导致未提交 `pendingWhitelistWrites` / `pendingTemporaryAdBypassWrites` 写入与磁盘黑名单重新冲突则一并回滚并记入 `rejectedStorageDomains`（连同 `blocklist` 与 `blocklistRemovalOutbox`）。其余通过复核的领域与等待中的紧急 AI 记忆写入在标记关闭后一次性按阈值/紧急语义提交共享事务。
   - **代际错误与落盘确认契约**：
     - 任何 listener 返回 `false`、抛出异常、reject、超时或遇到 scoped post 拒绝，都必须立即终止当前代际并触发 fatal；旧代际 listener 的迟到回调严禁写入或激活新实例。
     - 需要落盘确认的调用方必须将 `false` 视为失败，严禁确认对应的 Telegram update。
@@ -316,7 +318,7 @@
   - **三种实现形态**：
     - **离散状态机**：针对存在需要持久化离散状态的场景（如 `verification`、`lockdown`，需要将 PENDING / ACTIVE 等状态保存在 Map 中供后续事件查询），采用标准的 `transition(state, event) → {next, effects}` 形态。其中 `verification` 的所有状态变体均为只读 Copy-on-Write 值并携带单调递增的执行令牌 `tokenId`（同代字段更新保留原 `tokenId`，状态换代或退出回 `ABSENT` 时经分配器分配新 `tokenId` 或返回 `undefined` 使旧令牌失效）；终态阶段判定抽离为仅依赖类型的纯叶子模块 `packages/states/verificationPhase.ts`（`isTerminalVerificationPhase` / `isTerminalVerificationState`），供主线程镜像、Mini App 视图与 Anti-Raid Worker 共享而不引入状态机实现。
     - **纯函数规则集**：针对没有独立生命周期状态的场景（如 `replyAdmission`、`adDetect`，仅根据调用方传入的标量做准入判定，容器与计时器留在外部），采用纯函数判定集合的形态。
-    - **单记录归约**：针对一条记录随调用结果或时间推进、容器与写回留在外部的场景（如 `mediaInputSupport` 的 `reduceMediaInputResult(current, event) → {next, effects}`、`temporaryAdBypass` 的 `advanceTemporaryAdBypassActivity(current, now, dayIndices) → next`（由调用方经 `libs/time.ts` 注入配置时区自然日序号）、`adDetect` 的 `commitReferencedAdWarning` / `cancelsReferencedAdWarning` / `referencedAdWarningWindow`）；状态不变时原样返回入参对象，调用方按引用相等跳过整表替换或写回。
+    - **单记录归约**：针对一条记录随调用结果或时间推进、容器与写回留在外部的场景（如 `mediaInputSupport` 的 `reduceMediaInputResult(current, event) → {next, effects}`、`temporaryAdBypass` 的 `advanceTemporaryAdBypassActivity(current, now, dayIndices) → next`（由调用方经 `libs/time.ts` 注入配置时区自然日序号）、`adReferenceWarning.ts` 的 `commitReferencedAdWarning` / `cancelsReferencedAdWarning` / `referencedAdWarningWindow` 与 `blocklistSweep.ts` 的黑名单补扫状态归约）；状态不变时原样返回入参对象，调用方按引用相等跳过整表替换或写回。
 
 - **私密模式（Lockdown）群默认权限更新必须包含独立标识**：
   - 修改群默认权限时，每一次读改写都必须带上 `use_independent_chat_permissions: true`。
@@ -389,10 +391,11 @@
     - 主线程通过 `pendingAiMemoryTeardowns` 跟踪需要彻底删除的群记忆，等待底层 durable 删除与匹配的 `chatInvalidated` 回执。Worker 重建、放弃或终止时可结算旧请求。
     - 等待超时仅释放主线程 waiter，迟到的回执继续执行收尾；若 Worker 的 `memoryDeleted` 再次触发删除，继续等待该删除墓碑（tombstone）确认。
     - 当群重新启用或有新快照接管时，撤销旧收尾流程。普通的 `/ai_chat disable` 不触发彻底清理。
-    - 确认无新快照、首份落盘标志、墓碑与 waiter 后，释放主线程的受管群计数，并按 FIFO 发送 `forgetAiMemory`；全局 revision 下界标量确保新生命周期不会复用已释放的编号。
+    - 确认无新快照、首份落盘标志、墓碑与 waiter 后，释放主线程的受管群计数，并按 FIFO 发送 `forgetAiMemory`；全局 revision 下界标量确保新生命周期不会复用已释放的编号。对于非 teardown、非显式命令触发的记忆删除（如 LRU 淘汰、空快照水合、启动丢弃），`packages/aiChat/memoryMirror.ts` 通过 `pendingAiMemoryForgets` 在收到持久化确认 `aiMemoryDeletedPersisted` 后释放主线程与 Disk I/O 两侧版本号水位（`forgetAiMemoryRevisionCounter` → `forgetAiMemory`），而仍受管群独立由 `immediateFirstWriteAiMemoryChats` 维持首写直刷。
     - 未完成的 teardown 上限为 `STATE_MANAGED_CHAT_LIMIT`，超额触发持久化致命错误（fatal）。Disk I/O 重建时由主线程重放待删记录；进程重启不恢复纯内存状态。
-  - **Invalidate 取消边界与 Epoch 隔离**：
-    - 每个群在首次接纳依赖代际的工作时，分配当前 isolate 内永不重复的唯一 `epoch`。
+  - **Invalidate 取消边界、Epoch 隔离与懒分配回收**：
+    - `packages/workers/aiChat/replyGeneration.ts` 按需懒分配 `replyGenerations` 条目；每个群在首次接纳依赖代际的工作时，分配当前 isolate 内永不重复的唯一 `epoch`。`trackReplyGenerationTask` 在 `replyGenerationTasks` 归零时立即释放 `replyAbortControllers` 并调用 `pruneIdleReplyGeneration(chatId)` 回收空闲条目（辅以周期性 `pruneIdleReplyGenerations`）。
+    - `abortActiveAiChatReplies` 与 `quiesceAiChatReplies` 均遍历并集 `activeReplyRuntimeChatIds()`（`replyGenerations ∪ pendingReplyTriggers ∪ pendingOverflowNotices`），确保仅存在排队触发或溢出提示而无 `replyGenerations` 条目的群同样得到清理。
     - 收到 Invalidate 请求时，Worker 同步删除当前 epoch、abort 旧代际任务并清空未启动任务，随后等待该 epoch 下已登记的回复轮次、限流提示、媒体描述与记忆压缩完全 settle，最后根据 request ID 回传 `chatInvalidated`。
     - **等待设有硬超时**：`AI_CHAT_INVALIDATE_DRAIN_TIMEOUT_MS`（严格小于主线程的 `AI_CHAT_INVALIDATE_TIMEOUT_MS`）。压缩与媒体描述请求均传递本代 `AbortSignal`；用于有界等待的 unref 计时器在任务全部 settle 时清理。超时后降级放行并输出错误日志，失效任务在完成后因 generation 自检不写回任何数据。
     - 主线程必须同时等待 `chatInvalidated` 回执与记忆持久化删除完成，才能宣布 `/ai_chat disable` 或 `/clear_context` 执行成功（两命令共用 `invalidateAiChat(chatId)` 清空记忆并将 `chat_states.ai_context` 置空，区别仅在于前者修改开关持久化字段）。
@@ -500,14 +503,14 @@
   - 运维口径的每日额度由 AI Worker 内的 tts 门面（`packages/workers/aiChat/providerFacades.ts` 的 `createSpeechFacade`）独立记入 `reserveCount`，上限为 `daily_reserve_quota`，与 AI 闲聊额度严格互不挤占。
 
 - **Anthropic 模型响应处理**：
-  - **端点与拒答分类**：请求统一走 SDK 的 beta Messages 端点。命中 `max_tokens` 或 `model_context_window_exceeded` 时按产出不可用（`failureKind: "response"`）交回；命中 `refusal`（任何 `stop_details.category`）时按拒答（`failureKind: "refused"`）交回，调用方不重采样——摘要压缩、贴纸目录与广告检测直接放弃，`web_search` 工具返回拒答说明，cron 联网摘要判定为 `refused` 且不重试。
+  - **端点与拒答分类**：请求统一走 SDK 的 beta Messages 端点。`isUnusableStopReason`（`workers/aiChat/anthropic/client.ts`）与广告检测 Anthropic 路径（`workers/antiRaid/adDetect/ai/anthropic.ts`）将 `max_tokens`、`model_context_window_exceeded`、`server_timeout` 与 `schema_enforcement_failed` 统一按产出不可用（`failureKind: "response"`）交回；命中 `refusal`（任何 `stop_details.category`）时按拒答（`failureKind: "refused"`）交回，调用方不重采样——摘要压缩、贴纸目录与广告检测直接放弃，`web_search` 工具返回拒答说明，cron 联网摘要判定为 `refused` 且不重试。
   - **拒答回退模型（`fallback_model`）**：能力配置了 `fallback_model` 时，客户端挂载 SDK 的 `betaRefusalFallbackMiddleware`（默认选项），每个请求附带 `fallback-credit-2026-07-01` beta 头；主 `model` 拒答后，以 `fallback_model`、同一凭据与端点重发同一请求，拒答带回的额度令牌按 `best_effort` 兑换（兑换失败照常执行并按原价计费）；回退模型也拒答时交回该次拒答。单轮回复会话（含工具往返与 `pause_turn` 续发）与单次检索各持一份独立的 `BetaFallbackState`，发生改道后同会话后续请求直接发给回退模型，下一轮回复重新从主 `model` 起发。
   - **改道告警日志**：改道按本次调用前后 `BetaFallbackState` 钉住的回退下标判定（`aiProviders/anthropic/sdkClient.ts`），每次首次改道记录一条结构化告警：
     - 回退模型正常产出：日志 `"Anthropic request fell back after a refusal."`，附 `{ errorLabel, from, to, trigger, fallbackCredit }`（`trigger` 与 `fallbackCredit` 按 `aiProviders/finishDetails.ts` 序列化，缺失时为 `null`）；
     - 回退模型同样拒答：同条摘要附 `{ errorLabel, from, to, stopReason }`；
     - 回退请求失败或超时：日志 `"Anthropic request fell back after a refusal; fallback request did not complete."`，附 `{ errorLabel, from, to }`；
     - 会话已钉在回退项、本次直接发给回退模型时不重复记录。
-  - **用量归属与令牌脱敏**：用量记在部署配置填写的模型名下（改道后记 `fallback_model`，否则记请求体的 `model`，不取响应回显的规范模型 ID），被拒答那一次请求的用量不入账。日志与回复轮次 `finishDetails` 中的 `stop_details` 先剥离 `fallback_credit_token`（可兑换的回退额度令牌）后再序列化。
+  - **用量归属与令牌脱敏**：用量记在部署配置填写的模型名下（改道后记 `fallback_model`，否则记请求体的 `model`，不取响应回显的规范模型 ID），被拒答那一次请求的用量不入账。`anthropicStopDetailsJson`（`packages/aiProviders/anthropic/response.ts`）在将 `stop_details` 序列化写入日志或回复轮次 `finishDetails` 之前，在不修改原响应对象的前提下同时剥离 `fallback_credit_token` 与 `stop_details.resumption.token`（保留 `resumption.type` 及其他非敏感字段）。
   - **广告检测空响应重试与收尾日志**：广告检测在正文为空时最多重采样 `AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS` 次，遇到 Anthropic 拒答则立即放弃；三家传输层均只在最终放弃后记录一条结构化错误日志，附带最后一次的收尾原因与详情（Anthropic 记 `"Ad detection request produced no usable body."` 及 `{ errorLabel, attempts, model, stopReason, stopDetails, hasPartialText, maxTokens }`；Gemini 记 `"Ad detection request returned no usable body."` 及 `{ errorLabel, attempts, abnormalReason, finishReason, finishDetails }`；OpenAI 兼容 Chat Completions 记 `"Ad detection request produced no usable body."` 及 `{ errorLabel, attempts, finishReason, finishDetails, hasPartialText, reasoningTokens, maxTokens }`）。
   - **`pause_turn` 续发**：对话与检索遇到 `pause_turn` 时，原样延续 assistant 历史继续交互，最多续发 `ANTHROPIC_PAUSE_TURN_MAX_CONTINUATIONS` 次并合并检索次数。
 
@@ -590,7 +593,7 @@
 
 - **提示词前缀缓存与断点（Prompt Caching）**：
   - Gemini 生成式请求始终携带静态 `systemInstruction`（对话回复同时携带 `tools` 与 `toolConfig`），对话回复将 `stableBlocks` 置于首个 `user Content`，生成式广告检测将规则与部署样本固定在 `systemInstruction`、系统事实 `fact` 置于待判定正文与多模态图片之前，由服务端隐式前缀缓存自动命中；启用 `use_decision: true` 的广告检测走 `client.decisions.create`，将判定规则、参考样本与按候选包生成的问题列表置于 `questions`，把共享事实、正文与多模态图像一次放入 `input`。
-  - OpenAI 协议请求确保稳定内容在前、动态内容在后，并携带按群分桶的 `prompt_cache_key`。该键的指纹对系统提示词与工具声明 JSON 两段复用上一轮的 SHA-256 哈希状态（`libs/prefixFingerprint.ts` 的 `stablePrefixFingerprintWithSlot`），前提是两段内容都与上一轮相等，否则重建；摘要与对全部分段直接哈希逐字节一致。对于官方端点且模型名以 `OPENAI_PROMPT_CACHE_BREAKPOINT_MODEL_PREFIX` 开头的模型，在最后一个稳定区块后设置显式 `prompt_cache_breakpoint`。启用 `use_decision: true` 的 OpenAI 广告检测走 `client.decisions.create`，将静态判定规则与部署示例置于 `input` 首条 `developer` 消息并附加显式 `prompt_cache_breakpoint: { mode: "explicit" }`、`prompt_cache_options: { mode: "explicit", ttl: AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_TTL }` 及基于规则摘要的 `prompt_cache_key`（`openAiDecisionPromptCacheKey`），避免对动态用户消息与图片产生缓存写费用。
+  - OpenAI 协议请求确保稳定内容在前、动态内容在后，并携带按群分桶的 `prompt_cache_key`。该键的指纹对系统提示词与工具声明 JSON 两段复用上一轮的 SHA-256 哈希状态（`libs/prefixFingerprint.ts` 的 `stablePrefixFingerprintWithSlot`），前提是两段内容都与上一轮相等，否则重建；摘要与对全部分段直接哈希逐字节一致。对于官方端点且模型名以 `OPENAI_PROMPT_CACHE_BREAKPOINT_MODEL_PREFIX` 开头的模型，在最后一个稳定区块后设置显式 `prompt_cache_breakpoint`。启用 `use_decision: true` 的 OpenAI 广告检测走 `client.decisions.create`，将静态判定规则与部署示例置于 `input` 首条 `developer` 消息并附加显式 `prompt_cache_breakpoint: { mode: "explicit" }`、`prompt_cache_options: { mode: "explicit", ttl: AD_DETECT_OPENAI_DECISION_PROMPT_CACHE_TTL }` 及基于规则摘要缓存的 61 字符 `prompt_cache_key`（`AdDetectPrompts` 缓存 `decisionTextInstructions`、`decisionMediaInstructions` 以及对应的 `openAiDecisionTextPromptCacheKey` / `openAiDecisionMediaPromptCacheKey`，由 `openAiDecisionPromptCacheKey` 计算），避免对动态用户消息与图片产生缓存写费用。
   - Anthropic 会话依次在以下边界设置缓存断点：系统提示词末尾、最后一个稳定区块末尾、当前会话最后一个已定段末尾，以及请求顶层的自动断点。
 
 - **直接唤起时的阅读顺序与防混淆**：
@@ -670,7 +673,7 @@
   - 两项功能共用按群开关，默认关闭。仅当 `ChatState.isAntiRaidEnabled === true` 时才开启验证窗口与入群计数。
   - 持有 `isCanControllAntiRaidPermission` 的权限者（超级管理员恒持有）可通过 `/antiraid enable|disable` 修改并持久化。
   - 两条链路共用入群事件流；Anti-Raid Worker 内运行的 `/ad_detect`（广告检测）、`/flood_control`（刷屏禁言）、永久黑名单秒踢以及 `/batch_kick` 所依赖的入群日志**均不受此开关影响**，各自拥有独立边界。
-  - **主线程入口过滤**：关闭防冲群的群在 `updateIngress.ts` 处直接阻断，不向 Worker 发送 `join`、`left` 或验证相关的消息/回调。但**邀请者管理员变更（`adminsChanged`）不受拦截**：作为低频缓存维护消息，该事件仅更新 Worker 侧的管理员缓存，不触碰状态机。黑名单秒踢在未开启防冲群时照常投递，但**不带 `joinedAt`**，不计入反刷群滑动窗口。
+  - **主线程入口过滤**：关闭防冲群的群在 `packages/antiRaid/ingress/`（`chatMember.ts`、`message.ts`、`callback.ts`，由 `updateIngress.ts` 汇总导出）处直接阻断，不向 Worker 发送 `join`、`left` 或验证相关的消息/回调。但**管理员变更（`adminsChanged`）不受拦截**：作为低频缓存维护消息，该事件携带 `chatAdminRoleOf` 判定的三态 `ChatAdminRole`（`"inviterExemptAdmin" | "anonymousHumanAdmin" | "none"`）更新 Worker 侧管理员缓存，不触碰状态机。黑名单秒踢在未开启防冲群时照常投递，但**不带 `joinedAt`**，不计入反刷群滑动窗口。
 
 - **关闭防冲群（`/antiraid disable`）的收尾清理**：
   - 核心语义为「立即停用并撤除所有交互残留」：
@@ -680,6 +683,12 @@
     - 针对私密模式（Lockdown）同步发送 `deactivate`：`applying/preparing` 阶段直接撤销，`applying/prepared` 及其余阶段转入 `RESTORING` 流程将群邀请权限（`can_invite_users`）归还，撤销封锁公告，并清空入群滑动窗口。
   - 仅在管理员主动关闭或执行 `/init disable` 时才调用 Telegram API 清理消息；若机器人失去管理员权限或退群，仅在本地紧急拆除状态，不再调用无权执行的删除接口。
   - 若 Worker 临时不可用导致清理异常，开关仍会持久化关闭，清理残留将在进程重启或 Worker 重建后由 `purgeDisabledJoinGuards` 彻底兜底清空。
+
+- **外部处置关闭单成员验证会话（`closeVerificationSession` / `closeSession`）、单调 `sessionId` 与接管前两阶段关闭**：
+  - 每个新入群验证会话分配单调递增的 `sessionId`（`verificationSessionIds` / `activeVerificationSessionIds`），新入群会话启动时（`startedNewSession`）重置该键的 `terminalVerificationAttempts` 终态计数。
+  - 当外部处置（如广告检测在主线程裁决通过并确认移出或封禁非频道成员）与入群守卫并发运行时，两者之间不加锁；主线程在执行移出/封禁前同步调用 `closeVerificationSessionForMember`（`packages/antiRaid/workerBridge/controller.ts`，经 `verificationSessionCloserHolder` 注入），按 `sessionId` 记录有界关闭项 `pendingVerificationClosures`（容量上限 `VERIFICATION_RECORD_CAPACITY`），先清理主线程中该成员可能持有的进程级延后验证记录并落盘 tombstone（`packages/antiRaid/verificationAttempts.ts` 的 `deleteDeferredVerificationForMember`），同时向 Anti-Raid Worker 投递 `closeVerificationSession`。
+  - `grantVerificationAttempt` 在 `hasPendingVerificationClosureForActive(request.key)` 为真时直接返回 `{ status: "stale", attempt }`，阻止已关闭会话继续取得终态许可；Worker 重建重放跳过带待决关闭项的活跃键终态持久化重放；`adoptVerificationsWithRuntime`（`packages/workers/antiRaid/verificationAdopt.ts`）执行两阶段接管——第一阶段先经 `closeVerificationPreAdopt` 关闭匹配 `pendingClosures` 的会话（不武装计时器、提醒或终态任务，发出 `deleteRevision = record.revision + 1` 并执行关闭清理副作用），第二阶段再接管剩余存活会话。
+  - Worker 侧 `closeVerificationSession`（`packages/workers/antiRaid/verificationRuntime.ts`）清除该成员的楼中楼评论确认 owner 与延后记录，并将状态推入 `closeSession` 转移（`packages/states/verification/terminal.ts` 的 `handleCloseSession`）：任意状态均直接收敛回 `ABSENT`（同步取消待验证计时器与在途提醒投递、使当前 `tokenId` 失效以中止在途 `kickPending` / `expelling` / `checkingInviter` 副作用、避免并发 `kickPending` 的 `unbanChatMember` 冲掉刚下发的封禁），清理已记录的验证提醒与入群公告并为已持久化记录发出 tombstone，且**不撤回**防冲群入群滑动窗口计数。
 
 - **关联频道讨论组评论区豁免**：
   - 关联频道评论区直接评论或楼中楼回复共享相同的豁免逻辑；评论关联缓存仅记录消息 ID 与观察时间。
@@ -701,24 +710,28 @@
   - **算术题缓存**：题目挂在 Worker 运行态条目 `VerificationEntry.challenge` 上，在首次登记真人成员提醒投递时生成，同一 `tokenId` 代际的 pending 原始提醒、回复式提醒与重发共用同一道题。条目随状态换代（新 `tokenId`）或删除时题目失效，有效期由条目自身的验证超时 timer 界定，不另设计时器或周期清扫，也不进入持久化快照。Worker 重建或同代重放后条目无题目，本人在当前提醒上作答时将删除现有提醒、清空登记并按当前形态补发新题。
   - **「通过」按钮**：仅允许本群**非匿名管理员**代点（真人与机器人目标一致）。资格由 Worker 侧的管理员缓存（`isChatAdmin`）判定，缓存未命中时拉取 `getChatAdministrators`，查询失败时提示稍后重试，不变更记录。
   - **白名单完全无关**：白名单成员或超级管理员若在当前群并非管理员，无权代点「通过」；待验证成员本人点「通过」一律拒绝。拉人豁免同样只认非匿名的人类管理员，白名单拉人不免除验证。
-  - **机器人按普通成员处理**：机器人不论是否为管理员都不进入 Worker 侧管理员缓存。全量拉取 `getChatAdministrators` 不带 `return_bots`，并按 `user.is_bot` 过滤掉返回中的本机器人；`chat_member` 增量（`isInviterExemptAdmin`）采用同一口径。因此机器人拉人不免验证，刷屏禁言与广告处置的管理员身份闸也不将其视为管理员。
+  - **三态管理员角色与双集合隔离（`adminCache.ts`）**：`chatAdminRoleOf`（`packages/antiRaid/memberFacts.ts`）向 `adminsChanged` 投递三态 `ChatAdminRole`（`"inviterExemptAdmin" | "anonymousHumanAdmin" | "none"`）；Worker 侧 `packages/workers/antiRaid/adminCache.ts` 按群维护双集合——`inviterExemptAdminIds`（非匿名人类管理员/群主，经 `freshAdminIds` / `isChatAdmin` 供拉人豁免与「通过」按钮判定）与 `humanAdminIds`（含匿名人类管理员在内的全部人类管理员/群主，经 `freshHumanAdminIds` / `isChatHumanAdmin` 供刷屏禁言与广告检测自身豁免判定）。机器人不论是否为管理员均排除在两套集合之外（全量 `getChatAdministrators` 不带 `return_bots` 且按 `user.is_bot` 过滤），因此机器人拉人不免验证，刷屏禁言与广告发言路径的管理员闸也不将其视为管理员。
 
 - **终态踢人与群组类型适配**：
   - 执行 `kickChatMember` 前必须通过 `probeChatMembership` 现查成员状态：确认仍在群内才执行踢人；若成员已主动离群，直接结算收工且不发战报；查询失败保留终态并进入退避。
   - **缺权与已踢出探测短路**：确证机器人缺乏 `can_restrict_members`（`botCanRestrictIn === false`）时照常做成员探测，仅不发踢人请求——成员已离群即结算，仍在群内则保留终态并退避；`expelling` 在清理已完成（`cleanupSettled === true`）后不再重复发删消息请求，失败提示也已发时每轮重试只发一次探测。上一轮已确认踢出（`removalConfirmed`）时同样只探测一次且不记缺权告警，成员已离群即补发成功战报。
-  - **首发请求无豁免**：超级群的「踢人且不封禁」底层映射为未带 `only_if_banned` 的 `unbanChatMember`，该调用会**解封已有封禁**。因此主线程每次执行该操作前，必须先获取 `getChatMember` 确认成员当前仍在群内，若已是 `left` 或 `kicked` 则立即取消。显式解封操作携带 `only_if_banned: true`，不受此限制。
+  - **出站按 `(chatId, userId)` 成员处置协调（`memberModerationCoordinator.ts`、`outboundModeration.ts`、`outboundGate.ts`）**：
+    - `classifyMemberModerationOp` 将成员处置归为四类：`ban`（`banChatMember` 且 `revoke_messages: true`）、`basicGroupKick`（`banChatMember` 且无 `revoke_messages: true`）、`supergroupKick`（`unbanChatMember` 且无 `only_if_banned: true`）、`explicitUnban`（`unbanChatMember` 且 `only_if_banned: true`）。
+    - 封禁意图租约（`acquireMemberBanIntent`，支持可选 `removalId` outbox 交接与 `isStillActive` 活性谓词）与 `beginCoordinatedBan` 立即取消排队中的纯踢人任务（经 `cancelJobWithError` 抛 `TelegramRetryPreconditionChangedError`，并中止在途 `beforeRetry` 探测）；`revalidateUnbanKickRetry` 通过 `classifyChatMemberBanStatus` 判定 `getChatMember` 状态（将 `is_member: false` 的 `restricted` 归为 `"left"` 并抛 `TelegramRetryPreconditionChangedError`）。
+    - 按 `(chatId, userId)` 串行化 DAG：封禁等待先前的在途纯踢、显式解封与封禁；显式解封覆盖活跃封禁意图、推进 `explicitUnbanEpoch` 并等待先前的在途封禁。
+    - 封禁结果不确定或并发遭遇不确定的 `supergroupKick` 时，发起原始 `getChatMember` 探测并按 `classifyChatMemberBanStatus` 分类，在结果仍为 `"left"` 或 `"present"` 且未被新 `explicitUnbanEpoch` 覆盖时执行至多一次补偿 `banChatMember({ ...payload, revoke_messages: true })`；各步间隙持有 `CoordinationActivityHold`，防止停机排空提前结束。
   - **群类型精确分流**：普通群使用 `banChatMember`（普通群中只移除成员）；超级群使用 `unbanChatMember`。群类型由主线程对已受管群进行 update 监听并镜像维护，冷启动无镜像时以群为键调用 `getChat`（受 `VERIFICATION_CHAT_KIND_FETCH_MAX` 并发限流与 `CHAT_KIND_FETCH_TIMEOUT_MS` 超时保护）。
 
 - **私密模式秒踢与不可逆令牌（`kickPending`）**：
   - 秒踢先进入 `kickPending`（状态快照 write-ahead 先落盘，重启后能继续探测踢出；对象本体与 `executionStarted` 仅保存在内存）。
   - 在前置清理完成后、真正调用 `kickChatMember` 前，必须复核内存条目仍持有同一执行令牌 `tokenId`，且两者之间严禁插入任何 `await`。若期间管理员豁免、退群或新一代入群使该 `tokenId` 失效，操作在此截断。
   - 仅在 Telegram 请求成功且令牌仍匹配时，才将状态转为 `kicked` 并开启去重窗口。
-  - **入群计数撤销口径**：仅对真正执行过 `recordJoin` 的物理入群记录（`joinCreatesNewRecord === true`，记录带 `countedJoinAt`）撤销计数。秒踢记录超过 `KICKED_REJOIN_GRACE_MS` 后的重新入群与无记录入群同等计数，私密模式期间重建的 `kickPending` 同样带 `countedJoinAt`；携带同一条入群公告的迟到投递仍按同一次入群去重，不重复计数。
+  - **入群计数撤销与未启动 `kickPending` 公告回填**：仅对真正执行过 `recordJoin` 的物理入群记录（`joinCreatesNewRecord === true`，记录带 `countedJoinAt`）撤销计数。秒踢记录超过 `KICKED_REJOIN_GRACE_MS` 后的重新入群与无记录入群同等计数，私密模式期间重建的 `kickPending` 同样带 `countedJoinAt`；携带同一条入群公告的迟到投递仍按同一次入群去重，不重复计数。当迟到的 `new_chat_members` 携带 `announcementMessageId` 命中尚未开始执行效果且无公告 ID 的 `kickPending`（`!state.effectStarted && state.announcementMessageId === undefined`）时，`joinDuplicateDelivery`（`packages/states/verification/join.ts`）将其回填并标记 `snapshotChanged: true`。
   - **豁免成立的入群**：非重新入群（`isKickRejoin` 为假：未超出 `KICKED_REJOIN_GRACE_MS`，`kickPending` 另含携带同一条入群公告的迟到投递）命中尚未发出请求的 `kickPending` 时转为豁免占位并撤回其 `countedJoinAt`；命中 `kicked` 或已发出请求的 `kickPending` 时保持原状态并记录 `logUncancelableKickExemption`。重新入群命中 `kicked` 或尚未发出请求的 `kickPending` 时新建豁免占位，不撤回上一轮入群的计数，尚未开始执行效果的旧秒踢一并删除其入群公告。豁免来自关联频道评论区时另以该评论为锚发送欢迎语。
   - 误踢管理员的诊断（`logUncancelableKickExemption`）必须输出至 `logger.error`，作为人工召回排查的唯一凭证。
 
 - **验证提醒发送与成员发言保护**：
-  - 验证提醒每个成员仅分配一个投递 owner；状态换代时（含恢复接管、停管与停止）投递 owner 被同步取消，迟到落地的提醒自删。成功发送 `reminderMessageId` 或 `replyReminderMessageId` 是超时踢人的前置必要条件；从未成功发送时仅续期窗口补发。
+  - 验证提醒每个成员仅分配一个投递 owner；状态换代时（含恢复接管、停管与停止）投递 owner 被同步取消，迟到落地的提醒自删；`handleReminderLanded`（`packages/states/verification/pending.ts`）覆盖该槽位旧提醒 ID 时，若旧 ID 未被另一槽位引用则发出 `deleteMessage` 清理。成功发送 `reminderMessageId` 或 `replyReminderMessageId` 是超时踢人的前置必要条件；从未成功发送时仅续期窗口补发。
   - 续期设有绝对上限：入群超过 `VERIFICATION_REMINDER_UNDELIVERED_MAX_MS` 仍无法送达提醒，按普通超时结算（只踢不封）。
   - **严禁清理成员个人发言**：验证记录仅在 `trackedMessageTimes` 中记录成员入群滑窗内的时间戳，超过 `ANTI_RAID_PER_MINUTE_LIMIT` 时直接转入刷屏终态踢出；处置时仅清理机器人自身发出的提醒与公告，绝不记录或删除成员个人的常规发言（抹除消息仅属于 `/block` 及广告秒踢路径）。
 
@@ -746,7 +759,7 @@
 - **前置双重权限核验**：
   - 在发起禁言前必须同时通过两道闸门：
     1. 机器人自身的 `canRestrictMembers` 权限位；
-    2. 通过热缓存（`freshAdminIds`，冷则现查）确认目标**不是本群管理员**。
+    2. 通过热缓存（`freshHumanAdminIds` / `isChatHumanAdmin`，包含匿名人类管理员，冷则现查）确认目标**不是本群人类管理员**。
   - 采用三态判定逻辑（`true` = 是管理员 / `false` = 确认不是 / `undefined` = 尚未查清）：**确证不了目标身份时一律不动手**；机器人自身权限若为 `undefined`（未观测到），则允许继续交由 Telegram 接口判定。
   - 禁言网络请求由 `muteChatMemberWithOutcome` 执行，同样返回三态：`muted`（成功）、`forbidden`（明确被拒，保留抑制标记不再重试）、`failed`（限流或网络故障，回滚标记待下次重试）。
   - 禁言请求带有 `FLOOD_MUTE_DISPATCH_TIMEOUT_MS` 超时限制；群内通知仅在禁言成功后发出，通过主线程挂载 `COMMAND_MESSAGE_AUTO_DELETE_MS` 定时自毁。所有在途任务均订阅 `antiRaidDispatchSignal` 停机信号。
@@ -758,7 +771,7 @@
   - 仅在主线程发生权限变动（接收到 `my_chat_member` 更新，或主动通过 `getChatMember` 现查）时，通过 `botPermissionsChanged` 广播给 Worker。
   - **去重策略**：落盘时比对所有权限字段，而跨线程广播仅比对下游核心关注的 `canRestrictMembers` 与 `canDeleteMessages` 两位。
   - 他人触发的 `chat_member` 更新仅能推导「我是管理员」，不能推导具体权限位，因此绝不能凭此写入不完整的权限记录。
-  - 当快照缺失或状态相悖时，触发一次 `getChatMember` 现查。**该现查必须带退避闸（`BOT_PERMISSION_PROBE_RETRY_MS`），且严禁 `await`**，绝不能阻塞 update 取数主循环。
+  - 当快照缺失或状态相悖时，触发一次 `getChatMember` 现查（`packages/infra/botAdmin.ts`）。**该现查必须带退避闸（`BOT_PERMISSION_PROBE_RETRY_MS`，`admitBotPermissionProbe` 通过 `pruneExpiredBotPermissionProbeBackoffs` 清理过期或时钟回拨的退避项），且严禁在 update 主循环上 `await`**；共享现查在 `runOutsideUpdateScope` 内执行，每个等待方经 `raceAbortOrThrow(shared, signal)` 独立响应自身取消；`markBotAdminObserved` 严格要求 `isInitEnabled === true` 才放行观测登记（否则清除陈旧退避项）。
   - 镜像读出的权限必须保持三态（`true` / `false` / `undefined`），严禁压缩为二元布尔值：所有破坏性动作（踢人、禁言、删消息）仅在权限**确证为 `false`** 时才短路放弃，对于 `undefined` 照常派发请求。
   - 消息删除操作返回多态（`deleted` / `gone` / `forbidden` / `failed`），其中 `gone`（消息已被删除）与 `deleted` 均视为清理成功。
   - Anti-Raid Worker 另行维护一份**群管理员**缓存（`workers/antiRaid/adminCache.ts`），两者描述的主体不同，既不共享也不相互替代。
@@ -886,7 +899,7 @@
   - **双缓存分工**：启动或热重载经 `inspectRandomImageDirectory` 扫描后由 `adoptRandomImageDirectory` 同步填充，及首次访问未缓存目录时读取目录并按合法扩展名筛选非隐藏普通文件，同时在 `cache/main/hImage.ts` 维护两份缓存：
     - `randomImageDirectoryCache`：按字典序升序排列，供随机抽图与计数使用；
     - `randomImageGalleryCache`：按修改时间从新到老（`mtimeMs` 降序）排列，供 Mini App 图库分页使用。
-  - **原位增删与免排序翻页**：`storeRandomImage`（`/h_image add` 与 Mini App 上传）按各自排序结构通过二分查找原位插入两边缓存，`deleteRandomImageFile`（Mini App 删除）从两边缓存原位同步移除；抽图与 Mini App 图库分页直接读取对应缓存，翻页无需重复排序。
+  - **原位增删、并发冷加载与文件级串行**（`packages/infra/imageGallery/cache.ts`、`operations.ts`）：冷加载按目录走单飞（singleflight）合并（`randomImageDirectoryLoads` / `randomImageGalleryLoads`），期间发生并发变更使 `randomImageCacheGeneration` 递增时自动重试；若冷加载在途期间单例缓存已切换至其他目录，接管目录护栏仅返回局部快照而不覆盖已接管单例。`storeRandomImage`（`/h_image add` 与 Mini App 上传）与 `deleteRandomImageFile`（Mini App 删除）经 `randomImageFileMutationRunner` 按 `(directory, fileName)` 串行化，并按各自排序结构原位二分插入或移除两边缓存；抽图与 Mini App 图库分页直接读取对应缓存，翻页无需重复排序。
   - 收图仅将普通文件认作已存在的图片。同名路径被符号链接或其他非普通文件占用时，收图失败并从两份缓存移除该名称。
   - **均匀抽取与异常回退**：`pickRandomImage` 从 `randomImageDirectoryCache` 文件名列表中均匀随机抽取体积不超过 `RANDOM_IMAGE_MAX_BYTES` 的普通文件；抽中的文件若在读取前被删改则同步从两边缓存剔除，若体积超限则在本次剩余候选列表中重新抽取。若无可发送文件且曾抽中超限文件则报错 `tooLarge`，列表为空则报错 `empty`。
 - **限流与延迟任务调度**：
@@ -995,7 +1008,7 @@
   - 低于生效 `log_level` 阈值的 `logger.*` 调用在序列化与脱敏前直接忽略；达到或高于阈值的日志在控制台按级别前置 `[INFO]` / `[OPERATION]` / `[WARN]` / `[ERROR]`（`CONSOLE_PREFIX_BY_LOG_LEVEL`）并保留原生结构化对象输出，随后以不含级别前缀的 `LogMessage` 进入跨线程通道并按 `{ level, message, args? }` 写入 `logs/<YYYY-MM-DD>.json`（`message` 拼接字符串参数，`args` 仅保留非字符串结构化参数，全为字符串时省略 `args`）。
   - 所有达到阈值的日志在写入控制台、Worker 信封或 `logs/` 前，自动脱敏已加载配置中的所有敏感凭据（Tokens、API Keys、密钥等），且 `operation` 审计日志禁止主动记录口令、OTP、`initData` 签名及原始聊天/问答内容。
   - 日志中的 HTTP(S) URL 统一收敛为 `origin + pathname`，丢弃 query 参数、fragment 与 userinfo。
-  - 错误对象展开 `cause` 与 `AggregateError`，最大展开深度 `LOGGER_NESTED_ERROR_MAX_DEPTH`，参数序列化受 `LOGGER_MAX_SERIALIZED_BYTES` 限制，循环引用使用静态占位符替代。
+  - 错误对象序列化拆分至 `packages/infra/logger/errorSerialization.ts`（展开 `cause` 与 `AggregateError`，最大展开深度 `LOGGER_NESTED_ERROR_MAX_DEPTH`）；`packages/infra/logger/serialization.ts` 对扁平纯标量对象走 `trySerializePlainScalarObject` 单遍脱敏与精确 UTF-8 字节计数快路径，遇到嵌套、特殊值、自定义 `toJSON` 或 Proxy 时自动回退通用慢路径；参数序列化受 `LOGGER_MAX_SERIALIZED_BYTES` 限制，循环引用使用静态占位符替代。
 - **群状态规范形状与 Normalizer**：
   - `normalizeChatState` 仅回收真实超时的状态字段：`quietUntil` 支持 `QUIET_CLOCK_SKEW_TOLERANCE_MS` 时钟微调容差；大幅时钟回拨时将静默截止时间收敛到 `now + QUIET_MAX_DURATION_MS`，绝不静默删除字段。
   - `ChatState` 遵循**严格固定形状**（`libs/chatState.ts` 的 `createChatState`）：所有字段在对象创建时一次性初始化，未设置的字段赋值为 `undefined`，严禁通过 `delete` 操作改变对象隐藏类。
@@ -1006,7 +1019,7 @@
   - 跨配置时区午夜时，Disk I/O Worker 启动配置时区零点维护 cron：先通知主线程接纳 `/wed` 每日复核，随后依次触发运势、日志、入群记录、待验证状态等跨日维护与归档。
 - **入群日志（`joinLog`）批处理与 `/batch_kick` 检索**：
   - `chat_member` 入群事件经 `recordJoinLog` 写入主线程未确认镜像后即刻返回；Disk I/O 攒批按 `chatId:day` 写入磁盘并返回确认序列号 `through` 与待决序号 `pending`。
-  - 磁盘写入失败时保留数据在待写队列并执行退避重试，严禁直接丢弃；主线程镜像硬顶同时约束 Worker 内存。
+  - 磁盘写入失败时保留数据在待写队列并按单调时钟 `performance.now()` 执行每文件重开退避（`joinLogRetryAt` 与 `isPendingWithin(retryAt, now, JOIN_LOG_REOPEN_RETRY_MS)`），严禁直接丢弃；定时与满批刷盘 `flushJoinLogBufferOnSchedule()` 遵循重开退避（`force = false`），显式与停机刷盘 `flushJoinLogBuffer(force = true)` 绕过退避尝试立即落盘；主线程镜像硬顶同时约束 Worker 内存。
   - `/batch_kick` 读取 `[since, now]` 滚动窗口内的入群日志，跨度不超过 `DAY_MS`。窗口两端时间戳与日文件名均源自 Telegram 事件原始时间（`joinedAt` 对应配置时区日期），严禁混用宿主机时钟。
   - 记录去重后仅保留每个用户的最新入群记录。命中白名单的跳过；命中黑名单的交回统一封禁；仍留在群内的调用 `kickChatMemberWithOutcome` 执行踢出（只踢不封）。若单批中包含被拉黑用户，批次结束后触发一次全名单补扫。
 - **人设与通知文案的启动快照**：
@@ -1037,12 +1050,12 @@
 - **权威存储与复合主键**：
   - 问答库权威存储为 SQLite `chat_qa` 表，主线程持有唯一热读副本（`packages/cache/main/qa.ts`）。
   - 主键为 `(chat_id, q)` 复合键并在 `q` 上建立索引，同一群内同一问题只能对应一个答案。全表行数上限受管群数 × `CHAT_QA_MAX_PER_CHAT`，启动阶段一次性加载全表，运行期不分页。
-- **条数上限独立多重把关**：
-  - 单群问答数量上限在三处独立校验：主线程 `setChatQa`、Disk I/O Worker 写入事务缓冲前、启动整表解码阶段。
+- **条数上限独立多重把关与冷群只读空集合**：
+  - 单群问答数量上限在三处独立校验：主线程 `setChatQa`、Disk I/O Worker 写入事务缓冲前、启动整表解码阶段。Disk I/O 侧 `committedChatQaQuestions`（`packages/workers/diskIO/storageDatabase/chatQa.ts`）经预编译语句 `chatQaQuestionsByChat` 查询冷群题目，对空群直接返回共享只读空集合 `EMPTY_COMMITTED_CHAT_QA_QUESTIONS` 而不向 `knownQaByChat` 插入空 `Set`。
 - **`/qa set` 表单鉴权与生命周期**：
   - 命令侧核验 `isCanControllQaPermission` 并记录 `openedById`（由 `visibleSenderChat` 获取的可见身份）与触发论坛话题 `messageThreadId`；后续用户投递消息仅在同一论坛话题（`forumTopicThreadId` 一致）且可见身份一致时才被认领，不再重复查询管理员权限。
   - 自发消息等待、字段删除及表单编辑等 await 操作后均重新核对会话有效性；已关闭或被替代的旧会话放弃认领，不再处理后续投递或回执。
-  - 表单发送与清理统一经由 `qa/notices.ts` 边界执行，严格遵守 Telegram 取消与错误处理，不建立独立重试队列。
+  - 表单发送与清理统一经由 `qa/notices.ts` 边界执行，严格遵守 Telegram 取消与错误处理，不建立独立重试队列；`discardQaForm`（`packages/commands/qa.ts`）在 `runOutsideUpdateScope` 中执行清理并登记至 `inFlightQaFormDeletions`，停机时 `drainQaForms` 关闭全部活跃会话后经 `drainInFlightSetWithinBudget(inFlightQaFormDeletions, timeoutMs)` 排空所有在途及迟到删除。
   - 字段校验：问题超过 `CHAT_QA_QUESTION_MAX_CHARS`、答案超过 `CHAT_QA_ANSWER_MAX_CHARS`，或问题整条、答案在 ``` 代码块之外含会渲染成可点击命令的斜杠写法（`containsRenderableCommand`；答案按直答出口同一个 `renderFencedText` 拆分）时，该字段不写入会话，表单保留，回执按 `QaFormIngressResult.rejection` 给出对应提示。
 - **自发消息阻断**：
   - 投递入口监听 `["message", "channel_post"]`，通过 `isBotOwnMessage` 阻断机器人自身消息回弹。
@@ -1110,7 +1123,13 @@
 - **豁免与特殊消息来源**：
   - 关联频道的自动转发（`is_automatic_forward`）与机器人自身发布的消息（`isBotOwnMessage`）一律跳过。
   - 本 bot 发出的 inline 消息（`via_bot` 指向自身）送检的是用户的**原始查询文本**，而非 bot 渲染后的带格式落群正文。各 inline 功能在应答成功后调用 `recordInlineResultSources` 登记源文本，容量上限 `INLINE_RESULT_SOURCE_MAX_AUTHORS`；取不到源文本或正文不符时跳过判定。
-  - 讨论组评论区引用的频道原帖正文与截取片段不混入待检正文。群主与人类管理员恒不被判定为广告；机器人即使是管理员也照常送检与处置。
+  - 讨论组评论区引用的频道原帖正文与截取片段不混入待检正文。群主与人类管理员恒不被判定为广告；发言路径中机器人不进入管理员缓存，入群名称路径在 `chat_member` 已确证对方为群管理员/群主（含机器人管理员）时于入口豁免，普通成员身份入群的机器人照常送检。
+- **新成员入群显示名称广告检测与入群守卫无锁并发**：
+  - 本群开启 `ChatState.isAdDetectEnabled === true` 时，`handleChatMemberUpdate`（`!wasActive && isActive` 且未被黑名单秒踢认领）与 `ingestAdmittedMessage`（`new_chat_members`）均通过 `buildJoinAdCandidate`（`packages/antiRaid/adCandidate.ts`）构造 `adJoinCandidate` 并经 `packages/workers/antiRaid/adDetect/joinQueue.ts` 的 `enqueueAdJoinCandidate` 与入群守卫并发独立送检，二者不加锁也不互相等待。
+  - 仅检查显示名称（`first_name` 与 `last_name`，不送检 `@username`），跳过空白名称、本机器人、超级管理员、`chat_member` 已确证的群管理员/群主、受白名单/临时广告免检保护以及已拉黑身份。
+  - **双路去重、管理员入群豁免、退群清理与改名重检**：同一次入群经 `chat_member` 与 `new_chat_members` 到达且姓名未变时，不重复触发 AI 分类；`new_chat_members` 补送的 `announcementMessageId` 优先回填至同束内尚未完成判定的无消息 ID `isJoinName` 条目（或在束仍含未检条目时转存 `pendingDeleteIds`）供命中后一并删除；进入 `recentlyDisposedAdKeys` 抑制窗口后迟到的 `new_chat_members` 直接删除入群公告且不重检；姓名变化后重新入群则重新入队送检。`chat_member` 确证新入群者为管理员/群主时投递 `adJoinAdminExempt`（`markAdJoinAdminExempt`，维护单调时钟 `recentJoinAdminExemptions` 与 `bundle.joinAdminExemptedSeq`），抑制迟到 `new_chat_members` 入群名称送检并作废在途入群名称裁决，同时不豁免机器人后续普通发言；成员离开时（`chat_member` 离开或 `left_chat_member`，不依赖 `isAntiRaidEnabled`）投递 `adMemberLeft`（`handleAdMemberLeft`）清除 `recentJoinAdminExemptions` 与 `bundle.joinNameTracking` 并保留未检普通发言。
+  - **处罚降级、直接裁决复用与会话关闭联动**：纯未检入群名称条目命中直接标记 `triggeredByJoinName: true`；同批混有未检入群名称与普通发言时，仅在当前处罚配置为 `mute` 时由 `resolveTriggeredByJoinName`（`packages/workers/antiRaid/adDetect/verdict.ts`）对未检入群名称补做归因，若本轮已存在纯文本、无媒体且同 `justJoined` 事实的阳性 `directVerdict`（`reusableDirectAdText`）且与 `joinNameText` 相等则直接复用而不再发起第三次 AI 调用。主线程 `resolveAdPunishmentAction`（`packages/states/adPunishment.ts`）在 `triggeredByJoinName === true` 时将 `mute`（限时或永久）降级为本群只踢不封（`kick`），其余 `kick` 配置（只踢不封、本群封禁、全局封禁）照常沿用；凡主线程裁决通过且动作将移出或封禁非频道成员（`blockGlobal`〔`packages/antiRaid/adGlobalBlock.ts`〕、`banChat` 或 `kick`〔`packages/antiRaid/adDetect.ts`〕），均同步调用 `verificationSessionCloserHolder` 关闭该成员在本群的入群守卫验证会话。
+  - **入群名称样本格式**：送检的入群名称条目在命中样本中标记 `type: "join_name"`；无入群公告 ID 时样本省略 `messageId`，由 `packages/workers/diskIO/adSampleFile.ts` 以 `<chatId>:join:<senderId>:<detectedAt>` 作为顶层键落盘。
 - **队列管理与流量控制**（Worker 线程）：
   - 队列以 `chatId:senderId` 为键，同一用户的连续消息合并入 `pendingAdMessages` 的单一 bundle 中，不重复排队。
   - 待检发送者上限 `AD_DETECT_MAX_PENDING_SENDERS`，满载后直接拒绝新用户，禁止淘汰已有未检用户。
@@ -1127,7 +1146,7 @@
          - **Google Decisions API**（`provider: "google"`，`packages/workers/antiRaid/adDetect/ai/googleDecision.ts`）：通过 `resolveGeminiDecisionEndpoint` 归一化 `base_url`（支持网关根地址、`/<apiVersion>` 或 `/<apiVersion>/decisions`，缺省为 `GEMINI_API_BASE_URL` + `GEMINI_API_VERSION`），单次 `client.decisions.create` 评估 `ad`、`category` 及候选包 `sticker_pack_N` / `emoji_pack_N`；遇非空 `prompt_feedback.block_reason`、畸形答案或接口错误时 fail-closed 返回 `null`。
          - **OpenAI Decisions API**（`provider: "openai"`，`packages/workers/antiRaid/adDetect/ai/openaiDecision.ts`）：通过 `resolveOpenAiDecisionBaseUrl` 归一化 `base_url`（支持根/版本前缀或以 `/decisions` 结尾的完整端点，缺省为 `OPENAI_API_BASE_URL`），在 `input` 中将静态规则与示例置于首条带显式缓存断点的 `developer` 消息、将 `fact`/正文/标签化图像置于 `user` 消息，并通过单次 `client.decisions.create` 同时提出 `ad`（`predicate`）、`category`（`choice`）与各候选包 `sticker_pack_N` / `emoji_pack_N`（`predicate`）问题；遇 `ad` 拒答（`type: "refusal"`）、非对象响应、重复或畸形答案或接口错误时 fail-closed 返回 `null`。
        - **生成式多模态路径**（`google` 与 `openai` 的 `use_decision: false`，以及 `anthropic`）：附带标签化图像与文本；存在候选贴纸/表情包时 Google 与 Anthropic 切换结构化输出为 `AD_DETECT_PACK_JSON_SCHEMA` 并附加包归因指令，返回包名严格按当前切片候选集过滤；遇到明确不支持视觉输入的错误（`packages/aiProviders/mediaSupportError.ts` 的 `isExplicitUnsupportedMediaError`）时，在核对当前配置身份防热重载竞态后缓存 `adDetectVisionSupport.current = "unsupported"`（`agent.ad_detect` 热重载或 Worker 停止时重置），并回退至纯文本判定（无正文时返回 `{ isAd: false }`）。
-       - **仅引用广告边界**（`verdict.ts` 与 `referencedWarning.ts`）：`referencedOnly` 警告路径会剥离全部包归因结果，绝不因转发或引用他人内容触发包自动拉黑。
+       - **仅引用广告边界与全局关闭清理**（`verdict.ts`、`referencedWarning.ts`、`config.ts`）：`referencedOnly` 警告路径会剥离全部包归因结果，绝不因转发或引用他人内容触发包自动拉黑；`retainPostWarningContent` 结合 `deletedThrough` 保留尚未检查的 `isJoinName` 条目（`entry.seq > bundle.checkedSeq`，不打 `withinReferencedWarning` 标记，仅在 `entry.messageId <= deletedThrough` 时清除其消息 ID），且 `selectedWithinReferencedWarning` 跳过 `entry.isJoinName`。全局禁用广告检测（`adoptAdDetectConfigMessage` 收到 `adDetect === null || adDetectConfig === null`）同步清空 `referencedAdWarningStates`、`recentJoinAdminExemptions` 与待检队列/消息束（保留 `recentlyDisposedAdKeys`）。
   - 发送者的个人姓名（`firstName`、`lastName`）与非转发正文共同送检，姓名推广与正文推广同等归因。
   - **纯链接保护**：若用户整串消息仅由单个或多个链接及普通姓名组成，且无任何推广、招募或交易文案，必须判定为 false（支持各类代理节点与订阅协议）。
   - 生成式路径提示词必须显式包含 `"JSON"` 字符串，要求模型仅返回裸 JSON 对象；解析器优先解析裸对象，兼容 markdown 围栏包裹。模型识别失败时视为未检，不盲目判罚。
@@ -1160,7 +1179,7 @@
   - **按行 revision 写入与精确 ACK**：黑名单封禁批次通过 Disk I/O Worker 写入 SQLite `pending_blocked_removals` 表。主线程每改动一行只发送一条携带单调 revision 的 `blocklistRemovalWrite`（含该行当前值，行已移除则表示删除）；Disk I/O Worker 事务提交后按 `(removalId, revision)` 返回精确 ACK，迟到的旧 ACK 不会冲掉更新的写入；Worker 重建时主线程仅按 revision 顺序重放尚未确认的行。
   - **共享 SQLite 写预算门禁**：发出每一行写入前，主线程按未确认行数与估算字节核对共享 SQLite 写预算（`STORAGE_PENDING_MAX_ENTRIES`、`STORAGE_PENDING_MAX_BYTES`），超限即拒绝并发出 Disk I/O 致命信号，新登记的任务行随之撤销；收到精确 ACK 后释放对应字节预算。
   - **Write-ahead 落盘屏障**：仅改动诊断字段（`attempts`、`lastFailure`）的失败记账先留在内存，随该行下一次写入一并发出；派发任务前的 write-ahead 会先为这些行逐行发出写入，只有 outbox 全部行的当前内容均已安全落盘（durable）后，主线程才向 Anti-Raid Worker 派发任务并确认 update。
-  - **黑名单引用一致性与删除顺序**：Disk I/O Worker 接纳每一行前严格解码并核对其黑名单引用——指名行冻结的 `userIds` 必须均在有效黑名单内，补扫行要求有效黑名单非空；删除黑名单身份时反向核对无指名行仍冻结该身份，且存在补扫行时删除后黑名单不可为空（因此主线程 `unblockUser` 必须先发出 outbox 行改动、再发出黑名单删除）。镜像重放区间（`storageFlushHold`）内黑名单先于 outbox 到达且暂不提交，该区间内跳过删除侧核对，由启动期校验复核已提交状态。
+  - **黑名单引用一致性与删除顺序**：Disk I/O Worker 接纳每一行前严格解码并核对其黑名单引用——指名行冻结的 `userIds` 必须均在有效黑名单内，补扫行要求有效黑名单非空；删除黑名单身份时反向核对无指名行仍冻结该身份，且存在补扫行时删除后黑名单不可为空（因此主线程 `unblockUser` 必须先发出 outbox 行改动、再发出黑名单删除）。镜像重放区间（`storageFlushHold`）内写入暂不提交，插入侧与删除侧双向引用核对统一延后至 `storageFlushHold` 释放时由 `assertPendingBlocklistRemovalReferences` 复核（并在启动期校验已提交状态）。
   - **补扫与秒踢的载荷差异**：补扫任务（`probeMembership: true`）在 outbox 中仅持久化群 ID，执行时以稳定游标按 `BLOCKLIST_SWEEP_PAGE_SIZE` 分页拉取最新黑名单主键；秒踢任务（`probeMembership: false`）则冻结当时确定的 `userIds` 列表。
   - 启动阶段自动从 SQLite 恢复未结任务并重放；outbox 容量上限 `BLOCKLIST_REMOVAL_OUTBOX_MAX_ENTRIES`，校验失败安全退出。
 
@@ -1203,7 +1222,8 @@
   - Update 仅在对应中间件执行完毕、所有副作用结算后，方可推进确认边界（offset）。
   - 若停机期间正在处理的 update 遭遇失败或被强行放弃，runner 立即写入显式失败标记；生命周期在停机收尾阶段核验该标记，若存在未决失败则**拒绝向 Telegram 确认最终 offset** 并以非零码退出，确保 Telegram 重启后重新投递该消息。
   - runner 轮询严格使用 `UPDATE_POLL_LIMIT`（单次单条），保证每条消息在独立的确认边界内落定，杜绝批次内非幂等操作重复执行。
-- **长轮询与网络退避机制**（`app/updateFetcher.ts`）：
+- **长轮询、载荷复用与网络退避机制**（`app/updateRunner.ts`、`app/updateFetcher.ts`）：
+  - `runAcknowledgedUpdateBatches` 在多轮长轮询间复用单个 `fetchStopController`；`createAcknowledgedUpdateFetcher` 缓存 `getUpdates` 请求载荷对象（`cachedPayload`），仅在 `offset` 推进时重建。
   - 长轮询超时为 `UPDATE_POLL_TIMEOUT_SECONDS`，重试窗口 `UPDATE_POLL_RETRY_WINDOW_MS`。
   - 取数失败时，在 `UPDATE_POLL_INITIAL_RETRY_MS` 至 `UPDATE_POLL_MAX_RETRY_MS` 之间执行指数退避；遇到带 `retry_after` 的 429 时先等满 `retry_after`，再照常执行本次指数退避，两段等待共用重试窗口，任一段达到剩余窗口即抛出最后错误；遭遇 401/409 等凭据冲突时直接抛出致命错误退出。
   - 关联频道查询使用 `LINKED_CHANNEL_FETCH_TIMEOUT_MS` 独立超时，超时后返回 `undefined`，不授予免检权限。
@@ -1214,7 +1234,7 @@
     - `offsetWithheld`：所有领域正常排空落盘且 Worker 已终止，但最终 offset 未能确认。释放实例锁，以非零状态退出，等待重启重新拉取 update；
     - `unsettled`：存在未完成的排空任务或落盘失败。**强制扣住实例锁**以保护现场，以非零状态退出。
 - **Anti-Raid 与各 Worker 停机排空（Drain）**：
-  - Anti-Raid 停机时先向 Worker 发送 `drain` 协议，停止广告判定节拍并阻断新请求；取得回执后，主线程在有界预算内排空在途处置、持久化事务并完成固定点对账。
+  - Anti-Raid 停机时先向 Worker 发送 `drain` 协议，停止广告判定节拍并阻断新请求；Worker 侧 `drainAllAntiRaidTasks` 循环等待直至 `antiRaidInFlightTasks` 与 `inFlightReferencedAdCleanupTasks` 全部结算（引用广告清理与处置请求均传递 `antiRaidDispatchSignal`）；周期清理 `sweepAntiRaidWorkerCaches` 同步调用 `sweepLockdownRetriggerCooldowns` 回收过期的锁定冷却记录。取得回执后，主线程在有界预算内排空在途处置、持久化事务并完成固定点对账。
   - 停机流程遵循固定顺序（入口静默与 runner 排空位于 `packages/app/lifecycle/maintenance.ts`，`SHUTDOWN_DRAIN_OWNERS` 与 `SHUTDOWN_TERMINATION_OWNERS` 位于 `packages/app/lifecycle/shutdown.ts`）：
     1. 暂停所有新任务接入：quiesce 各业务与维护入口（含配置热重载、定时任务与黑名单补扫），关闭 Mini App HTTP 服务（`stopMiniAppServer()`），停止 update 拉取并由 `drainAcknowledgedUpdateRunner` 通过 `runner.activeTask()` 与 `settleWithinBudget` 按事件驱动方式在 `RUNNER_DRAIN_TIMEOUT_MS` 预算内排空在途 update（超时后调用 `runner.abortActive()` 并再以 `RUNNER_CANCELLATION_SETTLEMENT_TIMEOUT_MS` 等待结算，区分 `drained` / `aborted` / `unsettled`）；
     2. 按 `SHUTDOWN_DRAIN_OWNERS` 顺序依次排空：`avatar` → `translate` → `antiRaid` → `gag` → `qa form` → `wed` → `deferred commands` → `cron` → `target message deletion` → `Telegram delayed deletion` → `ai`（Flush AI 记忆）→ `telegram`（排空 Telegram 出站总闸）→ `disk`（Flush Disk I/O），再落盘 StateStore（`flushAllToDisk`）；这一步与前置条件全部成功后确认最终 offset；

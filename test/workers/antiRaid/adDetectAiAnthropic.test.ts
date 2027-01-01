@@ -226,12 +226,77 @@ test("拒答立即放弃不重采样，日志带模型与 stop_details 整个对
   ]]);
 });
 
-test.each(["max_tokens", "model_context_window_exceeded", "end_turn"])("%s 不可用或空正文有界重采样，每次响应都记用量", async (stopReason: string) => {
+test.each([
+  "max_tokens",
+  "model_context_window_exceeded",
+  "server_timeout",
+  "schema_enforcement_failed",
+  "end_turn",
+])("%s 不可用或空正文有界重采样，每次响应都记用量", async (stopReason: string) => {
   create.mockImplementation(async (): Promise<unknown> => response(stopReason, stopReason === "end_turn" ? " " : '{"ad":true,"reason":"部分"}'));
   expect(await requestAnthropicAdDetectJson(REQUEST)).toEqual({ status: "failed" });
   expect(create).toHaveBeenCalledTimes(AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS);
   expect(reported).toHaveLength(AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS);
   expect(errors).toHaveLength(1);
+});
+
+test("server_timeout 与 schema_enforcement_failed 触发有界重采样，耗尽日志剥离 resumption.token 且保留非敏感详情", async () => {
+  const timeoutDetails = {
+    type: "server_timeout",
+    resumption: { type: "server_timeout", token: "secret-resume-token" },
+  };
+  create.mockImplementationOnce(async (): Promise<unknown> => ({
+    ...(response("server_timeout", '{"ad":true,"reason":"半截"}') as object),
+    stop_details: timeoutDetails,
+  }));
+  expect(await requestAnthropicAdDetectJson(REQUEST)).toEqual({
+    status: "ok",
+    body: '{"ad":false,"reason":"闲聊"}',
+  });
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(errors).toEqual([]);
+
+  create.mockImplementation(async (): Promise<unknown> => ({
+    ...(response("server_timeout", '{"ad":true,"reason":"半截"}') as object),
+    stop_details: timeoutDetails,
+  }));
+  expect(await requestAnthropicAdDetectJson(REQUEST)).toEqual({ status: "failed" });
+  expect(errors).toEqual([[
+    "Ad detection request produced no usable body.",
+    {
+      errorLabel: REQUEST.errorLabel,
+      attempts: AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS,
+      model: "claude-test",
+      stopReason: "server_timeout",
+      stopDetails: JSON.stringify({
+        type: "server_timeout",
+        resumption: { type: "server_timeout" },
+      }),
+      hasPartialText: true,
+      maxTokens: REQUEST.maxOutputTokens,
+    },
+  ]]);
+  expect(JSON.stringify(errors)).not.toContain("secret-resume-token");
+
+  errors.length = 0;
+  const schemaDetails = { type: "schema_enforcement_failed", reason: "invalid_json" };
+  create.mockImplementation(async (): Promise<unknown> => ({
+    ...(response("schema_enforcement_failed", '{"ad":"not-bool"}') as object),
+    stop_details: schemaDetails,
+  }));
+  expect(await requestAnthropicAdDetectJson(REQUEST)).toEqual({ status: "failed" });
+  expect(errors).toEqual([[
+    "Ad detection request produced no usable body.",
+    {
+      errorLabel: REQUEST.errorLabel,
+      attempts: AD_DETECT_EMPTY_BODY_MAX_ATTEMPTS,
+      model: "claude-test",
+      stopReason: "schema_enforcement_failed",
+      stopDetails: JSON.stringify(schemaDetails),
+      hasPartialText: true,
+      maxTokens: REQUEST.maxOutputTokens,
+    },
+  ]]);
 });
 
 test("耗尽后的日志带最后一次的模型与收尾原因；没有详情时 stopDetails 为 null", async () => {

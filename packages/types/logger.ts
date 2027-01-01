@@ -7,8 +7,12 @@ export type LogRedactionReplacer = (this: unknown, key: string, value: unknown) 
 export interface LogRedactionSecrets {
   readonly text: readonly string[];
   readonly json: readonly string[];
+  /** `text` 中最短非空原文凭据的长度（无非空凭据时为 `Infinity`），供短文本参数跳过无意义扫描。 */
+  readonly minTextSecretLength: number;
   /** `json` 中最短脱敏片段的长度（无凭据时为 `Infinity`），供原语日志参数跳过无意义扫描。 */
   readonly minJsonSecretLength: number;
+  /** `json` 中是否存在含 JSON 结构/转义字符、以 `:` 开头或命中 `REDACTED_SECRET` 子串的凭据，为真时对象参数退回慢路径。 */
+  readonly hasFastPathUnsafeSecret: boolean;
   readonly replacer: LogRedactionReplacer;
 }
 

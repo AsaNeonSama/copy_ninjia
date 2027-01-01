@@ -2,16 +2,22 @@ import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { CHAT_QA_MAX_PER_CHAT } from "../../../packages/consts/qa";
 import { encodeChatQaData } from "../../../packages/database/codec/chatQa";
 import { encodeChatStateData } from "../../../packages/database/codec/chatState";
+import { readStoredChatQa } from "../../../packages/database/interact/chatQa";
+import { InputValidationError } from "../../../packages/libs/inputValidation";
 import { clearStorageBusinessTables } from
   "../../../scripts/fixtures/storageDatabase";
 import { CHAT_QA_WRITE_BATCH_MAX_ENTRIES } from "../../../packages/consts/identityStorage";
 import {
+  knownQaByChat,
   pendingChatQaEntryCount,
   pendingChatQaWrites,
   pendingChatStateWrites,
   rejectedStorageDomains,
   resetStorageDatabaseCache,
+  storagePendingBudgets,
 } from "../../../packages/cache/workers/diskIO/storageDatabase";
+import { STORAGE_PENDING_MAX_ENTRIES } from "../../../packages/consts/diskIO/business";
+import { StorageWriteCapacityError } from "../../../packages/libs/storageWriteBudget";
 import { hydrateStorageDatabase } from "../../helpers/storageDatabaseHydration";
 import { chatStateOf } from "../../helpers/chatState";
 import { handleChatQaWrite } from
@@ -80,8 +86,19 @@ describe("Disk I/O Worker 的问答写入闸", () => {
       handleChatQaWrite(write(`问题${index}`, "答案", index + 1), noReply);
     }
 
-    expect(() => handleChatQaWrite(write("问题0", null, 10), noReply)).not.toThrow();
-    expect(() => handleChatQaWrite(write("新问题", "新答案", 11), noReply)).not.toThrow();
+    handleChatQaWrite(write("问题0", null, 10), noReply);
+    handleChatQaWrite(write("新问题", "新答案", 11), noReply);
+    expect(pendingChatQaWrites.get(CHAT_ID)?.get("问题0")).toEqual({ data: null, revision: 10 });
+    expect(pendingChatQaWrites.get(CHAT_ID)?.get("新问题")).toEqual({
+      data: encodeChatQaData("新答案", SOURCE),
+      revision: 11,
+    });
+    expect(flushStorageDatabase(noReply)).toBeTrue();
+    const persisted = readStoredChatQa(requireStorageDatabase());
+    const questions = persisted.filter((entry): boolean => entry.chatId === CHAT_ID).map((entry): string => entry.q);
+    expect(questions).toHaveLength(CHAT_QA_MAX_PER_CHAT);
+    expect(questions).not.toContain("问题0");
+    expect(questions).toContain("新问题");
   });
 
   test("storageFlushHold 重放期间延后汇总校验：先到新增再到墓碑可通过，解除时仍超限则丢弃本领域写入、记拒收并回报 fatal", () => {
@@ -158,12 +175,35 @@ describe("Disk I/O Worker 的问答写入闸", () => {
   });
 
   test("非法问题、非法答案与非法 revision 一律拒绝", () => {
-    expect(() => handleChatQaWrite(write(" 前导空白", "x", 1), noReply)).toThrow();
-    expect(() => handleChatQaWrite(
-      { type: "chatQaWrite", chatId: CHAT_ID, q: "a", data: "not json", revision: 1 },
-      noReply
-    )).toThrow();
+    let badQuestionError: unknown;
+    try {
+      handleChatQaWrite(write(" 前导空白", "x", 1), noReply);
+    } catch (error: unknown) {
+      badQuestionError = error;
+    }
+    expect(badQuestionError).toBeInstanceOf(InputValidationError);
+    expect((badQuestionError as InputValidationError).message).toMatch(
+      /chat_qa\[-1001\]\.data: \$\.q must be a non-empty question without leading or trailing whitespace\./
+    );
+    expect((badQuestionError as InputValidationError).message).not.toContain("前导空白");
+
+    let badAnswerError: unknown;
+    try {
+      handleChatQaWrite(
+        { type: "chatQaWrite", chatId: CHAT_ID, q: "a", data: "not json", revision: 1 },
+        noReply
+      );
+    } catch (error: unknown) {
+      badAnswerError = error;
+    }
+    expect(badAnswerError).toBeInstanceOf(InputValidationError);
+    expect((badAnswerError as InputValidationError).message).toMatch(
+      /chat_qa\[-1001\]\.data: \$ must be valid JSON\./
+    );
+
     expect(() => handleChatQaWrite(write("a", "x", 0), noReply)).toThrow("positive safe integer");
+    expect(pendingChatQaWrites.size).toBe(0);
+    expect(pendingChatQaEntryCount.current).toBe(0);
   });
 
   test("提交后缓冲清空，且 ACK 里带 (群, 问题, revision)", () => {
@@ -198,5 +238,44 @@ describe("Disk I/O Worker 的问答写入闸", () => {
     expect(acknowledged).toHaveLength(CHAT_QA_WRITE_BATCH_MAX_ENTRIES);
     expect(pendingChatQaWrites.size).toBe(0);
     expect(pendingChatQaEntryCount.current).toBe(0);
+  });
+
+  test("冷群空读或写入因预算/重放复核被拒时，knownQaByChat 不残留空集合键，提交后懒加载并在清空时回收", () => {
+    storagePendingBudgets.chatQa.reserve(STORAGE_PENDING_MAX_ENTRIES, 0);
+    expect(() => handleChatQaWrite(write("预算超限问题", "答案", 1), noReply))
+      .toThrow(StorageWriteCapacityError);
+    expect(knownQaByChat.has(CHAT_ID)).toBeFalse();
+    storagePendingBudgets.chatQa.reset();
+
+    // 暂挂重放超限回滚后同样不留空集合键。
+    setStorageFlushHold(true, noReply);
+    for (let index: number = 0; index <= CHAT_QA_MAX_PER_CHAT; index++) {
+      handleChatQaWrite(write(`问题${index}`, "答案", index + 1), noReply);
+    }
+    const errorSpy = spyOn(console, "error").mockImplementation((): void => {});
+    try {
+      expect(setStorageFlushHold(false, noReply)).toEqual({
+        type: "recoveryReplayFailed",
+        domain: "chatQa",
+        error: expect.stringContaining(`at most ${CHAT_QA_MAX_PER_CHAT} entries per chat`),
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(knownQaByChat.has(CHAT_ID)).toBeFalse();
+
+    // 正常写入并提交后，下次容量校验懒加载非空集合，全部删除提交后键被回收。
+    handleChatQaWrite(write("正式问题", "答案", 100), noReply);
+    expect(knownQaByChat.has(CHAT_ID)).toBeFalse();
+    expect(flushStorageDatabase(noReply)).toBeTrue();
+    handleChatQaWrite(write("第二问题", "答案", 101), noReply);
+    expect(knownQaByChat.get(CHAT_ID)).toEqual(new Set(["正式问题"]));
+    expect(flushStorageDatabase(noReply)).toBeTrue();
+    expect(knownQaByChat.get(CHAT_ID)).toEqual(new Set(["正式问题", "第二问题"]));
+
+    handleChatQaWrite(write("正式问题", null, 102), noReply);
+    handleChatQaWrite(write("第二问题", null, 103), noReply);
+    expect(flushStorageDatabase(noReply)).toBeTrue();
+    expect(knownQaByChat.has(CHAT_ID)).toBeFalse();
   });
 });

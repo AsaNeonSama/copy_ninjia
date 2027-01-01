@@ -224,23 +224,15 @@ export type MiniAppHeaderGuardResult =
   | { readonly ok: false; readonly response: Response };
 
 /**
- * 校验跨站请求头与 `Origin`/`Referer` 同源边界（供 API 快路径、一次性下载票据路径与前端打包静态资源门禁复用）。
+ * 校验 `Origin` 与 `Referer` 请求头是否属于允许的同源地址（不重复校验 `Sec-Fetch-Site`）。
  * @param ctx 路由请求上下文。
- * @returns 拦截命中时返回 `403 CROSS_SITE_FORBIDDEN` 响应，通过时返回 `null`。
+ * @returns 任一来源头非同源时返回 `403 CROSS_SITE_FORBIDDEN` 响应，通过时返回 `null`。
  */
-export function verifySameOriginRequestHeaders(
+export function verifyAllowedOriginAndRefererHeaders(
   ctx: Readonly<MiniAppRouteContext>
 ): Response | null {
   const request: Request = ctx.request;
   const headers: Headers = request.headers;
-  if (hasDisallowedSecFetchSite(headers)) {
-    return accessErrorResponse(request, {
-      status: 403,
-      code: "CROSS_SITE_FORBIDDEN",
-      reason: "forbidden_user",
-      error: "CROSS_SITE_FORBIDDEN",
-    });
-  }
   const originHeader: string | null = headers.get("origin");
   if (
     originHeader !== null &&
@@ -268,6 +260,26 @@ export function verifySameOriginRequestHeaders(
     });
   }
   return null;
+}
+
+/**
+ * 校验跨站请求头与 `Origin`/`Referer` 同源边界（供 API 快路径与一次性下载票据路径复用）。
+ * @param ctx 路由请求上下文。
+ * @returns 拦截命中时返回 `403 CROSS_SITE_FORBIDDEN` 响应，通过时返回 `null`。
+ */
+export function verifySameOriginRequestHeaders(
+  ctx: Readonly<MiniAppRouteContext>
+): Response | null {
+  const request: Request = ctx.request;
+  if (hasDisallowedSecFetchSite(request.headers)) {
+    return accessErrorResponse(request, {
+      status: 403,
+      code: "CROSS_SITE_FORBIDDEN",
+      reason: "forbidden_user",
+      error: "CROSS_SITE_FORBIDDEN",
+    });
+  }
+  return verifyAllowedOriginAndRefererHeaders(ctx);
 }
 
 /**

@@ -29,15 +29,6 @@ export interface AiCacheUsageReport {
 }
 
 /**
- * 判定值是否为合法的非负安全整数 token 计数。
- * @param value 待校验的候选值。
- * @returns 为非负安全整数时返回 true，否则返回 false。
- */
-export function isTokenCount(value: unknown): value is number {
-  return isNonNegativeSafeInteger(value);
-}
-
-/**
  * 安装或卸载本线程的用量上报出口并重置告警去重集合。
  * @param sink 接收已校验用量记录的回调；传入 null 时卸载当前出口。
  */
@@ -95,9 +86,9 @@ export function reportAiCacheUsage({
   outputTokens,
   searchCalls = 0,
 }: AiCacheUsageReport): void {
-  if (!isTokenCount(searchCalls)) warnAiUsageUnavailable(capability, provider, "invalid");
-  const searches: number | undefined = isTokenCount(searchCalls) && searchCalls > 0 ? searchCalls : undefined;
-  if (!isTokenCount(inputTokens) || !isTokenCount(outputTokens)) {
+  if (!isNonNegativeSafeInteger(searchCalls)) warnAiUsageUnavailable(capability, provider, "invalid");
+  const searches: number | undefined = isNonNegativeSafeInteger(searchCalls) && searchCalls > 0 ? searchCalls : undefined;
+  if (!isNonNegativeSafeInteger(inputTokens) || !isNonNegativeSafeInteger(outputTokens)) {
     warnAiUsageUnavailable(capability, provider,
       inputTokens === undefined || outputTokens === undefined ? "missing" : "invalid");
     if (searches !== undefined) reportAiSearchUsage({ capability, provider, model, searchCalls: searches });
@@ -105,7 +96,7 @@ export function reportAiCacheUsage({
   }
   let cached: number | null = null;
   if (cachedInputTokens !== undefined) {
-    if (!isTokenCount(cachedInputTokens) || cachedInputTokens > inputTokens) {
+    if (!isNonNegativeSafeInteger(cachedInputTokens) || cachedInputTokens > inputTokens) {
       warnAiUsageUnavailable(capability, provider, "invalid");
       if (searches !== undefined) reportAiSearchUsage({ capability, provider, model, searchCalls: searches });
       return;
@@ -113,7 +104,7 @@ export function reportAiCacheUsage({
     cached = cachedInputTokens;
   }
   if (cacheWriteInputTokens !== undefined &&
-    (!isTokenCount(cacheWriteInputTokens) || cacheWriteInputTokens > inputTokens - (cached ?? 0))) {
+    (!isNonNegativeSafeInteger(cacheWriteInputTokens) || cacheWriteInputTokens > inputTokens - (cached ?? 0))) {
     warnAiUsageUnavailable(capability, provider, "invalid");
     if (searches !== undefined) reportAiSearchUsage({ capability, provider, model, searchCalls: searches });
     return;
@@ -149,7 +140,7 @@ export interface AiCostUsageReport {
  * @param params 待校验的按费用计量上报参数。
  */
 export function reportAiCostUsage({ capability, provider, model, costInUsdTicks }: AiCostUsageReport): void {
-  if (!isTokenCount(costInUsdTicks)) {
+  if (!isNonNegativeSafeInteger(costInUsdTicks)) {
     warnAiUsageUnavailable(capability, provider, costInUsdTicks === undefined ? "missing" : "invalid");
     return;
   }
@@ -180,7 +171,7 @@ export interface AiSearchUsageReport {
  * @param params 待校验的联网检索次数上报参数。
  */
 export function reportAiSearchUsage({ capability, provider, model, searchCalls }: AiSearchUsageReport): void {
-  if (!isTokenCount(searchCalls)) {
+  if (!isNonNegativeSafeInteger(searchCalls)) {
     warnAiUsageUnavailable(capability, provider, "invalid");
     return;
   }

@@ -8,12 +8,18 @@ import {
   getDayStartTimestamp,
   getLocalHour,
   isCanonicalDateKey,
-  resolveLocalDayIndices,
+  resolveLocalDayRelation,
   shiftDateKey,
 } from "../../packages/libs/time";
-import type { CurrentTimeResult, TimeZoneState } from "../../packages/types/time";
+import type { CurrentTimeResult, LocalDayRelation, TimeZoneState } from "../../packages/types/time";
 import { adoptTimeZone, getTimeZone, getTimeZoneState } from "../../packages/config/time";
-import { DAY_MS } from "../../packages/consts/time";
+import {
+  DAY_MS,
+  LOCAL_DAY_RELATION_EXPIRED,
+  LOCAL_DAY_RELATION_NEXT_QUALIFIED,
+  LOCAL_DAY_RELATION_PAST,
+  LOCAL_DAY_RELATION_SAME,
+} from "../../packages/consts/time";
 
 const INITIAL_TIME_ZONE: string = getTimeZone();
 beforeEach((): void => { adoptTimeZone("Asia/Tokyo"); });
@@ -175,44 +181,68 @@ describe("libs/time getDayIndex", () => {
     expect(() => getDayStartTimestamp(Number.MAX_SAFE_INTEGER)).toThrow(RangeError);
   });
 
-  test("resolveLocalDayIndices 与逐次 getDayIndex 在同日、跨日、夏令时转换与短路路径上完全一致", () => {
-    const day0: number = Date.UTC(2026, 7, 1, 3, 0, 0);
-    expect(resolveLocalDayIndices(day0 + 5_000, day0, null)).toEqual({
-      currentDay: getDayIndex(day0 + 5_000),
-      countedDay: getDayIndex(day0),
-      qualifiedDay: null,
-    });
-    expect(resolveLocalDayIndices(day0 + 5_000, day0, day0)).toEqual({
-      currentDay: getDayIndex(day0 + 5_000),
-      countedDay: getDayIndex(day0),
-      qualifiedDay: getDayIndex(day0),
-    });
-    expect(resolveLocalDayIndices(day0 + DAY_MS, day0 + 1_000, day0)).toEqual({
-      currentDay: getDayIndex(day0 + DAY_MS),
-      countedDay: getDayIndex(day0 + 1_000),
-      qualifiedDay: getDayIndex(day0),
-    });
+  test("resolveLocalDayRelation 与逐次 getDayIndex 在同日、跨日、回拨、夏令时转换与短路路径上完全一致", () => {
+    function expectedDayRelation(
+      now: number,
+      countedAt: number,
+      qualifiedAt: number | null
+    ): LocalDayRelation {
+      const currentDay: number = getDayIndex(now);
+      const countedDay: number = getDayIndex(countedAt);
+      if (currentDay === countedDay) return LOCAL_DAY_RELATION_SAME;
+      if (currentDay < countedDay) return LOCAL_DAY_RELATION_PAST;
+      if (
+        currentDay === countedDay + 1 &&
+        qualifiedAt !== null &&
+        getDayIndex(qualifiedAt) === countedDay
+      ) {
+        return LOCAL_DAY_RELATION_NEXT_QUALIFIED;
+      }
+      return LOCAL_DAY_RELATION_EXPIRED;
+    }
 
-    // 跨夏令时转换点（春跳与秋回）：三时刻分别落在不同 UTC 偏移区段时仍各自按真实偏移换算日序。
+    const day0: number = Date.UTC(2026, 7, 1, 3, 0, 0);
+    // 同日（未达标、qualifiedAt === countedAt 短路、qualifiedAt 早于 countedAt）
+    expect(resolveLocalDayRelation(day0 + 5_000, day0, null)).toBe(LOCAL_DAY_RELATION_SAME);
+    expect(resolveLocalDayRelation(day0 + 5_000, day0, day0)).toBe(LOCAL_DAY_RELATION_SAME);
+    expect(resolveLocalDayRelation(day0 + 5_000, day0 + 1_000, day0)).toBe(LOCAL_DAY_RELATION_SAME);
+    // 回拨跨日（当前自然日早于基准自然日）
+    expect(resolveLocalDayRelation(day0 - DAY_MS, day0, null)).toBe(LOCAL_DAY_RELATION_PAST);
+    expect(resolveLocalDayRelation(day0 - DAY_MS, day0, day0)).toBe(LOCAL_DAY_RELATION_PAST);
+    // 次日：达标短路、同日不同时刻达标、未达标、达标日早于基准日、跨两日断档
+    expect(resolveLocalDayRelation(day0 + DAY_MS, day0, day0)).toBe(LOCAL_DAY_RELATION_NEXT_QUALIFIED);
+    expect(resolveLocalDayRelation(day0 + DAY_MS, day0 + 1_000, day0)).toBe(LOCAL_DAY_RELATION_NEXT_QUALIFIED);
+    expect(resolveLocalDayRelation(day0 + DAY_MS, day0, null)).toBe(LOCAL_DAY_RELATION_EXPIRED);
+    expect(resolveLocalDayRelation(day0 + DAY_MS, day0, day0 - DAY_MS)).toBe(LOCAL_DAY_RELATION_EXPIRED);
+    expect(resolveLocalDayRelation(day0 + 2 * DAY_MS, day0, day0)).toBe(LOCAL_DAY_RELATION_EXPIRED);
+
+    // 跨夏令时转换点（春跳与秋回）：三时刻落在不同 UTC 偏移区段或仅 qualifiedAt 跨区段时均与逐次 getDayIndex 一致。
     adoptTimeZone("America/New_York");
     const cases: readonly (readonly [number, number, number | null])[] = [
       [Date.parse("2026-03-09T04:00:00Z"), Date.parse("2026-03-08T05:30:00Z"), Date.parse("2026-03-08T05:00:00Z")],
+      [Date.parse("2026-03-09T04:00:00Z"), Date.parse("2026-03-08T05:30:00Z"), Date.parse("2026-03-08T05:30:00Z")],
+      [Date.parse("2026-03-09T04:00:00Z"), Date.parse("2026-03-08T05:30:00Z"), null],
       [Date.parse("2026-03-08T07:30:00Z"), Date.parse("2026-03-08T06:30:00Z"), Date.parse("2026-03-08T06:30:00Z")],
+      [Date.parse("2026-03-08T05:30:00Z"), Date.parse("2026-03-09T04:00:00Z"), Date.parse("2026-03-09T04:00:00Z")],
+      // now 与 countedAt 同在春跳后区段、qualifiedAt 在春跳前区段（同一本地日）
+      [Date.parse("2026-03-09T04:30:00Z"), Date.parse("2026-03-08T07:30:00Z"), Date.parse("2026-03-08T05:30:00Z")],
+      // now 与 countedAt 同在春跳后区段、qualifiedAt 在前一日
+      [Date.parse("2026-03-09T04:30:00Z"), Date.parse("2026-03-08T07:30:00Z"), Date.parse("2026-03-07T12:00:00Z")],
       [Date.parse("2026-11-02T05:00:00Z"), Date.parse("2026-11-01T05:30:00Z"), Date.parse("2026-11-01T04:30:00Z")],
+      [Date.parse("2026-11-02T05:00:00Z"), Date.parse("2026-11-01T06:30:00Z"), Date.parse("2026-11-01T05:30:00Z")],
       [Date.parse("2026-11-01T06:30:00Z"), Date.parse("2026-11-01T05:30:00Z"), null],
+      [Date.parse("2026-11-01T04:30:00Z"), Date.parse("2026-11-02T05:00:00Z"), null],
     ];
     for (const [now, countedAt, qualifiedAt] of cases) {
-      expect(resolveLocalDayIndices(now, countedAt, qualifiedAt)).toEqual({
-        currentDay: getDayIndex(now),
-        countedDay: getDayIndex(countedAt),
-        qualifiedDay: qualifiedAt === null ? null : getDayIndex(qualifiedAt),
-      });
+      expect(resolveLocalDayRelation(now, countedAt, qualifiedAt)).toBe(
+        expectedDayRelation(now, countedAt, qualifiedAt)
+      );
     }
 
     for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 8_640_000_000_000_001]) {
-      expect(() => resolveLocalDayIndices(invalid, day0, day0)).toThrow(RangeError);
-      expect(() => resolveLocalDayIndices(day0, invalid, null)).toThrow(RangeError);
-      expect(() => resolveLocalDayIndices(day0, day0, invalid)).toThrow(RangeError);
+      expect(() => resolveLocalDayRelation(invalid, day0, day0)).toThrow(RangeError);
+      expect(() => resolveLocalDayRelation(day0, invalid, null)).toThrow(RangeError);
+      expect(() => resolveLocalDayRelation(day0, day0, invalid)).toThrow(RangeError);
     }
   });
 });

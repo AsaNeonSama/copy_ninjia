@@ -45,6 +45,27 @@ export function staticPropertyName(node: ts.Node): string | undefined {
 }
 
 /**
+ * 判断 AST 节点是否为括号或运行期被擦除的 TypeScript 类型/非空包装表达式。
+ *
+ * @param node 待检查的 AST 节点
+ * @returns 为括号、`as`、`satisfies`、非空断言或尖括号类型断言节点时返回 true
+ */
+export function isExpressionWrapperNode(
+  node: ts.Node
+): node is
+  | ts.ParenthesizedExpression
+  | ts.AsExpression
+  | ts.SatisfiesExpression
+  | ts.NonNullExpression
+  | ts.TypeAssertion {
+  return ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isTypeAssertionExpression(node);
+}
+
+/**
  * 去掉括号与运行期被擦除的类型标注，不追踪变量别名。
  *
  * @param node 待剥离外层包装的 AST 节点
@@ -52,9 +73,22 @@ export function staticPropertyName(node: ts.Node): string | undefined {
  */
 export function unwrapExpression<T extends ts.Node>(node: T): T | ts.Expression {
   let current: T | ts.Expression = node;
-  while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) ||
-    ts.isSatisfiesExpression(current) || ts.isNonNullExpression(current) || ts.isTypeAssertionExpression(current)) {
+  while (isExpressionWrapperNode(current)) {
     current = current.expression;
+  }
+  return current;
+}
+
+/**
+ * 沿 `parent` 指针向上跳过外层括号与运行期被擦除的类型/非空包装表达式。
+ *
+ * @param node 起始父节点
+ * @returns 剥离包装表达式后的首个真实父节点
+ */
+export function unwrapParentNode(node: ts.Node | undefined): ts.Node | undefined {
+  let current: ts.Node | undefined = node;
+  while (current !== undefined && isExpressionWrapperNode(current)) {
+    current = current.parent;
   }
   return current;
 }

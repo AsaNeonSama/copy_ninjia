@@ -11,14 +11,35 @@ import { redactSecretsInText, redactUrlForLog } from "../../libs/redaction";
 import type { LogRedactionReplacer } from "../../types/logger";
 
 /**
+ * 判断字段名是否仅含非大写 ASCII 字符（码元 `<= 0x7f` 且不含 `A`–`Z`）；
+ * 返回 `true` 时直接查表，返回 `false` 时由调用方经 `.toLowerCase()` 归一化后查表。
+ *
+ * @param key 待检查的字段名。
+ * @returns 全部码元均为非大写 ASCII 时返回 `true`，否则返回 `false`。
+ */
+function isLowercaseAsciiFieldKey(key: string): boolean {
+  for (let index: number = 0; index < key.length; index++) {
+    const code: number = key.charCodeAt(index);
+    if (code > 0x7f || (code >= 0x41 && code <= 0x5a)) return false;
+  }
+  return true;
+}
+
+/**
  * 按统一清单匹配直接承载凭据的 JSON 属性名或 HTTP 头名，大小写无关。
  * @param key 待判断的字段名。
  * @returns 命中敏感字段名时返回 true。
  */
-function isSensitiveLogField(key: string): boolean {
-  return key.length >= LOGGER_SENSITIVE_FIELD_MIN_LENGTH &&
-    key.length <= LOGGER_SENSITIVE_FIELD_MAX_LENGTH &&
-    LOGGER_SENSITIVE_FIELD_NAME_SET.has(key.toLowerCase());
+export function isSensitiveLogField(key: string): boolean {
+  if (
+    key.length < LOGGER_SENSITIVE_FIELD_MIN_LENGTH ||
+    key.length > LOGGER_SENSITIVE_FIELD_MAX_LENGTH
+  ) {
+    return false;
+  }
+  return LOGGER_SENSITIVE_FIELD_NAME_SET.has(
+    isLowercaseAsciiFieldKey(key) ? key : key.toLowerCase()
+  );
 }
 
 /**
@@ -216,6 +237,12 @@ export function redactSensitiveFieldsInText(text: string): string {
  * @returns 供 `JSON.stringify` 使用的字段与文本脱敏替换回调。
  */
 export function createLogRedactionReplacer(secrets: readonly string[]): LogRedactionReplacer {
+  let minSecretLength: number = Number.POSITIVE_INFINITY;
+  for (const secret of secrets) {
+    if (secret.length > 0 && secret.length < minSecretLength) {
+      minSecretLength = secret.length;
+    }
+  }
   return function redactSensitiveLogField(this: unknown, key: string, value: unknown): unknown {
     if (isSensitiveLogField(key)) return REDACTED_SECRET;
     if (key.length > 0 && Array.isArray(this)) {
@@ -227,8 +254,10 @@ export function createLogRedactionReplacer(secrets: readonly string[]): LogRedac
         }
       }
     }
-    return typeof value === "string"
-      ? redactSensitiveFieldsInText(redactSecretsInText(value, secrets)) : value;
+    if (typeof value !== "string") return value;
+    const afterSecrets: string =
+      value.length >= minSecretLength ? redactSecretsInText(value, secrets) : value;
+    return redactSensitiveFieldsInText(afterSecrets);
   };
 }
 

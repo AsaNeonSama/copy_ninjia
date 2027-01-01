@@ -7,7 +7,6 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { act, createElement } from "react";
-import type React from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -57,6 +56,11 @@ import {
   flushUntil,
   resolveWithFakeTimers,
 } from "./helpers/fakeTimerFlush";
+import {
+  dispatchMiniDomEvent,
+  findElementByLabelText,
+  withMountedMiniDom,
+} from "./helpers/mountAndRouteFixtures";
 
 /** 一条路由夹具：按请求返回响应。 */
 type RouteHandler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
@@ -866,85 +870,97 @@ describe("图库上传按钮 85ms 按压复位与悬停抑制", () => {
         totalPages: 1,
         items: [],
       },
+      loadGallery: async (): Promise<boolean> => true,
       uploadFiles: async (files: readonly File[]): Promise<void> => {
         uploadedBatches.push(files);
       },
     });
 
-    interface CapturedUploadElements {
-      readonly uploadBtnProps: {
-        readonly className: string;
-        readonly "aria-disabled": boolean;
-        readonly onMouseLeave: () => void;
-        readonly onMouseMove: (event: React.MouseEvent<HTMLDivElement>) => void;
-      };
-      readonly uploadInputProps: {
-        readonly ref: (el: BlurCapableElement | null) => void;
-        readonly className: string;
-        readonly disabled: boolean;
-        readonly onPointerDown: () => void;
-        readonly onClick: (event: React.MouseEvent<HTMLInputElement>) => void;
-        readonly onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
-      };
-    }
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
+      await act(async (): Promise<void> => {
+        root.render(
+          createElement(GalleryPage, { storeFactory: () => galleryStore })
+        );
+      });
 
-    let captured: CapturedUploadElements | undefined;
-    const UploadBindingProbe = (): React.JSX.Element => {
-      const tree: React.JSX.Element = GalleryPage({ storeFactory: () => galleryStore });
-      const cardNode = (tree.props as { readonly children: readonly React.JSX.Element[] }).children[0]!;
-      const titleNode = (cardNode.props as { readonly children: readonly React.JSX.Element[] }).children[0]!;
-      const actionsNode = (titleNode.props as { readonly children: readonly React.JSX.Element[] }).children[1]!;
-      const uploadBtnNode = (actionsNode.props as { readonly children: readonly React.JSX.Element[] }).children[0]!;
-      const uploadInputNode = (
-        uploadBtnNode.props as { readonly children: readonly React.JSX.Element[] }
-      ).children[2]!;
-      captured = {
-        uploadBtnProps: uploadBtnNode.props as CapturedUploadElements["uploadBtnProps"],
-        uploadInputProps: uploadInputNode.props as CapturedUploadElements["uploadInputProps"],
-      };
-      return tree;
-    };
+      const uploadInput: MiniDomNode | null = findElementByLabelText(
+        container,
+        zh.gallery.uploadButton
+      );
+      expect(uploadInput).not.toBeNull();
+      expect(uploadInput!.tagName).toBe("INPUT");
+      expect(hasClass(uploadInput!, "gallery-upload-input")).toBeTrue();
+      expect(uploadInput!.getAttribute("disabled")).toBeNull();
 
-    const html: string = renderToStaticMarkup(createElement(UploadBindingProbe));
-    expect(html).toContain('class="btn primary icon-btn gallery-upload-btn"');
-    expect(captured).toBeDefined();
-    expect(captured?.uploadBtnProps.className).toBe("btn primary icon-btn gallery-upload-btn");
-    expect(captured?.uploadBtnProps["aria-disabled"]).toBeFalse();
-    expect(captured?.uploadInputProps.className).toBe("gallery-upload-input");
-    expect(captured?.uploadInputProps.disabled).toBeFalse();
+      const uploadBtn: MiniDomNode | null = uploadInput!.parentNode;
+      expect(uploadBtn).not.toBeNull();
+      expect(uploadBtn!.getAttribute("class")).toBe(
+        "btn primary icon-btn gallery-upload-btn"
+      );
+      expect(uploadBtn!.getAttribute("aria-disabled")).toBe("false");
 
-    let nodeBlurred: number = 0;
-    captured?.uploadInputProps.ref({
-      blur: (): void => {
-        nodeBlurred += 1;
-      },
+      let nodeBlurred: number = 0;
+      (uploadInput as unknown as BlurCapableElement & { blur: () => void }).blur =
+        (): void => {
+          nodeBlurred += 1;
+        };
+
+      // 通过真实 DOM 派发 pointerdown -> click，验证 85ms 按压态、悬停抑制与延时失焦。
+      await act(async (): Promise<void> => {
+        dispatchMiniDomEvent(uploadInput!, "pointerdown", {
+          clientX: 64,
+          clientY: 32,
+        });
+        dispatchMiniDomEvent(uploadInput!, "click", {
+          clientX: 64,
+          clientY: 32,
+        });
+      });
+      expect(hasClass(uploadBtn!, "is-pressing")).toBeTrue();
+      expect(hasClass(uploadBtn!, "hover-suppressed")).toBeTrue();
+      expect(nodeBlurred).toBe(0);
+
+      await act(async (): Promise<void> => {
+        jest.advanceTimersByTime(MINI_APP_PAGINATION_HOVER_DURATION_MS);
+      });
+      expect(hasClass(uploadBtn!, "is-pressing")).toBeFalse();
+      expect(hasClass(uploadBtn!, "hover-suppressed")).toBeTrue();
+      expect(nodeBlurred).toBe(1);
+
+      // 85ms 结束后大位移 mousemove 解除悬停抑制；再次点击后 mouseleave（原生 mouseout）同样解除悬停抑制。
+      await act(async (): Promise<void> => {
+        dispatchMiniDomEvent(uploadBtn!, "mousemove", {
+          clientX: 64 + MINI_APP_HOVER_SUPPRESS_RELEASE_DELTA_PX + 10,
+          clientY: 32,
+        });
+      });
+      expect(hasClass(uploadBtn!, "hover-suppressed")).toBeFalse();
+
+      await act(async (): Promise<void> => {
+        dispatchMiniDomEvent(uploadInput!, "click", {
+          clientX: 64,
+          clientY: 32,
+        });
+        jest.advanceTimersByTime(MINI_APP_PAGINATION_HOVER_DURATION_MS);
+      });
+      expect(hasClass(uploadBtn!, "hover-suppressed")).toBeTrue();
+      expect(nodeBlurred).toBe(2);
+      await act(async (): Promise<void> => {
+        dispatchMiniDomEvent(uploadBtn!, "mouseout", { relatedTarget: null });
+      });
+      expect(hasClass(uploadBtn!, "hover-suppressed")).toBeFalse();
+
+      // 选文件并派发原生 change 事件，验证立即失焦、清空输入值并提交所选文件批次。
+      const file: File = new File(["bytes"], "demo.webp", { type: "image/webp" });
+      uploadInput!.value = "C:\\fakepath\\demo.webp";
+      (uploadInput as unknown as { files: File[] }).files = [file];
+      await act(async (): Promise<void> => {
+        dispatchMiniDomEvent(uploadInput!, "change");
+      });
+      expect(nodeBlurred).toBe(3);
+      expect(uploadInput!.value).toBe("");
+      expect(uploadedBatches).toEqual([[file]]);
     });
-    captured?.uploadInputProps.onPointerDown();
-    captured?.uploadInputProps.onClick({
-      clientX: 64,
-      clientY: 32,
-    } as React.MouseEvent<HTMLInputElement>);
-    expect(nodeBlurred).toBe(0);
-    jest.advanceTimersByTime(MINI_APP_PAGINATION_HOVER_DURATION_MS);
-    expect(nodeBlurred).toBe(1);
-    captured?.uploadBtnProps.onMouseMove({
-      clientX: 80,
-      clientY: 48,
-    } as React.MouseEvent<HTMLDivElement>);
-    captured?.uploadBtnProps.onMouseLeave();
-
-    const file: File = new File(["bytes"], "demo.webp", { type: "image/webp" });
-    const changeTarget: { value: string; files: File[] } = {
-      value: "C:\\fakepath\\demo.webp",
-      files: [file],
-    };
-    captured?.uploadInputProps.onChange({
-      currentTarget: changeTarget,
-    } as unknown as React.ChangeEvent<HTMLInputElement>);
-    expect(nodeBlurred).toBe(2);
-    expect(changeTarget.value).toBe("");
-    expect(uploadedBatches).toEqual([[file]]);
-    captured?.uploadInputProps.ref(null);
 
     // 验证 gallery.css 焦点与按压/悬停抑制规则及高特异性声明契约
     const galleryCssPath: string = `${import.meta.dir}/../../packages/mini-app-frontend/styles/gallery.css`;

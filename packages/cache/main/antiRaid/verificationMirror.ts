@@ -1,6 +1,9 @@
 /** owner: main。入群验证的主线程镜像与终态延后状态（packages/antiRaid/verificationMirror.ts 与
  * packages/antiRaid/verificationAttempts.ts）。 */
 
+import { VERIFICATION_RECORD_CAPACITY } from "../../../consts/antiRaid/verification";
+import { verificationKey } from "../../../libs/verificationKey";
+import type { PendingVerificationClosure } from "../../../types/antiRaid/protocol";
 import type {
   DeferredVerificationRecord,
   VerificationSnapshot,
@@ -8,6 +11,40 @@ import type {
 
 /** activeVerificationSnapshots 的可变底层表；仅经下方写入函数修改。 */
 const activeSnapshots: Map<string, VerificationSnapshot> = new Map();
+
+/** activeVerificationSessionIds 的可变底层表；与 activeSnapshots 保持一一对应，仅经下方写入函数修改。 */
+const activeSessionIds: Map<string, number> = new Map();
+
+/**
+ * 主线程验证镜像的兜底会话序号发号器（用于冷启动磁盘恢复及未携带 sessionId 的测试写入）。
+ * 填充：冷启动 `replaceActiveVerificationMirror` 逐条分配或 `setActiveVerificationSnapshot` 补号时递增，
+ * 接收 Worker 提供的更大 `sessionId` 时同步抬高；清理：`clearActiveVerificationSnapshots` 时归零；容量固定为单个数值 holder。
+ */
+const mainVerificationSessionIdCounter: { current: number } = { current: 0 };
+
+/**
+ * 主线程持有的活动快照验证会话序号只读镜像（`chatId:userId` -> 进程内单调 `sessionId`，不落盘）。
+ *
+ * 权威线程为 Anti-Raid Worker（冷启动磁盘恢复阶段由主线程先分配初始序号并在 `adoptVerifications` 抬高 Worker 发号器）。
+ * 推送时机与模式：随 `setActiveVerificationSnapshot`、`deleteActiveVerificationSnapshot` 与 `clearActiveVerificationSnapshots`
+ * 与 `activeVerificationSnapshots` 严格同步更新；无条目表示无活动验证会话，不沿用旧值。
+ * 重放方：Anti-Raid Worker 重建时随 `AdoptVerificationsMessage.sessionIds` 全量重放。
+ * 容量与 `activeVerificationSnapshots` 一致，上限为 VERIFICATION_RECORD_CAPACITY。
+ */
+export const activeVerificationSessionIds: ReadonlyMap<string, number> = activeSessionIds;
+
+/**
+ * 尚未收到 Worker 删除回执的待关闭验证会话意图（`chatId:userId` -> `{ chatId, userId, sessionId }`）。
+ *
+ * 填充：主线程调用 `closeVerificationSessionForMember` 且该键当前存在活动快照时，绑定该活动快照的 `sessionId` 写入
+ * （不为无活动快照的键登记无界关闭意图）。
+ * 清理：收到同键更新的 `sessionId` 快照、收到删除回执、延后记录被清理、群停管（`deactivateChat`/`deactivateJoinGuard`）、
+ * 启动 hydrate 或 `terminateAntiRaid` 时删除或清空。
+ * 重建与重放：Anti-Raid Worker 崩溃重建时随 `AdoptVerificationsMessage.pendingClosures` 一起重放，供 Worker 在启动计时器、
+ * 提醒与终态任务前优先关闭旧会话。
+ * 容量：严格为 `activeVerificationSnapshots` 的子集，硬上限为 VERIFICATION_RECORD_CAPACITY，满额不淘汰。
+ */
+export const pendingVerificationClosures: Map<string, PendingVerificationClosure> = new Map();
 
 /**
  * 主线程持有的待验证纯数据只读镜像（key 为 verificationKey(chatId, userId)）。
@@ -27,13 +64,27 @@ export const activeVerificationSnapshots: ReadonlyMap<string, VerificationSnapsh
 const activeUsersByChat: Map<number, Set<number>> = new Map();
 
 /**
- * 写入或替换一条活动快照，并同步更新按群二级索引。
+ * 写入或替换一条活动快照，并同步更新按群二级索引与进程内会话序号镜像。
  *
  * @param key 验证记录键（`chatId:userId`）
  * @param snapshot 待写入的活动验证快照
+ * @param sessionId 该快照所属的进程内会话序号；缺省时保留该键既有会话序号，尚无记录时由主线程发号器分配
  */
-export function setActiveVerificationSnapshot(key: string, snapshot: VerificationSnapshot): void {
+export function setActiveVerificationSnapshot(
+  key: string,
+  snapshot: VerificationSnapshot,
+  sessionId?: number
+): void {
   activeSnapshots.set(key, snapshot);
+  if (sessionId !== undefined) {
+    activeSessionIds.set(key, sessionId);
+    if (sessionId > mainVerificationSessionIdCounter.current) {
+      mainVerificationSessionIdCounter.current = sessionId;
+    }
+  } else if (!activeSessionIds.has(key)) {
+    mainVerificationSessionIdCounter.current += 1;
+    activeSessionIds.set(key, mainVerificationSessionIdCounter.current);
+  }
   let users: Set<number> | undefined = activeUsersByChat.get(snapshot.chatId);
   if (users === undefined) {
     users = new Set();
@@ -43,12 +94,14 @@ export function setActiveVerificationSnapshot(key: string, snapshot: Verificatio
 }
 
 /**
- * 删除一条活动快照及其按群二级索引。
+ * 删除一条活动快照及其按群二级索引、会话序号与绑定的待关闭意图。
  *
  * @param key 验证记录键（`chatId:userId`）
  */
 export function deleteActiveVerificationSnapshot(key: string): void {
   const snapshot: VerificationSnapshot | undefined = activeSnapshots.get(key);
+  activeSessionIds.delete(key);
+  pendingVerificationClosures.delete(key);
   if (snapshot === undefined) return;
   activeSnapshots.delete(key);
   const users: Set<number> | undefined = activeUsersByChat.get(snapshot.chatId);
@@ -57,10 +110,59 @@ export function deleteActiveVerificationSnapshot(key: string): void {
   if (users.size === 0) activeUsersByChat.delete(snapshot.chatId);
 }
 
-/** 清空全部活动快照与按群二级索引。 */
+/** 清空全部活动快照、按群二级索引、会话序号与待关闭意图。 */
 export function clearActiveVerificationSnapshots(): void {
   activeSnapshots.clear();
+  activeSessionIds.clear();
   activeUsersByChat.clear();
+  pendingVerificationClosures.clear();
+  mainVerificationSessionIdCounter.current = 0;
+}
+
+/**
+ * 为当前存在活动快照的成员登记一条绑定到该活动快照 `sessionId` 的待关闭意图；
+ * 无匹配活动快照或已达 `VERIFICATION_RECORD_CAPACITY` 上限时拒绝登记。
+ *
+ * @param chatId 群聊 ID
+ * @param userId 成员用户 ID
+ * @param sessionId 活动快照的进程内会话序号
+ * @returns 已登记待关闭意图时返回 true，否则返回 false
+ */
+export function recordPendingVerificationClosure(
+  chatId: number,
+  userId: number,
+  sessionId: number
+): boolean {
+  const key: string = verificationKey(chatId, userId);
+  if (!activeSnapshots.has(key) || activeSessionIds.get(key) !== sessionId) return false;
+  if (!pendingVerificationClosures.has(key) && pendingVerificationClosures.size >= VERIFICATION_RECORD_CAPACITY) {
+    return false;
+  }
+  pendingVerificationClosures.set(key, { chatId, userId, sessionId });
+  return true;
+}
+
+/**
+ * 判断指定验证键当前是否存在与活动快照 `sessionId` 精确匹配的待关闭意图。
+ *
+ * @param key 验证记录键（`chatId:userId`）
+ * @returns 活动快照存在且待关闭意图绑定同一会话序号时返回 true，否则返回 false
+ */
+export function hasPendingVerificationClosureForActive(key: string): boolean {
+  const closure: PendingVerificationClosure | undefined = pendingVerificationClosures.get(key);
+  if (closure === undefined) return false;
+  return activeSnapshots.has(key) && activeSessionIds.get(key) === closure.sessionId;
+}
+
+/**
+ * 清理指定群下的全部待关闭验证会话意图（用于群停管或关闭入群守卫）。
+ *
+ * @param chatId 群聊 ID
+ */
+export function deletePendingVerificationClosuresForChat(chatId: number): void {
+  for (const [key, closure] of pendingVerificationClosures) {
+    if (closure.chatId === chatId) pendingVerificationClosures.delete(key);
+  }
 }
 
 /**

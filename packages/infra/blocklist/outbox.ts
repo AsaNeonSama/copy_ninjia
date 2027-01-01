@@ -31,6 +31,7 @@ import { logger } from "../logger";
 import { getChatStateCache } from "../chatStateStorage";
 import { hasAnyBlockedIdentity } from "../identityStorage";
 import { storageWriteCost } from "../../libs/storageWriteBudget";
+import { transitionBlocklistSweep } from "../../states/blocklistSweep";
 import { isManagedAdminChat } from "./sweepEligibility";
 import type {
   BlockedMemberRemover,
@@ -38,8 +39,8 @@ import type {
   PendingBlockedRemovalParams,
   RemoveBlockedMembersParams,
   TrackBlockedRemovalInput,
-  BlocklistSweepRecord,
 } from "../../types/blocklist";
+import type { BlocklistSweepTransition } from "../../types/states/blocklistSweep";
 import type { ChatState } from "../../types/chatState";
 import type {
   BlocklistRemovalWriteDiskMessage,
@@ -128,22 +129,15 @@ function restorePermissionBlockedSweep(
   chatId: number,
   pending: PendingBlockedRemoval
 ): void {
-  const current: BlocklistSweepRecord | undefined =
-    blocklistSweepState.get(chatId);
-  blocklistSweepState.set(chatId, {
-    removalId: null,
-    sweptAt: null,
-    nextRetryAt: Math.min(
-      current?.nextRetryAt ?? pending.createdAt,
-      pending.createdAt
-    ),
-    resweepRequested: false,
-    failedSweeps: Math.max(
-      current?.failedSweeps ?? 0,
-      pending.attempts
-    ),
-    permissionBlocked: true,
-  });
+  const transition: BlocklistSweepTransition = transitionBlocklistSweep(
+    blocklistSweepState.get(chatId),
+    {
+      type: "restorePermissionBlocked",
+      createdAt: pending.createdAt,
+      attempts: pending.attempts,
+    }
+  );
+  if (transition.changed) blocklistSweepState.set(chatId, transition.next);
 }
 
 /**
@@ -175,17 +169,17 @@ export function hydrateBlocklist(
       pendingBlockedRemovals.set(removalId, { ...pending });
       if (pending.lastFailure === "missing-permission") {
         restorePermissionBlockedSweep(pending.params.chatId, pending);
-      } else if (
-        blocklistSweepState.get(pending.params.chatId)?.permissionBlocked !== true
-      ) {
-        blocklistSweepState.set(pending.params.chatId, {
-          removalId,
-          sweptAt: null,
-          nextRetryAt: pending.createdAt,
-          resweepRequested: false,
-          failedSweeps: pending.attempts,
-          permissionBlocked: false,
-        });
+      } else {
+        const transition: BlocklistSweepTransition = transitionBlocklistSweep(
+          blocklistSweepState.get(pending.params.chatId),
+          {
+            type: "restoreActiveSweep",
+            removalId,
+            createdAt: pending.createdAt,
+            attempts: pending.attempts,
+          }
+        );
+        if (transition.changed) blocklistSweepState.set(pending.params.chatId, transition.next);
       }
       continue;
     }
@@ -271,9 +265,11 @@ export function getPendingBlockedRemovalParams(
  * @param removalId 待释放占位的补扫任务编号。
  */
 function releaseSweepClaim(chatId: number, removalId: number): void {
-  const progress: BlocklistSweepRecord | undefined = blocklistSweepState.get(chatId);
-  if (progress?.removalId !== removalId) return;
-  blocklistSweepState.set(chatId, { ...progress, removalId: null });
+  const transition: BlocklistSweepTransition = transitionBlocklistSweep(
+    blocklistSweepState.get(chatId),
+    { type: "releaseClaim", removalId }
+  );
+  if (transition.changed) blocklistSweepState.set(chatId, transition.next);
 }
 
 /**

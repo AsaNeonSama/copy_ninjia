@@ -146,7 +146,7 @@ describe("add_reaction 成功动作计数", () => {
 
     const toolset = await createReplyToolset(replyToolContextFixture({ mediaToolsRequested: true }));
     for (const badArgs of ["{}", JSON.stringify({ emoji: "🚀" })]) {
-      const parsed = JSON.parse(toolset.execute(ADD_REACTION_TOOL, badArgs));
+      const parsed = JSON.parse(toolset.executeOutcome(ADD_REACTION_TOOL, badArgs).serialized);
       expect(parsed.error).toContain("Invalid reaction emoji");
     }
     expect(toolset.actionsUsed()).toBe(0);

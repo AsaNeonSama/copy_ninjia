@@ -337,7 +337,8 @@ export function handleVerifyTimeout(
 }
 
 /**
- * 回填已落地的提醒消息 ID，并重置验证到期时间（墙钟回拨时仍保证不低于 `joinedAt`）。
+ * 回填已落地的提醒消息 ID，并重置验证到期时间（墙钟回拨时仍保证不低于 `joinedAt`）；
+ * 若目标槽位已有不同的旧消息 ID 且未被另一提醒槽位引用，同步发出删除旧提醒的副作用。
  * @param state 当前成员的验证状态，未记录时为 undefined。
  * @param event 提醒消息发送落地事件载荷。
  * @returns 状态转移结果；非 pending 或已被替代时返回删除该提醒消息的副作用。
@@ -352,11 +353,21 @@ export function handleReminderLanded(
   if (event.reminderKind === "original" && state.welcomeAnchorMessageId !== undefined) {
     return { next: state, effects: [{ kind: "deleteMessage", messageId: event.messageId }] };
   }
+  const previousId: number | undefined = event.reminderKind === "original"
+    ? state.reminderMessageId
+    : state.replyReminderMessageId;
+  const otherSlotId: number | undefined = event.reminderKind === "original"
+    ? state.replyReminderMessageId
+    : state.reminderMessageId;
+  const effects: readonly VerificationEffect[] =
+    previousId !== undefined && previousId !== event.messageId && previousId !== otherSlotId
+      ? [{ kind: "deleteMessage", messageId: previousId }]
+      : NO_VERIFICATION_EFFECTS;
   const expiresAt: number = Math.max(state.joinedAt, event.now + VERIFICATION_TIMEOUT_MS);
   const next: PendingState = event.reminderKind === "original"
     ? { ...state, reminderMessageId: event.messageId, expiresAt }
     : { ...state, replyReminderMessageId: event.messageId, expiresAt };
-  return pendingUpdated(next, NO_VERIFICATION_EFFECTS, true);
+  return pendingUpdated(next, effects, true);
 }
 
 /**

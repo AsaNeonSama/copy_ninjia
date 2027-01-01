@@ -22,6 +22,7 @@ import {
   onDiskIOReply,
 } from "../../infra/diskIO";
 import { logger } from "../../infra/logger";
+import { releaseMemberBanIntentsForChat } from "../../infra/telegram/memberModerationCoordinator";
 import type { AdPackBlacklistCounts } from "../../types/adPackBlacklist";
 import type { AntiRaidWorkerMessage } from
   "../../types/antiRaid/protocol";
@@ -79,6 +80,9 @@ export function registerAntiRaidBridgeObservers({
     chatId: number,
     permissions: BotChatPermissions | undefined
   ): void => {
+    if (permissions?.isAdministrator !== true) {
+      releaseMemberBanIntentsForChat(chatId);
+    }
     const workerPermissions: BotActionPermissions | undefined =
       permissions === undefined ? undefined : projectBotActionPermissions(permissions);
     post({
@@ -97,6 +101,7 @@ export function registerAntiRaidBridgeObservers({
     const abandonLockdown: boolean = abandonsLockdown(reason);
     chatIsSupergroupById.delete(chatId);
     blockedSenderChatDeleteDeniedChats.delete(chatId);
+    releaseMemberBanIntentsForChat(chatId);
     if (abandonLockdown) abandonEmergencyLockdownRecovery(chatId);
     deactivateChat(chatId, reason === "explicitDisable", abandonLockdown);
   });

@@ -19,6 +19,7 @@ import {
 import { QA_COMMAND_TEXTS } from "../../packages/consts/atmosphere/teasing/qa";
 import { QA_USAGE_TEXT } from "../../packages/consts/atmosphere/teasing/commandUsage";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 interface SentMessage {
   chatId: number;
@@ -71,7 +72,7 @@ mock.module("../../packages/users/userLabel", () => ({
     atmosphere: { NOTICE_TEXTS: { unknownActor: string } }
   ): string => (actor === undefined ? atmosphere.NOTICE_TEXTS.unknownActor : `用户${actor.id}`),
 }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission: (id: number, key: string): boolean =>
     key === "isCanControllQaPermission" && permitted.has(id),
 }));

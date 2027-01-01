@@ -15,7 +15,11 @@ import { geminiClientCache } from "../../cache/workers/aiChat/gemini";
 import { resetMediaInputSupport } from "./ai/mediaInputSupport";
 import { openAiClientCache } from "../../cache/workers/aiChat/openai";
 import { anthropicClientCache } from "../../cache/workers/aiChat/anthropic";
-import { adoptAgentDeploymentConfig, getAgentDeploymentConfig, requireAgentCapabilityConfig } from "../../config/agent";
+import {
+  adoptAgentDeploymentConfig,
+  agentDeploymentConfigSnapshot,
+  requireAgentCapabilityConfig,
+} from "../../config/agent";
 import { logger } from "../../infra/logger";
 import {
   createImageFacade,
@@ -123,7 +127,8 @@ function optionalCapabilityFacade<TCapability extends "image" | "tts" | "webSear
   store,
 }: OptionalCapabilityFacadeParams<TCapability, TFacade>): TFacade | null {
   if (cached !== undefined) return cached;
-  const config: AgentDeploymentConfig[TCapability] = getAgentDeploymentConfig()[capability];
+  const deployment: AgentDeploymentConfig | null = agentDeploymentConfigSnapshot();
+  const config: AgentDeploymentConfig[TCapability] = deployment?.[capability];
   if (config === undefined) {
     store(null);
     return null;
@@ -209,10 +214,11 @@ export function structuredTextAiProvider(): AiStructuredTextProvider {
 }
 
 /**
- * 检查当前配置的供应商是否缺失语音合成或语音转写实现，若缺失则记录告警日志。
+ * 检查当前配置的供应商是否缺失语音合成或语音转写实现，若缺失则记录告警日志；agent 配置缺省时跳过。
  */
 export function reportUnimplementedAgentCapabilities(): void {
-  const config: AgentDeploymentConfig = getAgentDeploymentConfig();
+  const config: AgentDeploymentConfig | null = agentDeploymentConfigSnapshot();
+  if (config === null) return;
   const tts: AgentTtsCapabilityConfig | undefined = config.tts;
   if (tts !== undefined && AI_CHAT_PROVIDERS[tts.provider].synthesizeSpeech === undefined) {
     logger.warn("Speech synthesis stays unavailable; the send_voice tool will not be registered.", {
@@ -229,18 +235,18 @@ export function reportUnimplementedAgentCapabilities(): void {
 }
 
 /**
- * 接管热重载的 agent 配置快照：重置门面与客户端缓存、修剪不再引用的配额 lane，
- * 并在 media 配置变化时重置模态支持探测状态。
- * @param config 热重载后的完整 agent 部署配置快照。
+ * 接管热重载的 agent 配置快照（含表示配置已移除的 null）：重置门面与客户端缓存、修剪或清空配额 lane，
+ * 并在配置移除或 media 变化时重置模态支持探测状态。
+ * @param config 热重载后的完整 agent 部署配置快照，或表示配置已移除的 null。
  */
-export function reloadAgentDeploymentConfig(config: AgentDeploymentConfig): void {
-  const previousMedia: AgentCapabilityConfig = getAgentDeploymentConfig().media;
+export function reloadAgentDeploymentConfig(config: AgentDeploymentConfig | null): void {
+  const previousMedia: AgentCapabilityConfig | undefined = agentDeploymentConfigSnapshot()?.media;
   adoptAgentDeploymentConfig(config);
   resetAiProviderFacades();
   geminiClientCache.current = null;
   openAiClientCache.current = null;
   anthropicClientCache.current = null;
   pruneQuotaLanes(config);
-  if (!Bun.deepEquals(previousMedia, config.media)) resetMediaInputSupport();
-  reportUnimplementedAgentCapabilities();
+  if (config === null || !Bun.deepEquals(previousMedia, config.media)) resetMediaInputSupport();
+  if (config !== null) reportUnimplementedAgentCapabilities();
 }

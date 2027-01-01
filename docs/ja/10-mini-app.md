@@ -144,8 +144,8 @@ cloudflared tunnel delete -f <トンネル名>
   - **ダウンロード二経路と非暗号化境界**：`/api/auth/{precheck,logout}` と単一ページ/バンドル/`/favicon.ico`/`/healthz` は全工程非暗号化、`POST /api/auth/login` は一時 ECDH（`c2sKey`/`s2cKey`）；セッション保護 `/api/*` で `encryptResponse: false`（鍵更新なし）は `GET|HEAD /api/gallery/file` と `GET|HEAD /api/gallery/download` のみ（ブラウザフォールバックは認証ヘッダー＋`?e=`＋`blob:` 保存、Telegram ネイティブ `WebApp.downloadFile` は暗号化 `POST /api/gallery/download-ticket` が発行する 60 秒単回限定 64-hex `?ticket=`、上限 64・`HEAD` 非消費・`GET` 即消費・セッション系譜 `sessionLineageId` に紐付け（ローテーションを跨いで有効を維持し、ログアウト/ロック/期限切れ/追い出し/IV 上限/認証器変更/削除時に系譜単位で即時失効））；`POST /api/gallery/upload` はリクエスト（バイナリ）と応答（JSON）双方を `sessionKey` 暗号化します。ネイティブルート表に一致しない非 `/api/` パス（`packages/mini-app-api-server/server/register.ts`）は 3 系統でフォールバック処理されます：フロントエンドバンドル静的アセット（`GET`/`HEAD` で `MINI_APP_BUNDLE_ASSET_ROUTE_PATTERN` に一致）はページゲートを通過（未認証 `401`、クロスサイト／直接遷移 `403`）、保護対象の画像・ベクター拡張子パス（全 HTTP メソッドで `MINI_APP_PROTECTED_ASSET_EXT_PATTERN` に一致）は `MINI_APP_PROTECTED_ASSET_AUTH_POLICY` で検証（未認証 `401`、認証済み `404 {"error":"Resource not found"}`）、その他の未知非 `/api/` パスはフィンガープリントを含まない `404 {"error":"Not found"}` を直接返します。
 - **ブルートフォースロック**：
   - パスワードまたは TOTP コードを連続 `MINI_APP_PASSWORD_MAX_ATTEMPTS`（3）回誤入力すると、スーパー管理者 ID は `MINI_APP_PASSWORD_LOCKOUT_MS`（30 分）ロックされ、全アクティブセッション・セッション鍵・一時ハンドシェイク・ダウンロードチケットの消去と `Max-Age=0` によるゲート Cookie 消去が行われます（ロック中の単一ページ・バンドルチャンク要求もすべて拒否・Cookie 消去）。
-  - ロック発動時点で処理中だった並行ログイン要求は資格情報を照合せずに失敗として計上し、その時点からロックを 30 分間延長します。
-  - 未ロック状態からロックへ入った際に解除時刻と送信元 IP（`extractValidClientIp` が正規十進 IPv4・IPv6 16-bit hextet 解析で厳格検証し、ループバック・未指定アドレス・非 IP 文字列をすべて除外）を記したアラートを個人チャットへ 1 通送信します（ロック延長時は再送しません）。
+  - ロック発動時点で処理中だった並行ログイン要求は資格情報を照合せずに短絡し、対応する `handshakeId` を消費して `s2cKey` 暗号化 `403 PASSWORD_LOCKED` 応答を返しつつ `Max-Age=0` でゲート Cookie を消去します（`failedAttempts` の加算、`lockedUntil` の延長、セッションの再消去、個人チャットアラートの再送はいずれも行いません）。
+  - 未ロック状態からロックへ入った際に解除時刻と送信元 IP（`extractValidClientIp` が正規十進 IPv4・IPv6 16-bit hextet 解析で厳格検証し、ループバック・未指定アドレス・非 IP 文字列をすべて除外）を記したアラートを個人チャットへ 1 通送信します。
 
 ### 3. Google Authenticator (TOTP) のバインド（推奨）
 

@@ -4,8 +4,6 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
-import type { Root } from "react-dom/client";
 import { App } from "../../packages/mini-app-frontend/App";
 import {
   MINI_APP_BATCH_KICK_MAX_HOURS,
@@ -26,11 +24,10 @@ import {
 import { formatEnConfigServerNotice } from "../../packages/mini-app-frontend/i18n/configs/en";
 import { formatJaConfigServerNotice } from "../../packages/mini-app-frontend/i18n/configs/ja";
 import { formatZhConfigServerNotice } from "../../packages/mini-app-frontend/i18n/configs/zh";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import { ChatsPage } from "../../packages/mini-app-frontend/pages/ChatsPage";
 import { IdentitiesPage } from "../../packages/mini-app-frontend/pages/IdentitiesPage";
 import { TotpPage } from "../../packages/mini-app-frontend/pages/TotpPage";
-import { resetMiniAppStoreForTest, useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
+import { useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
 import { createChatsStore } from "../../packages/mini-app-frontend/store/chats";
 import { createTotpStore } from "../../packages/mini-app-frontend/store/totp";
 import type { WhitelistPermissionKey } from "../../packages/mini-app-frontend/types/identityPolicy";
@@ -46,20 +43,25 @@ import {
   findElements,
   getReactPropHandler,
   hasClass,
-  installMiniDom,
 } from "../helpers/miniAppDom";
-import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
-import { seedTestMiniAppSession, wrapEncryptedTestFetch } from "./helpers/encryptedFetchMock";
+import type { MiniDomNode } from "../helpers/miniAppDom";
+import { seedTestMiniAppSession } from "./helpers/encryptedFetchMock";
 import { flushFakeTimersUntil, flushUntil } from "./helpers/fakeTimerFlush";
+import {
+  createEncryptedRouteFixture,
+  withMountedMiniDom,
+} from "./helpers/mountAndRouteFixtures";
+import type {
+  EncryptedRouteFixture,
+  EncryptedRouteHandler,
+} from "./helpers/mountAndRouteFixtures";
 
-type RouteHandler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
-
-const routes: Map<string, RouteHandler> = new Map<string, RouteHandler>();
-const originalFetch: typeof fetch = globalThis.fetch;
+const routeFixture: Readonly<EncryptedRouteFixture> =
+  createEncryptedRouteFixture();
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
-function route(key: string, handler: RouteHandler): void {
-  routes.set(key, handler);
+function route(key: string, handler: EncryptedRouteHandler): void {
+  routeFixture.route(key, handler);
 }
 
 function sampleChatSummary(chatId: number = -1001, title: string = "受管群A"): Readonly<MiniAppChatSummary> {
@@ -119,41 +121,16 @@ function sampleChatDetail(overrides: Partial<MiniAppChatDetail> = {}): Readonly<
   };
 }
 
-async function withMountedDom(
-  run: (ctx: { readonly env: MiniDomEnvironment; readonly container: MiniDomNode; readonly root: Root }) => Promise<void> | void
-): Promise<void> {
-  const env: MiniDomEnvironment = installMiniDom();
-  const container: MiniDomNode = env.document.createElement("div");
-  const root: Root = createRoot(container as unknown as Element);
-  try {
-    await run({ env, container, root });
-  } finally {
-    await act(async (): Promise<void> => {
-      root.unmount();
-    });
-    env.restore();
-  }
-}
-
 beforeEach((): void => {
-  routes.clear();
-  resetMiniAppStoreForTest();
-  seedTestMiniAppSession("d".repeat(64), Date.now() + 600_000);
-  globalThis.fetch = wrapEncryptedTestFetch(
-    (url: URL, init?: RequestInit): Response | Promise<Response> => {
-      const key: string = `${(init?.method ?? "GET").toUpperCase()} ${url.pathname}`;
-      const handler: RouteHandler | undefined = routes.get(key);
-      if (handler === undefined) return Response.json({ error: `unhandled ${key}` }, { status: 404 });
-      return handler(url, init);
-    }
-  );
+  routeFixture.install({
+    injectTelegramInitData: false,
+    sessionToken: "d".repeat(64),
+  });
 });
 
 afterEach((): void => {
   jest.useRealTimers();
-  globalThis.fetch = originalFetch;
-  clearMiniAppSessionToken();
-  resetMiniAppStoreForTest();
+  routeFixture.restore();
 });
 
 describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交互测试", () => {
@@ -198,7 +175,7 @@ describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交�
       });
     });
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       await act(async (): Promise<void> => {
         root.render(createElement(TotpPage, { storeFactory: () => store }));
       });
@@ -308,7 +285,7 @@ describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交�
         maxCapacity: VERBATIM_CONTEXT_MAX,
       }));
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       await act(async (): Promise<void> => {
         root.render(createElement(ChatsPage, { storeFactory: () => store }));
       });
@@ -414,7 +391,7 @@ describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交�
     route("GET /api/mood", (): Response =>
       Response.json({ available: false, currentMood: null }));
 
-    await withMountedDom(async ({ env, container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ env, container, root }): Promise<void> => {
       useMiniAppStore.setState({ gateState: "checking", language: "zh", theme: "light" });
       await act(async (): Promise<void> => {
         root.render(createElement(App));
@@ -500,7 +477,7 @@ describe("Mini App 页面组件（TotpPage、ChatsPage、App）真实挂载交�
       });
     });
 
-    await withMountedDom(async ({ container, root }): Promise<void> => {
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
       await act(async (): Promise<void> => {
         root.render(createElement(IdentitiesPage));
       });

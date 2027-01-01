@@ -39,6 +39,26 @@ export interface LockdownPreparedParams {
 }
 
 /**
+ * 归一化私密模式公告记账三字段，保持固定属性顺序与判别联合类型约束。
+ * @param announcement 本轮封锁公告记账字段。
+ * @returns 归一化后的 LockdownAnnouncement 字段对象。
+ */
+function announcementFields(announcement: LockdownAnnouncement): LockdownAnnouncement {
+  if (announcement.announced) {
+    return {
+      announced: true,
+      announcementPending: false,
+      announcementMessageId: announcement.announcementMessageId,
+    };
+  }
+  return {
+    announced: false,
+    announcementPending: announcement.announcementPending,
+    announcementMessageId: undefined,
+  };
+}
+
+/**
  * 构造 applying prepared 阶段状态。
  * @param params 原权限、意图序号、提交标志与公告记账参数。
  * @returns 初始化完成的 LockdownPreparedState。
@@ -49,27 +69,13 @@ export function preparedOf({
   commitStarted,
   announcement,
 }: LockdownPreparedParams): LockdownPreparedState {
-  if (announcement.announced) {
-    return {
-      kind: "applying",
-      stage: "prepared",
-      originalPermissions,
-      intentId,
-      commitStarted,
-      announced: true,
-      announcementPending: false,
-      announcementMessageId: announcement.announcementMessageId,
-    };
-  }
   return {
     kind: "applying",
     stage: "prepared",
     originalPermissions,
     intentId,
     commitStarted,
-    announced: false,
-    announcementPending: announcement.announcementPending,
-    announcementMessageId: undefined,
+    ...announcementFields(announcement),
   };
 }
 
@@ -85,23 +91,11 @@ export function activeOf(
   intentId: number,
   announcement: LockdownAnnouncement
 ): LockdownActiveState {
-  if (announcement.announced) {
-    return {
-      kind: "active",
-      originalPermissions,
-      intentId,
-      announced: true,
-      announcementPending: false,
-      announcementMessageId: announcement.announcementMessageId,
-    };
-  }
   return {
     kind: "active",
     originalPermissions,
     intentId,
-    announced: false,
-    announcementPending: announcement.announcementPending,
-    announcementMessageId: undefined,
+    ...announcementFields(announcement),
   };
 }
 
@@ -131,27 +125,13 @@ export function restoringOf({
   restoreReason,
   announcement,
 }: LockdownRestoringParams): LockdownRestoringState {
-  if (announcement.announced) {
-    return {
-      kind: "restoring",
-      originalPermissions,
-      intentId,
-      restoreAfterPersist,
-      restoreReason,
-      announced: true,
-      announcementPending: false,
-      announcementMessageId: announcement.announcementMessageId,
-    };
-  }
   return {
     kind: "restoring",
     originalPermissions,
     intentId,
     restoreAfterPersist,
     restoreReason,
-    announced: false,
-    announcementPending: announcement.announcementPending,
-    announcementMessageId: undefined,
+    ...announcementFields(announcement),
   };
 }
 

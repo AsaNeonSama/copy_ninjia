@@ -180,9 +180,10 @@ test("白名单删除只命中该 id，黑名单不受影响", () => {
     whitelist: new Map([[7, { data: null }]]),
   });
 
-  expect(readStoredIdentityPolicies(prepareStorageDatabaseReader(database), "whitelist", [7, 8]).map((row: { id: number }): number => row.id)).toEqual([8]);
-  expect(readStoredIdentityIdPage(database, "whitelist", { afterId: null, limit: 10 })).toEqual([8]);
-  expect(readStoredIdentityIdPage(database, "blocklist", { afterId: null, limit: 10 })).toEqual([11, 12]);
+  const reader = prepareStorageDatabaseReader(database);
+  expect(readStoredIdentityPolicies(reader, "whitelist", [7, 8]).map((row: { id: number }): number => row.id)).toEqual([8]);
+  expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: null, limit: 10 })).toEqual([8]);
+  expect(readStoredIdentityIdPage(reader, "blocklist", { afterId: null, limit: 10 })).toEqual([11, 12]);
 });
 
 test("黑名单删除只命中该 id，白名单不受影响", () => {
@@ -191,9 +192,10 @@ test("黑名单删除只命中该 id，白名单不受影响", () => {
     blocklist: new Map([[11, { data: null }]]),
   });
 
-  expect(readStoredIdentityIdPage(database, "blocklist", { afterId: null, limit: 10 })).toEqual([12]);
-  expect(readStoredIdentityIdPage(database, "whitelist", { afterId: 7, limit: 10 })).toEqual([8]);
-  expect(readStoredIdentityPolicies(prepareStorageDatabaseReader(database), "whitelist", [7, 8]).map((row: { id: number }): number => row.id)).toEqual([7, 8]);
+  const reader = prepareStorageDatabaseReader(database);
+  expect(readStoredIdentityIdPage(reader, "blocklist", { afterId: null, limit: 10 })).toEqual([12]);
+  expect(readStoredIdentityIdPage(reader, "whitelist", { afterId: 7, limit: 10 })).toEqual([8]);
+  expect(readStoredIdentityPolicies(reader, "whitelist", [7, 8]).map((row: { id: number }): number => row.id)).toEqual([7, 8]);
 });
 
 test("待踢 outbox、临时免检与群状态的删除各自只命中一行", () => {

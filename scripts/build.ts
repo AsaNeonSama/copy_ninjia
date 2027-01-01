@@ -12,17 +12,14 @@ import {
   tryListTrackedBundledSourceFiles,
 } from "./release/command";
 import { fileSha256 } from "./fileSha256";
+import { readPackageManifestWithBunVersion } from "./packageManager";
+import type { PackageManifestWithBunVersion } from "./packageManager";
 import {
   RELEASE_BUNDLED_PATHS,
   RELEASE_INSTALL_SCRIPT_GLOB,
   RELEASE_VERSION_PATTERN,
 } from "../packages/consts/release";
 import type { ReleaseCommand } from "./release/command";
-
-/** 构建脚本校验 `package.json` 中 `packageManager` 版本所需的最小结构。 */
-interface PackageManifest {
-  readonly packageManager?: string;
-}
 
 /** `stageBundledSourceFiles` 复制发行包白名单源码资产的入参。 */
 export interface StageBundledSourceFilesOptions {
@@ -130,8 +127,9 @@ async function runBuildCli(): Promise<void> {
   const version: string = arguments_[1]!;
   const sourceCommand: ReleaseCommand | null = Bun.which("git") === null ? null : createReleaseCommand(projectRoot);
   const sourceTree: string | null = sourceCommand === null ? null : readBuildSourceTree(sourceCommand);
-  const manifest: PackageManifest = await Bun.file(join(projectRoot, "package.json")).json() as PackageManifest;
-  if (manifest.packageManager !== `bun@${Bun.version}`) throw new Error("Build requires the packageManager Bun version.");
+  const { manifest, bunVersion }: PackageManifestWithBunVersion =
+    await readPackageManifestWithBunVersion(projectRoot);
+  if (bunVersion !== Bun.version) throw new Error("Build requires the packageManager Bun version.");
   const libc: string | null = familySync();
   if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch) || (libc !== GLIBC && libc !== MUSL)) {
     throw new Error("Build requires Linux x64/arm64 with glibc or musl; build natively on each release platform.");

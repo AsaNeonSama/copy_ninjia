@@ -121,6 +121,8 @@ const {
   aiMemoryDeleteWaiters,
   aiMemoryRevisionCounters,
   aiMemoryRevisionFloor,
+  immediateFirstWriteAiMemoryChats,
+  pendingAiMemoryForgets,
   pendingAiMemoryTeardowns,
   aiChatInvalidateRequests,
   latestAiMemoryRevisions,
@@ -139,6 +141,8 @@ beforeEach(() => {
   aiMemoryUsages.clear();
   aiMemoryRevisionCounters.clear();
   aiMemoryRevisionFloor.current = 0;
+  immediateFirstWriteAiMemoryChats.clear();
+  pendingAiMemoryForgets.clear();
   pendingAiMemoryTeardowns.clear();
   teardownFatal.mockClear();
   pendingAiMemoryDeletes.clear();
@@ -317,11 +321,11 @@ describe("AI 配置热重载分发", () => {
       expect(workerPosts).toEqual([{ type: "configReload", agent: undefined, mood: reloadedMood, stickers: undefined }]);
       expect(lastInitState.current).toMatchObject({ type: "init", timeZone: getTimeZone(), mood: reloadedMood });
 
-      // 投递被拒绝时，重建重放的 init 已经带着新快照。
+      // 投递被拒绝时返回 false，重建重放的 init 已经带着新快照。
       workerPostAccepted = false;
       const reloadedAgent = { ...originalAgent, text: { ...originalAgent.text, model: "reloaded-text" } };
       adoptAgentDeploymentConfig(reloadedAgent);
-      aiChat.syncAiChatConfig({ ...changes, mood: false, aiAgent: true });
+      expect(aiChat.syncAiChatConfig({ ...changes, mood: false, aiAgent: true })).toBeFalse();
       const replay: AiChatWorkerMessage[] = [];
       supervisorOptions!.onRespawn((message: AiChatWorkerMessage): boolean => {
         replay.push(message);
@@ -337,7 +341,7 @@ describe("AI 配置热重载分发", () => {
 });
 
 describe("AI 可用性经热重载恢复", () => {
-  test("Worker 已在运行时 resumeAiChat 只投递完整 configReload，不重建线程", () => {
+  test("Worker 已在运行时 resumeAiChat 只投递完整 configReload，不重建线程；投递被拒时抛错", () => {
     aiChat.initAiChat({ id: 99, username: "ninja_bot", first_name: "Ninja" });
     const initialInit = lastInitState.current;
     workerPosts.length = 0;
@@ -352,6 +356,11 @@ describe("AI 可用性经热重载恢复", () => {
     }]);
     expect(lastInitState.current).not.toBe(initialInit);
     expect(lastInitState.current).toMatchObject({ atmosphere: "teasing", type: "init", timeZone: getTimeZone(), botInfo: { id: 99 } });
+
+    workerPostAccepted = false;
+    expect((): void => aiChat.resumeAiChat()).toThrow(
+      "AI Worker rejected the deployment config reload while resuming AI chat."
+    );
   });
 });
 

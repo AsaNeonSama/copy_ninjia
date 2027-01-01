@@ -4,11 +4,13 @@
  */
 import { antiRaidRuntimeState } from "../cache/main/antiRaid/proxy";
 import {
+  activeVerificationSessionIds,
   activeVerificationSnapshots,
   clearActiveVerificationSnapshots,
   deleteActiveVerificationSnapshot,
   setActiveVerificationSnapshot,
   deferredVerificationRecords,
+  pendingVerificationClosures,
   pendingVerificationDeferrals,
   pendingVerificationDeletes,
   persistedVerificationRevisions,
@@ -28,6 +30,7 @@ import type {
   VerificationDeleteEvent,
   VerificationUpsertEvent,
 } from "../types/antiRaid/events";
+import type { PendingVerificationClosure } from "../types/antiRaid/protocol";
 
 /**
  * 提取同代际条目的 revision 水位线；非当前代际条目视为无基线。
@@ -101,10 +104,19 @@ export function acceptVerificationUpsert(
   if (snapshot.revision <= latestRevision) return false;
   const critical: boolean = !activeVerificationSnapshots.has(key) ||
     isTerminalVerificationPhase(snapshot.phase);
+  const previousSessionId: number | undefined = activeVerificationSessionIds.get(key);
   setActiveVerificationSnapshot(key, {
     ...snapshot,
     trackedMessageTimes: [...snapshot.trackedMessageTimes],
-  });
+  }, event.sessionId);
+  if (previousSessionId !== undefined && event.sessionId !== previousSessionId) {
+    terminalVerificationAttempts.delete(key);
+  }
+  const pendingClosure: PendingVerificationClosure | undefined =
+    pendingVerificationClosures.get(key);
+  if (pendingClosure !== undefined && event.sessionId !== pendingClosure.sessionId) {
+    pendingVerificationClosures.delete(key);
+  }
   pendingVerificationDeletes.delete(key);
   postDiskIO({
     type: "verificationUpsert",

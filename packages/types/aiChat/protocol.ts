@@ -36,7 +36,8 @@ export type AiDirectTriggerReason = "reply" | "mention";
 /**
  * AI Worker 初始化消息：机器人身份 + 主线程解析的 AI 对话能力快照。
  * startAiChatWorker 构造消息，syncAiChatConfig 在热重载时更新 lastInitState；Worker
- * 崩溃重建时重放当前快照，Worker 不自行读取部署配置（见 aiChat/workerBridge.ts）。
+ * 崩溃重建时重放当前快照（降级期间被移除的领域可为 null，仅保留仍有效的独立语音/摘要能力），
+ * Worker 不自行读取部署配置（见 aiChat/workerBridge.ts）。
  *
  * `agent` 的 api_key 随 init 与 configReload 由主线程传给 AI Worker，重建时会重放；
  * 不写入运行时状态或事件回执。凭据与日志脱敏约束见 docs/cn/04-invariants.md。
@@ -52,9 +53,9 @@ export interface AiInitMessage {
   superAdminUserId: number;
   /** 主线程启动总闸确定的本进程群通知风格（见 cache/main/atmosphere.ts）。 */
   atmosphere: Atmosphere;
-  agent: AgentDeploymentConfig;
-  mood: MoodConfig;
-  stickers: StickerConfig;
+  agent: AgentDeploymentConfig | null;
+  mood: MoodConfig | null;
+  stickers: StickerConfig | null;
   /** 主线程启动总闸确定的本进程人设：prompt/persona.md 正文或内置人设。 */
   persona: string;
   /** 主线程启动总闸确定的 send_voice 说明：prompt/voice_tool.md 正文，未放置时为 null。 */
@@ -63,14 +64,14 @@ export interface AiInitMessage {
 
 /**
  * config/dynamic/ 热重载后主线程已生效的 AI 部署配置（见 app/configReload.ts）。字段为
- * undefined 表示该领域本轮未变化；主线程在投递前同步改写 lastInitState，Worker
- * 重建时由 init 重放同一份最新快照。`agent` 带凭据，传输与脱敏约束同 AiInitMessage。
+ * undefined 表示该领域本轮未变化，null 表示该领域配置已被移除；主线程在投递前同步改写
+ * lastInitState，Worker 重建时由 init 重放同一份最新快照。`agent` 带凭据，传输与脱敏约束同 AiInitMessage。
  */
 export interface AiConfigReloadMessage {
   type: "configReload";
-  agent: AgentDeploymentConfig | undefined;
-  mood: MoodConfig | undefined;
-  stickers: StickerConfig | undefined;
+  agent: AgentDeploymentConfig | null | undefined;
+  mood: MoodConfig | null | undefined;
+  stickers: StickerConfig | null | undefined;
 }
 
 /** 主线程从 Telegram update 提取的原始回复引用；Worker 会清洗成持久化形态。 */
@@ -246,13 +247,13 @@ export interface AiTriggerMessage {
 }
 
 /** 主线程 -> AI Worker：启动或崩溃重建时批量注入各群的持久化 AI 记忆快照 JSON 文本。 */
-export interface AiHydrateMessage {
+interface AiHydrateMessage {
   type: "hydrate";
   memories: Map<number, string>;
 }
 
 /** 主线程 -> AI Worker：请求立即上报全部 dirty 群记忆与贴纸目录快照并回执 `memoryFlushed`。 */
-export interface AiFlushMemoryMessage {
+interface AiFlushMemoryMessage {
   type: "flushMemory";
   flushId: number;
 }
@@ -267,7 +268,7 @@ export interface AiInvalidateChatMessage {
 /** /mood switch 的重抽请求：未过 deadlineAt 时 Worker 调 workers/aiChat/ai/mood.ts 的
  *  switchMood 重抽全局唯一的心情，再以同 requestId 的 moodSwitched 回执带回结果；
  *  过期请求不得产生副作用，回复由主线程命令处理器发出。 */
-export interface AiSwitchMoodMessage {
+interface AiSwitchMoodMessage {
   type: "switchMood";
   /** 主线程分配的单调递增回执关联 id（见 cache/main/aiChat.ts 的 moodRequests）。 */
   requestId: number;
@@ -277,7 +278,7 @@ export interface AiSwitchMoodMessage {
 
 /** /mood query 的查询请求：未过 deadlineAt 时 Worker 读取全局唯一的当前有效心情，
  * 再以同 requestId 的 moodQueried 回执带回结果；不得强制重抽未到期心情。 */
-export interface AiQueryMoodMessage {
+interface AiQueryMoodMessage {
   type: "queryMood";
   /** 主线程分配的单调递增回执关联 id（与 switchMood 共用编号空间）。 */
   requestId: number;
@@ -330,7 +331,7 @@ export interface AiCancelWebDigestMessage {
  * 恢复出的 `ttsUsage`，Worker 崩溃重建时 onRespawn 重放主线程持有的最新 ttsUsage 回执
  * （见 aiChat/workerBridge.ts）。null 表示从没用过。
  */
-export interface AiHydrateTtsUsageMessage {
+interface AiHydrateTtsUsageMessage {
   type: "hydrateTtsUsage";
   usage: TtsDailyUsage | null;
 }

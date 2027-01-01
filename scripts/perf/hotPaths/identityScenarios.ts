@@ -1,8 +1,9 @@
 /**
  * 身份策略 LRU 的每消息热读场景。
  *
- * 每条群消息要在三张身份缓存上读两次：`canBypassFloodControl`
- * （antiRaid/floodControl.ts 的 buildFloodCandidate）与 `readEffectiveWhitelistOrBlocked`
+ * 每条群消息会在合并身份缓存上执行权限与黑白名单查询：刷屏门禁路径使用 `canBypassFloodControl`
+ * （或复用已查条目的 antiRaid/floodControl.ts 的 canBypassFloodControlFromEntry / createFloodCandidate），
+ * 广告候选路径使用 `readEffectiveWhitelistOrBlocked`
  * （antiRaid/adCandidate.ts 的 buildAdCandidate，单次缓存查找合并广告检测豁免与黑名单查询）。
  *
  * 场景覆盖 `libs/lruCache.ts` 的侵入式双向链表命中路径：命中只重连节点指针，
@@ -114,7 +115,7 @@ export function createIdentityPermissionReadScenario(): Scenario {
       let checksum: number = 0;
       for (let index: number = 0; index < iterations; index += 1) {
         const id: number = ids[keys[index & KEY_SEQUENCE_MASK]!]!;
-        // 与 buildFloodCandidate + buildAdCandidate 在一条群消息上的读法一致。
+        // 与刷屏门禁（canBypassFloodControl / canBypassFloodControlFromEntry + createFloodCandidate）和 buildAdCandidate 的读取口径一致。
         if (canBypassFloodControl(id)) checksum += 1;
         const status: WhitelistOrBlocklistStatus =
           readEffectiveWhitelistOrBlocked(id);

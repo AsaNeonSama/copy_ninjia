@@ -5,7 +5,6 @@
 import { startChatActionHeartbeat } from "./ai/chatActionHeartbeat";
 import { createReplyToolset } from "./ai/tools/replyToolset/orchestrator";
 import { buildSelfRecordMessage } from "../../aiChat/selfRecord";
-import { parseToolResult } from "./ai/utils/toolResult";
 import { botInfoState, superAdminUserIdState } from "../../cache/workers/aiChat/identity";
 import {
   activeReplyCounts,
@@ -210,9 +209,7 @@ function handleAbuseMark(userId: number): void {
  */
 function sendFallbackText(toolset: ReplyToolset, request: ReplyRoundRequest, finalText: string): void {
   const argsJson: string = JSON.stringify({ text: finalText, reply_to_trigger: !request.isRandomTrigger });
-  const error: string | null = toolset.executeOutcome !== undefined
-    ? toolset.executeOutcome(SEND_MESSAGE_TOOL, argsJson).error
-    : parseToolResult(toolset.execute(SEND_MESSAGE_TOOL, argsJson)).error;
+  const error: string | null = toolset.executeOutcome(SEND_MESSAGE_TOOL, argsJson).error;
   if (error !== null) logger.error("AI reply fallback send failed.", { chatId: request.chatId, error });
 }
 
@@ -254,8 +251,11 @@ export function startReplyRound(
     mediaPreparation,
     queuedTrigger,
   }: ReplyRoundRequest = request;
-  const generation: number = request.generation ?? cachedReplyGeneration(chatId);
-  if (!isCachedReplyGenerationCurrent(chatId, generation)) return false;
+  const selfInfo: AiBotInfo | null = botInfoState.current;
+  if (!selfInfo) return false;
+  if (request.generation !== undefined && !isCachedReplyGenerationCurrent(chatId, request.generation)) {
+    return false;
+  }
 
   const isDirectTrigger: boolean = !isRandomTrigger &&
     (mediaComment === undefined || mediaComment.directTriggerReason !== undefined);
@@ -264,24 +264,31 @@ export function startReplyRound(
     ? triggerSenderId
     : undefined;
 
-  const selfInfo: AiBotInfo | null = botInfoState.current;
-  if (!selfInfo) return false;
-
   const now: number = Date.now();
   let longTimes: TimestampDeque | undefined = longTriggerTimes.get(chatId);
-  if (!longTimes) {
-    longTimes = new TimestampDeque(RATE_LIMIT_LONG_MAX_TRIGGERS);
-    longTriggerTimes.set(chatId, longTimes);
-  }
-  longTimes.trim(RATE_LIMIT_LONG_WINDOW_MS, now);
-  if (isReplyRoundRateLimited(longTimes.size)) {
-    if (directInvokerId !== undefined) notifyRateLimited({ chatId, now, generation, messageThreadId });
-    return false;
+  if (longTimes !== undefined) {
+    longTimes.trim(RATE_LIMIT_LONG_WINDOW_MS, now);
+    if (isReplyRoundRateLimited(longTimes.size)) {
+      if (directInvokerId !== undefined) {
+        notifyRateLimited({ chatId, now, generation: request.generation, messageThreadId });
+      }
+      return false;
+    }
   }
 
   const delivery: ReplyDeliveryTurn | undefined = reserveReplyDelivery(chatId);
-  if (!delivery) return false;
+  if (!delivery) {
+    if (longTimes?.size === 0 && longTriggerTimes.get(chatId) === longTimes) {
+      longTriggerTimes.delete(chatId);
+    }
+    return false;
+  }
+  if (longTimes === undefined) {
+    longTimes = new TimestampDeque(RATE_LIMIT_LONG_MAX_TRIGGERS);
+    longTriggerTimes.set(chatId, longTimes);
+  }
   longTimes.push(now);
+  const generation: number = request.generation ?? cachedReplyGeneration(chatId);
   activeReplyCounts.set(chatId, (activeReplyCounts.get(chatId) ?? 0) + 1);
 
   const signal: AbortSignal = replyGenerationSignal(generation);
@@ -305,6 +312,9 @@ export function startReplyRound(
         : mediaComment;
       if (resolvedMedia === null) {
         longTimes.removeValue(now);
+        if (longTimes.size === 0 && longTriggerTimes.get(chatId) === longTimes) {
+          longTriggerTimes.delete(chatId);
+        }
         return;
       }
       if (!isActive()) return;

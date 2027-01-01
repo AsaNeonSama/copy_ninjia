@@ -8,10 +8,12 @@ import { installOutboundGuards } from "../outboundGuard";
 import {
   COLD_START_AI_MEMORY_CHATS,
   COLD_START_JOIN_LOG_EVENTS,
+  COLD_START_WED_MEMBER_CHATS,
 } from "./constants";
 import {
   benchmarkChatId,
   buildAiMemorySnapshot,
+  buildWedMemberEntries,
   createBenchmarkDatabase,
   createEmptyBenchmarkDatabase,
   fixtureCounts,
@@ -20,7 +22,7 @@ import {
 import { assertBenchmarkRuntimeRoot } from "./mockRoot";
 import { validateExistingDeploymentInputs } from
   "../../../packages/config/readiness";
-import { BOT_TOKEN } from "../../../packages/config/bot";
+import { BOT_TOKEN, SUPER_ADMIN_USER_ID } from "../../../packages/config/bot";
 import { RUNTIME_DATA_ROOT } from "../../../packages/consts/paths";
 import {
   acquireSingleInstanceLock,
@@ -34,6 +36,15 @@ import {
   terminateDiskIO,
 } from "../../../packages/infra/diskIO";
 import { persistGlobalState } from "../../../packages/infra/storage/stateStore";
+import { generateMiniAppTotpCodeAt } from "../../../packages/libs/miniAppTotp";
+import {
+  createPendingMiniAppTotpSetup,
+  enableMiniAppTotpFromPending,
+} from "../../../packages/mini-app-api-server/auth/totpStorage";
+import type {
+  MiniAppTotpMutationResponse,
+  MiniAppTotpSetupResponse,
+} from "../../../packages/types/miniAppTotp";
 import type { SeededFixtureCounts } from "./fixture";
 
 /** 播种模式：冷启动要满库，链路测量要空库。 */
@@ -46,7 +57,12 @@ const EMPTY_COUNTS: SeededFixtureCounts = {
   chatStates: 0,
   chatQaEntries: 0,
   pendingRemovals: 0,
+  adPackBlacklistEntries: 0,
+  temporaryAdBypassEntries: 0,
   aiMemoryChats: 0,
+  wedMemberChats: 0,
+  wedMemberEntries: 0,
+  totpEnabled: false,
   joinLogEvents: 0,
 };
 
@@ -88,8 +104,36 @@ async function seedWorkerOwnedFiles(mode: SeedMode): Promise<void> {
       );
     }
   }
+  for (let index: number = 0; index < COLD_START_WED_MEMBER_CHATS; index += 1) {
+    if (!postDiskIO({
+      type: "wedMembers",
+      chatId: benchmarkChatId(index),
+      entries: buildWedMemberEntries(index),
+    })) {
+      throw new Error(
+        `Fixture /wed member snapshot ${index} was rejected by the persistence Worker.`
+      );
+    }
+  }
   if (await flushDiskIO() !== "flushed") {
     throw new Error("Fixture flush did not reach every persistence domain.");
+  }
+}
+
+/**
+ * 经生产 Mini App TOTP 持久化入口写出 `memory/mini-app-totp/totp.json`，供冷启动 `loadState` 校验并载入。
+ */
+async function seedMiniAppTotpFile(): Promise<void> {
+  const nowMs: number = Date.now();
+  const setup: Readonly<MiniAppTotpSetupResponse> = createPendingMiniAppTotpSetup(
+    SUPER_ADMIN_USER_ID,
+    nowMs
+  );
+  const code: string = generateMiniAppTotpCodeAt(setup.secret, nowMs);
+  const enabled: Readonly<MiniAppTotpMutationResponse> =
+    await enableMiniAppTotpFromPending(code, nowMs);
+  if (!enabled.ok) {
+    throw new Error(`Fixture Mini App TOTP seed failed: ${enabled.message}`);
   }
 }
 
@@ -111,6 +155,7 @@ async function runSeedChild(mode: SeedMode): Promise<SeededFixtureCounts> {
     // 贴纸配置快照由它填进本线程 holder，loadPersistedData 组装 load 请求时经
     // stickerPacksForRecovery 取用。
     await validateExistingDeploymentInputs();
+    if (mode === "cold-start") await seedMiniAppTotpFile();
     initDiskIO();
     try {
       await seedWorkerOwnedFiles(mode);

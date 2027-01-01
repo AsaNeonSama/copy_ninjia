@@ -37,6 +37,7 @@ export const storagePendingBudgets: Readonly<Record<BudgetedStorageDomain, Stora
   chatState: new StorageWriteBudget(),
   chatQa: new StorageWriteBudget(),
   adPackBlacklist: new StorageWriteBudget(),
+  aiMemory: new StorageWriteBudget(),
 };
 
 /** 清空全部受预算控制领域的未提交写入预算。 */
@@ -120,22 +121,23 @@ export const pendingAdPackBlacklistEntryCount: { current: number } = { current: 
 
 /**
  * AI 上下文未提交写入表（`chatId` -> 最新快照或删除）：
- * `workers/diskIO/aiMemoryStorage.ts` 按 revision 校验通过后经 `storageDatabase/aiContext.ts` 覆盖写入，
- * 事务提交成功或 `resetStorageDatabaseCache` 时清空；容量上限为 `AI_MEMORY_MAX_CHATS`，
+ * `workers/diskIO/aiMemoryStorage.ts` 按 revision 校验通过后经 `storageDatabase/aiContext.ts` 预约 `aiMemory` 写预算并覆盖写入，
+ * 事务提交成功或 `resetStorageDatabaseCache` 时清空；容量受 `aiMemory` 领域写预算与 `AI_MEMORY_MAX_CHATS` 约束，
  * Worker 重建后由主线程重放最新快照与未确认删除。
  */
 export const pendingAiContextWrites: Map<number, PendingAiContextWrite> = new Map();
 
 /**
  * 已受理（含已提交与未提交）待踢任务行的目标快照表（`removalId` -> `RemovalRowTargets`）：
- * 启动 `adoptStorageDatabase` 从 SQLite 灌入，运行期随 `blocklistRemovalWrite` 增删，`resetStorageDatabaseCache` 时清空；
+ * 启动 `adoptStorageDatabase` 从 SQLite 灌入，运行期随 `blocklistRemovalWrite` 增删，解除重放暂挂复核失败时从 SQLite 重建，`resetStorageDatabaseCache` 时清空；
  * 容量上限为 `BLOCKLIST_REMOVAL_OUTBOX_MAX_ENTRIES`，Worker 重建后从 SQLite 与主线程重放恢复。
  */
 export const removalRowTargets: Map<number, RemovalRowTargets> = new Map();
 
 /**
  * Worker 重建后主线程镜像重放期间的事务提交暂缓开关：
- * 收到 `storageFlushHold` 消息时写入布尔值，为 `true` 时暂缓满批、定时与即时提交并将群状态/群问答聚合校验延后到解除暂挂时执行；
+ * 收到 `storageFlushHold` 消息时写入布尔值，为 `true` 时阻止满批、定时、即时、显式与停机事务提交，
+ * 并将群状态、群问答聚合校验及黑名单/待踢 outbox 引用校验延后到解除暂挂时统一复核；
  * Worker 重建或 `resetStorageDatabaseCache` 时重置为 `false`；单例布尔值。
  */
 export const storageFlushHold: { current: boolean } = { current: false };

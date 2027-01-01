@@ -5,7 +5,13 @@
 import { lstat, readdir } from "node:fs/promises";
 import type { Dirent, Stats } from "node:fs";
 import { extname, join } from "node:path";
-import { randomImageDirectoryCache, randomImageGalleryCache } from "../../cache/main/hImage";
+import {
+  randomImageCacheGeneration,
+  randomImageDirectoryCache,
+  randomImageDirectoryLoads,
+  randomImageGalleryCache,
+  randomImageGalleryLoads,
+} from "../../cache/main/hImage";
 import {
   RANDOM_IMAGE_EXTENSIONS,
   RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY,
@@ -111,16 +117,47 @@ function randomImageNames(entries: readonly Dirent[]): string[] {
 }
 
 /**
+ * 推进图库目录状态变更代际号，使在途冷加载在提交前重读最新目录视图。
+ */
+export function bumpRandomImageCacheGeneration(): void {
+  randomImageCacheGeneration.current += 1;
+}
+
+/**
+ * 将给定的文件名列表按字典序升序排序并构造字典序目录缓存快照（不写入单例 holder）。
+ * @param directory 图库目录绝对路径。
+ * @param names 目录内有效图片文件名数组。
+ * @returns 排序后的字典序目录缓存对象。
+ */
+function buildRandomImageDirectoryCache(directory: string, names: string[]): RandomImageDirectoryCache {
+  names.sort();
+  return { directory, names };
+}
+
+/**
  * 将给定的文件名列表按字典序升序排序后写入当前图库目录缓存。
  * @param directory 图库目录绝对路径。
  * @param names 目录内有效图片文件名数组。
  * @returns 已写入 holder 的缓存对象。
  */
 export function setRandomImageDirectoryCache(directory: string, names: string[]): RandomImageDirectoryCache {
-  names.sort();
-  const cache: RandomImageDirectoryCache = { directory, names };
+  const cache: RandomImageDirectoryCache = buildRandomImageDirectoryCache(directory, names);
   randomImageDirectoryCache.current = cache;
   return cache;
+}
+
+/**
+ * 将给定的图库缓存项列表按修改时间从新到老（降序）排序并构造 Mini App 图库缓存快照（不写入单例 holder）。
+ * @param directory 图库目录绝对路径。
+ * @param entries 目录内有效图片缓存项数组。
+ * @returns 排序后的 Mini App 图库缓存对象。
+ */
+function buildRandomImageGalleryCache(
+  directory: string,
+  entries: Readonly<RandomImageGalleryCacheEntry>[]
+): RandomImageGalleryCache {
+  entries.sort(compareRandomImageGalleryEntries);
+  return { directory, entries };
 }
 
 /**
@@ -133,18 +170,19 @@ export function setRandomImageGalleryCache(
   directory: string,
   entries: Readonly<RandomImageGalleryCacheEntry>[]
 ): RandomImageGalleryCache {
-  entries.sort(compareRandomImageGalleryEntries);
-  const cache: RandomImageGalleryCache = { directory, entries };
+  const cache: RandomImageGalleryCache = buildRandomImageGalleryCache(directory, entries);
   randomImageGalleryCache.current = cache;
   return cache;
 }
 
 /**
- * 向已命中的字典序缓存与 Mini App 图库缓存按各自排序结构同步记录有效普通图片文件（新写入图片排在同修改时间已有项之前）；若探测到文件已消失或非普通文件则同步从两边缓存剔除。
+ * 推进变更代际，并向已命中的字典序缓存与 Mini App 图库缓存按各自排序结构同步记录有效普通图片文件
+ * （新写入图片排在同修改时间已有项之前）；若探测到文件已消失或非普通文件则同步从两边缓存剔除。
  * @param directory 图库目录绝对路径。
  * @param fileName 新入库或已存在的图片文件名。
  */
 export async function recordCachedRandomImage(directory: string, fileName: string): Promise<void> {
+  bumpRandomImageCacheGeneration();
   if (
     randomImageDirectoryCache.current?.directory !== directory &&
     randomImageGalleryCache.current?.directory !== directory
@@ -178,11 +216,12 @@ export async function recordCachedRandomImage(directory: string, fileName: strin
 }
 
 /**
- * 从已命中的字典序缓存与 Mini App 图库缓存中按各自结构同步移除指定文件名。
+ * 推进变更代际，并从已命中的字典序缓存与 Mini App 图库缓存中按各自结构同步移除指定文件名。
  * @param directory 图库目录绝对路径。
  * @param fileName 待移除的图片文件名。
  */
 export function removeCachedRandomImageName(directory: string, fileName: string): void {
+  bumpRandomImageCacheGeneration();
   const directoryCache: RandomImageDirectoryCache | null = randomImageDirectoryCache.current;
   if (directoryCache?.directory === directory) {
     const index: number = findRandomImageNameIndex(directoryCache.names, fileName);
@@ -196,56 +235,116 @@ export function removeCachedRandomImageName(directory: string, fileName: string)
 }
 
 /**
- * 若当前字典序缓存或 Mini App 图库缓存指向指定目录，则将其清空为 `null`。
+ * 推进变更代际，并在当前字典序缓存或 Mini App 图库缓存指向指定目录时将其清空为 `null`。
  * @param directory 失效的图库目录绝对路径。
  */
 export function clearCachedRandomImageDirectory(directory: string): void {
+  bumpRandomImageCacheGeneration();
   if (randomImageDirectoryCache.current?.directory === directory) randomImageDirectoryCache.current = null;
   if (randomImageGalleryCache.current?.directory === directory) randomImageGalleryCache.current = null;
 }
 
 /**
- * 读取指定图库目录的字典序缓存；若当前目录尚未缓存则执行一次 `readdir` 填充缓存。
+ * 执行一次带代际核验的字典序缓存冷加载：若扫描期间有新增、删除、清空或接管推进代际，则丢弃旧扫描结果重读；
+ * 若当前单例缓存已指向其他目录，则仅返回本次构建的本地快照而不覆写单例缓存。
+ * @param directory 专用图库目录的绝对路径。
+ * @returns 与最新目录变更代际一致的字典序文件名缓存对象。
+ */
+async function loadRandomImageDirectoryCache(directory: string): Promise<RandomImageDirectoryCache> {
+  for (;;) {
+    const existing: RandomImageDirectoryCache | null = randomImageDirectoryCache.current;
+    if (existing?.directory === directory) return existing;
+    const startGeneration: number = randomImageCacheGeneration.current;
+    const entries: Dirent[] = await readdir(directory, { withFileTypes: true });
+    if (randomImageCacheGeneration.current !== startGeneration) continue;
+    const names: string[] = randomImageNames(entries);
+    const current: RandomImageDirectoryCache | null = randomImageDirectoryCache.current;
+    if (current !== null && current.directory !== directory) {
+      return buildRandomImageDirectoryCache(directory, names);
+    }
+    return setRandomImageDirectoryCache(directory, names);
+  }
+}
+
+/**
+ * 读取指定图库目录的字典序缓存；若当前目录尚未缓存则按目录合并并发冷读并执行带代际核验的 `readdir` 填充缓存。
  * @param directory 专用图库目录的绝对路径。
  * @returns 当前目录按字典序升序排列的文件名缓存对象。
  */
 export async function readOrLoadRandomImageCache(directory: string): Promise<RandomImageDirectoryCache> {
   const existing: RandomImageDirectoryCache | null = randomImageDirectoryCache.current;
   if (existing?.directory === directory) return existing;
-  const entries: Dirent[] = await readdir(directory, { withFileTypes: true });
-  return setRandomImageDirectoryCache(directory, randomImageNames(entries));
+  const pending: Promise<RandomImageDirectoryCache> | undefined = randomImageDirectoryLoads.get(directory);
+  if (pending !== undefined) return pending;
+  const tracked: Promise<RandomImageDirectoryCache> = loadRandomImageDirectoryCache(directory).finally((): void => {
+    if (randomImageDirectoryLoads.get(directory) === tracked) {
+      randomImageDirectoryLoads.delete(directory);
+    }
+  });
+  randomImageDirectoryLoads.set(directory, tracked);
+  return tracked;
 }
 
 /**
- * 读取指定图库目录的 Mini App 图库缓存（按修改时间从新到老降序）；若当前目录尚未缓存则执行 `readdir` 并以有界并发批量 `lstat` 填充缓存（扫描期间消失或非普通文件的项自动跳过，非消失类错误按扫描下标顺序抛出首项）。
+ * 执行一次带代际核验的 Mini App 图库缓存冷加载：以有界并发批量 `lstat` 采集修改时间，扫描期间发生变更时丢弃旧结果重读；
+ * 若当前单例缓存已指向其他目录，则仅返回本次构建的本地快照而不覆写单例缓存。
+ * @param directory 专用图库目录的绝对路径。
+ * @returns 与最新目录变更代际一致的按修改时间降序排列的图库缓存对象。
+ */
+async function loadRandomImageGalleryCache(directory: string): Promise<RandomImageGalleryCache> {
+  for (;;) {
+    const existing: RandomImageGalleryCache | null = randomImageGalleryCache.current;
+    if (existing?.directory === directory) return existing;
+    const startGeneration: number = randomImageCacheGeneration.current;
+    const entries: Dirent[] = await readdir(directory, { withFileTypes: true });
+    if (randomImageCacheGeneration.current !== startGeneration) continue;
+    const fileNames: string[] = randomImageNames(entries);
+    const settled: readonly BoundedBatchResult<string, Readonly<RandomImageGalleryCacheEntry> | null>[] =
+      await runBoundedSettledBatch<string, Readonly<RandomImageGalleryCacheEntry> | null>({
+        items: fileNames,
+        maxConcurrent: RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY,
+        execute: async ({
+          item,
+        }: BoundedBatchExecution<string>): Promise<Readonly<RandomImageGalleryCacheEntry> | null> => {
+          try {
+            const stat: Stats = await lstat(join(directory, item));
+            return stat.isFile() ? { fileName: item, mtimeMs: stat.mtimeMs } : null;
+          } catch (error: unknown) {
+            if (isVanishedImageError(error)) return null;
+            throw error;
+          }
+        },
+      });
+    const galleryEntries: Readonly<RandomImageGalleryCacheEntry>[] = [];
+    for (const result of settled) {
+      if (result.status === "rejected") throw result.reason;
+      if (result.value !== null) galleryEntries.push(result.value);
+    }
+    if (randomImageCacheGeneration.current !== startGeneration) continue;
+    const current: RandomImageGalleryCache | null = randomImageGalleryCache.current;
+    if (current !== null && current.directory !== directory) {
+      return buildRandomImageGalleryCache(directory, galleryEntries);
+    }
+    return setRandomImageGalleryCache(directory, galleryEntries);
+  }
+}
+
+/**
+ * 读取指定图库目录的 Mini App 图库缓存（按修改时间从新到老降序）；若当前目录尚未缓存则按目录合并并发冷读，
+ * 执行带代际核验的 `readdir` 与有界并发批量 `lstat` 填充缓存（扫描期间消失或非普通文件的项自动跳过，非消失类错误按扫描下标顺序抛出首项）。
  * @param directory 专用图库目录的绝对路径。
  * @returns 当前目录按修改时间降序排列的图库缓存对象。
  */
 export async function readOrLoadRandomImageGalleryCache(directory: string): Promise<RandomImageGalleryCache> {
   const existing: RandomImageGalleryCache | null = randomImageGalleryCache.current;
   if (existing?.directory === directory) return existing;
-  const entries: Dirent[] = await readdir(directory, { withFileTypes: true });
-  const fileNames: string[] = randomImageNames(entries);
-  const settled: readonly BoundedBatchResult<string, Readonly<RandomImageGalleryCacheEntry> | null>[] =
-    await runBoundedSettledBatch<string, Readonly<RandomImageGalleryCacheEntry> | null>({
-      items: fileNames,
-      maxConcurrent: RANDOM_IMAGE_GALLERY_STAT_CONCURRENCY,
-      execute: async ({
-        item,
-      }: BoundedBatchExecution<string>): Promise<Readonly<RandomImageGalleryCacheEntry> | null> => {
-        try {
-          const stat: Stats = await lstat(join(directory, item));
-          return stat.isFile() ? { fileName: item, mtimeMs: stat.mtimeMs } : null;
-        } catch (error: unknown) {
-          if (isVanishedImageError(error)) return null;
-          throw error;
-        }
-      },
-    });
-  const galleryEntries: Readonly<RandomImageGalleryCacheEntry>[] = [];
-  for (const result of settled) {
-    if (result.status === "rejected") throw result.reason;
-    if (result.value !== null) galleryEntries.push(result.value);
-  }
-  return setRandomImageGalleryCache(directory, galleryEntries);
+  const pending: Promise<RandomImageGalleryCache> | undefined = randomImageGalleryLoads.get(directory);
+  if (pending !== undefined) return pending;
+  const tracked: Promise<RandomImageGalleryCache> = loadRandomImageGalleryCache(directory).finally((): void => {
+    if (randomImageGalleryLoads.get(directory) === tracked) {
+      randomImageGalleryLoads.delete(directory);
+    }
+  });
+  randomImageGalleryLoads.set(directory, tracked);
+  return tracked;
 }

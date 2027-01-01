@@ -65,3 +65,59 @@ export function assertPositiveRevision(revision: number, source: string): void {
     throw new Error(`${source}: revision must be a positive safe integer.`);
   }
 }
+
+/** 带可空 `data` 删除墓碑的待提交写入项最小约束。 */
+export interface PendingNullableDataWrite {
+  /** 待提交载荷文本；`null` 表示删除该主键。 */
+  readonly data: string | null;
+}
+
+/**
+ * 将已提交主键集合与待提交事务缓冲（`data === null` 视为删除墓碑）叠加为当前有效主键集合。
+ * @param committed 已提交到 SQLite 的只读主键集合。
+ * @param pending 待提交的事务缓冲映射；无待提交项时传 `undefined`。
+ * @returns 叠加未提交变更后的有效主键集合。
+ */
+export function overlayEffectiveKeys<K>(
+  committed: ReadonlySet<K>,
+  pending: ReadonlyMap<K, PendingNullableDataWrite> | undefined
+): Set<K> {
+  const keys: Set<K> = new Set<K>(committed);
+  if (pending !== undefined) {
+    for (const [key, write] of pending) {
+      if (write.data === null) keys.delete(key);
+      else keys.add(key);
+    }
+  }
+  return keys;
+}
+
+/**
+ * 结合已提交主键集合与待提交事务缓冲（`data === null` 视为删除墓碑），以 O(1)+O(pending)
+ * 计算写入 `incomingKey`（非删除）后的有效主键总数，避免为单次写入容量校验重建完整 `Set`。
+ * @param committed 已提交到 SQLite 的只读主键集合。
+ * @param pending 待提交的事务缓冲映射；无待提交项时传 `undefined`。
+ * @param incomingKey 本次待写入（`data !== null`）的目标主键。
+ * @returns 写入该主键后的有效主键总数。
+ */
+export function countEffectiveKeysAfterUpsert<K>(
+  committed: ReadonlySet<K>,
+  pending: ReadonlyMap<K, PendingNullableDataWrite> | undefined,
+  incomingKey: K
+): number {
+  let count: number = committed.size;
+  let incomingAlreadyEffective: boolean = committed.has(incomingKey);
+  if (pending !== undefined) {
+    for (const [key, write] of pending) {
+      const inCommitted: boolean = committed.has(key);
+      if (write.data === null) {
+        if (inCommitted) count -= 1;
+        if (key === incomingKey) incomingAlreadyEffective = false;
+      } else {
+        if (!inCommitted) count += 1;
+        if (key === incomingKey) incomingAlreadyEffective = true;
+      }
+    }
+  }
+  return incomingAlreadyEffective ? count : count + 1;
+}

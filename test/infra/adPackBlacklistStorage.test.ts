@@ -698,17 +698,24 @@ describe("adPackBlacklistStorage 768 LRU 读缓存与 SQLite 持久化", () => {
       outOfRange: true,
     });
 
-    // 无搜索多游标页：请求页码在首游标页即明显越界，直接返回 outOfRange 不继续拉下一页。
+    // 无搜索多游标页：请求页码超过总页数时沿游标扫至耗尽后返回精确 total 与 outOfRange。
     readAdPackBlacklistPageMock.mockClear();
-    const fastOutOfRange = await listAdPackBlacklistPage({
+    const exhaustedOutOfRange = await listAdPackBlacklistPage({
       kind: "sticker",
       page: 20,
       pageSize: 20,
       clampPage: false,
     });
-    expect(fastOutOfRange.outOfRange).toBeTrue();
-    expect(fastOutOfRange.packs).toEqual([]);
-    expect(readAdPackBlacklistPageMock).toHaveBeenCalledTimes(1);
+    expect(exhaustedOutOfRange).toEqual({
+      packs: [],
+      page: 20,
+      pageSize: 20,
+      total: seeded.length,
+      totalPages: 14,
+      kindTotal: seeded.length,
+      outOfRange: true,
+    });
+    expect(readAdPackBlacklistPageMock).toHaveBeenCalledTimes(2);
 
     // 无搜索多游标页：正常跨游标页切出末页切片。
     const normalTail = await listAdPackBlacklistPage({

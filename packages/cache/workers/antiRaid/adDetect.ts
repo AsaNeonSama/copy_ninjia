@@ -39,6 +39,16 @@ export const queuedAdDetectKeys: Set<string> = new Set<string>();
 export const recentlyDisposedAdKeys: FifoMap<string, number> = new FifoMap(AD_DETECT_MAX_PENDING_SENDERS);
 
 /**
+ * 由 `chat_member` 确证以管理员/群主身份入群的发送者键（含机器人管理员） -> Worker 单调时钟记录时刻。
+ * 用于在 `chat_member` 与 `new_chat_members` 双路乱序到达时抑制同次入群的显示名称检测，绝不授予机器人发言级管理员豁免。
+ * 填充：workers/antiRaid/adDetect/joinQueue.ts 的 `markAdJoinAdminExempt` 写入。
+ * 清理：满 AD_DETECT_JUDGED_RETENTION_WINDOW_MS 到期淘汰；收到 `adMemberLeft`、群停用、身份进入免检、全局禁用广告检测或 Worker 停止时清除。
+ * 重建：Worker 崩溃重启后从空表开始。
+ * 容量：FifoMap 限制为 AD_DETECT_MAX_PENDING_SENDERS，满载时淘汰最早记录键。
+ */
+export const recentJoinAdminExemptions: FifoMap<string, number> = new FifoMap(AD_DETECT_MAX_PENDING_SENDERS);
+
+/**
  * 自定义表情 ID -> 所属表情包 short name 与可下载视觉素材标识（不属于任何表情包时 `setName` 为 null，无可用静态图或缩略图时 `visionFileId` 为 null），
  * 供自定义表情黑名单核对与多模态广告视觉检测共用。
  * 填充：workers/antiRaid/adDetect/blacklistFastPath.ts 的 resolveCustomEmojiMetadata 与 matchCustomEmojiBlacklistFastPath 经 fetchUncachedCustomEmojiMetadata 调用 `getCustomEmojiStickers` 成功后按返回的贴纸 `custom_emoji_id` 写入，对本批成功响应中缺省的 ID 写入全 null 负缓存；查询失败的批次不写入缓存。
@@ -61,7 +71,7 @@ export const adDetectVisionSupport: { current: AdDetectVisionSupportState } = { 
 /**
  * 引用类广告已公开警告的发送者键 -> 警告状态与失效时刻。
  * 填充：首次引用类广告警告发送成功后写入。
- * 清理：AD_REFERENCE_WARNING_WINDOW_MS 到期、群停管、关开关或 Worker 停止时清除。
+ * 清理：AD_REFERENCE_WARNING_WINDOW_MS 到期、群停管、关开关、全局停用广告检测或 Worker 停止时清除。
  * 重建：Worker 崩溃重启后从空表开始。
  * 容量：FifoMap 限制为 AD_DETECT_MAX_PENDING_SENDERS，满载时淘汰最早警告记录。
  */

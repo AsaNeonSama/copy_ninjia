@@ -149,7 +149,9 @@ describe("Mini App 服务端路由安全与分页边界加固", () => {
     const pageSize: number = 20;
     const firstNextPage: number = Math.floor(firstChunkCount / pageSize) + 1;
 
-    // 1. firstSweep.done=false 且 knownTotal 滞后等于首页条数：+1 哨兵允许访问超出首块的新页。
+    // 1. firstSweep.done=false 且 knownTotal 滞后等于首页条数：
+    //    (a) 请求超出滞后 knownTotal 的真实末页时不提前夹紧，沿游标扫描后返回真实页码与条目；
+    //    (b) 游标仍未耗尽时按 scanned + 1 哨兵抬升 total 并返回下一页续读游标。
     identityEntryCounts.whitelist = firstChunkCount;
     readIdentityIdPageMock.mockImplementationOnce(async () => ({
       ids: firstChunkIds,
@@ -164,10 +166,37 @@ describe("Mini App 服务端路由安全与分页边界加固", () => {
       page: firstNextPage + 1,
       pageSize,
     });
-    expect(laggedNextPage.page).toBe(firstNextPage);
+    expect(laggedNextPage.page).toBe(firstNextPage + 1);
     expect(laggedNextPage.total).toBe(firstChunkCount + secondChunkCount);
-    expect(laggedNextPage.nextAfterId).toBe(
-      laggedNextPage.items[laggedNextPage.items.length - 1]!.id
+    expect(laggedNextPage.totalPages).toBe(firstNextPage + 1);
+    expect(laggedNextPage.items.map((item): number => item.id)).toEqual(
+      secondChunkIds.slice(-2)
+    );
+    expect(laggedNextPage.nextAfterId).toBeNull();
+
+    const fullSecondChunkIds: number[] = Array.from(
+      { length: firstChunkCount },
+      (_v: unknown, idx: number): number => 700_001 + firstChunkCount + idx
+    );
+    identityEntryCounts.whitelist = firstChunkCount;
+    readIdentityIdPageMock.mockImplementationOnce(async () => ({
+      ids: firstChunkIds,
+      nextCursor: firstChunkIds[firstChunkIds.length - 1]!,
+      done: false,
+    })).mockImplementationOnce(async () => ({
+      ids: fullSecondChunkIds,
+      nextCursor: fullSecondChunkIds[fullSecondChunkIds.length - 1]!,
+      done: false,
+    }));
+    const laggedSentinelPage = await listWhitelistEntries({
+      page: firstNextPage,
+      pageSize,
+    });
+    expect(laggedSentinelPage.page).toBe(firstNextPage);
+    expect(laggedSentinelPage.total).toBe(firstChunkCount * 2 + 1);
+    expect(laggedSentinelPage.totalPages).toBe(Math.ceil((firstChunkCount * 2 + 1) / pageSize));
+    expect(laggedSentinelPage.nextAfterId).toBe(
+      laggedSentinelPage.items[laggedSentinelPage.items.length - 1]!.id
     );
 
     // 2. 表缩容：knownTotal 虚高，实际两块共 firstChunkCount + 7 条，请求远超大页码时夹紧至真实末页且不返回空页。

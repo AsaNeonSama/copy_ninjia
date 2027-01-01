@@ -6,6 +6,7 @@ import type { BotConfig } from "../../packages/types/config";
 import { MOOD_USAGE_TEXT } from "../../packages/consts/atmosphere/teasing/commandUsage";
 import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 const sendMessage = mock(async (..._args: unknown[]): Promise<number | undefined> => 1);
 const queryAiMood = mock(async (): Promise<string> => "平静");
@@ -25,7 +26,7 @@ mock.module("../../packages/config/bot", () => ({
 }));
 // 超级管理员由身份直接持有全部白名单权限（见 packages/infra/identityPolicy/whitelist.ts 的
 // getEffectiveWhitelistPermissions），命令层不单独判身份。
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission: (id: number, key: string): boolean => id === 100 && key === "isCanSwitchMood",
 }));
 mock.module("../../packages/infra/telegram", () => ({

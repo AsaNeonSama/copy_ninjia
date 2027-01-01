@@ -199,7 +199,7 @@ config/
 - **`config/dynamic/ad_detect.json`**（参考 [示例](../../config_example/dynamic/ad_detect.json)）
   - 广告检测配置对象，包含以下两个必填字段（贴纸包与自定义表情包黑名单独立持久化在 SQLite `ad_pack_blacklists` 表中，不设条数硬上限并由主线程 768 条共享 LRU 缓存加速查询，通过 `/ad_detect sticker|emoji` 或 Mini App 管理并在 AI 归因到广告包时自动落库；运行期不会改写本文件）：
     - `punishment`：判定为广告后的处罚方式，`mute` 与 `kick` 互斥、恰好配置其一：
-      - `mute`：在触发群禁言；`permanent` 为 `true` 时永久禁言，为 `false` 时按 `duration` 限时禁言。
+      - `mute`：在触发群禁言；`permanent` 为 `true` 时永久禁言，为 `false` 时按 `duration` 限时禁言（若由新成员带广告显示名称入群触发，则自动降级为本群只踢不封）。
       - `kick`：移出触发群；`block` 为 `false` 时只踢不封，为 `true` 时按 `block_scope` 仅在本群封禁（`"chat"`）或写入永久黑名单并在全部受管群封禁（`"global"`）。频道身份在 `"global"` 永久拉黑以外的处罚设置下只删除涉事消息。
     - `samples`：广告检测模型的少样本参考集；空白规范化并去掉首尾空白后须非空、互不重复，单条最长 `AD_SAMPLE_MAX_CHARS` 字符，总数最多 `MAX_CONFIGURED_AD_SAMPLES` 条。
 

@@ -83,6 +83,16 @@ function joinWindowCoolingDown(chatId: number, now: number): boolean {
 }
 
 /**
+ * 清理已过期的私密模式重触发冷却条目；仍处于冷却期的群保持原截止时间不变。
+ * @param now 当前毫秒时间戳，默认取 `Date.now()`。
+ */
+export function sweepLockdownRetriggerCooldowns(now: number = Date.now()): void {
+  for (const [cooledChatId, until] of lockdownRetriggerCooldowns) {
+    if (now >= until) lockdownRetriggerCooldowns.delete(cooledChatId);
+  }
+}
+
+/**
  * 开始某群的重触发冷却：立即释放该群的计数窗口；写入时顺带清理其余过期冷却项。
  * @param chatId 群组 ID。
  * @param durationMs 重触发冷却持续毫秒数。
@@ -90,9 +100,7 @@ function joinWindowCoolingDown(chatId: number, now: number): boolean {
 function suppressJoinWindowRetrigger(chatId: number, durationMs: number): void {
   const now: number = Date.now();
   clearJoinWindow(chatId);
-  for (const [cooledChatId, until] of lockdownRetriggerCooldowns) {
-    if (now >= until) lockdownRetriggerCooldowns.delete(cooledChatId);
-  }
+  sweepLockdownRetriggerCooldowns(now);
   lockdownRetriggerCooldowns.set(chatId, now + durationMs);
 }
 

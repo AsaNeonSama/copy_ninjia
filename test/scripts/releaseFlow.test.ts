@@ -461,3 +461,167 @@ describe("Release 草稿发布事务", (): void => {
     expect(fake.state.release?.assets).toHaveLength(2);
   });
 });
+
+describe("Release 版本比较边界（BigInt SemVer）", (): void => {
+  async function minimalReleaseFixture(version: string, latestTag: string | null, existingPublished: boolean = false): Promise<{
+    readonly notesPath: string;
+    readonly assets: readonly ReleaseAsset[];
+    readonly command: ReleaseCommand;
+  }> {
+    const root: string = mkdtempSync(join(tmpdir(), "copy-ninjia-semver-test-"));
+    roots.push(root);
+    const assetPath: string = join(root, "copy-ninjia-linux-x64.tar.gz");
+    await Bun.write(assetPath, "mock-release-payload\n");
+    const sha256: string = await fileSha256(assetPath);
+    const notesPath: string = join(root, "notes.md");
+    await Bun.write(notesPath, NOTES);
+    const assets: readonly ReleaseAsset[] = [{
+      name: "copy-ninjia-linux-x64.tar.gz",
+      path: assetPath,
+      size: Bun.file(assetPath).size,
+      sha256,
+    }];
+    let release: FakeRelease | null = existingPublished
+      ? {
+        tag_name: version,
+        draft: false,
+        prerelease: false,
+        body: NOTES,
+        html_url: `https://github.com/AsaNeonSama/copy_ninjia/releases/tag/${version}`,
+        assets: [{ name: assets[0]!.name, size: assets[0]!.size, state: "uploaded" }],
+      }
+      : null;
+    const ok = (stdout: string = ""): CommandResult => ({ exitCode: 0, stdout });
+    const command: ReleaseCommand = (arguments_: readonly string[]): CommandResult => {
+      if (arguments_[0] === "git") {
+        if (arguments_[1] === "branch") return ok("master");
+        if (arguments_[1] === "remote") return ok("https://github.com/AsaNeonSama/copy_ninjia.git");
+        if (arguments_[1] === "cat-file") return ok("tag");
+        if (arguments_[1] === "rev-parse") return ok(arguments_[2] === `refs/tags/${version}` ? TAG_OBJECT : HEAD);
+        if (arguments_[1] === "ls-remote") {
+          return ok(`${HEAD}\trefs/heads/master\n${TAG_OBJECT}\trefs/tags/${version}\n${HEAD}\trefs/tags/${version}^{}\n`);
+        }
+        throw new Error(`Unexpected Git operation: ${arguments_.join(" ")}`);
+      }
+      if (arguments_[1] === "api") {
+        if (arguments_[2]?.includes("?per_page=")) return ok(JSON.stringify([release === null ? [] : [release]]));
+        if (arguments_[2]?.endsWith("/latest")) {
+          if (release !== null && !release.draft) {
+            return ok("HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify(release));
+          }
+          if (latestTag === null) return ok("HTTP/2.0 404 Not Found\r\n\r\n{}");
+          return ok("HTTP/2.0 200 OK\r\n\r\n" + JSON.stringify({
+            tag_name: latestTag,
+            draft: false,
+            prerelease: false,
+            body: NOTES,
+            html_url: `https://github.com/AsaNeonSama/copy_ninjia/releases/tag/${latestTag}`,
+            assets: [],
+          }));
+        }
+      }
+      if (arguments_[2] === "create") {
+        release = {
+          tag_name: version,
+          draft: true,
+          prerelease: false,
+          body: NOTES,
+          html_url: `https://github.com/AsaNeonSama/copy_ninjia/releases/tag/${version}`,
+          assets: [],
+        };
+        return ok();
+      }
+      if (arguments_[2] === "upload") {
+        release!.assets.push({ name: assets[0]!.name, size: assets[0]!.size, state: "uploaded" });
+        return ok();
+      }
+      if (arguments_[2] === "download") {
+        const directory: string = arguments_[arguments_.indexOf("--dir") + 1]!;
+        cpSync(assetPath, join(directory, assets[0]!.name));
+        return ok();
+      }
+      if (arguments_[2] === "edit") {
+        release!.draft = false;
+        return ok();
+      }
+      throw new Error(`Unexpected command: ${arguments_.join(" ")}`);
+    };
+    return { notesPath, assets, command };
+  }
+
+  test.each<[string, string | null]>([
+    ["20.1.18446744073709551616", "20.1.2"],
+    ["20.1.18446744073709551617", "20.1.18446744073709551616"],
+    ["20.18446744073709551616.0", "20.18446744073709551615.999"],
+    ["18446744073709551616.0.0", "20.99.99"],
+    ["0.0.1", "0.0.0"],
+    ["0.1.0", "0.0.999"],
+    ["20.1.18446744073709551616", null],
+  ])("超过 uint64 的三段大整数与合法零段按 BigInt 递增前进：%s > %s", async (targetVersion: string, latestTag: string | null): Promise<void> => {
+    const setup = await minimalReleaseFixture(targetVersion, latestTag);
+    const url: string = await publishRelease({
+      version: targetVersion,
+      notesPath: setup.notesPath,
+      assets: setup.assets,
+      command: setup.command,
+    });
+    expect(url).toBe(`https://github.com/AsaNeonSama/copy_ninjia/releases/tag/${targetVersion}`);
+  });
+
+  test.each<[string]>([
+    ["20.1.2"],
+    ["20.1.18446744073709551616"],
+  ])("相等版本允许同版本发布恢复确认：%s", async (version: string): Promise<void> => {
+    const setup = await minimalReleaseFixture(version, version, true);
+    const url: string = await publishRelease({
+      version,
+      notesPath: setup.notesPath,
+      assets: setup.assets,
+      command: setup.command,
+    });
+    expect(url).toBe(`https://github.com/AsaNeonSama/copy_ninjia/releases/tag/${version}`);
+  });
+
+  test.each<[string, string]>([
+    ["20.1.2", "20.1.18446744073709551616"],
+    ["20.1.18446744073709551615", "20.1.18446744073709551616"],
+    ["20.18446744073709551615.999", "20.18446744073709551616.0"],
+    ["11.99.99", "12.0.0"],
+    ["12.0.99", "12.1.0"],
+    ["12.1.0", "12.1.1"],
+  ])("拒绝版本回退（含超过 uint64 的大整数回退）：%s <= %s", async (targetVersion: string, latestTag: string): Promise<void> => {
+    const setup = await minimalReleaseFixture(targetVersion, latestTag);
+    await expect(publishRelease({
+      version: targetVersion,
+      notesPath: setup.notesPath,
+      assets: setup.assets,
+      command: setup.command,
+    })).rejects.toThrow("Release version must be newer than GitHub Latest.");
+  });
+
+  test.each<string>(["020.1.2", "20.01.2", "20.1.02", "v20.1.2"])(
+    "目标版本含前导零或 v 前缀时在入口拒绝：%s",
+    async (badTarget: string): Promise<void> => {
+      const setup = await minimalReleaseFixture(badTarget, "20.1.1");
+      await expect(publishRelease({
+        version: badTarget,
+        notesPath: setup.notesPath,
+        assets: setup.assets,
+        command: setup.command,
+      })).rejects.toThrow("Release version must be MAJOR.MINOR.PATCH.");
+    }
+  );
+
+  test.each<string>(["020.1.2", "20.01.2", "20.1.02", "v20.1.2", "20.1.2-rc.1"])(
+    "远端 Latest 含前导零或非法后缀时拒绝前进比较：%s",
+    async (badLatest: string): Promise<void> => {
+      const setup = await minimalReleaseFixture("20.1.3", badLatest);
+      await expect(publishRelease({
+        version: "20.1.3",
+        notesPath: setup.notesPath,
+        assets: setup.assets,
+        command: setup.command,
+      })).rejects.toThrow("Latest Release must use MAJOR.MINOR.PATCH.");
+    }
+  );
+});

@@ -119,7 +119,7 @@
 
 ### 当前文档版本实测
 
-`bun run test:coverage`：**8011 tests / 697 files / 654774 次 `expect()`**；全源码**函数覆盖率 97.09% / 行覆盖率 96.67%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
+`bun run test:coverage`：**8279 tests / 723 files / 690654 次 `expect()`**；全源码**函数覆盖率 97.35% / 行覆盖率 96.92%**。三语项目 README 的 Coverage 徽章展示行覆盖率。
 
 ---
 
@@ -146,9 +146,9 @@
 
 ## 故障注入套件
 
-`bun run test:fault-injection` 全面验证服务崩溃、异常中断与极端边界下的系统一致性（完整清单见 [`scripts/conventions/faultInjectionSuite.ts`](../../scripts/conventions/faultInjectionSuite.ts) 的 `FAULT_INJECTION_TESTS`，按字典序一行一个）：
-- **生命周期与恢复边界**：覆盖应用与 Worker 生命周期（含停机时间预算与总截止）、群锁定恢复、AI 回复容量与取消、凭据快照一致性、Telegram 出站与自毁消息的停机排空、群 teardown 清理。
-- **数据持久化与一致性**：验证入群日志未确认镜像与处置回执、Anti-Raid 任务排空与验证恢复、双工 Worker 重建取消、SQLite 启动检查与停机关库（残余写提交、WAL checkpoint）、冷迁移、Mini App TOTP 与配置原子落盘及服务重启边界（`test/mini-app-api-server/persistenceAndRestartFaults.test.ts`、`test/mini-app-api-server/totpStorageConcurrency.test.ts`），以及 Disk I/O Worker 的原子写入故障恢复。
+`bun run test:fault-injection` 全面验证服务崩溃、异常中断与极端边界下的系统一致性（完整清单与受约束持久化/停机/Worker 生命周期边界分别定义于 [`scripts/conventions/faultInjectionRegistry.ts`](../../scripts/conventions/faultInjectionRegistry.ts) 的 `FAULT_INJECTION_TESTS`〔按字典序一行一个〕与 `FAULT_INJECTION_BOUNDARIES`，由 [`scripts/conventions/faultInjectionSuite.ts`](../../scripts/conventions/faultInjectionSuite.ts) 再导出并执行门禁核验）：
+- **生命周期与恢复边界**：覆盖应用与 Worker 生命周期（含停机时间预算与总截止）、动态配置热重载（`app/configReload.ts`、`config/reload.ts`）、群锁定恢复、AI 回复容量与取消、凭据快照一致性、Telegram 出站与 429 重试车道（`infra/telegram/outboundRetryLane.ts`）及自毁消息的停机排空、群 teardown 清理。
+- **数据持久化与一致性**：验证入群日志未确认镜像与处置回执、Anti-Raid 任务排空与验证接管/恢复（含 `workers/antiRaid/verificationAdopt.ts`）、双工 Worker 重建取消、SQLite 故障注入与启动/停机边界（`test/database/sqliteFaultInjection.test.ts`，覆盖事务原子回滚、schema 与迁移谱系检查、冷迁移、启动校验与停机残余写提交及 WAL checkpoint）、Mini App TOTP、配置原子落盘、服务启动回滚/握手/会话两阶段提交与服务重启边界（`test/mini-app-api-server/persistenceAndRestartFaults.test.ts`、`test/mini-app-api-server/totpStorageConcurrency.test.ts`、`test/mini-app-api-server/pageMaterializeAndHandshake.test.ts`、`test/mini-app-api-server/sessionHardening.test.ts`、`test/mini-app-api-server/sessionIvRotation.test.ts`、`test/mini-app-api-server/sessionLineageAndOrigin.test.ts`），以及 Disk I/O Worker 的原子写入故障恢复。
 - **交互状态机稳定性**：包含 `test/workers/antiRaid/verificationWelcome.test.ts`（双工协议与临时提示自毁）以及 `/wed` 交互状态机（群容量上限 `STATE_MANAGED_CHAT_LIMIT`、排队取消、头像抓取与停机排空）。
 
 ---
@@ -180,7 +180,7 @@
 
 ## 身份数据库性能基准
 
-`bun run perf:identity-database` 在独立临时数据根与临时 SQLite 数据库中，端到端测量高频操作性能：主线程 LRU 读取、主线程写透链路（包含 Worker 通信、JSONB 事务与 ACK 回执）、数据库热连接读写以及冷连接读写。测试样本基数取自生产常量 `IDENTITY_READ_CACHE_MAX_ENTRIES` 与 `IDENTITY_WRITE_BATCH_MAX_ENTRIES`；各测试项在独立进程中采样，并在非计时阶段执行垃圾回收与数据校验。
+`bun run perf:identity-database` 在独立临时数据根、由 `createIdentityBenchmarkConfigRoot`（`scripts/perf/identityDatabase/roots.ts`）创建的隔离配置副本（替换占位凭据，不直接暴露仓库 `config_example/`）与临时 SQLite 数据库中，端到端测量高频操作性能：主线程 LRU 读取、主线程写透链路（包含 Worker 通信、JSONB 事务与 ACK 回执）、数据库热连接读写以及冷连接读写。测试样本基数取自生产常量 `IDENTITY_READ_CACHE_MAX_ENTRIES` 与 `IDENTITY_WRITE_BATCH_MAX_ENTRIES`；各测试项在独立进程中采样，并在非计时阶段执行垃圾回收与数据校验。
 
 ---
 
@@ -199,7 +199,7 @@
 ## 全量性能基准
 
 `bun run perf:full` 仅在发布新版本或明确接收到性能评测指令时运行，不设硬性失败阈值。基准分为六大分区，在独立子进程中按 `FULL_SUITE_ROUNDS` 轮默认轮数执行，并输出平均值、极值与变异系数报告：
-1. **冷启动分区**：在预置完整数据的真实夹具上测量服务冷启动与状态恢复耗时。
+1. **冷启动分区**：在预置 11 个持久化领域完整数据的真实夹具上（含白名单、黑名单、待踢 outbox、`ad_pack_blacklists`、`temporary_ad_bypass_entries`、`chat_states`、`chat_qa`、AI 记忆快照、入群日志、`/wed` 成员名册与 Mini App TOTP）测量服务冷启动与状态恢复耗时。
 2. **生产热路径分区**：测量高频消息进入主干流水线并完成分发的核心耗时。
 3. **端到端落盘链路**：测量主线程发出变更经由 Worker 到达磁盘并返回确认的完整链路时延，以及各类完整命令链路。
 4. **SQLite 与主线程缓存**：评估 SQLite 数据库与主线程热 LRU 缓存之间的交互效率。

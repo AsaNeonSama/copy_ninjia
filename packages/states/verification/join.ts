@@ -185,6 +185,17 @@ function joinDuplicateDelivery({
   let snapshotChanged: boolean = false;
   if (event.announcementMessageId !== undefined) {
     if (
+      state.kind === "kickPending" &&
+      !state.effectStarted &&
+      state.announcementMessageId === undefined
+    ) {
+      return {
+        next: { ...state, announcementMessageId: event.announcementMessageId },
+        effects: NO_VERIFICATION_EFFECTS,
+        snapshotChanged: true,
+      };
+    }
+    if (
       state.kind === "kicked" ||
       (state.kind === "kickPending" &&
         state.announcementMessageId !== event.announcementMessageId)
@@ -244,6 +255,7 @@ function joinCreate(
         announcementMessageId: event.announcementMessageId,
       }),
       effects: NO_VERIFICATION_EFFECTS,
+      startedNewSession: true,
     };
   }
   const pending: PendingState = pendingOf({
@@ -261,7 +273,7 @@ function joinCreate(
     effects.push({ kind: "startAdminCheck", actorId: inviterId });
   }
   effects.push({ kind: "sendReminder", label: event.label, isBot: event.isBot });
-  return { next: pending, effects };
+  return { next: pending, effects, startedNewSession: true };
 }
 
 /**

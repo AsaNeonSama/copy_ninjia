@@ -54,7 +54,7 @@ export interface AiToolOutput {
  * 状态机据此区分「这一份不行」与「这一类都不行」，见
  * states/mediaInputSupport.ts。
  */
-export type MediaInputFailure =
+type MediaInputFailure =
   /** 供应商明确拒绝这种输入模态；阻止新请求，同配置代次的在途成功可恢复支持结论。 */
   | "unsupported"
   /** 模型不存在、端点路径错误等确定性配置问题；停止重复请求并记一次诊断。 */
@@ -155,7 +155,7 @@ export interface AiReplySession {
 }
 
 /** 纯文本生成的两条流水线；输出 token 上限由各实现包按自己的 consts 分别给值。 */
-export type AiTextPurpose = "chatSummary" | "stickerPackSummary";
+type AiTextPurpose = "chatSummary" | "stickerPackSummary";
 
 /**
  * 纯文本生成请求（记忆压缩、贴纸整包简介）。模型、采样温度与 token 上限不由
@@ -215,7 +215,7 @@ export interface AiImageRequest {
 /**
  * 语音合成请求：一句要念出来的台词，以及可选的朗读语言要求与本句说话语气。音色与基础朗读风格
  * 来自部署配置 `agent.tts`，languageStyle 与 tone 依次追加在基础风格之后只作用于这一句（见
- * workers/aiChat/ai/utils/speechStyle.ts）；没有风格指令字段的线协议（xai）两者都不发送。
+ * workers/aiChat/ai/utils/speechPayload.ts）；没有风格指令字段的线协议（xai）两者都不发送。
  */
 export interface AiSpeechRequest {
   /** 待合成朗读的台词文本。 */
@@ -392,7 +392,7 @@ export interface AiImageProvider {
 }
 
 /** 生图能力：实现包交出的供应商契约。 */
-export interface AiImageGenerationProvider {
+interface AiImageGenerationProvider {
   readonly name: AgentProvider;
   /**
    * 生图。缺席表示这一家没有这项能力；配置解析已拒绝把 image 路由给缺席的一家

@@ -26,7 +26,7 @@ import { TELEGRAM_CAPTION_MAX_CHARS, TELEGRAM_MESSAGE_MAX_CHARS } from "../const
 import { parseDurationTokenMs } from "../libs/durationToken";
 import {
   childInputFieldContext as child,
-  invalidInput,
+  invalidInputAt,
   optionalBooleanField,
 } from "../libs/inputValidation";
 import type { InputFieldContext } from "../libs/inputValidation";
@@ -40,15 +40,6 @@ import type {
 } from "../types/cron";
 
 /**
- * 以 context 的来源与字段路径抛出统一的输入错误。
- * @param context 字段的来源文件与 JSONPath 上下文。
- * @param expected 期望字段形态的描述。
- */
-export function fail(context: InputFieldContext, expected: string): never {
-  return invalidInput(context.source, context.path, expected);
-}
-
-/**
  * 去掉首尾空白后非空且不超过上限的字符串；返回去空白后的值。
  * @param value 待校验的字段值。
  * @param context 字段的来源文件与 JSONPath 上下文。
@@ -58,7 +49,7 @@ export function fail(context: InputFieldContext, expected: string): never {
 export function boundedText(value: unknown, context: InputFieldContext, maxChars: number): string {
   const text: string = typeof value === "string" ? value.trim() : "";
   if (text.length === 0 || text.length > maxChars) {
-    return fail(context, `a non-empty string of at most ${maxChars} characters`);
+    return invalidInputAt(context, `a non-empty string of at most ${maxChars} characters`);
   }
   return text;
 }
@@ -72,9 +63,9 @@ export function boundedText(value: unknown, context: InputFieldContext, maxChars
  */
 export function parseRandomInterval(value: unknown, context: InputFieldContext): CronRandomInterval {
   const expected: string = "\"<min>-<max>\" or \"<max>\" with m/h/d units, within 1m-24d and min <= max";
-  if (typeof value !== "string") return fail(context, expected);
+  if (typeof value !== "string") return invalidInputAt(context, expected);
   const parts: string[] = value.trim().split("-");
-  if (parts.length > 2) return fail(context, expected);
+  if (parts.length > 2) return invalidInputAt(context, expected);
   const first: number | undefined = parseDurationTokenMs(parts[0]!);
   const second: number | undefined = parts.length === 2 ? parseDurationTokenMs(parts[1]!) : undefined;
   const minMs: number | undefined = parts.length === 2 ? first : CRON_RANDOM_INTERVAL_MIN_MS;
@@ -83,7 +74,7 @@ export function parseRandomInterval(value: unknown, context: InputFieldContext):
     minMs === undefined || maxMs === undefined ||
     minMs < CRON_RANDOM_INTERVAL_MIN_MS || maxMs > CRON_RANDOM_INTERVAL_MAX_MS || minMs > maxMs
   ) {
-    return fail(context, expected);
+    return invalidInputAt(context, expected);
   }
   return { minMs, maxMs };
 }
@@ -98,7 +89,7 @@ export function parseRandomInterval(value: unknown, context: InputFieldContext):
 function parseLocalPath(value: unknown, context: InputFieldContext): string {
   const path: string = typeof value === "string" ? value.trim() : "";
   if (path.length === 0 || path.includes("\0")) {
-    return fail(context, "an absolute local path or a path relative to the runtime data root");
+    return invalidInputAt(context, "an absolute local path or a path relative to the runtime data root");
   }
   return resolve(RUNTIME_DATA_ROOT, path);
 }
@@ -114,7 +105,7 @@ function parseUrl(value: unknown, context: InputFieldContext): string {
     ? parseConfigUrl(value.trim(), HTTP_OR_HTTPS_CONFIG_URL_POLICY)
     : null;
   if (parsed === null) {
-    return fail(context, "an absolute http(s) URL");
+    return invalidInputAt(context, "an absolute http(s) URL");
   }
   return parsed.href;
 }
@@ -128,7 +119,7 @@ function parseUrl(value: unknown, context: InputFieldContext): string {
  */
 function boundedLine(value: unknown, context: InputFieldContext, maxChars: number): string {
   const text: string = sanitizeInline(boundedText(value, context, maxChars)).trim();
-  if (text.length === 0) return fail(context, `a non-empty string of at most ${maxChars} characters`);
+  if (text.length === 0) return invalidInputAt(context, `a non-empty string of at most ${maxChars} characters`);
   return text;
 }
 
@@ -150,7 +141,7 @@ function optionalCaption(value: unknown, context: InputFieldContext): string | u
  */
 function parseFileSource(payload: Record<string, unknown>, context: InputFieldContext): CronFileSource {
   if ((payload.url === undefined) === (payload.path === undefined)) {
-    return fail(context, "exactly one of url or path");
+    return invalidInputAt(context, "exactly one of url or path");
   }
   if (payload.url !== undefined) return { kind: "url", url: parseUrl(payload.url, child(context, "url")) };
   return { kind: "path", path: parseLocalPath(payload.path, child(context, "path")) };
@@ -164,13 +155,13 @@ function parseFileSource(payload: Record<string, unknown>, context: InputFieldCo
  */
 function parseImageSources(payload: Record<string, unknown>, context: InputFieldContext): CronImageSource {
   if ((payload.url === undefined) === (payload.path === undefined)) {
-    return fail(context, "exactly one of url or path arrays");
+    return invalidInputAt(context, "exactly one of url or path arrays");
   }
   const isUrl: boolean = payload.url !== undefined;
   const value: unknown = isUrl ? payload.url : payload.path;
   const fieldContext: InputFieldContext = child(context, isUrl ? "url" : "path");
   if (!Array.isArray(value) || value.length === 0 || value.length > CRON_MAX_IMAGES) {
-    return fail(fieldContext, `an array of 1–${CRON_MAX_IMAGES} image sources`);
+    return invalidInputAt(fieldContext, `an array of 1–${CRON_MAX_IMAGES} image sources`);
   }
   const sources: string[] = [];
   for (let index: number = 0; index < value.length; index++) {
@@ -192,7 +183,7 @@ function parseDigestLanguage(value: unknown, context: InputFieldContext): WebDig
   for (const candidate of WEB_DIGEST_LANGUAGES) {
     if (candidate === language) return candidate;
   }
-  return fail(context, WEB_DIGEST_LANGUAGES.map((name: string): string => `"${name}"`).join(", "));
+  return invalidInputAt(context, WEB_DIGEST_LANGUAGES.map((name: string): string => `"${name}"`).join(", "));
 }
 
 /**
@@ -204,7 +195,7 @@ function parseDigestLanguage(value: unknown, context: InputFieldContext): WebDig
 function parseDigestMaxItems(value: unknown, context: InputFieldContext): number {
   if (value === undefined) return WEB_DIGEST_DEFAULT_MAX_ITEMS;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < WEB_DIGEST_MIN_ITEMS || value > WEB_DIGEST_MAX_ITEMS) {
-    return fail(context, `an integer from ${WEB_DIGEST_MIN_ITEMS} to ${WEB_DIGEST_MAX_ITEMS}`);
+    return invalidInputAt(context, `an integer from ${WEB_DIGEST_MIN_ITEMS} to ${WEB_DIGEST_MAX_ITEMS}`);
   }
   return value;
 }
@@ -217,28 +208,28 @@ function parseDigestMaxItems(value: unknown, context: InputFieldContext): number
  */
 export function parseAction(value: unknown, context: InputFieldContext): CronAction {
   if (!isPlainRecord(value) || !hasOnlyKeys(value, ["type", "payload"]) || !isPlainRecord(value.payload)) {
-    return fail(context, "{ type, payload: object }");
+    return invalidInputAt(context, "{ type, payload: object }");
   }
   const payload: Record<string, unknown> = value.payload;
   const payloadContext: InputFieldContext = child(context, "payload");
   const type: string = typeof value.type === "string" ? value.type.trim() : "";
   switch (type) {
     case "send_message":
-      if (!hasOnlyKeys(payload, ["content"])) return fail(payloadContext, "{ content }");
+      if (!hasOnlyKeys(payload, ["content"])) return invalidInputAt(payloadContext, "{ content }");
       return {
         type: "send_message",
         content: boundedText(payload.content, child(payloadContext, "content"), TELEGRAM_MESSAGE_MAX_CHARS),
       };
     case "send_image": {
       if (!hasOnlyKeys(payload, ["content", "rand_image", "url", "path", "is_blurred"])) {
-        return fail(payloadContext, "{ content?, rand_image?, url?, path?, is_blurred? }");
+        return invalidInputAt(payloadContext, "{ content?, rand_image?, url?, path?, is_blurred? }");
       }
       const content: string | undefined = optionalCaption(payload.content, child(payloadContext, "content"));
       const isBlurred: boolean = optionalBooleanField(payload, "is_blurred", payloadContext) === true;
       if (optionalBooleanField(payload, "rand_image", payloadContext) !== true) {
         return { type: "send_image", content, source: parseImageSources(payload, payloadContext), isBlurred };
       }
-      if (payload.url !== undefined) return fail(child(payloadContext, "url"), "absent when rand_image is true");
+      if (payload.url !== undefined) return invalidInputAt(child(payloadContext, "url"), "absent when rand_image is true");
       const source: CronImageSource = {
         kind: "random",
         directory: payload.path === undefined ? null : parseLocalPath(payload.path, child(payloadContext, "path")),
@@ -246,14 +237,14 @@ export function parseAction(value: unknown, context: InputFieldContext): CronAct
       return { type: "send_image", content, source, isBlurred };
     }
     case "send_file":
-      if (!hasOnlyKeys(payload, ["content", "url", "path"])) return fail(payloadContext, "{ content?, url?, path? }");
+      if (!hasOnlyKeys(payload, ["content", "url", "path"])) return invalidInputAt(payloadContext, "{ content?, url?, path? }");
       return {
         type: "send_file",
         content: optionalCaption(payload.content, child(payloadContext, "content")),
         source: parseFileSource(payload, payloadContext),
       };
     case "send_voice":
-      if (!hasOnlyKeys(payload, ["content", "tone"])) return fail(payloadContext, "{ content, tone? }");
+      if (!hasOnlyKeys(payload, ["content", "tone"])) return invalidInputAt(payloadContext, "{ content, tone? }");
       return {
         type: "send_voice",
         content: boundedLine(payload.content, child(payloadContext, "content"), VOICE_OPERATOR_TEXT_MAX_CHARS),
@@ -263,7 +254,7 @@ export function parseAction(value: unknown, context: InputFieldContext): CronAct
       };
     case "send_web_digest":
       if (!hasOnlyKeys(payload, ["topic", "language", "max_items", "instructions"])) {
-        return fail(payloadContext, "{ topic, language?, max_items?, instructions? }");
+        return invalidInputAt(payloadContext, "{ topic, language?, max_items?, instructions? }");
       }
       return {
         type: "send_web_digest",
@@ -275,6 +266,6 @@ export function parseAction(value: unknown, context: InputFieldContext): CronAct
           : boundedText(payload.instructions, child(payloadContext, "instructions"), WEB_DIGEST_INSTRUCTIONS_MAX_CHARS),
       };
     default:
-      return fail(child(context, "type"), "send_message, send_image, send_file, send_voice or send_web_digest");
+      return invalidInputAt(child(context, "type"), "send_message, send_image, send_file, send_voice or send_web_digest");
   }
 }

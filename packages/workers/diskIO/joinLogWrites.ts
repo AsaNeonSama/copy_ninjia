@@ -250,23 +250,41 @@ export async function getJoinLogFileCache(
   return cache;
 }
 
+/** `writeFileEntries` 写入单个 `chatId:day` 分组的参数。 */
+export interface WriteJoinLogFileEntriesOptions {
+  /** 目标群 ID。 */
+  readonly chatId: number;
+  /** `YYYY-MM-DD` 日期键。 */
+  readonly day: string;
+  /** 待写入该群日文件的缓冲条目列表。 */
+  readonly entries: readonly BufferedJoinLogEntry[];
+  /** 为 true 时跳过进程内单调时钟退避窗口强制重开写入（用于显式或停机刷盘）。 */
+  readonly force?: boolean;
+}
+
 /**
- * 将单个 `chatId:day` 分组的待写条目写入目标文件，返回是否落盘成功。
- * @param chatId 目标群 ID。
- * @param day `YYYY-MM-DD` 日期键。
- * @param entries 待写入该群日文件的缓冲条目列表。
+ * 将单个 `chatId:day` 分组的待写条目写入目标文件，返回是否落盘成功；
+ * 进程内退避使用 `performance.now()` 单调时钟，仅在 `force` 为 false 且存在活跃退避窗口时跳过。
+ * @param options 群 ID、日期键、待写条目列表与强制重试选项。
  * @returns 条目为空或落盘成功时返回 true，处于退避窗口或写盘失败时返回 false。
  */
-export async function writeFileEntries(
-  chatId: number,
-  day: string,
-  entries: readonly BufferedJoinLogEntry[]
-): Promise<boolean> {
+export async function writeFileEntries({
+  chatId,
+  day,
+  entries,
+  force = false,
+}: WriteJoinLogFileEntriesOptions): Promise<boolean> {
   if (entries.length === 0) return true;
   const key: string = fileKey(chatId, day);
   const path: string = joinLogPath(chatId, day);
-  const now: number = Date.now();
-  if (!joinLogFileCaches.has(key) && isPendingWithin(joinLogRetryAt.get(key) ?? 0, now, JOIN_LOG_REOPEN_RETRY_MS)) {
+  const now: number = performance.now();
+  const retryAt: number | undefined = joinLogRetryAt.get(key);
+  if (
+    !force &&
+    !joinLogFileCaches.has(key) &&
+    retryAt !== undefined &&
+    isPendingWithin(retryAt, now, JOIN_LOG_REOPEN_RETRY_MS)
+  ) {
     return false;
   }
   try {

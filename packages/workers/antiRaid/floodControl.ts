@@ -24,7 +24,7 @@ import { MINUTE_MS, SECOND_MS } from "../../consts/time";
 import { TimestampDeque } from "../../libs/timestampDeque";
 import { sanitizeDisplayName } from "../../libs/text";
 import { botCanRestrictIn } from "./botPermissions";
-import { isChatAdmin } from "./adminCache";
+import { isChatHumanAdmin } from "./adminCache";
 import { antiRaidDispatchSignal } from "../../cache/workers/antiRaid/tasks";
 import { trackAntiRaidTask } from "./taskTracker";
 import type { FloodCandidateMessage } from
@@ -193,7 +193,7 @@ async function muteFlooder({ message, entry }: MuteFlooderParams): Promise<void>
     getFloodWindowEntry(message.chatId, message.userId) === entry;
   const dispatchAbort: AbortSignal = antiRaidDispatchSignal();
   if (dispatchAbort.aborted) return;
-  const targetIsAdmin: boolean | undefined = await isChatAdmin(message.chatId, message.userId, "flooding user");
+  const targetIsAdmin: boolean | undefined = await isChatHumanAdmin(message.chatId, message.userId, "flooding user");
   // 确认是管理员时保留抑制位；查询失败时回滚抑制位等待下一窗口。
   if (targetIsAdmin === undefined) rollbackSuppression(message.chatId, message.userId, entry);
   if (targetIsAdmin !== false) return;

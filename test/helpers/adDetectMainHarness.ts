@@ -12,6 +12,7 @@ import {
   TEMPORARY_AD_BYPASS_PERMISSIONS,
 } from "../../packages/consts/whitelist";
 import { isManagedAdminChat } from "../../packages/infra/blocklist/sweepEligibility";
+import { resetMemberModerationCoordinator } from "../../packages/infra/telegram/memberModerationCoordinator";
 import type {
   BanChatMemberOutcome,
   KickChatMemberOutcome,
@@ -266,6 +267,7 @@ export async function installAdDetectMainHarness(
   }));
 
   function reset(): void {
+    resetMemberModerationCoordinator();
     chatStates.clear();
     activeVerificationSnapshots.clear();
     blockedIds.clear();

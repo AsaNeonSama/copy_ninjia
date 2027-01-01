@@ -8,7 +8,8 @@
  *   读取与校验（见 `config/reload.ts`）：先核对目录白名单，再解析变更文件、更新主线程配置快照、
  *   重算广告检测与 AI 闲聊就绪状态，并将变更分发至对应 Worker 或定时任务调度器。在途期间的新事件
  *   合并为至多一轮补跑；校验被拒时记录英文错误日志并保留上一份合法快照。
- * - 可用性切换：功能转为不可用时立即发布结论；AI 闲聊转为可用时先调用 `resumeAiChat` 恢复 Worker，
+ * - 可用性切换：功能转为不可用时立即发布结论；AI 闲聊不可用但 Worker 已在运行时仍同步变更字段，
+ *   保留配置有效的独立语音与摘要服务并撤销失效能力；AI 闲聊转为可用时先调用 `resumeAiChat` 恢复 Worker，
  *   成功后才对外发布可用结论。
  * - 停机收口：watcher 与定时器均调用 `unref()`；停机维护关闸调用 `quiesceConfigReload` 停止接纳，
  *   已在途的读盘完成后直接丢弃，不再应用或分发。
@@ -72,12 +73,16 @@ function reconcileAdDetectAvailability(changes: HotDeploymentConfigChanges): voi
 }
 
 /**
- * 根据主线程配置快照重算 AI 闲聊就绪状态；由不可用转为可用时先恢复 Worker 再发布结论，已可用时按变更项同步配置。
+ * 根据主线程配置快照重算 AI 闲聊就绪状态：
+ * - 不可用时立即发布结论，若 AI 相关配置发生变更仍同步至已运行的 Worker（降级模式下保留有效独立能力并撤销失效能力）；
+ * - 由不可用转为可用时先恢复 Worker 并同步完整配置，成功后再发布可用结论；
+ * - 保持可用时按变更项同步配置。
  * @param changes 本轮热重载应用后的配置变更摘要。
  */
 function reconcileAiChatAvailability(changes: HotDeploymentConfigChanges): void {
   const next: ConfigReadiness = aiChatReadinessFromHolders();
   const current: ConfigReadiness = aiChatConfigReadiness();
+  const aiConfigChanged: boolean = changes.aiAgent || changes.mood || changes.stickers;
   if (!next.ok) {
     if (current.ok) {
       logger.warn("AI chat became unavailable after a deployment config reload; the AI Worker stays idle.", {
@@ -86,6 +91,7 @@ function reconcileAiChatAvailability(changes: HotDeploymentConfigChanges): void 
       });
     }
     if (!sameReadiness(next, current)) adoptAiChatConfigReadiness(next);
+    if (aiConfigChanged) syncAiChatConfig(changes);
     return;
   }
   if (!current.ok) {
@@ -99,7 +105,7 @@ function reconcileAiChatAvailability(changes: HotDeploymentConfigChanges): void 
     logger.info("AI chat became available after a deployment config reload.");
     return;
   }
-  if (changes.aiAgent || changes.mood || changes.stickers) syncAiChatConfig(changes);
+  if (aiConfigChanged) syncAiChatConfig(changes);
 }
 
 /** 执行单轮动态配置读取、快照更新与下游分发；停机关闸后丢弃在途读盘结果。 */

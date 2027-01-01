@@ -24,7 +24,7 @@ import { renderWebDigestMarkdown } from "../../../libs/webDigestMarkdown";
 import { researchSourceUrls } from "../../../libs/webDigestUrls";
 import { escapeMarkdownV2 } from "../../../libs/telegramMarkdown";
 import { truncateWithEllipsis } from "../../../libs/text";
-import { currentTimeSentence } from "./timeSentence";
+import { currentTimeSentence } from "./utils/timing";
 import { dedupeWebSearchSources } from "./utils/webSearchSources";
 import { WEB_SEARCH_TIME_LABEL } from "../../../consts/aiChat/prompts/researchTime";
 import type {

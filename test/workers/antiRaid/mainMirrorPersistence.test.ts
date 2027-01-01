@@ -415,6 +415,7 @@ describe("Anti-Raid mirror persistence barriers", () => {
     workerHooks.supervisorOptions!.onEvent({
       type: "verificationUpsert",
       record: { ...record(antiRaidRuntimeState.generation, 1), chatId: -3001, userId: 77 },
+      sessionId: 1,
     });
     await Bun.sleep(0);
     expect(settled).toBe(false);
@@ -459,7 +460,7 @@ describe("Anti-Raid mirror persistence barriers", () => {
       type: "adminsChanged",
       chatId: -3010,
       userId: 80,
-      isInviterExempt: false,
+      role: "anonymousHumanAdmin",
     });
     let barrier = workerPosts.at(-1);
     if (barrier?.type === "barrier") {
@@ -482,7 +483,13 @@ describe("Anti-Raid mirror persistence barriers", () => {
       },
     } as never);
     await Bun.sleep(0);
-    expect(workerPosts[0]).toMatchObject({
+    expect(workerPosts[0]).toEqual({
+      type: "adminsChanged",
+      chatId: -3011,
+      userId: 81,
+      role: "anonymousHumanAdmin",
+    });
+    expect(workerPosts[1]).toMatchObject({
       type: "join",
       chatId: -3011,
       member: { id: 81, first_name: "Owner" },
@@ -515,6 +522,7 @@ describe("Anti-Raid mirror persistence barriers", () => {
     workerHooks.supervisorOptions!.onEvent({
       type: "verificationUpsert",
       record: { ...record(antiRaidRuntimeState.generation, 1), chatId: -3002, userId: 78 },
+      sessionId: 2,
     });
     if (barrier?.type === "barrier") {
       workerHooks.supervisorOptions!.onEvent({ type: "barrierComplete", barrierId: barrier.barrierId });
@@ -755,11 +763,22 @@ describe("Anti-Raid mirror persistence barriers", () => {
     let retryAttempts: number = 0;
     const changedRestore: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     const stoppedRestore: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const stoppedRestoreEntered: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    const stoppedRestoreFinished: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+    let stoppedRestoreSettled: boolean = false;
     restoreLockdownInvitePermission.mockImplementation(async (input: unknown): Promise<void> => {
       const chatId: number = (input as { chatId: number }).chatId;
       if (chatId === retryChatId && retryAttempts++ === 0) throw new Error("temporary Telegram failure");
       if (chatId === changedChatId) await changedRestore.promise;
-      if (chatId === stoppedChatId) await stoppedRestore.promise;
+      if (chatId === stoppedChatId) {
+        stoppedRestoreEntered.resolve(undefined);
+        try {
+          await stoppedRestore.promise;
+        } finally {
+          stoppedRestoreSettled = true;
+          stoppedRestoreFinished.resolve(undefined);
+        }
+      }
     });
 
     workerHooks.supervisorOptions!.onGiveUp();
@@ -798,13 +817,10 @@ describe("Anti-Raid mirror persistence barriers", () => {
       },
     });
     workerHooks.supervisorOptions!.onGiveUp();
-    await Bun.sleep(0);
-    const terminationResult = await Promise.race([
-      antiRaid.terminateAntiRaid().then(() => "terminated" as const),
-      Bun.sleep(1_000).then(() => "timedOut" as const),
-    ]);
+    await stoppedRestoreEntered.promise;
+    await antiRaid.terminateAntiRaid();
 
-    expect(terminationResult).toBe("terminated");
+    expect(stoppedRestoreSettled).toBeFalse();
     expect(restoreLockdownInvitePermission.mock.calls.filter(([input]) =>
       (input as { chatId: number }).chatId === stoppedChatId
     )).toHaveLength(1);
@@ -814,7 +830,8 @@ describe("Anti-Raid mirror persistence barriers", () => {
     expect(chatStates.get(stoppedChatId)?.lockdown?.intentId).toBe(104);
 
     stoppedRestore.resolve(undefined);
-    await Bun.sleep(0);
+    await stoppedRestoreFinished.promise;
+    await Promise.resolve();
     expect(chatStates.get(stoppedChatId)?.lockdown?.intentId).toBe(104);
     expect(saveStateInBackground).toHaveBeenCalledTimes(2);
   });

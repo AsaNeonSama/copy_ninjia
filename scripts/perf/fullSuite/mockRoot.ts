@@ -104,23 +104,26 @@ export function createRunRoot(): string {
 }
 
 /**
- * 在单次运行目录内建立可被严格解析的隔离配置副本。
+ * 在指定父目录内构造可被严格解析的隔离配置副本，并将占位凭据替换为仅用于基准的非占位值。
  *
- * 示例文件保留面向部署者的占位值，只在 mock 根内的副本里替换凭据。出站由
- * `scripts/perf/outboundGuard.ts` 截断；这份配置让基准走过与生产一致的启动
- * 校验和客户端装配路径。
- * @param runRoot 本次运行独占的根目录路径。
+ * 示例文件保留面向部署者的占位值，只在隔离副本里替换凭据。出站由 `scripts/perf/outboundGuard.ts`
+ * 截断；这份配置让基准走过与生产一致的启动校验和客户端装配路径。
+ * @param parentRoot 承载隔离 `config/` 副本的临时根目录路径。
+ * @param assertPath 校验目标路径未越界且不含符号链接的路径闸函数。
  * @returns 已替换非占位凭据的隔离配置根目录路径。
  */
-export async function createBenchmarkConfigRoot(runRoot: string): Promise<string> {
-  assertInsidePerformanceMockRoot(runRoot);
-  const configRoot: string = join(runRoot, BENCHMARK_CONFIG_ROOT_NAME);
+export async function createIsolatedBenchmarkConfigRoot(
+  parentRoot: string,
+  assertPath: (path: string) => void
+): Promise<string> {
+  assertPath(parentRoot);
+  const configRoot: string = join(parentRoot, BENCHMARK_CONFIG_ROOT_NAME);
   // 只复制白名单允许的两个子目录；config_example/README/ 不属于部署配置布局。
   for (const dirName of [STATIC_CONFIG_DIR_NAME, DYNAMIC_CONFIG_DIR_NAME]) {
     await copyFixtureTree(
       join(CONFIG_EXAMPLE_ROOT, dirName),
       join(configRoot, dirName),
-      assertInsidePerformanceMockRoot
+      assertPath
     );
   }
 
@@ -136,7 +139,7 @@ export async function createBenchmarkConfigRoot(runRoot: string): Promise<string
       "Benchmark Agent configuration still contains placeholder credentials."
     );
   }
-  assertInsidePerformanceMockRoot(agentPath);
+  assertPath(agentPath);
   await Bun.write(agentPath, agentConfig);
 
   const telegramPath: string = join(configRoot, STATIC_CONFIG_DIR_NAME, "bot.json");
@@ -151,18 +154,28 @@ export async function createBenchmarkConfigRoot(runRoot: string): Promise<string
       "Benchmark Telegram configuration still contains placeholder credentials."
     );
   }
-  assertInsidePerformanceMockRoot(telegramPath);
+  assertPath(telegramPath);
   await Bun.write(telegramPath, botConfig);
 
   // 翻译凭据示例的占位私钥会被启动校验拒绝；与安装器一致，不物化该文件，基准里翻译保持缺省。
   const googleAuthPath: string = join(configRoot, STATIC_CONFIG_DIR_NAME, "g-auth.json");
-  assertInsidePerformanceMockRoot(googleAuthPath);
+  assertPath(googleAuthPath);
   await Bun.file(googleAuthPath).delete();
   // 定时任务示例引用的会话 id、地址与本地来源均为占位，删除该文件，基准里定时任务保持缺省。
   const cronPath: string = join(configRoot, DYNAMIC_CONFIG_DIR_NAME, "cron.json");
-  assertInsidePerformanceMockRoot(cronPath);
+  assertPath(cronPath);
   await Bun.file(cronPath).delete();
   return configRoot;
+}
+
+/**
+ * 在单次运行目录内建立可被严格解析的隔离配置副本。
+ *
+ * @param runRoot 本次运行独占的根目录路径。
+ * @returns 已替换非占位凭据的隔离配置根目录路径。
+ */
+export function createBenchmarkConfigRoot(runRoot: string): Promise<string> {
+  return createIsolatedBenchmarkConfigRoot(runRoot, assertInsidePerformanceMockRoot);
 }
 
 /**

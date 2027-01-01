@@ -8,8 +8,6 @@
 
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { act, createElement, Fragment } from "react";
-import { createRoot } from "react-dom/client";
-import type { Root } from "react-dom/client";
 import { ConfirmModal } from "../../packages/mini-app-frontend/components/ConfirmModal";
 import {
   MINI_APP_AD_BLACKLIST_DEFAULT_PAGE_SIZE,
@@ -18,14 +16,10 @@ import {
   MINI_APP_TARGETS_MODAL_CLOSE_MS,
 } from "../../packages/mini-app-frontend/consts/miniApp";
 import { getMiniAppTranslations } from "../../packages/mini-app-frontend/i18n";
-import { clearMiniAppSessionToken } from "../../packages/mini-app-frontend/libs/credentials";
 import { AdBlacklistsPage } from "../../packages/mini-app-frontend/pages/AdBlacklistsPage";
 import { createAdBlacklistsStore } from "../../packages/mini-app-frontend/store/adBlacklists";
 import type { MiniAppAdBlacklistsStore } from "../../packages/mini-app-frontend/store/adBlacklists";
-import {
-  resetMiniAppStoreForTest,
-  useMiniAppStore,
-} from "../../packages/mini-app-frontend/store/app";
+import { useMiniAppStore } from "../../packages/mini-app-frontend/store/app";
 import type {
   MiniAppAdBlacklistKind,
   MiniAppAdBlacklistPreviewResponse,
@@ -37,33 +31,33 @@ import {
   findButtonByText,
   findElements,
   hasClass,
-  installMiniDom,
 } from "../helpers/miniAppDom";
-import type { MiniDomEnvironment, MiniDomNode } from "../helpers/miniAppDom";
+import type { MiniDomNode } from "../helpers/miniAppDom";
 import {
   jsonRes,
   seedTestMiniAppSession,
   TEST_SESSION_KEY,
-  wrapEncryptedTestFetch,
 } from "./helpers/encryptedFetchMock";
 import {
   flushActFakeTimersUntil,
   flushActUntil,
   yieldImmediate,
 } from "./helpers/fakeTimerFlush";
+import {
+  createEncryptedRouteFixture,
+  withMountedMiniDom,
+} from "./helpers/mountAndRouteFixtures";
+import type {
+  EncryptedRouteFixture,
+  EncryptedRouteHandler,
+} from "./helpers/mountAndRouteFixtures";
 
-type RouteHandler = (
-  url: URL,
-  decryptedInit: RequestInit | undefined,
-  rawInit: RequestInit | undefined
-) => Response | Promise<Response>;
-
-const routes: Map<string, RouteHandler> = new Map<string, RouteHandler>();
-const originalFetch: typeof fetch = globalThis.fetch;
+const routeFixture: Readonly<EncryptedRouteFixture> =
+  createEncryptedRouteFixture();
 const zh: Readonly<MiniAppTranslations> = getMiniAppTranslations("zh");
 
-function route(key: string, handler: RouteHandler): void {
-  routes.set(key, handler);
+function route(key: string, handler: EncryptedRouteHandler): void {
+  routeFixture.route(key, handler);
 }
 
 function mockListRes(
@@ -95,38 +89,34 @@ async function withMountedPage(
   ) => Promise<void>
 ): Promise<void> {
   jest.useFakeTimers();
-  const environment: MiniDomEnvironment = installMiniDom();
   try {
-    const container: MiniDomNode = environment.document.createElement("div");
-    const root: Root = createRoot(container as unknown as Element);
+    await withMountedMiniDom(async ({ container, root }): Promise<void> => {
+      const settle = async (extraMs: number = 0): Promise<void> => {
+        await act(async (): Promise<void> => {
+          await yieldImmediate();
+        });
+        await flushActFakeTimersUntil(
+          (): boolean => {
+            const state = store.getState();
+            const modalSettled: boolean =
+              state.previewTarget !== null ||
+              findElements(
+                container,
+                (node): boolean => hasClass(node, "ad-blacklist-preview-modal")
+              ).length === 0;
+            return (
+              !state.loadingList &&
+              !state.busyAction &&
+              !state.previewLoadingMeta &&
+              !state.previewLoadingImages &&
+              !state.previewLoadingMore &&
+              modalSettled
+            );
+          },
+          Math.max(MINI_APP_MIN_LOADING_MS, MINI_APP_TARGETS_MODAL_CLOSE_MS, extraMs) + 40
+        );
+      };
 
-    const settle = async (extraMs: number = 0): Promise<void> => {
-      await act(async (): Promise<void> => {
-        await yieldImmediate();
-      });
-      await flushActFakeTimersUntil(
-        (): boolean => {
-          const state = store.getState();
-          const modalSettled: boolean =
-            state.previewTarget !== null ||
-            findElements(
-              container,
-              (node): boolean => hasClass(node, "ad-blacklist-preview-modal")
-            ).length === 0;
-          return (
-            !state.loadingList &&
-            !state.busyAction &&
-            !state.previewLoadingMeta &&
-            !state.previewLoadingImages &&
-            !state.previewLoadingMore &&
-            modalSettled
-          );
-        },
-        Math.max(MINI_APP_MIN_LOADING_MS, MINI_APP_TARGETS_MODAL_CLOSE_MS, extraMs) + 40
-      );
-    };
-
-    try {
       await act(async (): Promise<void> => {
         root.render(
           createElement(
@@ -140,51 +130,19 @@ async function withMountedPage(
         );
       });
       await run(container, settle);
-    } finally {
-      await act(async (): Promise<void> => {
-        root.unmount();
-      });
-    }
+    });
   } finally {
     jest.useRealTimers();
-    environment.restore();
   }
 }
 
 beforeEach((): void => {
-  routes.clear();
-  (globalThis as { Telegram?: unknown }).Telegram = {
-    WebApp: { initData: "signed-superadmin-initdata" },
-  };
-  seedTestMiniAppSession("e".repeat(64), Date.now() + 600_000, TEST_SESSION_KEY);
-  globalThis.fetch = wrapEncryptedTestFetch(
-    async (
-      url: URL,
-      decryptedInit: RequestInit | undefined,
-      rawInit: RequestInit | undefined
-    ): Promise<Response> => {
-      const method: string = (rawInit?.method ?? "GET").toUpperCase();
-      const handler: RouteHandler | undefined = routes.get(`${method} ${url.pathname}`);
-      if (handler === undefined) {
-        return jsonRes({ error: `unexpected ${method} ${url.pathname}` }, 500);
-      }
-      return handler(url, decryptedInit, rawInit);
-    }
-  );
-  resetMiniAppStoreForTest();
-  useMiniAppStore.setState({
-    gateState: "unlocked",
-    language: "zh",
-    activeTab: "adBlacklists",
-  });
+  routeFixture.install({ sessionToken: "e".repeat(64), unlocked: true });
+  useMiniAppStore.setState({ activeTab: "adBlacklists" });
 });
 
 afterEach((): void => {
-  globalThis.fetch = originalFetch;
-  delete (globalThis as { Telegram?: unknown }).Telegram;
-  clearMiniAppSessionToken();
-  resetMiniAppStoreForTest();
-  routes.clear();
+  routeFixture.restore();
 });
 
 describe("内容黑名单页内包预览弹窗（AdBlacklistPreviewModal）", () => {

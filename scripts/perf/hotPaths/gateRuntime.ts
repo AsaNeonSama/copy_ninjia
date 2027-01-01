@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { isPlainRecord } from "../../../packages/libs/record";
+import { parsePackageManagerBunVersion } from "../../packageManager";
 import { readHotPathGateCalibration } from "./gateResult";
 import type { HotPathGateRuntimeCalibration } from "./gateResult";
 
@@ -26,7 +26,7 @@ export async function collectRuntimeCalibrationProblems({
   const manifest: unknown = await Bun.file(manifestPath).json();
   const calibration: HotPathGateRuntimeCalibration = (await readHotPathGateCalibration(recordPath)).runtime;
   const problems: string[] = [];
-  if (!isPlainRecord(manifest) || manifest.packageManager !== `bun@${calibration.bunVersion}`) {
+  if (parsePackageManagerBunVersion(manifest) !== calibration.bunVersion) {
     problems.push(`${manifestPath}: $.packageManager must equal bun@${calibration.bunVersion}; ` +
       "remeasure calibration when changing the Bun version");
   }

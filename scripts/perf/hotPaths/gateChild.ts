@@ -8,6 +8,8 @@ import type { GcPauseProfile } from "./gcProfile";
 import { hotPathGateChildEnvironment } from "./gateFixture";
 import type { HotPathGateFixture } from "./gateFixture";
 import { createRuntimeRoot, removeMockPath } from "../fullSuite/mockRoot";
+import { runCapturedCommand } from "../../fixtures/subprocess";
+import type { CapturedCommandResult } from "../../fixtures/subprocess";
 import type { HotPathGateCalibration } from "./gateResult";
 
 /** 子进程采样剖析得到的 JSC 各执行层级样本占比。 */
@@ -364,18 +366,11 @@ export async function runHotPathGateChild({
   if (measurementMode === "steadyProfile") args.push("--profile");
   const runtimeRoot: string = createRuntimeRoot(fixture.runRoot);
   try {
-    const subprocess: Bun.Subprocess<"ignore", "pipe", "pipe"> = Bun.spawn(args, {
+    const { exitCode, stdout, stderr }: CapturedCommandResult = await runCapturedCommand({
+      cmd: args,
       cwd: projectRoot,
       env: { ...hotPathGateChildEnvironment(fixture, runtimeRoot), [JSC_GC_LOG_ENV]: measurementMode === "steadyProfile" ? "1" : "0" },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
     });
-    const stdoutPromise: Promise<string> = subprocess.stdout.text();
-    const stderrPromise: Promise<string> = subprocess.stderr.text();
-    const exitCode: number = await subprocess.exited;
-    const stdout: string = await stdoutPromise;
-    const stderr: string = await stderrPromise;
     if (exitCode !== 0) {
       throw new Error(
         `${scenario}: hot-path profile child exited ${exitCode}: ${stderr.trim()}`

@@ -34,10 +34,11 @@ const isDirectReplyModelActive = mock((_chatId: number): boolean => false);
 const hasLiveReplyRounds = mock((_chatId: number): boolean => true);
 mock.module("../../../packages/workers/aiChat/replyDelivery", () => ({ hasLiveReplyRounds, hasReplyDeliveryCapacity, isDirectReplyModelActive }));
 
+const cachedReplyGeneration = mock((): number => 17);
 mock.module("../../../packages/cache/workers/aiChat/identity", () => ({ botInfoState }));
 mock.module("../../../packages/cache/workers/aiChat/replies", () => ({
   activeReplyCounts: new Map<number, number>(),
-  cachedReplyGeneration: (): number => 17,
+  cachedReplyGeneration,
   longTriggerTimes,
   pendingOverflowNotices,
   pendingReplyTriggers,
@@ -56,6 +57,8 @@ mock.module("../../../packages/workers/aiChat/replyRound", () => ({ startReplyRo
 mock.module("../../../packages/workers/aiChat/bufferedMessageIndex", () => ({ replyReferenceForBufferedMessage }));
 
 const { drainPendingReplyQueues, generateAndSendReply } = await import("../../../packages/workers/aiChat/replyPipeline");
+const { adoptMoodConfig, getMoodConfig } = await import("../../../packages/config/mood");
+const originalMoodConfig = getMoodConfig();
 
 const baseRequest = {
   chatId: -1001,
@@ -80,12 +83,14 @@ beforeEach(() => {
   drainQueuedReplies.mockReset();
   for (const fn of [
     admitTrigger,
+    cachedReplyGeneration,
     startReplyRound,
     pushReplyTrigger,
     isReplyRoundRateLimited,
     loggerError,
     replyReferenceForBufferedMessage,
   ]) fn.mockClear();
+  adoptMoodConfig(originalMoodConfig);
   flushOverflowNotice.mockReset();
   flushOverflowNotice.mockImplementation(flushOverflowNoticeStub);
 });
@@ -128,19 +133,43 @@ describe("AI reply admission pipeline", () => {
     expect(pendingOverflowNotices.has(-1001)).toBe(false);
   });
 
-  test("立即执行时携带当前 generation，并把轮结束回调接回排队器", () => {
+  test("立即执行时默认将代际留空交由 startReplyRound 延迟分配，媒体预处理显式传入的代际原样透传", () => {
     generateAndSendReply(baseRequest);
 
+    expect(cachedReplyGeneration).not.toHaveBeenCalled();
     expect(startReplyRound).toHaveBeenCalledWith(
-      expect.objectContaining({ ...baseRequest, triggerReference, generation: 17 }),
+      expect.objectContaining({ ...baseRequest, triggerReference, generation: undefined }),
       expect.any(Function),
       expect.any(Function)
     );
     expect(replyReferenceForBufferedMessage).toHaveBeenCalledWith(-1001, 7);
+
+    generateAndSendReply({ ...baseRequest, generation: 23 });
+    expect(startReplyRound).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...baseRequest, triggerReference, generation: 23 }),
+      expect.any(Function),
+      expect.any(Function)
+    );
+
     const drain = startReplyRound.mock.calls[0]![1];
     pendingReplyTriggers.set(-1001, { size: 1 });
     drain(-1001);
     expect(drainQueuedReplies).toHaveBeenCalledWith(-1001, expect.any(Function));
+  });
+
+  test("被静默丢弃、入队、溢出或降级不可用时都不提前分配回复代际", () => {
+    decision = "dropSilently";
+    generateAndSendReply(baseRequest);
+    decision = "enqueue";
+    generateAndSendReply(baseRequest);
+    decision = "enqueueOverflow";
+    generateAndSendReply(baseRequest);
+    adoptMoodConfig(null);
+    decision = "startRound";
+    generateAndSendReply(baseRequest);
+
+    expect(cachedReplyGeneration).not.toHaveBeenCalled();
+    expect(startReplyRound).not.toHaveBeenCalled();
   });
 
   test("排队、溢出和静默丢弃分别只执行自己的副作用", () => {
@@ -313,11 +342,12 @@ describe("AI reply admission pipeline", () => {
     expect(pendingOverflowNotices.has(-1001)).toBeFalse();
   });
 
-  test("身份尚未初始化时直接丢弃触发，不做任何准入判定", () => {
+  test("身份尚未初始化时直接丢弃触发，不做任何准入判定或代际分配", () => {
     botInfoState.current = null;
 
     generateAndSendReply(baseRequest);
 
+    expect(cachedReplyGeneration).not.toHaveBeenCalled();
     expect(admitTrigger).not.toHaveBeenCalled();
     expect(startReplyRound).not.toHaveBeenCalled();
     expect(loggerError).toHaveBeenCalledWith("aiChatWorker received trigger before init message; dropping.");

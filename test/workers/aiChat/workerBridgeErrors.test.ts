@@ -3,11 +3,15 @@
  * 双阶段 `invalidateAiChat` 聚合错误与 `abuseMark` 事件分支专项单测。
  */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { defaultStickerConfigCache } from "../../../packages/cache/perThread/config";
 import { adoptStickerConfig } from "../../../packages/config/stickers";
 import { logger } from "../../../packages/infra/logger";
 import type { AiChatWorkerEvent, AiChatWorkerMessage } from "../../../packages/types/aiChat/protocol";
+import type { StickerConfig } from "../../../packages/types/config";
 import type { DiskBusinessMessage } from "../../../packages/types/diskIO";
 import { diskIOStub } from "../../helpers/diskIOMock";
+
+const previousStickerConfig: StickerConfig | null = defaultStickerConfigCache.current;
 
 let workerPostAccepted: boolean = true;
 let diskPostAccepted: boolean = true;
@@ -84,6 +88,7 @@ afterEach(async (): Promise<void> => {
   latestStickerCatalogs.clear();
   pendingAiMemoryDeletes.clear();
   purgedAiMemoryChats.clear();
+  adoptStickerConfig(previousStickerConfig);
 });
 
 describe("aiChat/workerBridge 崩溃、错误与事件分支", () => {

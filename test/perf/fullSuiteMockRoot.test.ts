@@ -16,11 +16,14 @@ import {
   removeMockPath,
 } from "../../scripts/perf/fullSuite/mockRoot";
 import {
+  createIdentityBenchmarkConfigRoot,
   createMockRoot,
   isBenchmarkMockRoot,
+  mainBenchmarkEnvironment,
   removeMainBenchmarkRoot,
   removeMockRoot,
 } from "../../scripts/perf/identityDatabase/roots";
+import { CONFIG_ROOT_ENV, RUNTIME_DATA_ROOT_ENV } from "../../packages/consts/environment";
 import { MOCK_ROOT_PREFIX } from "../../scripts/perf/identityDatabase/constants";
 import { BENCHMARK_CONFIG_ROOT_NAME } from "../../scripts/perf/fullSuite/constants";
 import { removeCreatedPerformanceMockRootAfterAll } from "../helpers/performanceMockRoot";
@@ -229,5 +232,21 @@ describe("身份基准 mock 根的两种形态", () => {
     expect(isBenchmarkMockRoot(join(PERFORMANCE_MOCK_ROOT, "other"))).toBe(false);
     expect(isBenchmarkMockRoot(join(tmpdir(), "unrelated"))).toBe(false);
     expect(isBenchmarkMockRoot(PROJECT_ROOT)).toBe(false);
+  });
+
+  test("身份基准通过隔离配置副本设置 CONFIG_ROOT_ENV，不再直接指向仓库 config_example", async () => {
+    const mockRoot: string = createMockRoot();
+    try {
+      const configRoot: string = await createIdentityBenchmarkConfigRoot(mockRoot);
+      const temporaryRoot: string = join(mockRoot, "runtime-probe");
+      const env = mainBenchmarkEnvironment(temporaryRoot, configRoot);
+      expect(env[RUNTIME_DATA_ROOT_ENV]).toBe(temporaryRoot);
+      expect(env[CONFIG_ROOT_ENV]).toBe(configRoot);
+      expect(env[CONFIG_ROOT_ENV]).not.toBe(join(PROJECT_ROOT, "config_example"));
+      expect(await Bun.file(join(configRoot, STATIC_CONFIG_DIR_NAME, "bot.json")).exists()).toBeTrue();
+      expect(await Bun.file(join(configRoot, STATIC_CONFIG_DIR_NAME, "g-auth.json")).exists()).toBeFalse();
+    } finally {
+      removeMockRoot(mockRoot);
+    }
   });
 });

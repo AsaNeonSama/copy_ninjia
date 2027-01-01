@@ -7,8 +7,11 @@ import {
   inFlightAdDetectKeys,
   pendingAdBundleCount,
   queuedAdDetectKeys,
+  recentJoinAdminExemptions,
   recentlyDisposedAdKeys,
 } from "../../../packages/cache/workers/antiRaid/adDetect";
+import { adDetectConfigReadinessCache } from "../../../packages/cache/main/configReadiness";
+import { buildJoinAdCandidate } from "../../../packages/antiRaid/adCandidate";
 import {
   AD_DETECT_LINK_URL_MAX_CHARS,
   AD_DETECT_MAX_LINK_URLS,
@@ -17,23 +20,37 @@ import {
   AD_SAMPLE_CONTEXT_MAX_CHARS,
 } from "../../../packages/consts/antiRaid/adDetect";
 import { TELEGRAM_CUSTOM_EMOJI_STICKERS_MAX_IDS } from "../../../packages/consts/telegram";
+import { enqueueAdJoinCandidate } from "../../../packages/workers/antiRaid/adDetect/joinQueue";
 import { enqueueAdCandidate } from "../../../packages/workers/antiRaid/adDetect/queue";
-import { clearPendingAdBundles, storeBundle } from "../../../packages/workers/antiRaid/adDetect/queueState";
+import {
+  clearPendingAdBundles,
+  deletePendingAdBundle,
+  pendingAdBundle,
+  storeBundle,
+} from "../../../packages/workers/antiRaid/adDetect/queueState";
 import { verificationKey } from "../../../packages/libs/verificationKey";
 import {
   appendLinkUrls,
   boundSampleContextPart,
   claimSampleContextParts,
 } from "../../../packages/workers/antiRaid/adDetect/bundle";
+import type { Chat, User } from "grammy/types";
 import type {
   AdCandidateEntry,
   AdCandidateMessage,
+  AdJoinCandidateMessage,
   AdMessageBundle,
   AdSampleContext,
 } from "../../../packages/types/antiRaid/adDetect";
+import type { IdentityPolicyCacheEntry } from "../../../packages/types/identityStorage";
 import type { Scenario } from "./types";
 import { AD_SAMPLE_TEXTS } from "./adFixture";
-import { BENCHMARK_CHAT_ID, BENCHMARK_EPOCH_MS, BENCHMARK_SENDER_ID } from "./fixtures";
+import {
+  BENCHMARK_BOT_INFO,
+  BENCHMARK_CHAT_ID,
+  BENCHMARK_EPOCH_MS,
+  BENCHMARK_SENDER_ID,
+} from "./fixtures";
 
 /** 广告无元数据路径的只读空输入。 */
 const EMPTY_LINK_URLS: readonly string[] = [];
@@ -71,6 +88,7 @@ function createCapacityBundle(index: number): AdMessageBundle {
       senderText: `capacity benchmark message ${messageId}`,
       directText: `capacity benchmark message ${messageId}`,
       isForwarded: false,
+      isJoinName: false,
       receivedAt: BENCHMARK_EPOCH_MS,
       withinReferencedWarning: false,
       stickerSetName: undefined,
@@ -129,6 +147,7 @@ function resetAdCapacityScenario(): void {
   adDetectQueue.clear();
   queuedAdDetectKeys.clear();
   recentlyDisposedAdKeys.clear();
+  recentJoinAdminExemptions.clear();
   clearPendingAdBundles();
   inFlightAdDetectKeys.clear();
   adDetectCapacitySaturated.current = false;
@@ -251,5 +270,93 @@ export function adWireCloneScenario(): Scenario {
       }
       return checksum;
     },
+  };
+}
+
+/**
+ * 新成员入群显示名称候选构造与双路投递去重场景：
+ * 每轮先经 `buildJoinAdCandidate` 构造 `chat_member` 与 `new_chat_members` 两条候选，
+ * 再依次送入 `enqueueAdJoinCandidate` 完成首次建包入队与双路回填公告 ID 去重，
+ * 随后立即摘除测试槽位以维持常数内存占用。
+ *
+ * @returns 入群名称候选与双路去重热路径场景定义
+ */
+export function createAdJoinNameDedupScenario(): Scenario {
+  const groupChat: Chat = {
+    id: BENCHMARK_CHAT_ID,
+    type: "supergroup",
+    title: "Benchmark Group",
+  };
+  const newcomer: User = {
+    id: BENCHMARK_SENDER_ID,
+    is_bot: false,
+    first_name: "Newcomer",
+    last_name: "Promo",
+    username: "newcomer_promo",
+  };
+  const uncachedPolicy: IdentityPolicyCacheEntry = {
+    whitelist: null,
+    blocklist: null,
+    temporaryAdBypass: null,
+  };
+  const slotKey: string = verificationKey(BENCHMARK_CHAT_ID, BENCHMARK_SENDER_ID);
+  let previousReadiness: typeof adDetectConfigReadinessCache.current = null;
+  let hasSavedReadiness: boolean = false;
+  return {
+    iterations: 200_000,
+    prepare: (): void => {
+      if (!hasSavedReadiness) {
+        previousReadiness = adDetectConfigReadinessCache.current;
+        hasSavedReadiness = true;
+      }
+      adDetectConfigReadinessCache.current = { ok: true };
+    },
+    reset: (): void => {
+      resetAdCapacityScenario();
+      if (hasSavedReadiness) {
+        adDetectConfigReadinessCache.current = previousReadiness;
+        previousReadiness = null;
+        hasSavedReadiness = false;
+      }
+    },
+    run: (iterations: number): number => {
+      let checksum: number = 0;
+      for (let index: number = 0; index < iterations; index += 1) {
+        const now: number = BENCHMARK_EPOCH_MS + index;
+        const announcementMessageId: number = index + 1;
+        const fromChatMember: AdJoinCandidateMessage | undefined = buildJoinAdCandidate(
+          {
+            chat: groupChat,
+            user: newcomer,
+            botId: BENCHMARK_BOT_INFO.id,
+            now,
+            announcementMessageId: undefined,
+          },
+          uncachedPolicy
+        );
+        const fromServiceMessage: AdJoinCandidateMessage | undefined = buildJoinAdCandidate(
+          {
+            chat: groupChat,
+            user: newcomer,
+            botId: BENCHMARK_BOT_INFO.id,
+            now,
+            announcementMessageId,
+          },
+          uncachedPolicy
+        );
+        if (fromChatMember !== undefined) enqueueAdJoinCandidate(fromChatMember, now);
+        if (fromServiceMessage !== undefined) enqueueAdJoinCandidate(fromServiceMessage, now);
+        const bundle: AdMessageBundle | undefined = pendingAdBundle(
+          BENCHMARK_CHAT_ID,
+          BENCHMARK_SENDER_ID
+        );
+        checksum += (bundle?.entries.length ?? 0) + (bundle?.entries[0]?.messageId ?? 0);
+        deletePendingAdBundle(BENCHMARK_CHAT_ID, BENCHMARK_SENDER_ID);
+        queuedAdDetectKeys.delete(slotKey);
+        adDetectQueue.clear();
+      }
+      return checksum;
+    },
+    probes: { buildJoinAdCandidate, enqueueAdJoinCandidate },
   };
 }

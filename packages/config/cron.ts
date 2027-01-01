@@ -22,7 +22,6 @@ import { CRON_CONFIG_PATH } from "../consts/paths";
 import { agentDeploymentConfigSnapshot } from "./agent";
 import {
   boundedText,
-  fail,
   parseAction,
   parseRandomInterval,
 } from "./cronAction";
@@ -33,6 +32,7 @@ import { runBoundedSettledBatch } from "../libs/boundedSettledBatch";
 import type { BoundedBatchExecution, BoundedBatchResult } from "../libs/boundedSettledBatch";
 import {
   childInputFieldContext as child,
+  invalidInputAt,
   optionalBooleanField,
 } from "../libs/inputValidation";
 import type { InputFieldContext } from "../libs/inputValidation";
@@ -62,22 +62,22 @@ function parseChatTargets(value: unknown, context: InputFieldContext): CronChatT
   const expected: string =
     `["${CRON_ALL_CHATS}"], ["${CRON_EXCEPT_CHATS}", <chat id>, ...] or a list of at most ` +
     `${CRON_MAX_CHAT_IDS_PER_TASK} unique non-zero safe integer chat ids`;
-  if (!Array.isArray(value) || value.length === 0) return fail(context, expected);
+  if (!Array.isArray(value) || value.length === 0) return invalidInputAt(context, expected);
   const first: unknown = typeof value[0] === "string" ? value[0].trim() : value[0];
   if (first === CRON_ALL_CHATS) {
-    if (value.length !== 1) return fail(context, expected);
+    if (value.length !== 1) return invalidInputAt(context, expected);
     return { kind: "all" };
   }
   const except: boolean = first === CRON_EXCEPT_CHATS;
   const offset: number = except ? 1 : 0;
   if (value.length - offset === 0 || value.length - offset > CRON_MAX_CHAT_IDS_PER_TASK) {
-    return fail(context, expected);
+    return invalidInputAt(context, expected);
   }
   const chatIds: number[] = [];
   for (let index: number = offset; index < value.length; index++) {
     const chatId: unknown = value[index];
     if (typeof chatId !== "number" || !Number.isSafeInteger(chatId) || chatId === 0 || chatIds.includes(chatId)) {
-      return fail(
+      return invalidInputAt(
         { source: context.source, path: `${context.path}[${index}]` },
         "a unique non-zero safe integer chat id"
       );
@@ -107,15 +107,15 @@ function parseSchedule(record: Record<string, unknown>, context: InputFieldConte
     ? getTimeZone()
     : parseTimeZone(record.time_zone, context.source, `${context.path}.time_zone`);
   const expected: string = "a 5-field cron expression or @nickname with a future occurrence";
-  if (typeof record.cron !== "string") return fail(child(context, "cron"), expected);
+  if (typeof record.cron !== "string") return invalidInputAt(child(context, "cron"), expected);
   const cron: string = record.cron.trim();
   let next: Date | null;
   try {
     next = Bun.cron.parse(cron, Date.now(), { tz: timeZone });
   } catch {
-    return fail(child(context, "cron"), expected);
+    return invalidInputAt(child(context, "cron"), expected);
   }
-  if (next === null) return fail(child(context, "cron"), expected);
+  if (next === null) return invalidInputAt(child(context, "cron"), expected);
   return { cron, timeZone };
 }
 
@@ -127,7 +127,7 @@ function parseSchedule(record: Record<string, unknown>, context: InputFieldConte
  */
 function parseTask(value: unknown, context: InputFieldContext): CronTask {
   if (!isPlainRecord(value) || !hasOnlyKeys(value, CRON_TASK_KEYS)) {
-    return fail(context, "{ name, chat_id, cron, time_zone?, rand_cron?, just_once?, actions }");
+    return invalidInputAt(context, "{ name, chat_id, cron, time_zone?, rand_cron?, just_once?, actions }");
   }
   const name: string = boundedText(value.name, child(context, "name"), CRON_TASK_NAME_MAX_CHARS);
   const chatTargets: CronChatTargets = parseChatTargets(value.chat_id, child(context, "chat_id"));
@@ -137,10 +137,10 @@ function parseTask(value: unknown, context: InputFieldContext): CronTask {
     : parseRandomInterval(value.rand_cron, child(context, "rand_cron"));
   const justOnce: boolean = optionalBooleanField(value, "just_once", context) === true;
   if (justOnce && randomInterval !== undefined) {
-    return fail(child(context, "just_once"), "false or absent when rand_cron is set");
+    return invalidInputAt(child(context, "just_once"), "false or absent when rand_cron is set");
   }
   if (!Array.isArray(value.actions) || value.actions.length === 0 || value.actions.length > CRON_MAX_ACTIONS_PER_TASK) {
-    return fail(child(context, "actions"), `a non-empty array with at most ${CRON_MAX_ACTIONS_PER_TASK} actions`);
+    return invalidInputAt(child(context, "actions"), `a non-empty array with at most ${CRON_MAX_ACTIONS_PER_TASK} actions`);
   }
   const actionsContext: InputFieldContext = child(context, "actions");
   const actions: Readonly<CronAction>[] = [];
@@ -159,13 +159,13 @@ function parseTask(value: unknown, context: InputFieldContext): CronTask {
 export function parseCronConfig(value: unknown, sourcePath: string = CRON_CONFIG_PATH): CronConfig {
   const root: InputFieldContext = { source: sourcePath, path: "$" };
   if (!Array.isArray(value) || value.length > CRON_MAX_TASKS) {
-    return fail(root, `an array with at most ${CRON_MAX_TASKS} tasks`);
+    return invalidInputAt(root, `an array with at most ${CRON_MAX_TASKS} tasks`);
   }
   const tasks: Readonly<CronTask>[] = [];
   const names: Set<string> = new Set();
   for (let index: number = 0; index < value.length; index++) {
     const task: CronTask = parseTask(value[index], { source: sourcePath, path: `$[${index}]` });
-    if (names.has(task.name)) return fail({ source: sourcePath, path: `$[${index}].name` }, "unique across tasks");
+    if (names.has(task.name)) return invalidInputAt({ source: sourcePath, path: `$[${index}].name` }, "unique across tasks");
     names.add(task.name);
     tasks.push(task);
   }
@@ -190,7 +190,7 @@ async function verifyLocalSource(
   } catch {
     valid = false;
   }
-  if (!valid) fail(context, kind === "file" ? "an existing regular file" : "an existing directory");
+  if (!valid) invalidInputAt(context, kind === "file" ? "an existing regular file" : "an existing directory");
 }
 
 /** 去重后的单条本机文件或目录存在性核验任务。 */
@@ -340,7 +340,7 @@ export function assertCronAgentSupported(
 ): void {
   const shortfall: CronAgentShortfall | null = cronAgentShortfall(config, agent);
   if (shortfall === null) return;
-  fail(
+  invalidInputAt(
     { source: sourcePath, path: `$[${shortfall.taskIndex}].actions[${shortfall.actionIndex}].type` },
     shortfall.need === "tts"
       ? "a type other than send_voice unless config/dynamic/agent.json configures $.agent.tts alongside text, summary and media"

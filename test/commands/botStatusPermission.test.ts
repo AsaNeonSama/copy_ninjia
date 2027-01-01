@@ -4,6 +4,7 @@ import { GAG_SESSION_MAX } from "../../packages/consts/gag";
 import { TRANSLATE_CHAT_USER_LIMIT } from "../../packages/consts/translate";
 import { ATMOSPHERE_TEXTS } from "../../packages/consts/atmosphere";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 
 interface SentCommandMessage {
   readonly chatId: number;
@@ -46,7 +47,7 @@ const readBotProcessStatus = mock((): Readonly<{
 }));
 const activeGagSessionCount = mock((): number => 3);
 
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   hasWhitelistPermission,
 }));
 mock.module("../../packages/users/userLabel", () => ({

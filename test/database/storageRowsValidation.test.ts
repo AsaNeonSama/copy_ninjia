@@ -13,6 +13,7 @@ import {
   decodeStoredChatStates,
   readStorageSchemaVersion,
 } from "../../packages/database/validation/storageRows";
+import { InputValidationError } from "../../packages/libs/inputValidation";
 import type { ChatState } from "../../packages/types/chatState";
 import type {
   StoredChatStateRow,
@@ -117,11 +118,9 @@ function timeZoneRows(data: string): { readonly metadata: readonly StoredStorage
 
 describe("数据根时区标记", () => {
   test("恰为两行且标记等于配置时区时通过", () => {
-    expect(() => assertStorageTimeZone(
-      { metadata: storageMetadataRows(CONFIGURED_TIME_ZONE) },
-      SOURCE,
-      CONFIGURED_TIME_ZONE
-    )).not.toThrow();
+    const metadata: readonly StoredStorageMetadataRow[] = storageMetadataRows(CONFIGURED_TIME_ZONE);
+    expect(assertStorageTimeZone({ metadata }, SOURCE, CONFIGURED_TIME_ZONE)).toBeUndefined();
+    expect(readStorageSchemaVersion({ metadata }, SOURCE)).toBe(IDENTITY_DATABASE_SCHEMA_VERSION);
   });
 
   test("缺时区行或时区行重复时拒绝", () => {
@@ -239,16 +238,29 @@ describe("群状态严格解码", () => {
   });
 
   test("只有一个代发目标时正常解出", () => {
-    expect(() => decodeStoredChatStates([
+    const states: Map<number, ChatState> = decodeStoredChatStates([
       chatStateRow(CHAT_ID, chatStateOf({ isProxySendEnabled: true })),
       chatStateRow(CHAT_ID - 1, chatStateOf({ isInitEnabled: true })),
-    ], SOURCE)).not.toThrow();
+    ], SOURCE);
+    expect(states.size).toBe(2);
+    expect(states.get(CHAT_ID)?.isProxySendEnabled).toBeTrue();
+    expect(states.get(CHAT_ID - 1)?.isInitEnabled).toBeTrue();
+    expect(states.get(CHAT_ID - 1)?.isProxySendEnabled).toBeFalse();
   });
 
   test("主键不是合法群 id 时拒绝", () => {
-    expect(() => decodeStoredChatStates(
-      [chatStateRow(1_001, chatStateOf({ isInitEnabled: true }))],
-      SOURCE
-    )).toThrow();
+    let thrown: unknown;
+    try {
+      decodeStoredChatStates(
+        [chatStateRow(1_001, chatStateOf({ isInitEnabled: true }))],
+        SOURCE
+      );
+    } catch (error: unknown) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(InputValidationError);
+    expect((thrown as InputValidationError).message).toBe(
+      `${SOURCE}:chat_states[1001].status: $.chatId must be a negative safe integer Telegram group or channel ID.`
+    );
   });
 });

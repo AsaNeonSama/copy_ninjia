@@ -3,7 +3,7 @@
  */
 
 /** 尚未授予临时广告免检时的累计记录；时间列均为 Unix epoch 毫秒。 */
-export interface TemporaryAdBypassPendingActivity {
+interface TemporaryAdBypassPendingActivity {
   /** 尚未授予临时广告免检。 */
   readonly adBypass: false;
   /** 尚未进入临时广告免检，固定为 null。 */

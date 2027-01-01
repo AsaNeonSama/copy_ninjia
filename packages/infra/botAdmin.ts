@@ -6,6 +6,7 @@
  */
 
 import type { Context } from "grammy";
+import { isAbortError, raceAbortOrThrow } from "../libs/abortSignal";
 import { isPendingWithin } from "../libs/clockWindow";
 import { telegramSignal } from "../libs/telegramSignal";
 import { logger } from "./logger";
@@ -44,6 +45,7 @@ import type { BotChatPermissions } from "../types/telegram";
 import type { ChatMember, ChatMemberUpdated } from "grammy/types";
 import {
   currentUpdateAbortSignal,
+  runOutsideUpdateScope,
   throwIfUpdateAborted,
 } from "./updateContext";
 
@@ -77,11 +79,11 @@ async function recordBotChatPermissions(
   chatId: number,
   permissions: BotChatPermissions
 ): Promise<void> {
+  botPermissionProbeBackoff.delete(chatId);
   if (getChatState(chatId).isInitEnabled !== true) return;
   const chatState: ChatState = getOrCreateChatState(chatId);
   const previous: BotChatPermissions | undefined = chatState.botPermissions;
   const changed: boolean = !botChatPermissionsEqual(previous, permissions);
-  botPermissionProbeBackoff.delete(chatId);
   if (changed) {
     const actionPermissionsChanged: boolean = !botActionPermissionsEqual(previous, permissions);
     chatState.botPermissions = permissions;
@@ -147,25 +149,42 @@ export async function completeChatDeparture(chatId: number, reason: ChatDepartur
 }
 
 /**
- * 现查退避闸：放行时武装 `BOT_PERMISSION_PROBE_RETRY_MS` 退避窗口并返回 true，退避期内返回 false。
+ * 清理退避表中已过期或受墙钟回拨失效的条目，避免旧群退避键滞留。
+ * @param now 当前毫秒时间戳。
+ */
+function pruneExpiredBotPermissionProbeBackoffs(now: number): void {
+  for (const [entryChatId, retryAt] of botPermissionProbeBackoff) {
+    if (!isPendingWithin(retryAt, now, BOT_PERMISSION_PROBE_RETRY_MS)) {
+      botPermissionProbeBackoff.delete(entryChatId);
+    }
+  }
+}
+
+/**
+ * 现查退避闸：先清扫已过期条目，放行时武装 `BOT_PERMISSION_PROBE_RETRY_MS` 退避窗口并返回 true，退避期内返回 false。
  * @param chatId 目标群 ID。
  * @returns 允许发起权限探测时返回 true，处于退避期时返回 false。
  */
 function admitBotPermissionProbe(chatId: number): boolean {
   const observedAt: number = Date.now();
-  const retryAt: number | undefined = botPermissionProbeBackoff.get(chatId);
-  if (retryAt !== undefined && isPendingWithin(retryAt, observedAt, BOT_PERMISSION_PROBE_RETRY_MS)) return false;
+  pruneExpiredBotPermissionProbeBackoffs(observedAt);
+  if (botPermissionProbeBackoff.has(chatId)) return false;
   botPermissionProbeBackoff.set(chatId, observedAt + BOT_PERMISSION_PROBE_RETRY_MS);
   return true;
 }
 
 /**
- * 收到他人 `chat_member` 更新时的管理员观测入口：已有管理员快照时直接触发黑名单补扫；
- * 缺失或冲突时经退避闸在后台发起 `botChatPermissionsIn` 现查。
+ * 收到他人 `chat_member` 更新时的管理员观测入口：仅作用于已启用 `/init` 的群；
+ * 已有管理员快照时直接触发黑名单补扫，缺失或冲突时经退避闸在脱离当前 update 作用域的后台发起 `botChatPermissionsIn` 现查。
  * @param chatId 目标群 ID。
  */
 export async function markBotAdminObserved(chatId: number): Promise<void> {
-  const known: BotChatPermissions | undefined = getChatState(chatId).botPermissions;
+  const chatState: ChatState = getChatState(chatId);
+  if (chatState.isInitEnabled !== true) {
+    botPermissionProbeBackoff.delete(chatId);
+    return;
+  }
+  const known: BotChatPermissions | undefined = chatState.botPermissions;
   if (known?.isAdministrator === true) {
     try {
       await sweepBlockedMembers(chatId);
@@ -176,8 +195,10 @@ export async function markBotAdminObserved(chatId: number): Promise<void> {
   }
   if (known !== undefined) forgetBotChatPermissions(chatId);
   if (!admitBotPermissionProbe(chatId)) return;
-  void botChatPermissionsIn(chatId).catch((): void => {
-    // 后台探测的请求与落盘错误已由下游记录或交由重放通道处理。
+  runOutsideUpdateScope((): void => {
+    void botChatPermissionsIn(chatId).catch((): void => {
+      // 后台探测的请求与落盘错误已由下游记录或交由重放通道处理。
+    });
   });
 }
 
@@ -298,46 +319,58 @@ export function botCanRestrictMembersIn(chatId: number): boolean | undefined {
 }
 
 /**
+ * 在脱离单条 update 作用域的边界内发起同群共享的 `getChatMember` 权限现查并登记到协调表。
+ * 底层请求不绑定单条 update 的取消信号，仍通过 Telegram 出站总闸受停机生命周期控制。
+ * @param chatId 目标群 ID。
+ * @returns 同群共享的权限现查 Promise。
+ */
+function startSharedBotPermissionFetch(chatId: number): Promise<BotChatPermissions | undefined> {
+  return runOutsideUpdateScope((): Promise<BotChatPermissions | undefined> => {
+    const requestToken: symbol = Symbol(`bot-permissions:${chatId}`);
+    botPermissionRequestTokens.set(chatId, requestToken);
+    const request: Promise<BotChatPermissions | undefined> = (async (): Promise<BotChatPermissions | undefined> => {
+      let member: ChatMember;
+      try {
+        member = await bot.api.getChatMember(chatId, bot.botInfo.id, telegramSignal(undefined));
+      } catch (error: unknown) {
+        if (isAbortError(error)) throw error;
+        logger.error("Failed to read the bot's own permissions:", { chatId }, error);
+        return undefined;
+      }
+      if (botPermissionRequestTokens.get(chatId) !== requestToken) return undefined;
+      const authoritative: BotChatPermissions | undefined = getChatState(chatId).botPermissions;
+      if (authoritative !== undefined) return authoritative;
+      const permissions: BotChatPermissions = readBotChatPermissions(member);
+      await recordBotChatPermissions(chatId, permissions);
+      return permissions;
+    })();
+    const tracked: Promise<BotChatPermissions | undefined> = request.finally((): void => {
+      if (botPermissionFetches.get(chatId) === tracked) botPermissionFetches.delete(chatId);
+      if (botPermissionRequestTokens.get(chatId) === requestToken) {
+        botPermissionRequestTokens.delete(chatId);
+      }
+    });
+    // 令牌已被同步失效换掉时，不登记旧请求的 fetch。
+    if (botPermissionRequestTokens.get(chatId) === requestToken) {
+      botPermissionFetches.set(chatId, tracked);
+    }
+    return tracked;
+  });
+}
+
+/**
  * 读取机器人在某群持有的完整管理员权限：已记录的群同步命中，未记录的群按需调用 `getChatMember`
- * 现查并回填（同群并发判定共享同一次在途请求）。
+ * 现查并回填（同群并发判定共享同一次脱离 update 作用域的在途请求，各等待者按各自取消信号独立退出）。
  * @param chatId 目标群 ID。
  * @returns 确证的完整权限快照；现查失败或结果在途被作废时返回 `undefined`。
  */
 export async function botChatPermissionsIn(chatId: number): Promise<BotChatPermissions | undefined> {
+  const signal: AbortSignal | undefined = currentUpdateAbortSignal();
+  throwIfUpdateAborted(signal);
   const known: BotChatPermissions | undefined = getChatState(chatId).botPermissions;
   if (known !== undefined) return known;
 
-  const pending: Promise<BotChatPermissions | undefined> | undefined = botPermissionFetches.get(chatId);
-  if (pending !== undefined) return pending;
-
-  const requestToken: symbol = Symbol(`bot-permissions:${chatId}`);
-  botPermissionRequestTokens.set(chatId, requestToken);
-  const signal: AbortSignal | undefined = currentUpdateAbortSignal();
-  const request: Promise<BotChatPermissions | undefined> = (async (): Promise<BotChatPermissions | undefined> => {
-    let member: ChatMember;
-    try {
-      member = await bot.api.getChatMember(chatId, bot.botInfo.id, telegramSignal(signal));
-    } catch (error: unknown) {
-      throwIfUpdateAborted(signal);
-      logger.error("Failed to read the bot's own permissions:", { chatId }, error);
-      return undefined;
-    }
-    if (botPermissionRequestTokens.get(chatId) !== requestToken) return undefined;
-    const authoritative: BotChatPermissions | undefined = getChatState(chatId).botPermissions;
-    if (authoritative !== undefined) return authoritative;
-    const permissions: BotChatPermissions = readBotChatPermissions(member);
-    await recordBotChatPermissions(chatId, permissions);
-    return permissions;
-  })();
-  const tracked: Promise<BotChatPermissions | undefined> = request.finally((): void => {
-    if (botPermissionFetches.get(chatId) === tracked) botPermissionFetches.delete(chatId);
-    if (botPermissionRequestTokens.get(chatId) === requestToken) {
-      botPermissionRequestTokens.delete(chatId);
-    }
-  });
-  // 令牌已被同步失效换掉时，不登记旧请求的 fetch。
-  if (botPermissionRequestTokens.get(chatId) === requestToken) {
-    botPermissionFetches.set(chatId, tracked);
-  }
-  return tracked;
+  const shared: Promise<BotChatPermissions | undefined> =
+    botPermissionFetches.get(chatId) ?? startSharedBotPermissionFetch(chatId);
+  return raceAbortOrThrow(shared, signal);
 }

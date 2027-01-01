@@ -24,14 +24,15 @@ export function runAcknowledgedUpdateBatches(
 ): AcknowledgedUpdateRunner {
   const fetchUpdates: ReturnType<typeof createAcknowledgedUpdateFetcher> =
     createAcknowledgedUpdateFetcher(bot.api, allowedUpdates);
+  const fetchStopController: AbortController = new AbortController();
   let running: boolean = true;
   let failedUpdate: boolean = false;
   // 取数循环在上一条 middleware 结算前不再取数，停机后也不再开始新的一条，
   // 因此在途 update 至多一条。
   let activeUpdateController: AbortController | null = null;
   let activeUpdateTask: Promise<void> | null = null;
-  let currentAbortController: AbortController | null = null;
-  let resolveStop: (() => void) | undefined;
+  let updateWaitResolve: (() => void) | undefined;
+  let updateWaitReject: ((reason?: unknown) => void) | undefined;
 
   /**
    * 中止当前在途的 update，并返回本次实际触发中止的在途条数（0 或 1）。
@@ -45,7 +46,7 @@ export function runAcknowledgedUpdateBatches(
   };
 
   /**
-   * 在独立取消信号与触发话题作用域内执行单条 Telegram update，并处理取消与错误传播。
+   * 在独立取消信号与触发话题作用域内执行单条 Telegram update，并处理取消、错误传播与外层等待结算。
    * @param update 待处理的 Telegram Update 对象。
    */
   const handleUpdate = async (update: Update): Promise<void> => {
@@ -53,6 +54,8 @@ export function runAcknowledgedUpdateBatches(
     const settled: PromiseWithResolvers<void> = Promise.withResolvers<void>();
     activeUpdateController = updateController;
     activeUpdateTask = settled.promise;
+    let failed: boolean = false;
+    let failure: unknown;
     try {
       await runWithUpdateAbortSignal(
         updateController.signal,
@@ -64,50 +67,58 @@ export function runAcknowledgedUpdateBatches(
     } catch (error: unknown) {
       // 停机后的迟到失败同样阻止确认；size() 归零之前先记下失败标志。
       failedUpdate = true;
-      if (updateController.signal.aborted) throw error;
-      if (error instanceof BotError) {
-        try {
-          await bot.errorHandler(error as BotError<Context>);
-        } catch (handlerError: unknown) {
-          // bot.catch 有意重抛 BotError 或其原始 error 时属于传播协议，不是
-          // error handler 自身故障；只有抛出了不同对象时才追加诊断。
-          const deliberatelyPropagated: boolean =
-            handlerError === error || handlerError === error.error;
-          if (!deliberatelyPropagated) {
-            logger.error("Bot update error handler failed:", handlerError);
+      failed = true;
+      failure = error;
+      if (!updateController.signal.aborted) {
+        if (error instanceof BotError) {
+          try {
+            await bot.errorHandler(error as BotError<Context>);
+          } catch (handlerError: unknown) {
+            // bot.catch 有意重抛 BotError 或其原始 error 时属于传播协议，不是
+            // error handler 自身故障；只有抛出了不同对象时才追加诊断。
+            const deliberatelyPropagated: boolean =
+              handlerError === error || handlerError === error.error;
+            if (!deliberatelyPropagated) {
+              logger.error("Bot update error handler failed:", handlerError);
+            }
           }
+        } else {
+          logger.error(
+            "Unhandled error while handling update:",
+            { updateId: update.update_id },
+            error
+          );
         }
-      } else {
-        logger.error(
-          "Unhandled error while handling update:",
-          { updateId: update.update_id },
-          error
-        );
       }
-      // 处理失败的 update 不被下一轮 getUpdates 确认：runner 失败并交给
-      // 应用生命周期停止进程，由 Telegram 在重启后重新投递。
-      throw error;
     } finally {
       if (activeUpdateController === updateController) {
         activeUpdateController = null;
         activeUpdateTask = null;
       }
       settled.resolve();
+      const resolveWait: (() => void) | undefined = updateWaitResolve;
+      const rejectWait: ((reason?: unknown) => void) | undefined = updateWaitReject;
+      updateWaitResolve = undefined;
+      updateWaitReject = undefined;
+      // 处理失败的 update 不被下一轮 getUpdates 确认：未停机时拒绝外层等待，
+      // 由应用生命周期停止进程并交由 Telegram 在重启后重新投递。
+      if (failed) {
+        rejectWait?.(failure);
+      } else {
+        resolveWait?.();
+      }
     }
   };
 
   const task: Promise<void> = (async (): Promise<void> => {
+    const fetchSignal: AbortSignal = fetchStopController.signal;
     while (running) {
-      const controller: AbortController = new AbortController();
-      currentAbortController = controller;
       let updates: Update[];
       try {
-        updates = await fetchUpdates(controller.signal);
+        updates = await fetchUpdates(fetchSignal);
       } catch (error: unknown) {
-        if (!running || controller.signal.aborted) return;
+        if (!running || fetchSignal.aborted) return;
         throw error;
-      } finally {
-        if (currentAbortController === controller) currentAbortController = null;
       }
       if (!running) return;
       if (updates.length === 0) continue;
@@ -116,19 +127,23 @@ export function runAcknowledgedUpdateBatches(
         throw new Error(`Telegram returned ${updates.length} updates for a single-update fetch.`);
       }
 
-      const updateTask: Promise<void> = handleUpdate(updates[0]!);
       await new Promise<void>((
-        resolve: (value: void | PromiseLike<void>) => void,
+        resolve: () => void,
         reject: (reason?: unknown) => void
       ): void => {
-        // middleware 可在同步段调用 stop，登记前检查 running。
-        if (running) resolveStop = resolve;
-        else resolve();
-        void updateTask.then(resolve, reject);
-      }).finally((): void => { resolveStop = undefined; });
+        updateWaitResolve = resolve;
+        updateWaitReject = reject;
+        void handleUpdate(updates[0]!);
+        // middleware 可在同步段调用 stop，登记后复查 running。
+        if (!running) {
+          const resolveStopNow: (() => void) | undefined = updateWaitResolve;
+          updateWaitResolve = undefined;
+          updateWaitReject = undefined;
+          resolveStopNow?.();
+        }
+      });
       // 停机后由生命周期排空在途 middleware，并读取 failedUpdate 决定是否确认。
       if (!running) return;
-      await updateTask;
       // 只有走到这里，取数闭包内保存的 offset 才会在下一轮
       // getUpdates 中真正发给 Telegram，确认这一条 update。
     }
@@ -138,8 +153,11 @@ export function runAcknowledgedUpdateBatches(
     stop: async (): Promise<void> => {
       if (!running) return task;
       running = false;
-      resolveStop?.();
-      currentAbortController?.abort();
+      const resolveWait: (() => void) | undefined = updateWaitResolve;
+      updateWaitResolve = undefined;
+      updateWaitReject = undefined;
+      resolveWait?.();
+      fetchStopController.abort();
       await task;
     },
     task: (): Promise<void> => task,

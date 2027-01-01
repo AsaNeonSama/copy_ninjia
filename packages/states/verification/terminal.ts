@@ -3,6 +3,7 @@ import type {
   ExpelNoticeKind,
   ExpellingState,
   KickRequestEvent,
+  PendingState,
   TimeoutInviterVerdictEvent,
   VerificationEffect,
   VerificationState,
@@ -300,6 +301,46 @@ export function handleGuardDisabled(
   }
   if (state?.kind === "checkingInviter" || state?.kind === "expelling") {
     return { next: undefined, effects: [remindersOf(state.snapshot)] };
+  }
+  return { next: undefined, effects: NO_VERIFICATION_EFFECTS };
+}
+
+/**
+ * 组装外部关闭会话时待清理的验证提醒与入群公告删除副作用。
+ * @param source 持有提醒与入群公告消息 ID 的待验证状态或终态快照。
+ * @returns 待执行的清理副作用列表。
+ */
+function closeSessionEffects(
+  source: Pick<PendingState, "reminderMessageId" | "replyReminderMessageId" | "announcementMessageId">
+): VerificationEffect[] {
+  const effects: VerificationEffect[] = [remindersOf(source)];
+  if (source.announcementMessageId !== undefined) {
+    effects.push({ kind: "deleteMessage", messageId: source.announcementMessageId });
+  }
+  return effects;
+}
+
+/**
+ * 外部处置（如广告检测命中并移出/封禁）请求关闭单个成员在本群的入群守卫会话：
+ * 任意状态均收敛回 ABSENT，并清理验证提醒与已记录的入群公告消息，不再执行踢人、播报或撤回入群计数。
+ * 解释器随后为已落盘记录发布 tombstone（见 verificationRuntime.ts 的 dispatchVerification）。
+ * @param state 当前成员的验证状态，未记录时为 undefined。
+ * @returns 收敛至 undefined 的状态转移结果及清理验证提醒与入群公告的副作用。
+ */
+export function handleCloseSession(
+  state: VerificationState | undefined
+): VerificationTransition {
+  if (state?.kind === "pending") {
+    return { next: undefined, effects: closeSessionEffects(state) };
+  }
+  if (state?.kind === "checkingInviter" || state?.kind === "expelling") {
+    return { next: undefined, effects: closeSessionEffects(state.snapshot) };
+  }
+  if (state?.kind === "kickPending" && state.announcementMessageId !== undefined) {
+    return {
+      next: undefined,
+      effects: [{ kind: "deleteMessage", messageId: state.announcementMessageId }],
+    };
   }
   return { next: undefined, effects: NO_VERIFICATION_EFFECTS };
 }

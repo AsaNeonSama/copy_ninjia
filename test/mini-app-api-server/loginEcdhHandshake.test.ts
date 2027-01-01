@@ -903,11 +903,8 @@ describe("Mini App TLS 模式 X25519 ECDH + Ed25519 验签登录握手", () => {
     );
     expect(codes[burstSize - 1]).toBe("PASSWORD_LOCKED");
     expect(miniAppAuthSessions.size).toBe(0);
-    expect(miniAppPasswordGuardHolder.current?.failedAttempts ?? 0).toBeGreaterThanOrEqual(
+    expect(miniAppPasswordGuardHolder.current?.failedAttempts).toBe(
       MINI_APP_PASSWORD_MAX_ATTEMPTS
-    );
-    expect(miniAppPasswordGuardHolder.current?.failedAttempts ?? 0).toBeLessThanOrEqual(
-      burstSize
     );
     expect(miniAppPasswordGuardHolder.current?.lockedUntil ?? 0).toBeGreaterThanOrEqual(
       burstStartMs + MINI_APP_PASSWORD_LOCKOUT_MS

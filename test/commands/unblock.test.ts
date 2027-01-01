@@ -14,6 +14,7 @@ import {
   seedMissingIdentity,
 } from "../helpers/identityStorage";
 import { replyCommandNoticeVia } from "../helpers/common";
+import { whitelistPolicyStub } from "../helpers/whitelistPolicyMock";
 import { waitUntil } from "../helpers/waitUntil";
 
 /** 管理员且有「限制与封禁成员」：/block disable 照常对这类群发解封请求。 */
@@ -69,7 +70,7 @@ mock.module("../../packages/config/bot", () => ({
 mock.module("../../packages/infra/logger", () => ({
   logger: loggerStub({ error: loggerError }),
 }));
-mock.module("../../packages/infra/identityPolicy/whitelist", () => ({
+mock.module("../../packages/infra/identityPolicy/whitelist", () => whitelistPolicyStub({
   isWhitelisted: (id: number): boolean => id === 1 || id === 100,
   hasWhitelistPermission: (id: number, key: string): boolean =>
     id === 1 || (id === 100 && key === "isCanUnBlock"),

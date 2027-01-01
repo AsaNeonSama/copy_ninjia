@@ -1,29 +1,31 @@
 import { readdirSync } from "node:fs";
-import { lstat, mkdir, realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import type { Stats } from "node:fs";
+import { join } from "node:path";
 import { STATE_MANAGED_CHAT_LIMIT } from "../packages/consts/storage";
 import { WED_MEMBER_LIMIT } from "../packages/consts/wed";
-import { atomicWriteText, syncDirectory } from "../packages/libs/atomicFile";
+import { atomicWriteText } from "../packages/libs/atomicFile";
 import { InputValidationError, invalidInput, readJsonInput } from "../packages/libs/inputValidation";
 import { parseWedMemberFile, parseWedMemberFileName, serializeWedMemberEntries } from "../packages/libs/wedMemberFile";
 import { parseSourceOutputRoots } from "./migrations/cli";
 import {
-  migrationPathContains,
   readMigrationFileRecordWithMtime,
   readMigrationFileRecords,
 } from "./migrations/files";
 import type { MigrationFileRecord, MigrationFileRecordWithMtime } from "./migrations/files";
+import {
+  assertUnchangedMigrationSnapshot,
+  assertUnlinkedDirectory,
+  finalizeMigrationStaging,
+  initializeMigrationStaging,
+  resolveMigrationSourceAndOutput,
+  STAGING_FILE_MODE,
+} from "./migrations/staging";
+import type { ResolvedSourceAndOutputRoots } from "./migrations/staging";
 import { parseWedMemberSourceFile, windowWedMemberEntries } from "./migrations/wedMemberWindow/members";
+
+export { STAGING_FILE_MODE };
 
 /** 停机备份与产物中 /wed 成员文件所在的相对目录。 */
 const WED_DIRECTORY: string = "memory/wed";
-/** 暂存目录仅当前账号可进入，部署权限由运维按清单手工恢复。 */
-const STAGING_DIRECTORY_MODE: number = 0o700;
-/** 产物与校验清单只允许当前账号读写。 */
-export const STAGING_FILE_MODE: number = 0o600;
-/** ready.json 与 incomplete.json 的 JSON 缩进。 */
-const JSON_INDENT: number = 2;
 
 /** `prepareWedMemberWindowMigration` 执行 `/wed` 成员文件冷迁移的源与输出目录选项。 */
 export interface WedMemberWindowMigrationOptions {
@@ -63,8 +65,7 @@ export interface WedMemberWindowMigrationResult {
  */
 async function sourceMemberPaths(source: string): Promise<readonly string[]> {
   const directory: string = join(source, WED_DIRECTORY);
-  const stats: Stats = await lstat(directory);
-  if (!stats.isDirectory() || stats.isSymbolicLink()) return invalidInput(directory, "$type", "a directory without symbolic links");
+  await assertUnlinkedDirectory(directory);
   const paths: string[] = [];
   for (const name of readdirSync(directory).sort()) {
     if (!name.endsWith(".json")) continue;
@@ -114,16 +115,15 @@ async function readSourceMemberSnapshot(source: string): Promise<WedMemberSource
  * @returns 迁移汇总统计与源/产物文件清单
  */
 export async function prepareWedMemberWindowMigration({ sourceRoot, outputRoot }: WedMemberWindowMigrationOptions): Promise<WedMemberWindowMigrationResult> {
-  const source: string = await realpath(sourceRoot);
-  const output: string = join(await realpath(dirname(resolve(outputRoot))), basename(resolve(outputRoot)));
-  if (migrationPathContains(source, output) || migrationPathContains(output, source)) {
-    return invalidInput(output, "$path", "a new directory outside the source backup");
-  }
+  const { source, output }: ResolvedSourceAndOutputRoots =
+    await resolveMigrationSourceAndOutput(sourceRoot, outputRoot);
   const initialSnapshot: WedMemberSourceSnapshot = await readSourceMemberSnapshot(source);
   const { paths, sourceFiles }: WedMemberSourceSnapshot = initialSnapshot;
-  await mkdir(output, { mode: STAGING_DIRECTORY_MODE });
-  await mkdir(join(output, WED_DIRECTORY), { recursive: true, mode: STAGING_DIRECTORY_MODE });
-  await atomicWriteText(join(output, "incomplete.json"), JSON.stringify({ sourceFiles }, null, JSON_INDENT), STAGING_FILE_MODE);
+  await initializeMigrationStaging({
+    output,
+    subdirectories: [WED_DIRECTORY],
+    incompletePayload: { sourceFiles },
+  });
   const enteredAt: number = Date.now();
   let keptMembers: number = 0;
   let truncatedMembers: number = 0;
@@ -136,20 +136,18 @@ export async function prepareWedMemberWindowMigration({ sourceRoot, outputRoot }
     truncatedMembers += ids.length - kept;
   }
   const finalSnapshot: WedMemberSourceSnapshot = await readSourceMemberSnapshot(source);
-  if (
-    !Bun.deepEquals(finalSnapshot.sourceFiles, initialSnapshot.sourceFiles, true) ||
-    !Bun.deepEquals(finalSnapshot.mtimesMs, initialSnapshot.mtimesMs, true)
-  ) {
-    return invalidInput(source, "$snapshot", "an unchanged cold backup including metadata");
-  }
+  assertUnchangedMigrationSnapshot({
+    source,
+    initial: initialSnapshot,
+    final: finalSnapshot,
+    expectedDescription: "an unchanged cold backup including metadata",
+  });
   const outputFiles: readonly MigrationFileRecord[] = await readMigrationFileRecords(output, paths);
   const result: WedMemberWindowMigrationResult = {
     enteredAt, chatCount: paths.length, keptMembers, truncatedMembers,
     sourceRoot: source, outputRoot: output, sourceFiles, outputFiles,
   };
-  await atomicWriteText(join(output, "ready.json"), `${JSON.stringify(result, null, JSON_INDENT)}\n`, STAGING_FILE_MODE);
-  await Bun.file(join(output, "incomplete.json")).delete();
-  await syncDirectory(join(output, "incomplete.json"));
+  await finalizeMigrationStaging(output, result);
   return result;
 }
 

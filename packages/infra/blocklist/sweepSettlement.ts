@@ -7,18 +7,15 @@ import {
   blocklistSweepState,
   pendingBlockedRemovals,
 } from "../../cache/main/blocklist";
+import { transitionBlocklistSweep } from "../../states/blocklistSweep";
 import { logger } from "../logger";
 import { queueBlocklistRemovalWrite } from "./outbox";
 import { replayPendingBlockedRemovalsForChat } from "./sweepReplay";
-import {
-  nextFailedSweeps,
-  recordPendingRemovalFailure,
-  requestBlocklistResweep,
-  sweepRetryDelayMs,
-} from "./sweepRetryState";
+import { recordPendingRemovalFailure } from "./sweepRetryState";
 import { armBlocklistSweepScheduler } from "./sweepScheduler";
 import type { BlockedMembersRemovedEvent } from "../../types/antiRaid/events";
 import type { BlocklistSweepRecord } from "../../types/blocklist";
+import type { BlocklistSweepTransition } from "../../types/states/blocklistSweep";
 
 /**
  * 记录群缺少封禁权限并置位权限闩锁；指名批次直接销账，补扫批次标记为 missing-permission。
@@ -42,16 +39,11 @@ function notePermissionBlocked(chatId: number, removalId: number): void {
   } else {
     recordPendingRemovalFailure(removalId, chatId, "missing-permission");
   }
-  blocklistSweepState.set(chatId, progress === undefined
-    ? {
-      removalId: null,
-      sweptAt: null,
-      nextRetryAt: Date.now(),
-      resweepRequested: false,
-      failedSweeps: 0,
-      permissionBlocked: true,
-    }
-    : { ...progress, permissionBlocked: true });
+  const blocked: BlocklistSweepTransition = transitionBlocklistSweep(progress, {
+    type: "permissionBlocked",
+    now: Date.now(),
+  });
+  if (blocked.changed) blocklistSweepState.set(chatId, blocked.next);
   armBlocklistSweepScheduler();
 }
 
@@ -63,17 +55,13 @@ function notePermissionBlocked(chatId: number, removalId: number): void {
  */
 export function noteBanPermissionObserved(chatId: number, canRestrict: boolean): void {
   if (!canRestrict) return;
-  const progress: BlocklistSweepRecord | undefined = blocklistSweepState.get(chatId);
-  if (progress?.permissionBlocked !== true) return;
+  const restored: BlocklistSweepTransition = transitionBlocklistSweep(
+    blocklistSweepState.get(chatId),
+    { type: "permissionRestored", now: Date.now() }
+  );
+  if (!restored.changed) return;
   logger.info("Ban rights restored; re-arming blocklist sweep.", { chatId });
-  blocklistSweepState.set(chatId, {
-    removalId: null,
-    sweptAt: null,
-    nextRetryAt: Date.now(),
-    resweepRequested: false,
-    failedSweeps: 0,
-    permissionBlocked: false,
-  });
+  blocklistSweepState.set(chatId, restored.next);
   armBlocklistSweepScheduler();
   replayPendingBlockedRemovalsForChat(chatId);
 }
@@ -112,30 +100,17 @@ export function settleRemovalOutcome(event: BlockedMembersRemovedEvent): void {
     recordPendingRemovalFailure(event.removalId, event.chatId, "side-effect-incomplete");
   }
 
-  const progress: BlocklistSweepRecord | undefined = blocklistSweepState.get(event.chatId);
-  if (progress?.removalId !== event.removalId) {
-    if ((!event.complete || event.targetIsAdmin === true) && event.permissionDenied !== true) {
-      requestBlocklistResweep(
-        event.chatId,
-        Date.now() + sweepRetryDelayMs(progress?.failedSweeps ?? 0)
-      );
+  const settled: BlocklistSweepTransition = transitionBlocklistSweep(
+    blocklistSweepState.get(event.chatId),
+    {
+      type: "settleOutcome",
+      removalId: event.removalId,
+      complete: event.complete,
+      permissionDenied: event.permissionDenied === true,
+      targetIsAdmin: event.targetIsAdmin === true,
+      now: Date.now(),
     }
-    armBlocklistSweepScheduler();
-    return;
-  }
-
-  const stillOwesSweep: boolean =
-    progress.resweepRequested || event.targetIsAdmin === true;
-  const failedSweeps: number = event.complete && !stillOwesSweep
-    ? 0
-    : nextFailedSweeps(progress.failedSweeps);
-  blocklistSweepState.set(event.chatId, {
-    removalId: null,
-    sweptAt: event.complete && !stillOwesSweep ? Date.now() : null,
-    nextRetryAt: progress.nextRetryAt,
-    resweepRequested: false,
-    failedSweeps,
-    permissionBlocked: blocklistSweepState.get(event.chatId)?.permissionBlocked === true,
-  });
+  );
+  if (settled.changed) blocklistSweepState.set(event.chatId, settled.next);
   armBlocklistSweepScheduler();
 }

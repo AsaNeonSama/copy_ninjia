@@ -1,18 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { installTokyoFixtureTimeZone } from "../helpers/fixtureTimeZone";
-import { DAY_MS } from "../../packages/consts/time";
+import {
+  DAY_MS,
+  LOCAL_DAY_RELATION_EXPIRED,
+  LOCAL_DAY_RELATION_NEXT_QUALIFIED,
+  LOCAL_DAY_RELATION_PAST,
+  LOCAL_DAY_RELATION_SAME,
+} from "../../packages/consts/time";
 import {
   TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD,
   TEMPORARY_AD_BYPASS_REQUIRED_DAYS,
 } from "../../packages/consts/temporaryAdBypass";
-import { resolveLocalDayIndices } from "../../packages/libs/time";
+import { resolveLocalDayRelation } from "../../packages/libs/time";
 import {
   advanceTemporaryAdBypassActivity,
   isTemporaryAdBypassActive,
   isTemporaryAdBypassActivityRetained,
   shouldPromoteToPermanentBypass,
 } from "../../packages/states/temporaryAdBypass";
-import type { LocalDayIndices } from "../../packages/types/time";
+import type { LocalDayRelation } from "../../packages/types/time";
 import type { TemporaryAdBypassActivity } from
   "../../packages/types/states/temporaryAdBypass";
 
@@ -22,11 +28,11 @@ const FIRST_DAY_AT: number = new Date("2026-08-01T12:00:00+09:00").getTime();
 const QUALIFYING_MESSAGE_COUNT: number = TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1;
 const FIRST_QUALIFIED_AT: number = FIRST_DAY_AT + TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD;
 
-function dayIndicesFor(
+function dayRelationFor(
   activity: Readonly<TemporaryAdBypassActivity>,
   now: number
-): LocalDayIndices {
-  return resolveLocalDayIndices(now, activity.countedAt, activity.qualifiedAt);
+): LocalDayRelation {
+  return resolveLocalDayRelation(now, activity.countedAt, activity.qualifiedAt);
 }
 
 function advanceAt(
@@ -36,21 +42,21 @@ function advanceAt(
   if (current === null || now < current.countedAt) {
     return advanceTemporaryAdBypassActivity(current, now);
   }
-  return advanceTemporaryAdBypassActivity(current, now, dayIndicesFor(current, now));
+  return advanceTemporaryAdBypassActivity(current, now, dayRelationFor(current, now));
 }
 
 function isActiveAt(
   activity: Readonly<TemporaryAdBypassActivity>,
   now: number
 ): boolean {
-  return isTemporaryAdBypassActive(activity, dayIndicesFor(activity, now));
+  return isTemporaryAdBypassActive(activity, dayRelationFor(activity, now));
 }
 
 function isRetainedAt(
   activity: Readonly<TemporaryAdBypassActivity>,
   now: number
 ): boolean {
-  return isTemporaryAdBypassActivityRetained(activity, dayIndicesFor(activity, now));
+  return isTemporaryAdBypassActivityRetained(activity, dayRelationFor(activity, now));
 }
 
 function recordMessages(
@@ -318,12 +324,17 @@ describe("临时广告免检连续日状态机", () => {
     });
   });
 
-  test("非法时间戳与缺失或非安全整数日序号一律显式抛错，非法内存组合在编译期被判别联合阻止", () => {
+  test("非法时间戳与缺失或非法自然日关系枚举一律显式抛错，非法内存组合在编译期被判别联合阻止", () => {
     const validActivity: Readonly<TemporaryAdBypassActivity> = recordMessages(
       null,
       FIRST_DAY_AT,
       1
     );
+    expect(isTemporaryAdBypassActivityRetained(validActivity, LOCAL_DAY_RELATION_SAME)).toBeTrue();
+    expect(isTemporaryAdBypassActivityRetained(validActivity, LOCAL_DAY_RELATION_PAST)).toBeTrue();
+    expect(isTemporaryAdBypassActivityRetained(validActivity, LOCAL_DAY_RELATION_NEXT_QUALIFIED)).toBeTrue();
+    expect(isTemporaryAdBypassActivityRetained(validActivity, LOCAL_DAY_RELATION_EXPIRED)).toBeFalse();
+
     for (const invalidNow of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect((): boolean =>
         isRetainedAt(validActivity, invalidNow)
@@ -336,16 +347,12 @@ describe("临时广告免检连续日状态机", () => {
     expect((): Readonly<TemporaryAdBypassActivity> =>
       advanceTemporaryAdBypassActivity(validActivity, FIRST_DAY_AT + 1)
     ).toThrow(RangeError);
-    for (const badDays of [
-      { currentDay: Number.NaN, countedDay: 100, qualifiedDay: null },
-      { currentDay: 100, countedDay: 1.5, qualifiedDay: null },
-      { currentDay: 100, countedDay: 100, qualifiedDay: Number.POSITIVE_INFINITY },
-    ] as const) {
+    for (const badRelation of [-1, 4, 1.5, Number.NaN, Number.POSITIVE_INFINITY] as const) {
       expect((): boolean =>
-        isTemporaryAdBypassActivityRetained(validActivity, badDays)
+        isTemporaryAdBypassActivityRetained(validActivity, badRelation as LocalDayRelation)
       ).toThrow(RangeError);
       expect((): Readonly<TemporaryAdBypassActivity> =>
-        advanceTemporaryAdBypassActivity(validActivity, FIRST_DAY_AT + 1, badDays)
+        advanceTemporaryAdBypassActivity(validActivity, FIRST_DAY_AT + 1, badRelation as LocalDayRelation)
       ).toThrow(RangeError);
     }
 

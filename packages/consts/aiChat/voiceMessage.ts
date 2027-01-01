@@ -18,13 +18,13 @@ import { exhaustiveList } from "../exhaustiveList";
  * `agent.tts.style` 缺省时的基础朗读风格（google 与 openai 两种接受风格的协议；xai 协议不接受
  * style）。Gemini 经 `speech_metadata.style`、OpenAI 经 `instructions` 随台词提交；AI 回复的合成
  * 请求以 TTS_LANGUAGE_SEPARATOR 接上朗读语言要求，调用方给出本句语气时再以 TTS_TONE_SEPARATOR
- * 接在最后（见 workers/aiChat/ai/utils/speechStyle.ts）。
+ * 接在最后（见 workers/aiChat/ai/utils/speechPayload.ts）。
  */
 export const TTS_DEFAULT_STYLE: string = "いたずらすきそうな音調が高い小悪魔の甘く、弾むようなツンデレ音色";
 
 /**
  * 基础朗读风格与朗读语言要求之间的连接段，拼成 `<基础风格>; <朗读语言>`；只有 AI 回复的合成请求
- * 带朗读语言（VOICE_LANGUAGE_PROMPTS 的 speechLanguageStyle）。所属模块：workers/aiChat/ai/utils/speechStyle.ts。
+ * 带朗读语言（VOICE_LANGUAGE_PROMPTS 的 speechLanguageStyle）。所属模块：workers/aiChat/ai/utils/speechPayload.ts。
  */
 export const TTS_LANGUAGE_SEPARATOR: string = "; ";
 
@@ -97,7 +97,7 @@ export const VOICE_TEXT_MAX_CHARS: number = 64;
 
 /**
  * 模型为单句台词追加的说话语气描述的最大字符数。语气拼在基础朗读风格之后作为
- * 本句的风格说明（见 workers/aiChat/ai/utils/speechStyle.ts），只描述这一句怎么说；xai 协议
+ * 本句的风格说明（见 workers/aiChat/ai/utils/speechPayload.ts），只描述这一句怎么说；xai 协议
  * 没有风格指令字段，不发送语气。
  */
 export const VOICE_TONE_MAX_CHARS: number = 64;

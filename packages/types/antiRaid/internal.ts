@@ -156,9 +156,16 @@ export interface LinkedChannelCache {
   fetchedAt: number;
 }
 
-/** 某群可为邀请提供验证豁免的非匿名管理员 TTL 缓存条目。 */
-export interface ChatAdminCache {
-  adminIds: Set<number>;
+/** 某群的真人管理员角色分组快照：区分非匿名真人管理员（邀请/审批）与全部真人管理员（本人保护）。 */
+export interface ChatAdminRoleSets {
+  /** 非匿名真人管理员/群主 ID 集合（具备邀请免验证与验证代点「通过」资格）。 */
+  readonly inviterExemptAdminIds: Set<number>;
+  /** 全部真人管理员/群主 ID 集合（含匿名真人管理员；享有广告检测与防刷屏本人保护，排除机器人）。 */
+  readonly humanAdminIds: Set<number>;
+}
+
+/** 某群的真人管理员 TTL 缓存条目（含邀请/审批集合与本人保护集合）。 */
+export interface ChatAdminCache extends ChatAdminRoleSets {
   fetchedAt: number;
 }
 

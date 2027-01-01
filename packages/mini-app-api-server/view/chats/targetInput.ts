@@ -4,11 +4,12 @@
 
 import type { ChatFullInfo } from "grammy/types";
 import { telegramApiState } from "../../../cache/perThread/telegramApi";
+import { getChatStateCache } from "../../../infra/chatStateStorage";
 import { readPresentChatUser } from "../../../infra/telegram/actions/membership";
 import { probeTelegramChatInfoSilent } from "../../../infra/telegram/actions/miniApp";
 import { bot } from "../../../infra/telegram/mainClient";
 import { parseChatIdArgument, parseUserIdArgument } from "../../../libs/telegramId";
-import type { CachedUser } from "../../../types/chatState";
+import type { CachedUser, ChatState } from "../../../types/chatState";
 import type { ChatMemberPresence } from "../../../types/telegram";
 import {
   resolveIdTarget,
@@ -16,6 +17,36 @@ import {
 } from "../../../users/senderIdentity";
 import { channelIdentity, userIdentity } from "../../../users/visibleSender";
 import { currentBotUserId } from "../identities/metadata";
+
+/** 群目标子模块执行单次变更后的轻量结果（由入口统一拼装视图与群详情）。 */
+export type ChatTargetMutationOutcome =
+  | { readonly kind: "chatNotFound" }
+  | {
+    readonly kind: "result";
+    readonly ok: boolean;
+    readonly message: string;
+  };
+
+/**
+ * 读取仍处于 `/init` 的群状态；跨过 await 的分支在写入前用它重新确认群仍受管。
+ * @param chatId 目标群 ID。
+ * @returns 群仍启用 `/init` 时返回其可变状态，否则返回 `undefined`。
+ */
+export function initializedChatState(chatId: number): ChatState | undefined {
+  const state: ChatState | undefined = getChatStateCache().get(chatId);
+  return state?.isInitEnabled === true ? state : undefined;
+}
+
+/**
+ * 校验移除类请求的目标数字 ID：非零安全整数（用户为正、频道为负）。
+ * @param id 请求里的目标 ID。
+ * @returns 合法时返回该 ID，否则返回 `undefined`。
+ */
+export function removalTargetId(id: number | undefined): number | undefined {
+  return typeof id === "number" && Number.isSafeInteger(id) && id !== 0
+    ? id
+    : undefined;
+}
 
 /** 目标输入解析结果。 */
 export type ResolvedTargetInput =

@@ -63,7 +63,10 @@ describe("共享存储数据库连接", () => {
       requireWritableAccess: true,
     });
     try {
-      expect(() => database.$client.run("CREATE TABLE probe (value INTEGER);")).not.toThrow();
+      database.$client.run("CREATE TABLE probe (value INTEGER);");
+      database.$client.run("INSERT INTO probe (value) VALUES (42);");
+      expect(database.$client.query<{ readonly value: number }, []>("SELECT value FROM probe;").all())
+        .toEqual([{ value: 42 }]);
     } finally {
       closeStorageDatabase(database);
     }

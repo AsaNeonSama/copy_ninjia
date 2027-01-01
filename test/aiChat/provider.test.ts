@@ -9,9 +9,21 @@ import type {
 import { SEND_VOICE_TOOL } from "../../packages/consts/tools";
 
 let agentConfig: AgentDeploymentConfig;
+let agentConfigRemoved: boolean = false;
 mock.module("../../packages/config/agent", () => ({
-  getAgentDeploymentConfig: (): AgentDeploymentConfig => agentConfig,
-  adoptAgentDeploymentConfig: (config: AgentDeploymentConfig): void => {
+  agentDeploymentConfigSnapshot: (): AgentDeploymentConfig | null => (agentConfigRemoved ? null : agentConfig),
+  getAgentDeploymentConfig: (): AgentDeploymentConfig => {
+    if (agentConfigRemoved) {
+      throw new Error("AI chat agent configuration is unavailable in this thread.");
+    }
+    return agentConfig;
+  },
+  adoptAgentDeploymentConfig: (config: AgentDeploymentConfig | null): void => {
+    if (config === null) {
+      agentConfigRemoved = true;
+      return;
+    }
+    agentConfigRemoved = false;
     agentConfig = config;
   },
 }));
@@ -65,6 +77,7 @@ beforeEach((): void => {
   mediaInputSupportCache.current = null;
   geminiClientCache.current = null;
   openAiClientCache.current = null;
+  agentConfigRemoved = false;
   agentConfig = {
     text: { provider: "google", apiKey: "google-text-key", baseUrl: undefined, model: "gemini-text" },
     summary: { provider: "openai", apiKey: "openai-summary-key", baseUrl: "https://openai.example/v1", model: "gpt-summary" },
@@ -649,6 +662,37 @@ test("agent 热重载删除 tts 后摘除它独占的配额 lane", () => {
   reloadAgentDeploymentConfig({ ...agentConfig, tts: undefined });
   expect(aiProviderQuotaLanes).not.toContain(ttsLane!);
   expect(ttsAiProvider()).toBeNull();
+});
+
+test("agent 热重载为 null 时清空门面、客户端与配额 lane，可选能力返回 null 且恢复后可重建", () => {
+  const configured: AgentDeploymentConfig = agentConfig;
+  textAiProvider();
+  ttsAiProvider();
+  geminiClientCache.current = new Map();
+  openAiClientCache.current = new Map();
+  recordMediaInputResult({
+    capability: "voice",
+    result: { ok: false, retryable: false, mediaFailure: "unsupported" },
+    attemptState: getMediaInputState("voice"),
+  });
+  expect(aiProviderQuotaLanes.length).toBeGreaterThan(0);
+
+  reloadAgentDeploymentConfig(null);
+
+  expect(agentConfigRemoved).toBeTrue();
+  expect(geminiClientCache.current).toBeNull();
+  expect(openAiClientCache.current).toBeNull();
+  expect(aiProviderQuotaLanes).toEqual([]);
+  expect(getMediaInputState("voice").support).toBe("unknown");
+  expect(ttsAiProvider()).toBeNull();
+  expect(imageAiProvider()).toBeNull();
+  expect(webSearchAiProvider()).toBeNull();
+  expect((): void => reportUnimplementedAgentCapabilities()).not.toThrow();
+
+  reloadAgentDeploymentConfig(configured);
+  expect(agentConfigRemoved).toBeFalse();
+  expect(textAiProvider().name).toBe("google");
+  expect(ttsAiProvider()?.name).toBe("google");
 });
 
 test("capabilityClient 在能力未配置或不属于指定 provider 时抛出格式化错误", () => {

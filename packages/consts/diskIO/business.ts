@@ -61,3 +61,15 @@ export const STORAGE_WRITE_MAX_FAILURES: number = 3;
  * `\uXXXX`（6 字节）。libs/diskIOMessageCost.ts 按它给验证快照的 label 定价上界。
  */
 export const DISK_JSON_STRING_UNIT_MAX_BYTES: number = 6;
+
+/**
+ * 共享 SQLite 事务提交回执（`IdentityStoragePersistedReply`）各领域无待确认项时共用的只读空数组。
+ * 所属模块：workers/diskIO/storageDatabase/flush.ts。
+ */
+export const EMPTY_STORAGE_PERSISTED_WRITES: readonly [] = [];
+
+/**
+ * `chat_qa` 冷群在 SQLite 中尚无已提交问题行时返回的只读空集合，避免在 `knownQaByChat` 中提前插入空 `Set`。
+ * 所属模块：workers/diskIO/storageDatabase/chatQa.ts。
+ */
+export const EMPTY_COMMITTED_CHAT_QA_QUESTIONS: ReadonlySet<string> = new Set<string>();

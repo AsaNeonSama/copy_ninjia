@@ -3,7 +3,9 @@
  */
 
 import { logger } from "../../../../infra/logger";
-import { getStickerConfig } from "../../../../config/stickers";
+import { agentDeploymentConfigSnapshot } from "../../../../config/agent";
+import { stickerPacksForRecovery } from "../../../../config/stickers";
+import { defaultMoodConfigCache } from "../../../../cache/perThread/config";
 import type { Sticker, StickerSet } from "grammy/types";
 import { getStickerSet } from "./sets";
 import { pickStickerVisionSource } from "../../../../libs/telegramImage";
@@ -11,6 +13,7 @@ import { describeMediaForStickerCatalog } from "../imageDescription";
 import { resampleAiText } from "../utils/resample";
 import { summaryAiProvider } from "../../provider";
 import { invalidInput } from "../../../../libs/inputValidation";
+import { drainInFlightSet } from "../../../../libs/inflight";
 import { retainOnlyKeys } from "../../../../libs/record";
 import { parseStickerCatalogSnapshot } from "../../../../libs/persistedSnapshotCodec";
 import { sanitizeInline, truncateAtClauseBoundary } from "../../../../libs/text";
@@ -154,7 +157,7 @@ export function flushDirtyStickerCatalogs(post: (event: AiStickerCatalogEvent) =
     post({ type: "stickerCatalog", pack, snapshot: buildSnapshot(pack) });
   }
   dirtyPacks.clear();
-  pruneStickerCatalogs(getStickerConfig().packs);
+  pruneStickerCatalogs(stickerPacksForRecovery() ?? []);
 }
 
 /**
@@ -167,7 +170,7 @@ export function ensureStickerCatalogs(packs: readonly string[]): void {
     if (generatingPacks.has(pack)) continue;
     const task: Promise<void> = generatePackCatalog(pack, signal).finally((): void => {
       if (generatingPacks.get(pack) === task) generatingPacks.delete(pack);
-      pruneStickerCatalogs(getStickerConfig().packs);
+      pruneStickerCatalogs(stickerPacksForRecovery() ?? []);
     });
     generatingPacks.set(pack, task);
   }
@@ -193,9 +196,7 @@ export function pruneStickerCatalogs(activePacks: readonly string[]): void {
  * 等待所有已启动的贴纸目录生成任务结算完成。
  */
 export async function drainStickerCatalogTasks(): Promise<void> {
-  while (generatingPacks.size > 0) {
-    await Promise.allSettled([...generatingPacks.values()]);
-  }
+  await drainInFlightSet(generatingPacks);
 }
 
 /**
@@ -226,12 +227,14 @@ export function retryIncompleteStickerCatalogs(packs: readonly string[], now: nu
 }
 
 /**
- * 检查贴纸包当前是否仍在生效的白名单配置内。
+ * 检查 AI 闲聊前提是否仍完整且贴纸包当前仍在生效的白名单配置内。
  * @param pack 贴纸包短名称。
- * @returns 包名仍在当前白名单中时返回 true，否则返回 false。
+ * @returns AI 配置完整且包名仍在当前白名单中时返回 true，否则返回 false。
  */
 function isPackWhitelisted(pack: string): boolean {
-  return getStickerConfig().packs.includes(pack);
+  return agentDeploymentConfigSnapshot() !== null &&
+    defaultMoodConfigCache.current !== null &&
+    stickerPacksForRecovery()?.includes(pack) === true;
 }
 
 /**

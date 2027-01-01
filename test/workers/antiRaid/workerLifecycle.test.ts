@@ -49,6 +49,7 @@ mock.module("../../../packages/workers/antiRaid/verificationCallbacks", () => ({
 mock.module("../../../packages/workers/antiRaid/verificationRuntime", () => ({
   dispatchVerification(): void { calls.push("left"); },
   adoptVerifications(): void { calls.push("adoptVerifications"); },
+  closeVerificationSession(): void { calls.push("closeVerificationSession"); },
   handleVerificationPersisted(): void { calls.push("verificationPersisted"); },
   deactivateVerificationChat(): void { calls.push("deactivateVerification"); },
   disableJoinGuardChat(): void { calls.push("disableJoinGuard"); },
@@ -90,6 +91,11 @@ mock.module("../../../packages/workers/antiRaid/adDetect/queue", () => ({
   quiesceAdDetectQueue(): void { calls.push("quiesceAdDetect"); },
   startAdDetectQueue(): void { calls.push("startAdDetect"); },
   stopAdDetectQueue(): void { calls.push("stopAdDetect"); },
+}));
+mock.module("../../../packages/workers/antiRaid/adDetect/joinQueue", () => ({
+  enqueueAdJoinCandidate(): void { calls.push("adJoinCandidate"); },
+  handleAdMemberLeft(): void { calls.push("adMemberLeft"); },
+  markAdJoinAdminExempt(): void { calls.push("adJoinAdminExempt"); },
 }));
 const realQueueState = await import("../../../packages/workers/antiRaid/adDetect/queueState");
 mock.module("../../../packages/workers/antiRaid/adDetect/queueState", () => ({
@@ -153,6 +159,9 @@ const { VERIFICATION_REVISION_RETENTION_MS } = await import(
 );
 const { adDetectAgentConfigCache } = await import("../../../packages/cache/perThread/config");
 const { aiCacheUsageSink } = await import("../../../packages/cache/perThread/aiCacheUsage");
+const { inFlightReferencedAdCleanupTasks } = await import(
+  "../../../packages/cache/workers/antiRaid/adDetect"
+);
 
 /** 主线程投递过来的那一代 ad_detect 快照；断言 Worker 原样收进 holder。 */
 const injectedAdDetectConfig: AdDetectAgentConfig = {
@@ -246,8 +255,16 @@ describe("Anti-Raid Worker lifecycle", () => {
   });
 
   test("显式停管会走提醒清理状态机并清除该群管理员、关联频道与评论暂存缓存，失权停管只清本地验证 owner 与上述群级缓存", () => {
-    chatAdmins.set(-1001, { adminIds: new Set([42]), fetchedAt: Date.now() });
-    chatAdmins.set(-1002, { adminIds: new Set([7]), fetchedAt: Date.now() });
+    chatAdmins.set(-1001, {
+      inviterExemptAdminIds: new Set([42]),
+      humanAdminIds: new Set([42]),
+      fetchedAt: Date.now(),
+    });
+    chatAdmins.set(-1002, {
+      inviterExemptAdminIds: new Set([7]),
+      humanAdminIds: new Set([7]),
+      fetchedAt: Date.now(),
+    });
     linkedChannels.set(-1001, { hasLinked: true, fetchedAt: Date.now() });
     linkedChannels.set(-1002, { hasLinked: false, fetchedAt: Date.now() });
     linkedChannelFetches.set(-1001, Promise.resolve());
@@ -409,6 +426,7 @@ describe("Anti-Raid Worker lifecycle", () => {
         member: { id: 1 },
       },
       { type: "left", chatId: -1001, userId: 1 },
+      { type: "closeVerificationSession", chatId: -1001, userId: 1 },
       { type: "deactivateChat", chatId: -1001, cleanupVerificationMessages: false, abandonLockdown: false },
       { type: "deactivateJoinGuard", chatId: -1001 },
       { type: "message", chatId: -1001, userId: 1, messageId: 10 },
@@ -426,9 +444,12 @@ describe("Anti-Raid Worker lifecycle", () => {
       { type: "lockdownPersistFailed", chatId: -1001, phase: "applying", intentId: 2 },
       { type: "adoptVerifications", generation: 1, verifications: [] },
       { type: "verificationPersisted", key: "-1001:1", generation: 1, revision: 1 },
-      { type: "adminsChanged", chatId: -1001, userId: 1, isInviterExempt: true },
+      { type: "adminsChanged", chatId: -1001, userId: 1, role: "inviterExemptAdmin" },
       { type: "removeBlockedMembers", chatId: -1001, userIds: [42], probeMembership: false, removalId: 1 },
       { type: "adCandidate", chatId: -1001, senderId: 1, messageId: 11, observedAt: 1, text: "买号加我", firstName: "Spam", lastName: "", username: "spam", isChannel: false, isForwarded: false, blocked: false, justJoined: true, linkUrls: undefined, stickerSetName: undefined, stickerFileId: undefined, stickerFileUniqueId: undefined, imageFileId: undefined, imageFileUniqueId: undefined, customEmojiIds: undefined, sampleQuote: undefined, sampleReplyTo: undefined },
+      { type: "adJoinCandidate", chatId: -1001, senderId: 2, observedAt: 1, firstName: "日入过千", lastName: "加V", username: "joinspam", announcementMessageId: 12 },
+      { type: "adJoinAdminExempt", chatId: -1001, senderId: 3, observedAt: 1 },
+      { type: "adMemberLeft", chatId: -1001, userId: 2 },
       { type: "clearAdDetect", chatId: -1001 },
       { type: "floodCandidate", chatId: -1001, userId: 1, observedAt: 1, name: "@noisy" },
       { type: "clearFloodControl", chatId: -1001 },
@@ -443,7 +464,7 @@ describe("Anti-Raid Worker lifecycle", () => {
     expect(calls).toEqual([
       // startAntiRaidWorker 先登记广告判定的回投通道与节拍，随后才接消息。
       "startAdDetect",
-      "join", "left", "deactivateVerification", "deactivateLockdown",
+      "join", "left", "closeVerificationSession", "deactivateVerification", "deactivateLockdown",
       // 停管连待检的广告消息串一起丢：不再替这个群判定，也不再在那里删消息。
       "clearAdDetect",
       // 刷屏计数与权限镜像同理：重新接管时主线程重新镜像，计数从零开始。
@@ -453,7 +474,7 @@ describe("Anti-Raid Worker lifecycle", () => {
       "disableJoinGuard", "deactivateLockdown",
       "message", "callback",
       "adopt", "lockdownPersisted", "lockdownPersistFailed", "adoptVerifications", "verificationPersisted", "adminsChanged",
-      "removeBlockedMembers", "adCandidate", "clearAdDetect",
+      "removeBlockedMembers", "adCandidate", "adJoinCandidate", "adJoinAdminExempt", "adMemberLeft", "clearAdDetect",
       "floodCandidate", "clearFloodWindows", "clearIdentityAdDetect", "releaseAdDetectDedup",
       // 限制成员权限从没有变成确证有时才触发被拒私密模式的解除重试。
       "botPermissionsChanged", "retryDeniedLockdownRestore", "botPermissionsChanged", "chatKindChanged",
@@ -546,9 +567,20 @@ describe("Anti-Raid Worker lifecycle", () => {
 
   test("统一 sweep 删除过期缓存，保留仍在拉取或仍在保留期的条目", () => {
     const now = 1_000_000;
-    chatAdmins.set(1, { adminIds: new Set(), fetchedAt: now - ADMIN_CACHE_TTL_MS - 1 });
-    chatAdmins.set(2, { adminIds: new Set(), fetchedAt: now - ADMIN_CACHE_TTL_MS - 1 });
-    adminFetches.set(2, Promise.resolve(new Set()));
+    chatAdmins.set(1, {
+      inviterExemptAdminIds: new Set(),
+      humanAdminIds: new Set(),
+      fetchedAt: now - ADMIN_CACHE_TTL_MS - 1,
+    });
+    chatAdmins.set(2, {
+      inviterExemptAdminIds: new Set(),
+      humanAdminIds: new Set(),
+      fetchedAt: now - ADMIN_CACHE_TTL_MS - 1,
+    });
+    adminFetches.set(2, Promise.resolve({
+      inviterExemptAdminIds: new Set(),
+      humanAdminIds: new Set(),
+    }));
     linkedChannels.set(1, { hasLinked: false, fetchedAt: now - LINKED_CHANNEL_TTL_MS - 1 });
     linkedChannels.set(2, { hasLinked: true, fetchedAt: now });
     verificationRevisions.set("old", { revision: 1, retiredAt: now - VERIFICATION_REVISION_RETENTION_MS - 1 });
@@ -572,5 +604,29 @@ describe("Anti-Raid Worker lifecycle", () => {
     }
     expect(blocklistRemovalTaskCounts.size).toBe(0);
     expect(blocklistRemovalEpochs.size).toBe(0);
+  });
+
+  test("drain 必须等待 inFlightReferencedAdCleanupTasks 全部结算后再回报 drainComplete", async () => {
+    worker.startAntiRaidWorker();
+    let releaseCleanup!: () => void;
+    const slowCleanup: Promise<void> = new Promise<void>((resolve: () => void): void => {
+      releaseCleanup = (): void => {
+        inFlightReferencedAdCleanupTasks.delete(slowCleanup);
+        resolve();
+      };
+    });
+    inFlightReferencedAdCleanupTasks.add(slowCleanup);
+
+    workerSelf.onmessage!({
+      data: { type: "drain", drainId: 21 },
+    } as MessageEvent<AntiRaidWorkerMessage>);
+
+    await Bun.sleep(0);
+    expect(workerEvents).toEqual([]);
+
+    releaseCleanup();
+    await Bun.sleep(0);
+    expect(workerEvents).toEqual([{ type: "drainComplete", drainId: 21 }]);
+    worker.stopAntiRaidWorker();
   });
 });

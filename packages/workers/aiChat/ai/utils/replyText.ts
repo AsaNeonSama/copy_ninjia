@@ -1,4 +1,9 @@
-import { KEYCAP_SEQUENCE, EMOJI_ATTACHMENT, REGIONAL_INDICATOR } from "../../../../consts/aiChat/replyText";
+import {
+  EMOJI_ATTACHMENT,
+  KEYCAP_SEQUENCE,
+  REGIONAL_INDICATOR,
+  REPLY_CODE_FENCE_PATTERN,
+} from "../../../../consts/aiChat/replyText";
 import { truncateInline } from "../../../../libs/text";
 import { TELEGRAM_MESSAGE_MAX_CHARS } from "../../../../consts/telegram";
 
@@ -47,7 +52,7 @@ export function cleanReply(raw: string): string | null {
   let text: string = raw.replace(/\[\[\d+\]\]\((?:[^\s()]|\([^\s()]*\))+\)/g, "").trim();
   if (!text) return null;
 
-  const fenceMatch: RegExpExecArray | null = /^```(?:[\w+#.-]*[ \t]*\r?\n)?([\s\S]*?)\r?\n?```$/.exec(text);
+  const fenceMatch: RegExpExecArray | null = REPLY_CODE_FENCE_PATTERN.exec(text);
   if (fenceMatch?.[1] !== undefined && !fenceMatch[1].includes("```")) {
     text = fenceMatch[1].trim();
   }

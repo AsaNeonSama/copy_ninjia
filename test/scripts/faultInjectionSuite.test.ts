@@ -8,7 +8,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { collectFaultInjectionSuiteProblems, FAULT_INJECTION_BOUNDARIES } from "../../scripts/conventions/faultInjectionSuite";
+import {
+  FAULT_INJECTION_BOUNDARIES as REGISTRY_FAULT_INJECTION_BOUNDARIES,
+  FAULT_INJECTION_TESTS as REGISTRY_FAULT_INJECTION_TESTS,
+} from "../../scripts/conventions/faultInjectionRegistry";
+import {
+  collectFaultInjectionSuiteProblems,
+  FAULT_INJECTION_BOUNDARIES,
+  FAULT_INJECTION_TESTS,
+} from "../../scripts/conventions/faultInjectionSuite";
 import { ACTIVE_COLD_MIGRATION_EDGES } from "../../scripts/migrations/active";
 
 const roots: string[] = [];
@@ -46,6 +54,11 @@ afterEach((): void => {
 });
 
 describe("fault-injection 清单门禁", (): void => {
+  test("faultInjectionSuite 保持与 faultInjectionRegistry 相同的静态清单再导出", (): void => {
+    expect(FAULT_INJECTION_TESTS).toBe(REGISTRY_FAULT_INJECTION_TESTS);
+    expect(FAULT_INJECTION_BOUNDARIES).toBe(REGISTRY_FAULT_INJECTION_BOUNDARIES);
+  });
+
   test("全部当前冷迁移入口都由同一清单生成故障注入边界", (): void => {
     for (const edge of ACTIVE_COLD_MIGRATION_EDGES) {
       expect(FAULT_INJECTION_BOUNDARIES.some((boundary): boolean => boundary.path === edge.entryPath)).toBeTrue();

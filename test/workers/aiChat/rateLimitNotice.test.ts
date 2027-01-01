@@ -29,6 +29,8 @@ const {
   cachedReplyGeneration,
   invalidateChatReplyCache,
   rateLimitNoticeTimes,
+  replyAbortControllers,
+  replyGenerations,
   resetAiChatReplyCache,
 } = await import("../../../packages/cache/workers/aiChat/replies");
 const { RATE_LIMIT_NOTICE_COOLDOWN_MS } = await import("../../../packages/consts/aiChat/rateLimit");
@@ -88,6 +90,16 @@ describe("AI 限频提示", () => {
       text: RATE_LIMIT_NOTICE_TEXT,
     }));
     expect(rateLimitNoticeTimes.get(CHAT_ID)).toBe(NOW);
+  });
+
+  test("冷却窗口内被抑制的提示不分配回复代际或取消控制器", () => {
+    rateLimitNoticeTimes.set(CHAT_ID, NOW);
+
+    notifyRateLimited({ chatId: CHAT_ID, now: NOW + 1, messageThreadId: undefined });
+
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(replyGenerations.has(CHAT_ID)).toBeFalse();
+    expect(replyAbortControllers.size).toBe(0);
   });
 
   test("冷却窗口内不重复刷屏，窗口一满才允许再提示", async () => {

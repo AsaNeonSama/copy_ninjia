@@ -17,10 +17,12 @@ import {
   aiMemoryRevisionCounters,
   aiMemoryRevisionFloor,
   aiMemoryUsages,
+  immediateFirstWriteAiMemoryChats,
   latestAiMemories,
   latestAiMemoryRevisions,
   latestStickerCatalogs,
   pendingAiMemoryDeletes,
+  pendingAiMemoryForgets,
   pendingAiMemoryTeardowns,
   postPurgeAiMemoryPersistRevisions,
   purgedAiMemoryChats,
@@ -66,6 +68,46 @@ export function forgetAiMemoryRevisionCounter(chatId: number): void {
 }
 
 /**
+ * 为非 teardown、非显式 `invalidateAiChat` 删除路径登记待遗忘标记：等待该群删除墓碑 durable 确认后
+ * 释放两端 revision 水位线；若该群仍属于受管群，同时独立登记清空后首条新记录的即时落盘责任。
+ * @param chatId 群聊 ID。
+ * @param retainImmediateFirstWrite 是否独立保留该群清空后的首写 `persistImmediately` 责任。
+ */
+export function scheduleAiMemoryForget(
+  chatId: number,
+  retainImmediateFirstWrite: boolean
+): void {
+  if (
+    pendingAiMemoryTeardowns.has(chatId) ||
+    latestAiMemories.has(chatId) ||
+    postPurgeAiMemoryPersistRevisions.has(chatId)
+  ) {
+    return;
+  }
+  if (retainImmediateFirstWrite) immediateFirstWriteAiMemoryChats.add(chatId);
+  if (pendingAiMemoryDeletes.has(chatId)) pendingAiMemoryForgets.add(chatId);
+}
+
+/**
+ * 检查并完成非 teardown 路径的待遗忘收尾：仅当墓碑、等待者、新快照与首写标志均为空时释放两端水位。
+ * @param chatId 群聊 ID。
+ */
+function finishPendingAiMemoryForget(chatId: number): void {
+  if (!pendingAiMemoryForgets.has(chatId)) return;
+  if (
+    pendingAiMemoryTeardowns.has(chatId) ||
+    latestAiMemories.has(chatId) ||
+    postPurgeAiMemoryPersistRevisions.has(chatId)
+  ) {
+    pendingAiMemoryForgets.delete(chatId);
+    return;
+  }
+  if (pendingAiMemoryDeletes.has(chatId) || aiMemoryDeleteWaiters.has(chatId)) return;
+  pendingAiMemoryForgets.delete(chatId);
+  forgetAiMemoryRevisionCounter(chatId);
+}
+
+/**
  * 登记该群的记忆 teardown 状态；超出受管群上限时触发 Disk I/O 致命错误并抛错。
  * @param chatId 群聊 ID。
  */
@@ -75,6 +117,7 @@ export function beginAiMemoryTeardown(chatId: number): void {
     signalDiskIOFatal(error);
     throw error;
   }
+  pendingAiMemoryForgets.delete(chatId);
   pendingAiMemoryTeardowns.set(chatId, { requestId: null, workerSettled: !aiChatWorkerState.available });
 }
 
@@ -91,6 +134,8 @@ export function finishAiMemoryTeardown(chatId: number): void {
   }
   if (!teardown.workerSettled || pendingAiMemoryDeletes.has(chatId) || aiMemoryDeleteWaiters.has(chatId)) return;
   purgedAiMemoryChats.delete(chatId);
+  pendingAiMemoryForgets.delete(chatId);
+  immediateFirstWriteAiMemoryChats.delete(chatId);
   forgetAiMemoryRevisionCounter(chatId);
   pendingAiMemoryTeardowns.delete(chatId);
 }
@@ -152,6 +197,7 @@ export function requestAiMemoryDelete(chatId: number, wait: true): Promise<void>
 export function requestAiMemoryDelete(chatId: number, wait: false): undefined;
 export function requestAiMemoryDelete(chatId: number, wait: boolean): Promise<void> | undefined {
   postPurgeAiMemoryPersistRevisions.delete(chatId);
+  if (wait) pendingAiMemoryForgets.delete(chatId);
   const hadLatestSnapshot: boolean = latestAiMemories.delete(chatId);
   latestAiMemoryRevisions.delete(chatId);
   aiMemoryUsages.delete(chatId);
@@ -197,6 +243,7 @@ onDiskIOReply("aiMemoryDeletedPersisted", (reply: AiMemoryDeletedPersistedReply)
     waiter.resolve();
   }
   finishAiMemoryTeardown(reply.chatId);
+  finishPendingAiMemoryForget(reply.chatId);
 });
 
 onDiskIOReply("aiMemoryPersisted", (reply: AiMemoryPersistedReply): void => {

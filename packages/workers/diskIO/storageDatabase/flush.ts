@@ -1,7 +1,11 @@
 /**
  * 共享 SQLite 多领域统一事务提交、批次阈值与定时刷盘调度及持久化回执分发（Disk I/O Worker 侧，约束见 `docs/cn/04-invariants.md`）。
  */
-import { STORAGE_DATABASE_DOMAINS, STORAGE_WRITE_MAX_FAILURES } from "../../../consts/diskIO/business";
+import {
+  EMPTY_STORAGE_PERSISTED_WRITES,
+  STORAGE_DATABASE_DOMAINS,
+  STORAGE_WRITE_MAX_FAILURES,
+} from "../../../consts/diskIO/business";
 import {
   knownChatStateIds,
   knownQaByChat,
@@ -119,10 +123,17 @@ export function commitStorageUrgently(): void {
 }
 
 /**
- * 任一领域达到批次阈值时立即提交共享事务，否则注册定时提交（重放暂挂或退避期仅挂 timer）。
+ * 任一领域达到批次阈值时立即提交共享事务，否则注册定时提交（重放暂挂或退避期仅挂 timer；无待写项时撤销空悬 timer）。
  * @param reply 向主线程发送持久化回执的出口。
  */
 export function flushIfStorageFull(reply: IdentityPersistenceReply): void {
+  if (!hasPendingStorageWrites()) {
+    if (storageWriteFlushTimer.current !== null) {
+      clearTimeout(storageWriteFlushTimer.current);
+      storageWriteFlushTimer.current = null;
+    }
+    return;
+  }
   if (storageWriteRetry.failures > 0 || storageFlushHold.current) { scheduleStorageCommit(); return; }
   if (
     pendingWhitelistWrites.size >= IDENTITY_WRITE_BATCH_MAX_ENTRIES ||
@@ -141,13 +152,14 @@ export function flushIfStorageFull(reply: IdentityPersistenceReply): void {
 
 /**
  * 在单个显式事务中提交全部共享 SQLite 业务表与 AI 上下文待写项，成功后清空缓冲并发出回执。
- * 失败时累加退避计数并重排 timer；关库后存在待写项时直接返回 false。参见 docs/cn/04-invariants.md。
+ * 失败时累加退避计数并重排 timer；关库后或重放暂挂（`storageFlushHold`）激活期间存在待写项时直接返回 false，
+ * 避免未复核写入落盘。参见 docs/cn/04-invariants.md。
  * @param reply 向主线程发送持久化回执的出口。
- * @returns 无待写项或事务提交成功时返回 true，关库拒写或事务抛错时返回 false。
+ * @returns 无待写项或事务提交成功时返回 true，关库拒写、暂挂阻拦或事务抛错时返回 false。
  */
 export function flushStorageDatabase(reply: IdentityPersistenceReply): boolean {
   if (!hasPendingStorageWrites()) return true;
-  if (storageDatabaseClosed.current) return false;
+  if (storageDatabaseClosed.current || storageFlushHold.current) return false;
   if (storageWriteFlushTimer.current !== null) {
     clearTimeout(storageWriteFlushTimer.current);
     storageWriteFlushTimer.current = null;
@@ -178,81 +190,101 @@ export function flushStorageDatabase(reply: IdentityPersistenceReply): boolean {
   storageWriteRetry.failures = 0;
   storageWriteRetry.retryAt = 0;
   storageWriteRetry.signaled = false;
-  const acknowledgements: IdentityPolicyPersistedRevision[] = [];
-  const temporaryAdBypassAcknowledgements: TemporaryAdBypassPersistedRevision[] = [];
-  const chatStateAcknowledgements: ChatStatePersistedRevision[] = [];
-  const chatQaAcknowledgements: ChatQaPersistedRevision[] = [];
-  const adPackBlacklistAcknowledgements: AdPackBlacklistPersistedRevision[] = [];
-  const removalAcknowledgements: BlocklistRemovalPersistedRevision[] = [];
-  for (const [id, change] of pendingWhitelistWrites) {
-    acknowledgements.push({ table: "whitelist", id, revision: change.revision });
-  }
-  pendingWhitelistWrites.clear();
-  for (const [id, change] of pendingBlocklistWrites) {
-    acknowledgements.push({ table: "blocklist", id, revision: change.revision });
-  }
-  pendingBlocklistWrites.clear();
-  for (const [id, change] of pendingTemporaryAdBypassWrites) {
-    temporaryAdBypassAcknowledgements.push({ id, revision: change.revision });
-  }
-  pendingTemporaryAdBypassWrites.clear();
-  for (const [removalId, change] of pendingRemovalWrites) {
-    removalAcknowledgements.push({ removalId, revision: change.revision });
-  }
-  pendingRemovalWrites.clear();
-  const committedChatIds: Set<number> | null = knownChatStateIds.current;
-  for (const [chatId, change] of pendingChatStateWrites) {
-    if (committedChatIds !== null) {
-      if (change.data === null) committedChatIds.delete(chatId);
-      else committedChatIds.add(chatId);
+  let acknowledgements: IdentityPolicyPersistedRevision[] | null = null;
+  if (pendingWhitelistWrites.size > 0 || pendingBlocklistWrites.size > 0) {
+    acknowledgements = [];
+    for (const [id, change] of pendingWhitelistWrites) {
+      acknowledgements.push({ table: "whitelist", id, revision: change.revision });
     }
-    chatStateAcknowledgements.push({ chatId, revision: change.revision });
+    pendingWhitelistWrites.clear();
+    for (const [id, change] of pendingBlocklistWrites) {
+      acknowledgements.push({ table: "blocklist", id, revision: change.revision });
+    }
+    pendingBlocklistWrites.clear();
   }
-  pendingChatStateWrites.clear();
-  for (const [chatId, questions] of pendingChatQaWrites) {
-    const committedQuestions: Set<string> | undefined = knownQaByChat.get(chatId);
-    for (const [q, change] of questions) {
-      if (committedQuestions !== undefined) {
-        if (change.data === null) committedQuestions.delete(q);
-        else committedQuestions.add(q);
+  let temporaryAdBypassAcknowledgements: TemporaryAdBypassPersistedRevision[] | null = null;
+  if (pendingTemporaryAdBypassWrites.size > 0) {
+    temporaryAdBypassAcknowledgements = [];
+    for (const [id, change] of pendingTemporaryAdBypassWrites) {
+      temporaryAdBypassAcknowledgements.push({ id, revision: change.revision });
+    }
+    pendingTemporaryAdBypassWrites.clear();
+  }
+  let removalAcknowledgements: BlocklistRemovalPersistedRevision[] | null = null;
+  if (pendingRemovalWrites.size > 0) {
+    removalAcknowledgements = [];
+    for (const [removalId, change] of pendingRemovalWrites) {
+      removalAcknowledgements.push({ removalId, revision: change.revision });
+    }
+    pendingRemovalWrites.clear();
+  }
+  let chatStateAcknowledgements: ChatStatePersistedRevision[] | null = null;
+  if (pendingChatStateWrites.size > 0) {
+    chatStateAcknowledgements = [];
+    const committedChatIds: Set<number> | null = knownChatStateIds.current;
+    for (const [chatId, change] of pendingChatStateWrites) {
+      if (committedChatIds !== null) {
+        if (change.data === null) committedChatIds.delete(chatId);
+        else committedChatIds.add(chatId);
       }
-      chatQaAcknowledgements.push({ chatId, q, revision: change.revision });
+      chatStateAcknowledgements.push({ chatId, revision: change.revision });
     }
-    if (committedQuestions?.size === 0) {
-      knownQaByChat.delete(chatId);
+    pendingChatStateWrites.clear();
+  }
+  let chatQaAcknowledgements: ChatQaPersistedRevision[] | null = null;
+  if (pendingChatQaWrites.size > 0) {
+    for (const [chatId, questions] of pendingChatQaWrites) {
+      const committedQuestions: Set<string> | undefined = knownQaByChat.get(chatId);
+      for (const [q, change] of questions) {
+        if (committedQuestions !== undefined) {
+          if (change.data === null) committedQuestions.delete(q);
+          else committedQuestions.add(q);
+        }
+        chatQaAcknowledgements ??= [];
+        chatQaAcknowledgements.push({ chatId, q, revision: change.revision });
+      }
+      if (committedQuestions?.size === 0) {
+        knownQaByChat.delete(chatId);
+      }
+      pendingChatQaEntryCount.current -= questions.size;
     }
-    pendingChatQaEntryCount.current -= questions.size;
+    pendingChatQaWrites.clear();
   }
-  pendingChatQaWrites.clear();
-  for (const kind of AD_PACK_BLACKLIST_KINDS) {
-    const writesByPack: Map<string, PendingAdPackBlacklistWrite> =
-      pendingAdPackBlacklistWrites[kind];
-    for (const [pack, change] of writesByPack) {
-      adPackBlacklistAcknowledgements.push({ kind, pack, revision: change.revision });
+  let adPackBlacklistAcknowledgements: AdPackBlacklistPersistedRevision[] | null = null;
+  if (pendingAdPackBlacklistEntryCount.current > 0) {
+    for (const kind of AD_PACK_BLACKLIST_KINDS) {
+      const writesByPack: Map<string, PendingAdPackBlacklistWrite> =
+        pendingAdPackBlacklistWrites[kind];
+      for (const [pack, change] of writesByPack) {
+        adPackBlacklistAcknowledgements ??= [];
+        adPackBlacklistAcknowledgements.push({ kind, pack, revision: change.revision });
+      }
+      writesByPack.clear();
     }
-    writesByPack.clear();
+    pendingAdPackBlacklistEntryCount.current = 0;
   }
-  pendingAdPackBlacklistEntryCount.current = 0;
-  for (const [chatId, change] of pendingAiContextWrites) {
-    settleAiContextPersisted(chatId, change);
+  if (pendingAiContextWrites.size > 0) {
+    for (const [chatId, change] of pendingAiContextWrites) {
+      settleAiContextPersisted(chatId, change);
+    }
+    pendingAiContextWrites.clear();
   }
-  pendingAiContextWrites.clear();
   if (
-    acknowledgements.length > 0 ||
-    temporaryAdBypassAcknowledgements.length > 0 ||
-    chatStateAcknowledgements.length > 0 ||
-    chatQaAcknowledgements.length > 0 ||
-    adPackBlacklistAcknowledgements.length > 0 ||
-    removalAcknowledgements.length > 0
+    acknowledgements !== null ||
+    temporaryAdBypassAcknowledgements !== null ||
+    chatStateAcknowledgements !== null ||
+    chatQaAcknowledgements !== null ||
+    adPackBlacklistAcknowledgements !== null ||
+    removalAcknowledgements !== null
   ) {
     reply({
       type: "identityStoragePersisted",
-      writes: acknowledgements,
-      temporaryAdBypassWrites: temporaryAdBypassAcknowledgements,
-      chatStateWrites: chatStateAcknowledgements,
-      chatQaWrites: chatQaAcknowledgements,
-      adPackBlacklistWrites: adPackBlacklistAcknowledgements,
-      removalWrites: removalAcknowledgements,
+      writes: acknowledgements ?? EMPTY_STORAGE_PERSISTED_WRITES,
+      temporaryAdBypassWrites: temporaryAdBypassAcknowledgements ?? EMPTY_STORAGE_PERSISTED_WRITES,
+      chatStateWrites: chatStateAcknowledgements ?? EMPTY_STORAGE_PERSISTED_WRITES,
+      chatQaWrites: chatQaAcknowledgements ?? EMPTY_STORAGE_PERSISTED_WRITES,
+      adPackBlacklistWrites: adPackBlacklistAcknowledgements ?? EMPTY_STORAGE_PERSISTED_WRITES,
+      removalWrites: removalAcknowledgements ?? EMPTY_STORAGE_PERSISTED_WRITES,
     });
   }
   return true;

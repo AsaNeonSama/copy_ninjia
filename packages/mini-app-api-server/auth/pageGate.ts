@@ -20,7 +20,7 @@ import {
   hasDisallowedSecFetchSite,
   hasDisallowedSubresourceFetchMetadata,
   isAllowedRequestOriginUrl,
-  verifySameOriginRequestHeaders,
+  verifyAllowedOriginAndRefererHeaders,
 } from "../middleware/headerGuard";
 import {
   hasMiniAppInitDataHeader,
@@ -337,7 +337,8 @@ export function authorizeMiniAppBundleAssetRequest(
       error: "DIRECT_NAVIGATION_FORBIDDEN",
     });
   }
-  const crossSiteResponse: Response | null = verifySameOriginRequestHeaders(ctx);
+  const crossSiteResponse: Response | null =
+    verifyAllowedOriginAndRefererHeaders(ctx);
   if (crossSiteResponse !== null) {
     return clearMiniAppPageGateCookieIfPresent(crossSiteResponse, request);
   }

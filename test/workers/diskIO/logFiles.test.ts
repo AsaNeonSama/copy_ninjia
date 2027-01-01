@@ -13,7 +13,7 @@ import { LOG_REOPEN_RETRY_MS } from "../../../packages/consts/diskIO/appendOnly"
 import { LOG_LEVELS } from "../../../packages/consts/logger";
 import { LOGS_DIR, TMP_FILE_SUFFIX } from "../../../packages/consts/paths";
 import { logger } from "../../../packages/infra/logger";
-import { getDateKey, getDayStartTimestamp } from "../../../packages/libs/time";
+import { formatLogTimestamp, getDateKey, getDayStartTimestamp } from "../../../packages/libs/time";
 import { queueDiskIOWorkerMessage } from "../../../packages/workers/diskIOWorker";
 import {
   adoptLogFiles,
@@ -444,5 +444,77 @@ describe("diskIO/logFiles 启动恢复", () => {
       level: "info",
       message: "next-day-entry",
     }]);
+  });
+
+  test("无 structuredArgs 快路径与 serializeDayFileEntry 逐字节一致（换行、引号、控制字符、代理对、非 ASCII）", async () => {
+    await initLogFiles();
+    const timestamp: number = Date.UTC(2026, 6, 23, 12, 34, 56, 789);
+    const logTimestamp: string = formatLogTimestamp(timestamp);
+    const cases: readonly { readonly id: string; readonly level: LogLevel; readonly args: readonly string[] }[] = [
+      { id: "empty", level: "info", args: [] },
+      { id: "quotes-and-slash", level: "operation", args: ['say "hi" \\ / \'ok\''] },
+      { id: "newlines", level: "warn", args: ["line1\nline2\r\nline3\rline4"] },
+      {
+        id: "controls",
+        level: "error",
+        args: ["\u0000\u0001\u0008\u0009\u000b\u000c\u001f\u007f"],
+      },
+      {
+        id: "surrogates-and-unicode",
+        level: "info",
+        args: ["中文日本語🚀𠮷", "lone:\ud800:\udfff", "sep:\u2028:\u2029"],
+      },
+      {
+        id: 'key-"special"\\id\n1',
+        level: "warn",
+        args: ["multi", "part", "message"],
+      },
+    ];
+
+    for (const item of cases) {
+      flushBuffer.entries = [];
+      handleLogMessage({
+        type: "log",
+        id: item.id,
+        level: item.level,
+        timestamp,
+        args: [...item.args],
+      });
+      const actual: string = flushBuffer.entries[0]!.text;
+      const expected: string = serializeDayFileEntry(`${logTimestamp}_${item.id}`, {
+        level: item.level,
+        message: item.args.join(" "),
+        args: undefined,
+      });
+      const encoder: TextEncoder = new TextEncoder();
+      expect(actual).toBe(expected);
+      expect(encoder.encode(actual)).toEqual(encoder.encode(expected));
+    }
+
+    // 同时核对整批真正写入日文件后的磁盘字节完全可解析且还原每条消息。
+    flushBuffer.entries = [];
+    for (const item of cases) {
+      handleLogMessage({
+        type: "log",
+        id: item.id,
+        level: item.level,
+        timestamp,
+        args: [...item.args],
+      });
+    }
+    expect(await flushLogBuffer()).toBeTrue();
+    const day: string = getDateKey(timestamp);
+    const onDisk: Record<string, { level: LogLevel; message: string; args?: unknown[] }> = JSON.parse(
+      await Bun.file(join(LOGS_DIR, `${day}.json`)).text()
+    ) as Record<string, { level: LogLevel; message: string; args?: unknown[] }>;
+    expect(Object.keys(onDisk)).toHaveLength(cases.length);
+    for (const item of cases) {
+      const record = onDisk[`${logTimestamp}_${item.id}`];
+      expect(record).toEqual({
+        level: item.level,
+        message: item.args.join(" "),
+      });
+      expect("args" in record!).toBeFalse();
+    }
   });
 });

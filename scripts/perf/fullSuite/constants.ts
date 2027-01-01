@@ -11,10 +11,14 @@ import {
   MAX_SUMMARY_ROUNDS,
 } from "../../../packages/consts/aiChat/memory";
 import { BLOCKLIST_REMOVAL_OUTBOX_MAX_ENTRIES } from "../../../packages/consts/antiRaid/blocklist";
-import { IDENTITY_READ_CACHE_MAX_ENTRIES } from "../../../packages/consts/identityStorage";
+import {
+  AD_PACK_BLACKLIST_READ_CACHE_MAX_ENTRIES,
+  IDENTITY_READ_CACHE_MAX_ENTRIES,
+} from "../../../packages/consts/identityStorage";
 import { CHAT_QA_MAX_PER_CHAT } from "../../../packages/consts/qa";
 import { STATE_MANAGED_CHAT_LIMIT } from "../../../packages/consts/storage";
 import { VOICE_SPEECH_MAX_BYTES } from "../../../packages/consts/aiChat/voiceMessage";
+import { WED_MEMBER_LIMIT } from "../../../packages/consts/wed";
 
 /** 每一项测量重复的独立轮数；报告按轮取平均，并附最小值、最大值与变异系数。 */
 export const FULL_SUITE_ROUNDS: number = 3;
@@ -58,6 +62,18 @@ export const COLD_START_CHAT_QA_ROWS: number =
 
 /** 冷启动 fixture 的待踢成员 outbox 行数，取生产 outbox 上限 `BLOCKLIST_REMOVAL_OUTBOX_MAX_ENTRIES`。 */
 export const COLD_START_REMOVAL_ROWS: number = BLOCKLIST_REMOVAL_OUTBOX_MAX_ENTRIES;
+
+/** 冷启动 fixture 的广告包黑名单行数（贴纸包与自定义表情包各半），取主线程热查询 LRU 容量 `AD_PACK_BLACKLIST_READ_CACHE_MAX_ENTRIES`。 */
+export const COLD_START_AD_PACK_BLACKLIST_ROWS: number = AD_PACK_BLACKLIST_READ_CACHE_MAX_ENTRIES;
+
+/** 冷启动 fixture 的临时广告免检行数，取主线程身份 LRU 容量 `IDENTITY_READ_CACHE_MAX_ENTRIES`。 */
+export const COLD_START_TEMPORARY_AD_BYPASS_ROWS: number = IDENTITY_READ_CACHE_MAX_ENTRIES;
+
+/** 冷启动 fixture 的 `/wed` 成员文件群数，取受管群上限 `STATE_MANAGED_CHAT_LIMIT`。 */
+export const COLD_START_WED_MEMBER_CHATS: number = STATE_MANAGED_CHAT_LIMIT;
+
+/** 冷启动 fixture 每个受管群预置的 `/wed` 成员滑窗条数，取生产单群上限 `WED_MEMBER_LIMIT`。 */
+export const COLD_START_WED_MEMBERS_PER_CHAT: number = WED_MEMBER_LIMIT;
 
 /** 冷启动 fixture 的 AI 记忆快照群数；每群一行 chat_states.ai_context。 */
 export const COLD_START_AI_MEMORY_CHATS: number = STATE_MANAGED_CHAT_LIMIT;

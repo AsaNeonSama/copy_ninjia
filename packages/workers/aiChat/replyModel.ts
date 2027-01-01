@@ -137,16 +137,9 @@ async function runFunctionCalls(
     } else {
       let toolErrorText: string | null = null;
       if (toolset.has(call.name)) {
-        if (toolset.executeOutcome !== undefined) {
-          const executed: Readonly<ReplyToolOutcome> = toolset.executeOutcome(call.name, call.argumentsJson);
-          toolResult = executed.serialized;
-          toolErrorText = executed.error;
-        } else {
-          toolResult = toolset.execute(call.name, call.argumentsJson);
-          if (call.name === ABUSE_MARK_TOOL) {
-            toolErrorText = parseToolResult(toolResult).error;
-          }
-        }
+        const executed: Readonly<ReplyToolOutcome> = toolset.executeOutcome(call.name, call.argumentsJson);
+        toolResult = executed.serialized;
+        toolErrorText = executed.error;
       } else {
         toolResult = callTool(call.name);
         if (call.name === ABUSE_MARK_TOOL) {

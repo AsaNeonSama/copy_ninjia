@@ -35,6 +35,7 @@ const { unacknowledgedRemovalBytes, unacknowledgedRemovalWrites } =
   await import("../../packages/cache/main/identityStorage");
 
 const { STORAGE_PENDING_MAX_BYTES } = await import("../../packages/consts/diskIO/business");
+const { encodePendingBlockedRemovalData } = await import("../../packages/database/codec/identity");
 
 const {
   quiesceBlocklistSweepScheduler,
@@ -514,7 +515,7 @@ describe("逐行写入的精确 ACK 与 Disk I/O 重建重放", () => {
       {
         type: "blocklistRemovalWrite",
         removalId: 5,
-        data: JSON.stringify(pendingBlockedRemovals.get(5)),
+        data: encodePendingBlockedRemovalData(pendingBlockedRemovals.get(5)!),
         revision: revisions.get(5),
       },
     ]);

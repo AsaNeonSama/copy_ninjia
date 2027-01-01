@@ -21,7 +21,7 @@ export const joinLogFileCaches: LruCache<string, JoinLogFileCache> =
   new LruCache<string, JoinLogFileCache>(JOIN_LOG_MAX_CACHED_FILES);
 
 /**
- * 追加失败的群日文件键到允许重开最早时间戳的 LRU 缓存：
+ * 追加失败的群日文件键到允许重开最早单调时钟（`performance.now()`）毫秒时间戳的 LRU 缓存：
  * 追加失败时写入，重开成功或到期覆盖，`resetJoinLogCacheForTest` 时清空；容量上限为 `JOIN_LOG_MAX_RETRY_FILES`，
  * 满额按 LRU 淘汰，Worker 重建后从空表开始（无条目表示不退避）。
  */

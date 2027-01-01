@@ -15,6 +15,7 @@ const SHARED_MIGRATION_INFRA_ENTRIES: ReadonlySet<string> = new Set([
   "active.ts",
   "cli.ts",
   "files.ts",
+  "staging.ts",
 ]);
 
 /** 匹配仓库 `scripts/` 下冷迁移入口脚本的文件名模式。 */

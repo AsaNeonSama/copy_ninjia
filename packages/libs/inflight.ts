@@ -1,3 +1,13 @@
+import { createMonotonicDeadline, remainingMonotonicTime } from "./monotonicDeadline";
+
+/** 具备实时 `size` 与 `values()` 视图的在途任务容器（`Set<Promise<unknown>>` 或 `Map<K, Promise<unknown>>`）。 */
+export interface InFlightTaskCollection {
+  /** 当前仍未结算的在途任务数。 */
+  readonly size: number;
+  /** 返回当前在途任务 Promise 的迭代视图。 */
+  values(): IterableIterator<Promise<unknown>>;
+}
+
 /**
  * 把 Promise 按本体登记到 Set，成功或失败后再移除；多个并发请求不会覆盖。
  * @param inflight 存放当前在途 Promise 的可变集合。
@@ -11,6 +21,35 @@ export function trackInflight<T>(inflight: Set<Promise<unknown>>, request: Promi
     (): boolean => inflight.delete(request)
   );
   return request;
+}
+
+/**
+ * 循环等待在途任务容器（含结算期间新派生的任务）全部落定直至 `size === 0`。
+ * @param tasks 随结算自动摘除条目的在途任务 `Set` 或 `Map`。
+ */
+export async function drainInFlightSet(tasks: InFlightTaskCollection): Promise<void> {
+  while (tasks.size > 0) {
+    await Promise.allSettled(tasks.values());
+  }
+}
+
+/**
+ * 在单调毫秒预算内循环等待在途任务容器（含结算期间新派生的任务）排空至 `size === 0`。
+ * @param tasks 随结算自动摘除条目的在途任务 `Set` 或 `Map`。
+ * @param timeoutMs 非负有限排空毫秒预算。
+ * @returns 预算内全部结算返回 `"flushed"`；预算耗尽仍有在途任务返回 `"timedOut"`。
+ */
+export async function drainInFlightSetWithinBudget(
+  tasks: InFlightTaskCollection,
+  timeoutMs: number
+): Promise<"flushed" | "timedOut"> {
+  const deadline: number = createMonotonicDeadline(timeoutMs);
+  while (tasks.size > 0) {
+    const remainingMs: number = remainingMonotonicTime(deadline);
+    if (remainingMs <= 0) return "timedOut";
+    if (!await settleWithinBudget(tasks.values(), remainingMs)) return "timedOut";
+  }
+  return "flushed";
 }
 
 /**

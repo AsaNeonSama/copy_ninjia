@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, jest, test } from "bun:test";
+import { beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import type { Message } from "grammy/types";
 import {
   beginSelfSentSend,
@@ -13,8 +13,10 @@ import {
   inFlightSelfSends,
   pendingSelfSentWaiters,
   resetSelfSentTracker,
+  selfSentExpiryQueue,
   sentMessages,
 } from "../../packages/cache/perThread/selfSentTracker";
+import type { SelfSentExpiryNode } from "../../packages/cache/perThread/selfSentTracker";
 import { sentMessageCount } from "../helpers/selfSentCount";
 import { SELF_SENT_MESSAGE_TTL_MS } from "../../packages/consts/telegram";
 
@@ -183,19 +185,154 @@ describe("自发消息登记的分层容量", () => {
     resetSelfSentTracker();
   });
 
-  test("重复登记同一条只保留一个 timer，不重复占用条目", () => {
-    markSelfSent(-1001, 10);
-    const first: ReturnType<typeof setTimeout> | undefined =
-      sentMessages.get(-1001)?.get(10);
-    markSelfSent(-1001, 10);
-    const second: ReturnType<typeof setTimeout> | undefined =
-      sentMessages.get(-1001)?.get(10);
+  test("重复登记同一条原地复用节点且只排期单共享 timer，高频续期不膨胀过期队列", () => {
+    jest.useFakeTimers();
+    const timeoutSpy = spyOn(globalThis, "setTimeout");
+    try {
+      markSelfSent(-1001, 10);
+      const first: SelfSentExpiryNode | undefined =
+        sentMessages.get(-1001)?.get(10);
+      const initialTimerCalls: number = timeoutSpy.mock.calls.length;
+      expect(initialTimerCalls).toBe(1);
 
-    expect(sentMessageCount()).toBe(1);
-    expect(first).toBeDefined();
-    expect(second).toBeDefined();
-    expect(second).not.toBe(first);
-    expect(SELF_SENT_MESSAGE_TTL_MS).toBeGreaterThan(0);
+      // 连续高频续期同一 (chatId, messageId)：每次只原地刷新 expiresAt，不增设 timer 也不膨胀队列。
+      for (let step: number = 1; step <= 200; step++) {
+        jest.advanceTimersByTime(50);
+        markSelfSent(-1001, 10);
+      }
+      const second: SelfSentExpiryNode | undefined =
+        sentMessages.get(-1001)?.get(10);
+
+      expect(sentMessageCount()).toBe(1);
+      expect(selfSentExpiryQueue.size).toBe(1);
+      expect(first).toBeDefined();
+      expect(second).toBe(first);
+      expect(timeoutSpy).toHaveBeenCalledTimes(1);
+      expect(SELF_SENT_MESSAGE_TTL_MS).toBeGreaterThan(0);
+
+      // 原先的首轮 timer 在 t = SELF_SENT_MESSAGE_TTL_MS 触发时识别已续期并重排，节点保持有效。
+      jest.advanceTimersByTime(SELF_SENT_MESSAGE_TTL_MS - 1);
+      expect(isSelfSent(-1001, 10)).toBeTrue();
+      expect(selfSentExpiryQueue.size).toBe(1);
+
+      // 到达最后一次续期后的完整 TTL 才清理。
+      jest.advanceTimersByTime(1);
+      expect(isSelfSent(-1001, 10)).toBeFalse();
+      expect(sentMessageCount()).toBe(0);
+      expect(selfSentExpiryQueue.size).toBe(0);
+      expect(selfSentExpiryQueue.timer).toBeNull();
+    } finally {
+      timeoutSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  test("队首条目续期后 O(1) 移至队尾，严格按最新单调到期边界跨群逐条清理", () => {
+    jest.useFakeTimers();
+    try {
+      markSelfSent(-1001, 10);
+      jest.advanceTimersByTime(5_000);
+      markSelfSent(-2002, 10);
+      jest.advanceTimersByTime(5_000);
+      // 续期原队首 (-1001, 10)：队列重排为 (-2002, 10) -> (-1001, 10)，总长度保持 2。
+      markSelfSent(-1001, 10);
+
+      expect(sentMessageCount()).toBe(2);
+      expect(selfSentExpiryQueue.size).toBe(2);
+      expect(selfSentExpiryQueue.head?.chatId).toBe(-2002);
+      expect(selfSentExpiryQueue.tail?.chatId).toBe(-1001);
+
+      // 距离 -2002 登记过去 SELF_SENT_MESSAGE_TTL_MS - 1（总时刻 t = 5_000 + TTL - 1）：两群都在窗内。
+      jest.advanceTimersByTime(SELF_SENT_MESSAGE_TTL_MS - 5_001);
+      expect(isSelfSent(-2002, 10)).toBeTrue();
+      expect(isSelfSent(-1001, 10)).toBeTrue();
+
+      // 恰好到达 -2002 的到期边界：-2002 内外层全部清理，-1001 仍保留。
+      jest.advanceTimersByTime(1);
+      expect(isSelfSent(-2002, 10)).toBeFalse();
+      expect(sentMessages.has(-2002)).toBeFalse();
+      expect(isSelfSent(-1001, 10)).toBeTrue();
+      expect(selfSentExpiryQueue.size).toBe(1);
+
+      // 再过 5_000ms 到达 -1001 续期后的到期边界：彻底清空且无残余定时器。
+      jest.advanceTimersByTime(4_999);
+      expect(isSelfSent(-1001, 10)).toBeTrue();
+      jest.advanceTimersByTime(1);
+      expect(isSelfSent(-1001, 10)).toBeFalse();
+      expect(sentMessages.size).toBe(0);
+      expect(selfSentExpiryQueue.size).toBe(0);
+      expect(selfSentExpiryQueue.timer).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("墙钟回拨不影响单调时钟 TTL 到期与跨条顺序", () => {
+    jest.useFakeTimers();
+    let fakeWallClock: number = 1_700_000_000_000;
+    const dateNowSpy = spyOn(Date, "now").mockImplementation((): number => fakeWallClock);
+    try {
+      markSelfSent(-1001, 101);
+      // 模拟 NTP 将墙钟向后回拨 1 小时。
+      fakeWallClock -= 3_600_000;
+      jest.advanceTimersByTime(1_000);
+      markSelfSent(-1001, 102);
+
+      jest.advanceTimersByTime(SELF_SENT_MESSAGE_TTL_MS - 1_000);
+      expect(isSelfSent(-1001, 101)).toBeFalse();
+      expect(isSelfSent(-1001, 102)).toBeTrue();
+
+      jest.advanceTimersByTime(1_000);
+      expect(isSelfSent(-1001, 102)).toBeFalse();
+      expect(sentMessages.size).toBe(0);
+      expect(selfSentExpiryQueue.size).toBe(0);
+    } finally {
+      dateNowSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  test("resetSelfSentTracker 后触发的旧代际迟到回调不会误清复位后的新条目与新定时器", () => {
+    jest.useFakeTimers();
+    const captured: { fn: ((...args: unknown[]) => void) | null; args: unknown[] } = {
+      fn: null,
+      args: [],
+    };
+    const originalSetTimeout: typeof setTimeout = globalThis.setTimeout;
+    const timeoutSpy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: (...args: unknown[]) => void,
+      delay?: number,
+      ...args: unknown[]
+    ): ReturnType<typeof setTimeout> => {
+      if (captured.fn === null) {
+        captured.fn = handler;
+        captured.args = args;
+      }
+      return originalSetTimeout(handler, delay, ...args);
+    }) as typeof setTimeout);
+    try {
+      markSelfSent(-1001, 1);
+      expect(captured.fn).not.toBeNull();
+
+      resetSelfSentTracker();
+      markSelfSent(-1001, 2);
+      const timerAfterReset: ReturnType<typeof setTimeout> | null = selfSentExpiryQueue.timer;
+      expect(timerAfterReset).not.toBeNull();
+
+      // 推进时间并手动触发复位前捕获的旧回调：旧 generation 必须直接短路，不得清空新定时器。
+      jest.advanceTimersByTime(1_000);
+      captured.fn!(...captured.args);
+      expect(isSelfSent(-1001, 2)).toBeTrue();
+      expect(selfSentExpiryQueue.size).toBe(1);
+      expect(selfSentExpiryQueue.timer).toBe(timerAfterReset);
+
+      jest.advanceTimersByTime(SELF_SENT_MESSAGE_TTL_MS - 1_000);
+      expect(isSelfSent(-1001, 2)).toBeFalse();
+      expect(sentMessages.size).toBe(0);
+    } finally {
+      timeoutSpy.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   test("自动转发按频道原帖判回环，讨论组副本自身编号不参与", () => {

@@ -9,10 +9,11 @@ import {
   blocklistSweepSchedulerState,
   blocklistSweepState,
 } from "../../cache/main/blocklist";
+import { reduceEarliestSweepRetryAt } from "../../states/blocklistSweep";
 import { logger } from "../logger";
 import { getChatStateCache } from "../chatStateStorage";
 import { hasAnyBlockedIdentity } from "../identityStorage";
-import { isManagedAdminChat, isSweepSlotFree } from "./sweepEligibility";
+import { isManagedAdminChat } from "./sweepEligibility";
 import type { ChatState } from "../../types/chatState";
 import type { BlocklistSweepRunner } from "../../types/blocklist";
 
@@ -35,12 +36,8 @@ function nextBlocklistSweepAt(): number | null {
   let earliest: number | null = null;
   for (const [chatId, progress] of blocklistSweepState) {
     const chatState: ChatState | undefined = getChatStateCache().get(chatId);
-    if (!isManagedAdminChat(chatState) || !isSweepSlotFree(progress)) {
-      continue;
-    }
-    if (earliest === null || progress.nextRetryAt < earliest) {
-      earliest = progress.nextRetryAt;
-    }
+    if (!isManagedAdminChat(chatState)) continue;
+    earliest = reduceEarliestSweepRetryAt(earliest, progress);
   }
   return earliest;
 }

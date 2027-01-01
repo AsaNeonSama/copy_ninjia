@@ -27,6 +27,7 @@ import {
 import { aggregate } from "./identityDatabase/measurement";
 import {
   assertMainBenchmarkDatabase,
+  createIdentityBenchmarkConfigRoot,
   createMainBenchmarkRoot,
   createMockRoot,
   mainBenchmarkEnvironment,
@@ -116,11 +117,13 @@ function report(
  * 启动独立子进程运行一次指定身份基准算子并校验落盘状态。
  * @param operation 待测量的身份基准算子名称。
  * @param mockRoot 父进程管理的临时 mock 根目录路径。
+ * @param configRoot 隔离的配置副本根目录路径。
  * @returns 子进程输出的单个样本结果。
  */
 function runIndependentChild(
   operation: BenchmarkOperation,
-  mockRoot: string
+  mockRoot: string,
+  configRoot: string
 ): ChildResult {
   const temporaryRoot: string | null = operation === "main-write-through-acked"
     ? createMainBenchmarkRoot(mockRoot)
@@ -132,7 +135,7 @@ function runIndependentChild(
       stderr: "inherit",
       env: temporaryRoot === null
         ? perfChildEnvironment()
-        : mainBenchmarkEnvironment(temporaryRoot),
+        : mainBenchmarkEnvironment(temporaryRoot, configRoot),
     });
     if (child.exitCode !== 0) {
       throw new Error(
@@ -158,7 +161,8 @@ function runIndependentChild(
  * @param mockRoot 父进程创建的临时 mock 根目录路径。
  * @returns 独立子进程模式的基准报告。
  */
-function runParent(mockRoot: string): BenchmarkReport {
+async function runParent(mockRoot: string): Promise<BenchmarkReport> {
+  const configRoot: string = await createIdentityBenchmarkConfigRoot(mockRoot);
   const aggregates: AggregateResult[] = [];
   for (const operation of BENCHMARK_OPERATIONS) {
     const results: ChildResult[] = [];
@@ -167,7 +171,7 @@ function runParent(mockRoot: string): BenchmarkReport {
       sample < INDEPENDENT_PROCESS_SAMPLE_COUNT;
       sample += 1
     ) {
-      results.push(runIndependentChild(operation, mockRoot));
+      results.push(runIndependentChild(operation, mockRoot, configRoot));
     }
     aggregates.push(aggregate(results));
   }
@@ -204,7 +208,8 @@ async function runSingleProcess(mockRoot: string): Promise<BenchmarkReport> {
  * @param mockRoot 父进程创建的临时 mock 根目录路径。
  * @returns 单进程子进程返回的完整基准报告。
  */
-function runSingleProcessParent(mockRoot: string): BenchmarkReport {
+async function runSingleProcessParent(mockRoot: string): Promise<BenchmarkReport> {
+  const configRoot: string = await createIdentityBenchmarkConfigRoot(mockRoot);
   const temporaryRoot: string = createMainBenchmarkRoot(mockRoot);
   try {
     const child: ReturnType<typeof Bun.spawnSync> = Bun.spawnSync({
@@ -216,7 +221,7 @@ function runSingleProcessParent(mockRoot: string): BenchmarkReport {
       ],
       stdout: "pipe",
       stderr: "inherit",
-      env: mainBenchmarkEnvironment(temporaryRoot),
+      env: mainBenchmarkEnvironment(temporaryRoot, configRoot),
     });
     if (child.exitCode !== 0) {
       throw new Error(
@@ -273,7 +278,7 @@ async function main(
     try {
       await Bun.write(
         Bun.stdout,
-        `${JSON.stringify(runSingleProcessParent(mockRoot), null, 2)}\n`
+        `${JSON.stringify(await runSingleProcessParent(mockRoot), null, 2)}\n`
       );
     } finally {
       removeMockRoot(mockRoot);
@@ -283,7 +288,7 @@ async function main(
     try {
       await Bun.write(
         Bun.stdout,
-        `${JSON.stringify(runParent(mockRoot), null, 2)}\n`
+        `${JSON.stringify(await runParent(mockRoot), null, 2)}\n`
       );
     } finally {
       removeMockRoot(mockRoot);

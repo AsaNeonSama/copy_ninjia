@@ -1,6 +1,6 @@
 import { ABUSE_MARK_TOOL, SEND_MESSAGE_TOOL } from "../../../../../consts/tools";
 import { logger } from "../../../../../infra/logger";
-import { trackInflight } from "../../../../../libs/inflight";
+import { drainInFlightSet, trackInflight } from "../../../../../libs/inflight";
 import { raceAbort } from "../../../../../libs/abortSignal";
 import { parseToolResult } from "../../utils/toolResult";
 import { createSimulatedPause } from "./pacing";
@@ -87,9 +87,7 @@ export function createReplyActionChains(
         if (ctx.isActive()) logger.error("AI reply tracked task failed:", { chatId: ctx.chatId }, error);
       }));
     },
-    settle: async (): Promise<void> => {
-      while (inflight.size > 0) await Promise.allSettled(inflight);
-    },
+    settle: (): Promise<void> => drainInFlightSet(inflight),
     completed: (): number => completed,
   };
 }

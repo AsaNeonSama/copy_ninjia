@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  runColdStartSection,
   runHotPathSection,
 } from "../../scripts/perf/fullSuite/sections";
 import { runRounds } from "../../scripts/perf/fullSuite/sectionRunner";
@@ -9,7 +10,7 @@ import type {
   SectionDependencies,
 } from "../../scripts/perf/fullSuite/sections";
 import type { SpawnChildOptions } from "../../scripts/perf/fullSuite/child";
-import type { HotPathRound } from "../../scripts/perf/fullSuite/types";
+import type { ColdStartRound, HotPathRound } from "../../scripts/perf/fullSuite/types";
 
 function hotPathRound(
   medianNsPerOp: number,
@@ -208,5 +209,73 @@ describe("全量基准分区编排", () => {
       "hot-path",
       ["self-sent-empty"]
     )).rejects.toThrow("child ran Bun");
+  });
+
+  test("冷启动两轮恢复的广告包黑名单、临时免检、/wed 名册或 TOTP 状态不一致时拒绝聚合", async (): Promise<void> => {
+    const baseRound: ColdStartRound = {
+      bunVersion: Bun.version,
+      bunRevision: Bun.revision,
+      phases: {
+        moduleGraphMs: 1,
+        instanceLockMs: 1,
+        orphanCleanupMs: 1,
+        stateLoadMs: 1,
+        deploymentInputMs: 1,
+        diskIOInitMs: 1,
+        persistedLoadMs: 1,
+        hydrateMs: 1,
+        readyMs: 8,
+      },
+      recovered: {
+        aiMemoryChats: 25,
+        chatStates: 25,
+        chatQaEntries: 125,
+        permissionList: 8_192,
+        blocklistEntries: 8_192,
+        pendingRemovals: 512,
+        adPackBlacklistEntries: 768,
+        temporaryAdBypassEntries: 8_192,
+        wedMemberChats: 25,
+        wedMemberEntries: 51_200,
+        totpEnabled: true,
+      },
+      io: {
+        rcharBytes: 0,
+        wcharBytes: 0,
+        readBytes: 0,
+        writeBytes: 0,
+        readSyscalls: 0,
+        writeSyscalls: 0,
+      },
+      peakRssBytes: 1_000_000,
+    };
+    const variants: readonly ColdStartRound[] = [
+      { ...baseRound, recovered: { ...baseRound.recovered, adPackBlacklistEntries: 767 } },
+      { ...baseRound, recovered: { ...baseRound.recovered, temporaryAdBypassEntries: 8_191 } },
+      { ...baseRound, recovered: { ...baseRound.recovered, wedMemberChats: 24 } },
+      { ...baseRound, recovered: { ...baseRound.recovered, wedMemberEntries: 51_199 } },
+      { ...baseRound, recovered: { ...baseRound.recovered, totpEnabled: false } },
+    ];
+    for (const mismatched of variants) {
+      const replies: unknown[] = [{}, baseRound, {}, mismatched];
+      const context: SectionContext = {
+        runRoot: "/fixture",
+        configRoot: "/fixture/config",
+        rounds: 2,
+        onProgress(): void {},
+        recordIo(): void {},
+        recordOperations(): void {},
+        recordFootprint(): void {},
+        dependencies: {
+          spawnJsonChild: async <TResult>(): Promise<TResult> => replies.shift() as TResult,
+          createRuntimeRoot: (): string => "/fixture/runtime",
+          measureDirectoryFootprint: () => ({ bytes: 0, files: 0 }),
+          removeMockPath(): void {},
+        },
+      };
+      await expect(runColdStartSection(context)).rejects.toThrow(
+        "Cold-start rounds recovered different fixture sizes."
+      );
+    }
   });
 });

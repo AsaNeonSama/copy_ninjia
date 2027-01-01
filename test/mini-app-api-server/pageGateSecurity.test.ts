@@ -906,4 +906,61 @@ describe("Mini App 单页门控握手与前端打包产物隔离安全测试", (
     expect(malformedTargetRes.status).toBe(200);
     expect(await malformedTargetRes.text()).toBe("console.log(1);");
   });
+
+  test("打包资源门禁先拦截跨站 Sec-Fetch-Site 并清 Cookie，再拦截直接导航，最后核验 Origin/Referer", async () => {
+    const gateCookiePair: string = buildMiniAppPageGateSetCookieHeader(
+      new Request("http://127.0.0.1:3000/")
+    ).split(";")[0]!;
+
+    // 1. 同时携带跨站 Sec-Fetch-Site 与直接导航 Sec-Fetch-Mode：先命中 CROSS_SITE_FORBIDDEN 且清除门禁 Cookie。
+    const crossSiteAndNavRes: Response = await handleMiniAppHttpRequest(
+      new Request("http://127.0.0.1:3000/chunk-order.js", {
+        headers: {
+          Cookie: gateCookiePair,
+          "Sec-Fetch-Site": "cross-site",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Dest": "document",
+        },
+      })
+    );
+    expect(crossSiteAndNavRes.status).toBe(403);
+    expect(((await crossSiteAndNavRes.json()) as { readonly code?: string }).code)
+      .toBe("CROSS_SITE_FORBIDDEN");
+    expect(crossSiteAndNavRes.headers.get("set-cookie")).toContain(
+      `${MINI_APP_PAGE_GATE_COOKIE_NAME}=; Path=/; Max-Age=0`
+    );
+
+    // 2. 同源直接导航：命中 DIRECT_NAVIGATION_FORBIDDEN 且不清除门禁 Cookie。
+    const sameOriginNavRes: Response = await handleMiniAppHttpRequest(
+      new Request("http://127.0.0.1:3000/chunk-order.js", {
+        headers: {
+          Cookie: gateCookiePair,
+          "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Mode": "navigate",
+        },
+      })
+    );
+    expect(sameOriginNavRes.status).toBe(403);
+    expect(((await sameOriginNavRes.json()) as { readonly code?: string }).code)
+      .toBe("DIRECT_NAVIGATION_FORBIDDEN");
+    expect(sameOriginNavRes.headers.get("set-cookie")).toBeNull();
+
+    // 3. 同源子资源但跨源 Referer：命中 CROSS_SITE_FORBIDDEN 且清除门禁 Cookie。
+    const crossOriginRefererRes: Response = await handleMiniAppHttpRequest(
+      new Request("http://127.0.0.1:3000/chunk-order.js", {
+        headers: {
+          Cookie: gateCookiePair,
+          "Sec-Fetch-Site": "same-origin",
+          "Sec-Fetch-Mode": "no-cors",
+          Referer: "https://evil.example.test/leak",
+        },
+      })
+    );
+    expect(crossOriginRefererRes.status).toBe(403);
+    expect(((await crossOriginRefererRes.json()) as { readonly code?: string }).code)
+      .toBe("CROSS_SITE_FORBIDDEN");
+    expect(crossOriginRefererRes.headers.get("set-cookie")).toContain(
+      `${MINI_APP_PAGE_GATE_COOKIE_NAME}=; Path=/; Max-Age=0`
+    );
+  });
 });

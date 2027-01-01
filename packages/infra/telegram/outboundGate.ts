@@ -4,54 +4,83 @@ import {
   telegramOutboundAccepting,
   telegramOutboundGateState,
 } from "../../cache/main/telegram";
+import { toErrorOr } from "../../libs/errorMessage";
+import { telegramSignal } from "../../libs/telegramSignal";
+import type {
+  CoordinationActivityHold,
+  InFlightPureKickSession,
+  MemberModerationOp,
+  MemberPureKickKind,
+  PendingPureKickRegistration,
+  RunCoordinatedGateJobOptions,
+} from "../../types/telegramModeration";
 import type {
   CreateTelegramOutboundJobOptions,
   TelegramCategorizedRequestOptions,
   TelegramOutboundJob,
   TelegramRetryCategory,
 } from "../../types/telegramOutbound";
+import { classifyChatMemberBanStatus } from "./actions/membership";
 import { TelegramRetryPreconditionChangedError } from "./errors";
 import {
+  classifyMemberModerationOp,
+  promotePureKickToWire,
+  registerPendingPureKick,
+  shouldSuppressPureKick,
+} from "./memberModerationCoordinator";
+import {
+  isDefinitiveClientRejection,
+  isRawServerErrorResponse,
+  isRawSuccess,
+  runCoordinatedBan,
+  runCoordinatedExplicitUnban,
+} from "./outboundModeration";
+import type {
+  BanChatMemberPayload,
+  OutboundModerationGate,
+  PreviousCall,
+  UnbanChatMemberPayload,
+} from "./outboundModeration";
+import {
   abortJob,
+  cancelJobWithError,
   enqueueOrStart,
   resetRecoveryIfIdle,
 } from "./outboundRetryLane";
-import { telegramRetryCategoryFor } from "./outboundRetryPolicy";
+import {
+  telegramRetryAfterMilliseconds,
+  telegramRetryCategoryFor,
+} from "./outboundRetryPolicy";
 import {
   abortReason,
   jobAbortReason,
+  releaseResponseBody,
+  settleDrainWaitersIfIdle,
 } from "./outboundSettle";
 import { admitSendJob } from "./sendScheduler";
-import { telegramSignal } from "../../libs/telegramSignal";
 
 export { abortJob, resetRecoveryIfIdle };
 
-/** grammY `Transformer<RawApi>` 链向下游发起真实 HTTP 请求的调用函数类型。 */
-type PreviousCall = Parameters<Transformer<RawApi>>[0];
-/** Bot API `unbanChatMember` 的原始请求载荷类型。 */
-type UnbanChatMemberPayload = Parameters<RawApi["unbanChatMember"]>[0];
-/**
- * 判断 Bot API 原始响应是否为携带成员状态字段的成功对象。
- * @param response 待检查的原始响应。
- * @returns 满足成功结构且含字符串 status 时返回 true，否则返回 false。
- */
-function isRawSuccess(response: unknown): response is Readonly<{
-  ok: true;
-  result: Readonly<{ status: string }>;
-}> {
-  return typeof response === "object" && response !== null &&
-    "ok" in response && response.ok === true &&
-    "result" in response && typeof response.result === "object" &&
-    response.result !== null && "status" in response.result &&
-    typeof response.result.status === "string";
+/** 受协调纯踢人请求的调度参数。 */
+interface CoordinatedPureKickRequestOptions {
+  /** grammY 下游调用函数。 */
+  readonly previous: PreviousCall;
+  /** Bot API 方法名。 */
+  readonly method: "banChatMember" | "unbanChatMember";
+  /** Bot API 原始载荷。 */
+  readonly payload: BanChatMemberPayload | UnbanChatMemberPayload;
+  /** 已识别的纯踢人动作描述符。 */
+  readonly op: Readonly<{ chatId: number; userId: number; kind: MemberPureKickKind }>;
+  /** 合并调用方与出站生命周期后的取消信号。 */
+  readonly jobSignal: AbortSignal;
 }
 
 /**
- * 超级群的纯踢出由不带 only_if_banned 的 unbanChatMember 实现；每次重放前先经
- * getChatMember 确认目标仍在群，目标已是 left 或 kicked 时抛
- * TelegramRetryPreconditionChangedError。
+ * 超级群的纯踢出由不带 `only_if_banned` 的 `unbanChatMember` 实现；每次重放前先经
+ * `getChatMember` 确认目标仍在群，目标已离群（含 `restricted` 且 `is_member === false`）
+ * 或已封禁（`kicked`）时抛 `TelegramRetryPreconditionChangedError`。
  * @param previous grammY 下游调用函数。
- * @param payload unbanChatMember 的调用参数。
+ * @param payload `unbanChatMember` 的调用参数。
  * @param signal 任务取消信号。
  */
 async function revalidateUnbanKickRetry(
@@ -70,18 +99,206 @@ async function revalidateUnbanKickRetry(
   if (!isRawSuccess(response)) {
     throw new Error("Telegram kick retry membership revalidation failed.");
   }
-  switch (response.result.status) {
-    case "creator":
-    case "administrator":
-    case "member":
-    case "restricted":
+  switch (classifyChatMemberBanStatus(response.result)) {
+    case "admin":
+    case "present":
       return;
     case "left":
-    case "kicked":
+    case "banned":
       throw new TelegramRetryPreconditionChangedError();
-    default:
+    case "unknown":
       throw new Error("Telegram kick retry returned an unknown member status.");
   }
+}
+
+/**
+ * 在协调等待或复查间隙持有一次全局活跃计数，并在信号中止时同步归零以匹配零预算排空语义。
+ * @param signal 任务取消信号。
+ * @returns 幂等的活跃占位释放句柄。
+ */
+function acquireCoordinationActivityHold(signal: AbortSignal): CoordinationActivityHold {
+  let held: boolean = true;
+  telegramOutboundGateState.activeCount++;
+  const release = (): void => {
+    if (!held) return;
+    held = false;
+    signal.removeEventListener("abort", release);
+    telegramOutboundGateState.activeCount--;
+    settleDrainWaitersIfIdle();
+  };
+  signal.addEventListener("abort", release, { once: true });
+  return { release };
+}
+
+/**
+ * 以统一闸门与 429 退避车道执行单步协调子任务，并在任务同步结算时、排空检查前触发 `onSettled`。
+ * @param options 子任务类别、取消信号、静默放行标记、执行回调与结算钩子。
+ * @returns 子任务的兑现结果。
+ */
+function runCoordinatedGateJob({
+  category,
+  signal,
+  allowDuringQuiesce,
+  execute,
+  onSettled,
+}: RunCoordinatedGateJobOptions): Promise<unknown> {
+  if (!telegramOutboundAccepting.current && !allowDuringQuiesce) {
+    return Promise.reject(abortReason());
+  }
+  if (signal.aborted) return Promise.reject(jobAbortReason(signal));
+  return new Promise<unknown>((
+    resolve: (value: unknown) => void,
+    reject: (reason?: unknown) => void
+  ): void => {
+    enqueueOrStart(createOutboundJob({
+      signal,
+      category,
+      beforeRetry: undefined,
+      call: execute,
+      resolve: (value: unknown): void => {
+        onSettled?.({ ok: true, response: value });
+        resolve(value);
+      },
+      reject: (reason: unknown): void => {
+        onSettled?.({ ok: false, error: reason });
+        reject(toErrorOr(reason, "Telegram outbound call failed."));
+      },
+    }));
+  });
+}
+
+/**
+ * 调度受协调的纯踢人请求（普通群 `banChatMember` 不撤消息、超级群 `unbanChatMember` 不带 `only_if_banned`）：
+ * 首发与重放前按 `(chatId, userId)` 复核封禁抑制，429 排队与 `beforeRetry` 探测期间可被封禁意图立即取消，
+ * 落到网络层后通过 `promotePureKickToWire` 跟踪真实在途结算与不确定结局。
+ * @param options 下游调用、方法载荷、纯踢人描述符与取消信号。
+ * @returns 原始 Bot API 响应或拒绝错误。
+ */
+function runCoordinatedPureKick({
+  previous,
+  method,
+  payload,
+  op,
+  jobSignal,
+}: CoordinatedPureKickRequestOptions): Promise<unknown> {
+  if (shouldSuppressPureKick(op.chatId, op.userId)) {
+    return Promise.reject(new TelegramRetryPreconditionChangedError());
+  }
+  return new Promise<unknown>((
+    resolve: (value: unknown) => void,
+    reject: (reason?: unknown) => void
+  ): void => {
+    const jobHolder: { current: TelegramOutboundJob | null } = { current: null };
+    const pendingHolder: { current: PendingPureKickRegistration | null } = { current: null };
+    const probeAbortHolder: { current: AbortController | null } = { current: null };
+    const cleanupPending = (): void => {
+      pendingHolder.current?.unregister();
+      pendingHolder.current = null;
+      probeAbortHolder.current?.abort();
+      probeAbortHolder.current = null;
+    };
+    const cancelPureKick = (): void => {
+      pendingHolder.current = null;
+      probeAbortHolder.current?.abort();
+      probeAbortHolder.current = null;
+      if (jobHolder.current !== null) {
+        cancelJobWithError(jobHolder.current, new TelegramRetryPreconditionChangedError());
+      }
+    };
+    const initialRegistration: PendingPureKickRegistration | null =
+      registerPendingPureKick({ chatId: op.chatId, userId: op.userId, cancel: cancelPureKick });
+    if (initialRegistration === null) {
+      reject(new TelegramRetryPreconditionChangedError());
+      return;
+    }
+    pendingHolder.current = initialRegistration;
+    const beforeRetry: (() => Promise<void>) | undefined = op.kind === "supergroupKick"
+      ? async (): Promise<void> => {
+        if (shouldSuppressPureKick(op.chatId, op.userId)) {
+          throw new TelegramRetryPreconditionChangedError();
+        }
+        const probeController: AbortController = new AbortController();
+        probeAbortHolder.current = probeController;
+        const probeSignal: AbortSignal = AbortSignal.any([jobSignal, probeController.signal]);
+        try {
+          await revalidateUnbanKickRetry(previous, payload, probeSignal);
+        } catch (error: unknown) {
+          if (probeController.signal.aborted && !jobSignal.aborted) {
+            throw new TelegramRetryPreconditionChangedError();
+          }
+          throw error;
+        } finally {
+          if (probeAbortHolder.current === probeController) probeAbortHolder.current = null;
+        }
+        if (shouldSuppressPureKick(op.chatId, op.userId)) {
+          throw new TelegramRetryPreconditionChangedError();
+        }
+      }
+      : undefined;
+    const job: TelegramOutboundJob = createOutboundJob({
+      signal: jobSignal,
+      category: "kick",
+      beforeRetry,
+      call: (requestSignal: AbortSignal): Promise<unknown> => {
+        const wireSession: InFlightPureKickSession | null = promotePureKickToWire({
+          chatId: op.chatId,
+          userId: op.userId,
+          kind: op.kind,
+          registration: pendingHolder.current,
+        });
+        pendingHolder.current = null;
+        if (wireSession === null) {
+          return Promise.reject(new TelegramRetryPreconditionChangedError());
+        }
+        let wirePromise: Promise<unknown>;
+        try {
+          wirePromise = previous(method, payload, telegramSignal(requestSignal));
+        } catch (error: unknown) {
+          wireSession.settle(isDefinitiveClientRejection(error) ? "settled" : "ambiguous");
+          throw error;
+        }
+        return wirePromise.then(
+          (response: unknown): unknown => {
+            if (telegramRetryAfterMilliseconds(response) !== undefined) {
+              wireSession.settle("retry429");
+              if (job.state !== "active" || job.signal.aborted) return response;
+              if (shouldSuppressPureKick(op.chatId, op.userId)) {
+                releaseResponseBody(response);
+                throw new TelegramRetryPreconditionChangedError();
+              }
+              const reRegistered: PendingPureKickRegistration | null = registerPendingPureKick({
+                chatId: op.chatId,
+                userId: op.userId,
+                cancel: cancelPureKick,
+              });
+              if (reRegistered === null) {
+                releaseResponseBody(response);
+                throw new TelegramRetryPreconditionChangedError();
+              }
+              pendingHolder.current = reRegistered;
+              return response;
+            }
+            wireSession.settle(isRawServerErrorResponse(response) ? "ambiguous" : "settled");
+            return response;
+          },
+          (error: unknown): never => {
+            wireSession.settle(isDefinitiveClientRejection(error) ? "settled" : "ambiguous");
+            throw error;
+          }
+        );
+      },
+      resolve: (value: unknown): void => {
+        cleanupPending();
+        resolve(value);
+      },
+      reject: (reason: unknown): void => {
+        cleanupPending();
+        reject(toErrorOr(reason, "Telegram outbound call failed."));
+      },
+    });
+    jobHolder.current = job;
+    enqueueOrStart(job);
+  });
 }
 
 /**
@@ -178,11 +395,16 @@ export function runTelegramCategorizedRequest<T>(
 
 /**
  * 主线程唯一 Telegram 出站闸门：经 `telegramRetryCategoryFor(method)` 分类后，`message` 类别交给每聊天发送调度器
- * （`./sendScheduler.ts` 的 `admitSendJob`）按公开限额控速与按聊天冻结退避；其余类别交给分类型退避车道
- * （`./outboundRetryLane.ts` 的 `enqueueOrStart`），收到限流响应后仅在该类别内按 `retry_after` 排队并渐进恢复。
+ * （`./sendScheduler.ts` 的 `admitSendJob`）按公开限额控速与按聊天冻结退避；成员纯踢人、封禁与显式解封按
+ * `(chatId, userId)` 协调执行顺序与封禁意图租约（封禁与显式解封执行位于 `./outboundModeration.ts`）；其余类别交给
+ * 分类型退避车道（`./outboundRetryLane.ts` 的 `enqueueOrStart`），收到限流响应后仅在该类别内按 `retry_after` 排队并渐进恢复。
  * @returns 安装到 grammY 客户端的出站闸门 transformer。
  */
 export function telegramOutboundGate(): Transformer<RawApi> {
+  const moderationGate: OutboundModerationGate = {
+    acquireActivityHold: acquireCoordinationActivityHold,
+    runGateJob: runCoordinatedGateJob,
+  };
   // grammY 的 transformer 固定为四参数泛型回调，参数类型由 Transformer 完整约束。
   // eslint-disable-next-line @typescript-eslint/typedef, @typescript-eslint/explicit-function-return-type, max-params
   const transformer: Transformer<RawApi> = (previous, method, payload, signal) => {
@@ -191,6 +413,42 @@ export function telegramOutboundGate(): Transformer<RawApi> {
     if (!telegramOutboundAccepting.current) return Promise.reject(abortReason());
     const jobSignal: AbortSignal = outboundSignal(signal as AbortSignal | undefined);
     if (jobSignal.aborted) return Promise.reject(jobAbortReason(jobSignal));
+    const moderationOp: MemberModerationOp | null =
+      classifyMemberModerationOp(method, payload);
+    if (moderationOp !== null) {
+      const coordinated: Promise<unknown> = moderationOp.kind === "ban"
+        ? runCoordinatedBan({
+          previous,
+          payload: payload as BanChatMemberPayload,
+          op: moderationOp,
+          jobSignal,
+          gate: moderationGate,
+        })
+        : moderationOp.kind === "explicitUnban"
+          ? runCoordinatedExplicitUnban({
+            previous,
+            payload: payload as UnbanChatMemberPayload,
+            op: moderationOp,
+            jobSignal,
+            gate: moderationGate,
+          })
+          : runCoordinatedPureKick({
+            previous,
+            method: method as "banChatMember" | "unbanChatMember",
+            payload: payload as BanChatMemberPayload | UnbanChatMemberPayload,
+            op: {
+              chatId: moderationOp.chatId,
+              userId: moderationOp.userId,
+              kind: moderationOp.kind,
+            },
+            jobSignal,
+          });
+      // resolve 的实际泛型由上面的 Transformer 上下文给出，grammY 未公开 Payload。
+      // eslint-disable-next-line @typescript-eslint/typedef
+      return new Promise((resolve, reject): void => {
+        void coordinated.then(resolve as (value: unknown) => void, reject);
+      });
+    }
     const category: TelegramRetryCategory = telegramRetryCategoryFor(method);
     // resolve 的实际泛型由上面的 Transformer 上下文给出，grammY 未公开 Payload。
     // eslint-disable-next-line @typescript-eslint/typedef
@@ -198,14 +456,7 @@ export function telegramOutboundGate(): Transformer<RawApi> {
       const job: TelegramOutboundJob = createOutboundJob({
         signal: jobSignal,
         category,
-        beforeRetry: method === "unbanChatMember" &&
-            (payload as UnbanChatMemberPayload).only_if_banned !== true
-          ? (): Promise<void> => revalidateUnbanKickRetry(
-            previous,
-            payload as UnbanChatMemberPayload,
-            jobSignal
-          )
-          : undefined,
+        beforeRetry: undefined,
         call: (requestSignal: AbortSignal): Promise<unknown> =>
           previous(method, payload, telegramSignal(requestSignal)),
         resolve: resolve as (value: unknown) => void,

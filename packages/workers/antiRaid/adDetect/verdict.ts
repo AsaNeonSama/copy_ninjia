@@ -20,7 +20,8 @@ import { disposeAdSender } from "./disposal";
 import { resolveAdBundleMedia } from "./media";
 import { warnReferencedOnlySender } from "./referencedWarning";
 import { adDetectAgentConfigSnapshot } from "../../../config/agent";
-import { isChatAdmin } from "../adminCache";
+import { currentAdDetectPunishment } from "../../../config/adDetectConfig";
+import { isChatHumanAdmin } from "../adminCache";
 import { logger } from "../../../infra/logger";
 import {
   adVerdictTruePublishHolder,
@@ -36,6 +37,7 @@ import {
   containsReferencedAdContent,
   formatAdBundleText,
   formatDirectAdBundleText,
+  formatJoinNameBundleText,
   selectAdBundleEntries,
   settlePendingDeleteIdsOnNotAd,
 } from "./bundle";
@@ -56,21 +58,22 @@ import type {
 import type { AdDetectAgentConfig } from "../../../types/config";
 
 /**
- * 核查发送者是否为本群管理员（频道身份直接返回 false，真人成员经 `isChatAdmin` 查询）。
+ * 核查发送者是否为本群真人管理员（频道身份直接返回 false，真人成员经 `isChatHumanAdmin` 查询；
+ * 含匿名真人管理员本人保护，排除机器人）。
  *
  * @param bundle 待检消息束。
- * @returns 确认为管理员返回 `true`，非管理员返回 `false`，无法确认时返回 `undefined`。
+ * @returns 确认为真人管理员返回 `true`，非管理员返回 `false`，无法确认时返回 `undefined`。
  */
 async function isAdminSender(bundle: AdMessageBundle): Promise<boolean | undefined> {
   if (bundle.isChannel) return false;
-  return await isChatAdmin(bundle.chatId, bundle.senderId, "sender");
+  return await isChatHumanAdmin(bundle.chatId, bundle.senderId, "sender");
 }
 
 /** 单次消息束广告分类与引用归因的结果。 */
 type AdDetectionOutcome =
   | { readonly kind: "notAd" }
   | { readonly kind: "unknown" }
-  | { readonly kind: "directAd"; readonly verdict: AdVerdict }
+  | { readonly kind: "directAd"; readonly verdict: AdVerdict; readonly triggeredByJoinName: boolean }
   | { readonly kind: "referencedOnly"; readonly verdict: AdVerdict };
 
 /** 本次送检条目快照中文本与视觉媒体的单遍扫描摘要。 */
@@ -100,19 +103,19 @@ function hasEntryAdMedia(entry: AdCandidateEntry): boolean {
 /**
  * 单遍扫描本次送检条目快照，汇总未检文本、未检视觉媒体与整串视觉媒体的存在性。
  *
- * @param bundle 待检消息束（提供已检水位 `checkedSeq`）。
+ * @param checkedSeqBefore 本轮送检开始前的已检水位。
  * @param judged 本次送检入选的条目快照。
  * @returns 条目快照的文本与视觉媒体摘要。
  */
 function summarizeBundleEntries(
-  bundle: AdMessageBundle,
+  checkedSeqBefore: number,
   judged: readonly AdCandidateEntry[]
 ): AdBundleContentSummary {
   let hasUncheckedText: boolean = false;
   let hasUncheckedMedia: boolean = false;
   let hasAnyMedia: boolean = false;
   for (const entry of judged) {
-    const isUnchecked: boolean = entry.seq > bundle.checkedSeq;
+    const isUnchecked: boolean = entry.seq > checkedSeqBefore;
     if (isUnchecked && entry.text.length > 0) {
       hasUncheckedText = true;
     }
@@ -172,16 +175,81 @@ function sanitizePackAttribution(
   };
 }
 
+/** `resolveTriggeredByJoinName` 归因本次直接广告命中是否由未检入群名称触发的入参。 */
+interface ResolveTriggeredByJoinNameParams {
+  /** 待检消息束。 */
+  readonly bundle: AdMessageBundle;
+  /** 本次送检入选的条目快照。 */
+  readonly judged: readonly AdCandidateEntry[];
+  /** 本轮送检开始前的已检水位。 */
+  readonly checkedSeqBefore: number;
+  /**
+   * 若本轮引用归因已以完全等价的纯文本、空媒体切片与相同 `justJoined` 事实确认 `directVerdict.isAd === true`，
+   * 传入该次送检的 `directText`；当未检入群名称文本与之完全一致时直接复用阳性结果，避免重复第 3 次 AI 请求。
+   */
+  readonly reusableDirectAdText?: string;
+}
+
+/**
+ * 判断本次直接广告命中是否由新成员入群显示名称触发：
+ * - 无未检入群名称条目（`seq > checkedSeqBefore`）时返回 `false`；
+ * - 未检条目全为入群名称条目时直接返回 `true`；
+ * - 未检条目同时包含入群名称与普通发言时，仅当当前处罚配置为 `mute` 时对未检入群名称补做一次分类归因
+ *   （若本轮无媒体直发归因已对完全一致的文本与入群事实得出阳性结论则直接复用），
+ *   确认名称本身构成广告返回 `true`（主线程据此将 `mute` 降级为只踢不封），其余配置直接返回 `false`。
+ *
+ * @param params 消息束、送检条目快照、送检前水位及可选的可复用直发阳性文本。
+ * @returns 由入群名称触发且需按移出处理时返回 `true`，否则返回 `false`。
+ */
+async function resolveTriggeredByJoinName({
+  bundle,
+  judged,
+  checkedSeqBefore,
+  reusableDirectAdText,
+}: ResolveTriggeredByJoinNameParams): Promise<boolean> {
+  let hasUncheckedJoinName: boolean = false;
+  let hasUncheckedNonJoinEntry: boolean = false;
+  for (const entry of judged) {
+    if (entry.seq <= checkedSeqBefore) continue;
+    if (entry.isJoinName) hasUncheckedJoinName = true;
+    else hasUncheckedNonJoinEntry = true;
+  }
+  if (!hasUncheckedJoinName) return false;
+  if (!hasUncheckedNonJoinEntry) return true;
+  if (adDetectStopping.current || currentAdDetectPunishment()?.kind !== "mute") return false;
+  const joinNameText: string = formatJoinNameBundleText(judged, checkedSeqBefore);
+  if (joinNameText.length === 0) return false;
+  if (reusableDirectAdText !== undefined && reusableDirectAdText === joinNameText) {
+    return true;
+  }
+  try {
+    const verdict: AdVerdict | null = await classifyAdText({
+      text: joinNameText,
+      justJoined: bundle.justJoined,
+    });
+    return verdict?.isAd === true;
+  } catch (error: unknown) {
+    logger.error(
+      "Ad detection failed to attribute join name separately:",
+      { chatId: bundle.chatId, senderId: bundle.senderId },
+      error
+    );
+    return false;
+  }
+}
+
 /**
  * 对选中条目按「贴纸与自定义表情黑名单快路径 -> 视觉素材准备 -> AI 分类与引用归因」顺序执行检测。
  *
  * @param bundle 待检消息束。
  * @param judged 本次送检入选的条目快照。
+ * @param checkedSeqBefore 本轮送检开始前的已检水位。
  * @returns 广告分类与引用归因结果。
  */
 async function classifyAdBundle(
   bundle: AdMessageBundle,
-  judged: readonly AdCandidateEntry[]
+  judged: readonly AdCandidateEntry[],
+  checkedSeqBefore: number
 ): Promise<AdDetectionOutcome> {
   let combinedVerdict: AdVerdict | null;
   let media: ResolvedAdBundleMedia;
@@ -190,7 +258,7 @@ async function classifyAdBundle(
       const stickerVerdict: AdVerdict | null =
         await matchStickerBlacklistFastPath(bundle, judged);
       if (stickerVerdict !== null) {
-        return { kind: "directAd", verdict: stickerVerdict };
+        return { kind: "directAd", verdict: stickerVerdict, triggeredByJoinName: false };
       }
     }
     let emojiQueryFailed: boolean = false;
@@ -198,11 +266,11 @@ async function classifyAdBundle(
       const emojiMatch: CustomEmojiBlacklistMatchResult =
         await matchCustomEmojiBlacklistFastPath(bundle, judged);
       if (emojiMatch.verdict !== null) {
-        return { kind: "directAd", verdict: emojiMatch.verdict };
+        return { kind: "directAd", verdict: emojiMatch.verdict, triggeredByJoinName: false };
       }
       emojiQueryFailed = emojiMatch.queryFailed;
     }
-    const summary: AdBundleContentSummary = summarizeBundleEntries(bundle, judged);
+    const summary: AdBundleContentSummary = summarizeBundleEntries(checkedSeqBefore, judged);
     if (!summary.hasUncheckedText && !summary.hasUncheckedMedia) return { kind: "notAd" };
 
     const agentConfig: AdDetectAgentConfig | null = adDetectAgentConfigSnapshot();
@@ -238,7 +306,16 @@ async function classifyAdBundle(
   if (combinedVerdict === null) return { kind: "unknown" };
   if (!combinedVerdict.isAd) return { kind: "notAd" };
   if (!containsReferencedAdContent(judged)) {
-    return { kind: "directAd", verdict: sanitizePackAttribution(combinedVerdict, media.combined) };
+    const triggeredByJoinName: boolean = await resolveTriggeredByJoinName({
+      bundle,
+      judged,
+      checkedSeqBefore,
+    });
+    return {
+      kind: "directAd",
+      verdict: sanitizePackAttribution(combinedVerdict, media.combined),
+      triggeredByJoinName,
+    };
   }
 
   const referencedVerdict: AdVerdict = { isAd: true, reason: combinedVerdict.reason };
@@ -247,9 +324,10 @@ async function classifyAdBundle(
     return { kind: "referencedOnly", verdict: referencedVerdict };
   }
   try {
+    const directJustJoined: boolean = bundle.justJoined;
     const directOptions: ClassifyAdBundleOptions = buildClassifyOptions(
       directText,
-      bundle.justJoined,
+      directJustJoined,
       media.direct
     );
     const directVerdict: AdVerdict | null = await classifyAdText(directOptions);
@@ -260,9 +338,27 @@ async function classifyAdBundle(
       );
       return { kind: "unknown" };
     }
-    return directVerdict.isAd
-      ? { kind: "directAd", verdict: sanitizePackAttribution(directVerdict, media.direct) }
-      : { kind: "referencedOnly", verdict: referencedVerdict };
+    if (!directVerdict.isAd) {
+      return { kind: "referencedOnly", verdict: referencedVerdict };
+    }
+    const reusableDirectAdText: string | undefined =
+      directJustJoined === bundle.justJoined &&
+      media.direct.attachments.length === 0 &&
+      media.direct.stickerPackCandidates.length === 0 &&
+      media.direct.emojiPackCandidates.length === 0
+        ? directText
+        : undefined;
+    const triggeredByJoinName: boolean = await resolveTriggeredByJoinName({
+      bundle,
+      judged,
+      checkedSeqBefore,
+      reusableDirectAdText,
+    });
+    return {
+      kind: "directAd",
+      verdict: sanitizePackAttribution(directVerdict, media.direct),
+      triggeredByJoinName,
+    };
   } catch (error: unknown) {
     logger.error(
       "Ad detection failed to attribute referenced content:",
@@ -274,13 +370,46 @@ async function classifyAdBundle(
 }
 
 /**
- * 读取本次推进水位的最后一条消息在入队时冻结的警告窗口状态。
+ * 读取本次送检中最后一条未检普通消息（`seq > checkedSeqBefore` 且 `!entry.isJoinName`）在入队时冻结的警告窗口状态；
+ * 跳过入群名称条目，仅有入群名称时不升级引用处罚。
  *
  * @param selection 本次送检入选条目与水位快照。
- * @returns 最后一条入选消息处于已公开警告窗口内时返回 `true`。
+ * @param checkedSeqBefore 本轮判定开始前的已检水位。
+ * @returns 最后一条未检普通消息处于已公开警告窗口内时返回 `true`。
  */
-function selectedWithinReferencedWarning(selection: AdBundleSelection): boolean {
-  return selection.entries.at(-1)?.withinReferencedWarning === true;
+function selectedWithinReferencedWarning(
+  selection: AdBundleSelection,
+  checkedSeqBefore: number
+): boolean {
+  for (let index: number = selection.entries.length - 1; index >= 0; index--) {
+    const entry: AdCandidateEntry | undefined = selection.entries[index];
+    if (entry === undefined || entry.seq <= checkedSeqBefore) break;
+    if (entry.isJoinName) continue;
+    return entry.withinReferencedWarning;
+  }
+  return false;
+}
+
+/**
+ * 判断本次送检的未检入群名称条目是否在分类在途期间被 `adJoinAdminExempt` 豁免。
+ *
+ * @param judged 本次送检入选的条目快照。
+ * @param checkedSeqBefore 本轮送检开始前的已检水位。
+ * @param exemptedSeq 消息束已记录的入群管理员豁免最高序号。
+ * @returns 存在落入豁免范围的未检入群名称条目时返回 `true`。
+ */
+function hasExemptedUncheckedJoinName(
+  judged: readonly AdCandidateEntry[],
+  checkedSeqBefore: number,
+  exemptedSeq: number
+): boolean {
+  if (exemptedSeq <= checkedSeqBefore) return false;
+  for (const entry of judged) {
+    if (entry.isJoinName && entry.seq > checkedSeqBefore && entry.seq <= exemptedSeq) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -293,13 +422,15 @@ export async function detectOne(
   key: string,
   bundle: AdMessageBundle
 ): Promise<void> {
+  const checkedSeqBefore: number = bundle.checkedSeq;
   const selection: AdBundleSelection = selectAdBundleEntries(bundle);
   const judged: readonly AdCandidateEntry[] = selection.entries;
-  const withinReferencedWarning: boolean = selectedWithinReferencedWarning(selection);
+  const withinReferencedWarning: boolean =
+    selectedWithinReferencedWarning(selection, checkedSeqBefore);
   let outcome: AdDetectionOutcome;
   let isAdmin: boolean | undefined;
   try {
-    outcome = await classifyAdBundle(bundle, judged);
+    outcome = await classifyAdBundle(bundle, judged, checkedSeqBefore);
     if (
       outcome.kind === "directAd" ||
       outcome.kind === "referencedOnly"
@@ -308,6 +439,11 @@ export async function detectOne(
     inFlightAdDetectKeys.delete(key);
   }
   if (adDetectStopping.current) return;
+  if (hasExemptedUncheckedJoinName(judged, checkedSeqBefore, bundle.joinAdminExemptedSeq ?? 0)) {
+    const current: AdMessageBundle | undefined = pendingAdBundle(bundle.chatId, bundle.senderId);
+    if (current !== undefined) requeueIfUnchecked(key, current);
+    return;
+  }
   if (outcome.kind === "directAd" || outcome.kind === "referencedOnly") {
     adVerdictTruePublishHolder.current?.({
       type: "adVerdictTrue",
@@ -356,5 +492,12 @@ export async function detectOne(
   deletePendingAdBundle(bundle.chatId, bundle.senderId);
   recentlyDisposedAdKeys.set(key, performance.now());
   referencedAdWarningStates.delete(key);
-  disposeAdSender({ bundle, verdict: outcome.verdict, judged });
+  disposeAdSender({
+    bundle,
+    verdict: outcome.verdict,
+    judged,
+    ...(outcome.kind === "directAd" && outcome.triggeredByJoinName
+      ? { triggeredByJoinName: true }
+      : {}),
+  });
 }

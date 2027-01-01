@@ -47,6 +47,8 @@ export interface UnlockEvent {
 export interface VerificationUpsertEvent {
   type: "verificationUpsert";
   record: VerificationSnapshot;
+  /** 本次物理入群验证会话的进程内单调序号（不落盘），用于区分同成员重入与绑定待关闭意图。 */
+  sessionId: number;
 }
 
 /** Worker -> 主线程：验证已终结。 */

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { getTableName } from "drizzle-orm";
 import { chatStates } from "../../../packages/database/schema/chatState";
 import { blocklistEntries, permissionList } from "../../../packages/database/schema/identityPolicy";
@@ -42,8 +42,11 @@ import {
 import {
   pendingBlocklistWrites,
   pendingChatStateWrites,
+  pendingRemovalWrites,
   pendingTemporaryAdBypassWrites,
   pendingWhitelistWrites,
+  rejectedStorageDomains,
+  removalRowTargets,
   resetStorageDatabaseCache,
   storagePendingBudgets,
 } from "../../../packages/cache/workers/diskIO/storageDatabase";
@@ -112,12 +115,12 @@ function blocklistWrite(id: number, revision: number): IdentityPolicyWriteDiskMe
   };
 }
 
-function removal(removalId: number): PendingBlockedRemoval {
+function removal(removalId: number, userIds: readonly number[] = [7]): PendingBlockedRemoval {
   return {
     params: {
       chatId: -1001,
       probeMembership: false,
-      userIds: [7],
+      userIds: [...userIds],
       removalId,
     },
     createdAt: 1_000,
@@ -313,6 +316,154 @@ describe("DiskIO Worker SQLite 身份存储", () => {
     const restored = hydrateStorageDatabase();
     expect(restored.pendingBlockedRemovals.size).toBe(0);
     expect(restored.blocklistEntryCount).toBe(IDENTITY_WRITE_BATCH_MAX_ENTRIES - 1);
+  });
+
+  test("镜像重放区间内待踢行先于黑名单身份到达也允许，解除暂挂后同一事务落盘且冷启动校验通过", () => {
+    setStorageFlushHold(true, reply);
+    handleBlocklistRemovalWrite(removalWrite(9, removal(9, [7]), 1), reply);
+    handleBlocklistRemovalWrite(removalWrite(10, sweepRemoval(10), 1), reply);
+    handleIdentityPolicyWrite(blocklistWrite(7, 1), reply);
+    expect(acknowledgements).toHaveLength(0);
+
+    expect(setStorageFlushHold(false, reply)).toBeNull();
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    expect(acknowledgements).toHaveLength(1);
+    expect(acknowledgements[0]!.writes).toEqual([{ table: "blocklist", id: 7, revision: 1 }]);
+    expect(acknowledgements[0]!.removalWrites).toEqual([
+      { removalId: 9, revision: 1 },
+      { removalId: 10, revision: 1 },
+    ]);
+
+    resetStorageDatabaseCache();
+    const restored = hydrateStorageDatabase();
+    expect(restored.blocklistEntryCount).toBe(1);
+    expect(restored.pendingBlockedRemovals).toEqual(new Map([
+      [9, removal(9, [7])],
+      [10, sweepRemoval(10)],
+    ]));
+  });
+
+  test("镜像重放缺失待踢删除时解除暂挂拒绝并回滚黑名单与待踢写入、恢复预算与索引，磁盘保持合法可冷启动", () => {
+    handleIdentityPolicyWrite(blocklistWrite(7, 1), reply);
+    handleBlocklistRemovalWrite(removalWrite(9, removal(9, [7]), 1), reply);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    acknowledgements.length = 0;
+
+    setStorageFlushHold(true, reply);
+    handleIdentityPolicyWrite(blocklistTombstone(7, 2), reply);
+    handleIdentityPolicyWrite(whitelistWrite(100, 1), reply);
+
+    const errorSpy = spyOn(console, "error").mockImplementation((): void => {});
+    try {
+      expect(setStorageFlushHold(false, reply)).toEqual({
+        type: "recoveryReplayFailed",
+        domain: "blocklistRemovalOutbox",
+        error: expect.stringContaining("absent from the effective blocklist"),
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(pendingBlocklistWrites.size).toBe(0);
+    expect(pendingRemovalWrites.size).toBe(0);
+    expect(rejectedStorageDomains.has("blocklist")).toBeTrue();
+    expect(rejectedStorageDomains.has("blocklistRemovalOutbox")).toBeTrue();
+    expect(storagePendingBudgets.blocklist as unknown as { entries: number; bytes: number })
+      .toMatchObject({ entries: 0, bytes: 0 });
+    expect(storagePendingBudgets.blocklistRemovalOutbox as unknown as { entries: number; bytes: number })
+      .toMatchObject({ entries: 0, bytes: 0 });
+    expect(acknowledgements).toHaveLength(0);
+    expect(pendingWhitelistWrites.has(100)).toBeTrue();
+    expect(removalRowTargets.get(9)).toEqual({ probeMembership: false, userIds: [7] });
+
+    // 后续提交只落无关的白名单写入，黑名单与待踢行保持上一次合法磁盘状态。
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    expect(acknowledgements).toEqual([{
+      type: "identityStoragePersisted",
+      writes: [{ table: "whitelist", id: 100, revision: 1 }],
+      temporaryAdBypassWrites: [],
+      chatStateWrites: [],
+      chatQaWrites: [],
+      adPackBlacklistWrites: [],
+      removalWrites: [],
+    }]);
+
+    resetStorageDatabaseCache();
+    const restored = hydrateStorageDatabase();
+    expect(restored.blocklistEntryCount).toBe(1);
+    expect(restored.permissionEntryCount).toBe(1);
+    expect(restored.pendingBlockedRemovals).toEqual(new Map([[9, removal(9, [7])]]));
+  });
+
+  test("镜像重放删掉最后一条被补扫行引用的黑名单身份时解除暂挂拒绝并回滚，冷启动复核通过", () => {
+    handleIdentityPolicyWrite(blocklistWrite(7, 1), reply);
+    handleBlocklistRemovalWrite(removalWrite(9, sweepRemoval(9), 1), reply);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    acknowledgements.length = 0;
+
+    setStorageFlushHold(true, reply);
+    handleIdentityPolicyWrite(blocklistTombstone(7, 2), reply);
+
+    const errorSpy = spyOn(console, "error").mockImplementation((): void => {});
+    try {
+      expect(setStorageFlushHold(false, reply)).toEqual({
+        type: "recoveryReplayFailed",
+        domain: "blocklistRemovalOutbox",
+        error: expect.stringContaining("requires at least one effective blocklist entry"),
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(pendingBlocklistWrites.size).toBe(0);
+    expect(pendingRemovalWrites.size).toBe(0);
+    expect(acknowledgements).toHaveLength(0);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+
+    resetStorageDatabaseCache();
+    const restored = hydrateStorageDatabase();
+    expect(restored.blocklistEntryCount).toBe(1);
+    expect(restored.pendingBlockedRemovals).toEqual(new Map([[9, sweepRemoval(9)]]));
+  });
+
+  test("解除暂挂复核失败时从 SQLite 重建 removalRowTargets 而非清空，且阻止黑名单回滚导致白名单跨表冲突", () => {
+    handleIdentityPolicyWrite(blocklistWrite(7, 1), reply);
+    handleBlocklistRemovalWrite(removalWrite(9, removal(9, [7]), 1), reply);
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    acknowledgements.length = 0;
+
+    setStorageFlushHold(true, reply);
+    handleBlocklistRemovalWrite(removalWrite(9, null, 2), reply);
+    handleBlocklistRemovalWrite(removalWrite(10, removal(10, [8]), 1), reply);
+    handleIdentityPolicyWrite(blocklistTombstone(7, 2), reply);
+    handleIdentityPolicyWrite(whitelistWrite(7, 1), reply);
+
+    const errorSpy = spyOn(console, "error").mockImplementation((): void => {});
+    try {
+      expect(setStorageFlushHold(false, reply)).toEqual({
+        type: "recoveryReplayFailed",
+        domain: "blocklistRemovalOutbox",
+        error: expect.stringContaining("absent from the effective blocklist"),
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    expect(removalRowTargets.has(9)).toBeTrue();
+    expect(removalRowTargets.has(10)).toBeFalse();
+    expect(pendingWhitelistWrites.size).toBe(0);
+    expect(rejectedStorageDomains.has("whitelist")).toBeTrue();
+    // removalRowTargets 已恢复为磁盘上的第 9 行，因此解除暂挂后删除 7 仍被当场拒绝。
+    expect(() => handleIdentityPolicyWrite(blocklistTombstone(7, 3), reply))
+      .toThrow("still frozen in pending removal row 9");
+
+    expect(flushStorageDatabase(reply)).toBeTrue();
+    resetStorageDatabaseCache();
+    const restored = hydrateStorageDatabase();
+    expect(restored.blocklistEntryCount).toBe(1);
+    expect(restored.permissionEntryCount).toBe(0);
+    expect(restored.pendingBlockedRemovals).toEqual(new Map([[9, removal(9, [7])]]));
   });
 
   test("关闭提交暂缓时未达批次阈值则不提交，保留定时提交", () => {

@@ -9,6 +9,7 @@
 
 import { chmodSync, mkdirSync } from "node:fs";
 import {
+  COLD_START_AD_PACK_BLACKLIST_ROWS,
   COLD_START_AI_MEMORY_CHATS,
   COLD_START_AI_MEMORY_MESSAGES,
   COLD_START_AI_MEMORY_SUMMARIES,
@@ -17,6 +18,9 @@ import {
   COLD_START_IDENTITY_ROWS,
   COLD_START_JOIN_LOG_EVENTS,
   COLD_START_REMOVAL_ROWS,
+  COLD_START_TEMPORARY_AD_BYPASS_ROWS,
+  COLD_START_WED_MEMBER_CHATS,
+  COLD_START_WED_MEMBERS_PER_CHAT,
 } from "./constants";
 import {
   IDENTITY_DATABASE_DIRECTORY_MODE,
@@ -26,6 +30,8 @@ import {
   DATABASE_DIR,
   IDENTITY_DATABASE_PATH,
 } from "../../../packages/consts/paths";
+import { TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD } from
+  "../../../packages/consts/temporaryAdBypass";
 import { seedStorageDatabase } from "../../fixtures/storageDatabase";
 import { bootstrapStorageDatabase } from
   "../../../packages/database/interact/initialization";
@@ -54,11 +60,14 @@ import type { SeedStorageDatabaseOptions } from
   "../../fixtures/storageDatabase";
 import type {
   StorageDatabase,
+  StoredAdPackBlacklistRow,
   StoredChatQaRow,
   StoredChatStateRow,
   StoredIdentityPolicyRow,
   StoredPendingRemovalRow,
 } from "../../../packages/types/storageDatabase";
+import type { StoredTemporaryAdBypassActivity } from
+  "../../../packages/types/temporaryAdBypass";
 import type {
   AiMemorySnapshot,
   BufferedMessage,
@@ -71,7 +80,12 @@ export interface SeededFixtureCounts {
   readonly chatStates: number;
   readonly chatQaEntries: number;
   readonly pendingRemovals: number;
+  readonly adPackBlacklistEntries: number;
+  readonly temporaryAdBypassEntries: number;
   readonly aiMemoryChats: number;
+  readonly wedMemberChats: number;
+  readonly wedMemberEntries: number;
+  readonly totpEnabled: boolean;
   readonly joinLogEvents: number;
 }
 
@@ -83,6 +97,10 @@ const BENCHMARK_USER_ID_BASE: number = 700_000_000;
 
 /** 黑名单 fixture 的主键起点；待踢 outbox 只能冻结这段范围内的身份。 */
 const BENCHMARK_BLOCKLIST_ID_BASE: number = COLD_START_IDENTITY_ROWS + 1;
+
+/** 临时广告免检 fixture 的主键起点；与白名单和黑名单主键区间完全不相交。 */
+const BENCHMARK_TEMPORARY_AD_BYPASS_ID_BASE: number =
+  BENCHMARK_BLOCKLIST_ID_BASE + COLD_START_IDENTITY_ROWS;
 
 /** fixture 时间戳起点；固定值使各轮输入一致。 */
 const FIXTURE_EPOCH_MS: number = 1_767_225_600_000;
@@ -277,6 +295,67 @@ function createDatabase(rows: SeedStorageDatabaseOptions): void {
   chmodSync(IDENTITY_DATABASE_PATH, IDENTITY_DATABASE_FILE_MODE);
 }
 
+/**
+ * 构造冷启动满库规模的广告包黑名单预置行列表（贴纸包与自定义表情包各半）。
+ * @returns 供 `seedStorageDatabase` 写入的广告包黑名单行数组。
+ */
+export function buildAdPackBlacklistRows(): readonly StoredAdPackBlacklistRow[] {
+  const rows: StoredAdPackBlacklistRow[] = new Array<StoredAdPackBlacklistRow>(
+    COLD_START_AD_PACK_BLACKLIST_ROWS
+  );
+  const stickerCount: number = Math.floor(COLD_START_AD_PACK_BLACKLIST_ROWS / 2);
+  for (let index: number = 0; index < COLD_START_AD_PACK_BLACKLIST_ROWS; index += 1) {
+    const isSticker: boolean = index < stickerCount;
+    rows[index] = {
+      kind: isSticker ? "sticker" : "emoji",
+      pack: isSticker
+        ? `BenchmarkStickerPack_${index}`
+        : `BenchmarkEmojiPack_${index - stickerCount}`,
+    };
+  }
+  return rows;
+}
+
+/**
+ * 构造冷启动满库规模的临时广告免检预置行列表；使用当前配置时区当日时间戳以确保通过启动校验并在维护后保留。
+ * @param nowMs 当前毫秒时间戳，默认取 `Date.now()`。
+ * @returns 供 `seedStorageDatabase` 写入的临时广告免检行数组。
+ */
+export function buildTemporaryAdBypassRows(
+  nowMs: number = Date.now()
+): readonly StoredTemporaryAdBypassActivity[] {
+  const rows: StoredTemporaryAdBypassActivity[] =
+    new Array<StoredTemporaryAdBypassActivity>(COLD_START_TEMPORARY_AD_BYPASS_ROWS);
+  const sendCount: number = TEMPORARY_AD_BYPASS_DAILY_MESSAGE_THRESHOLD + 1;
+  for (let index: number = 0; index < COLD_START_TEMPORARY_AD_BYPASS_ROWS; index += 1) {
+    rows[index] = {
+      id: BENCHMARK_TEMPORARY_AD_BYPASS_ID_BASE + index,
+      adBypass: true,
+      adBypassGrantedAt: nowMs,
+      qualifiedDays: 1,
+      sendCount,
+      countedAt: nowMs,
+      qualifiedAt: nowMs,
+    };
+  }
+  return rows;
+}
+
+/**
+ * 构造单个受管群撑满生产上限的 `/wed` 成员滑窗交替数组 `[id0, enteredAt0, ...]`。
+ * @param chatIndex 群在夹具中的从零起始序号。
+ * @returns 按进入时间非递减排列的成员滑窗交替数组。
+ */
+export function buildWedMemberEntries(chatIndex: number): readonly number[] {
+  const entries: number[] = new Array<number>(COLD_START_WED_MEMBERS_PER_CHAT * 2);
+  const baseTime: number = FIXTURE_EPOCH_MS + chatIndex * 1_000;
+  for (let index: number = 0; index < COLD_START_WED_MEMBERS_PER_CHAT; index += 1) {
+    entries[index * 2] = benchmarkUserId(index);
+    entries[index * 2 + 1] = baseTime + index * 1_000;
+  }
+  return entries;
+}
+
 /** 满库：生产量级的部署数据，供冷启动分区使用。 */
 export function createBenchmarkDatabase(): void {
   createDatabase({
@@ -285,6 +364,8 @@ export function createBenchmarkDatabase(): void {
     removals: removalRows(),
     chatStates: chatStateRows(),
     chatQa: chatQaRows(),
+    adPackBlacklists: buildAdPackBlacklistRows(),
+    temporaryAdBypass: buildTemporaryAdBypassRows(),
   });
 }
 
@@ -295,6 +376,27 @@ export function createEmptyBenchmarkDatabase(): void {
     blocklist: [],
     removals: [],
   });
+}
+
+/**
+ * 计时结束后从独立只读连接核对留存的临时广告免检行数。
+ * @returns `temporary_ad_bypass_entries` 表当前保留的行数。
+ */
+export function readBenchmarkTemporaryAdBypassCount(): number {
+  const database: StorageDatabase = openStorageDatabase({
+    path: IDENTITY_DATABASE_PATH,
+    readonly: true,
+  });
+  try {
+    const row: { readonly count: number } | null = database.$client
+      .query<{ readonly count: number }, []>(
+        "SELECT COUNT(*) AS count FROM temporary_ad_bypass_entries;"
+      )
+      .get();
+    return row?.count ?? 0;
+  } finally {
+    closeStorageDatabase(database);
+  }
 }
 
 /**
@@ -341,7 +443,12 @@ export function fixtureCounts(): SeededFixtureCounts {
     chatStates: COLD_START_CHAT_STATE_ROWS,
     chatQaEntries: COLD_START_CHAT_QA_ROWS,
     pendingRemovals: COLD_START_REMOVAL_ROWS,
+    adPackBlacklistEntries: COLD_START_AD_PACK_BLACKLIST_ROWS,
+    temporaryAdBypassEntries: COLD_START_TEMPORARY_AD_BYPASS_ROWS,
     aiMemoryChats: COLD_START_AI_MEMORY_CHATS,
+    wedMemberChats: COLD_START_WED_MEMBER_CHATS,
+    wedMemberEntries: COLD_START_WED_MEMBER_CHATS * COLD_START_WED_MEMBERS_PER_CHAT,
+    totpEnabled: true,
     joinLogEvents: COLD_START_JOIN_LOG_EVENTS,
   };
 }

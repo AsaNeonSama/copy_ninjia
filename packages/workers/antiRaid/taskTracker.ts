@@ -13,6 +13,7 @@ import {
   blocklistRemovalEpochs,
   blocklistRemovalTaskCounts,
 } from "../../cache/workers/antiRaid/blocklist";
+import { drainInFlightSet } from "../../libs/inflight";
 
 /** 登记 Anti-Raid Worker 后台异步任务所需的参数。 */
 export interface TrackAntiRaidTaskParams<T> {
@@ -74,9 +75,7 @@ export function quiesceAntiRaidDispatch(): void {
  * 主线程 runner 在调用本函数前停止；timer 状态仍由持久化镜像负责重建。
  */
 export async function drainAntiRaidTasks(): Promise<void> {
-  while (antiRaidInFlightTasks.size > 0) {
-    await Promise.allSettled(antiRaidInFlightTasks);
-  }
+  await drainInFlightSet(antiRaidInFlightTasks);
 }
 
 /** Worker stop/测试隔离时清空 tracker；旧任务迟到结算由 generation 拒绝。 */

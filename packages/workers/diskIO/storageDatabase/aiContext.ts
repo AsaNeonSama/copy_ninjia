@@ -7,11 +7,15 @@ import {
   aiMemoryImmediateChats,
   aiMemoryPersistedNotifier,
 } from "../../../cache/workers/diskIO/snapshots";
-import { pendingAiContextWrites } from "../../../cache/workers/diskIO/storageDatabase";
+import {
+  pendingAiContextWrites,
+  storagePendingBudgets,
+} from "../../../cache/workers/diskIO/storageDatabase";
 import { IDENTITY_DATABASE_PATH } from "../../../consts/paths";
 import { assertTelegramChatId } from "../../../database/codec/chatState";
 import { aiContextSource } from "../../../database/interact/aiContext";
 import { parseAiMemorySnapshot } from "../../../libs/persistedSnapshotCodec";
+import { storageWriteCost } from "../../../libs/storageWriteBudget";
 import type { PendingAiContextWrite } from "../../../types/identityStorage";
 
 /**
@@ -26,13 +30,18 @@ export function assertAiContextSnapshot(chatId: number, snapshot: string): void 
 }
 
 /**
- * 将群 AI 上下文最终值排入共享事务缓冲（null 表示清空，同群后写覆盖先写并保留被覆盖的删除 revision）。
+ * 按最终值差额预约 `aiMemory` 写预算后，将群 AI 上下文最终值排入共享事务缓冲
+ * （null 表示清空，同群后写覆盖先写并保留被覆盖的删除 revision；预算不足时抛出 `StorageWriteCapacityError` 且不修改缓冲）。
  * @param chatId 目标群或会话 ID。
  * @param snapshot 最新 AI 记忆快照 JSON 文本；删除时为 null。
  * @param revision 变更单调递增版本号。
  */
 export function queueAiContextWrite(chatId: number, snapshot: string | null, revision: number): void {
   const previous: PendingAiContextWrite | undefined = pendingAiContextWrites.get(chatId);
+  storagePendingBudgets.aiMemory.reserve(
+    previous === undefined ? 1 : 0,
+    storageWriteCost(snapshot) - (previous === undefined ? 0 : storageWriteCost(previous.snapshot))
+  );
   const coveredDeleteRevision: number | null = previous === undefined
     ? null
     : previous.snapshot === null ? previous.revision : previous.coveredDeleteRevision;

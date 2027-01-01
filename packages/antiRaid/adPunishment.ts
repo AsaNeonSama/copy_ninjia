@@ -25,6 +25,8 @@ import type {
   MuteChatMemberOutcome,
 } from "../infra/telegram";
 import { sendTemporaryMessageOnMain } from "../infra/telegram/temporaryMessage";
+import { acquireMemberBanIntent } from "../infra/telegram/memberModerationCoordinator";
+import type { MemberBanIntentHandle } from "../infra/telegram/memberModerationCoordinator";
 import { formatDurationCn } from "../libs/durationToken";
 import type { AdDetectedEvent } from "../types/antiRaid/adDetect";
 import type { AtmosphereTexts } from "../types/atmosphere";
@@ -203,7 +205,16 @@ async function banAdSenderInChat(event: AdDetectedEvent): Promise<boolean> {
     );
     return false;
   }
-  const outcome: BanChatMemberOutcome = await banChatMemberWithOutcome(event.chatId, event.senderId);
+  const banIntent: MemberBanIntentHandle = acquireMemberBanIntent({
+    chatId: event.chatId,
+    userId: event.senderId,
+  });
+  let outcome: BanChatMemberOutcome;
+  try {
+    outcome = await banChatMemberWithOutcome(event.chatId, event.senderId);
+  } finally {
+    banIntent.release();
+  }
   if (outcome === "banned") {
     logger.info(
       "Ad detection banned sender in chat only.",
